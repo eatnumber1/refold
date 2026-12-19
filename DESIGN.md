@@ -1,0 +1,1105 @@
+# refold: design
+
+Status: design, nothing implemented yet. This document is the only seed
+of the project: it is meant to be sufficient on its own, and where it is
+not, that is a defect in the document. Statements marked **measured**
+come from one real collection (described in section 3); statements
+marked **to verify** are assumptions the implementer must test before
+relying on them. Section 15 lists how well each part of this document
+has been checked.
+
+refold stores data in one encoding and presents it, byte for byte, in
+any other it can derive: the files inside an archive or a disc image
+without unpacking them, a plain image from a compressed one, an original
+archive from a better-compressed form of its contents. The same content
+can be folded into many shapes; refold keeps one and serves the rest,
+exactly and reversibly. It is a library, a command-line tool and a
+read-only FUSE filesystem over one store, and it covers zip, 7z, rar
+and tar archives, compressed streams, ISO and other disc images,
+compressed disc-image formats, and any nesting of these.
+
+## 1. The problem
+
+A file server often keeps a collection twice: as the archives it was
+published in (`.zip`, `.7z`, `.rar`), and unpacked into directories of
+loose files so it can be browsed, played and compared. The unpacked
+copies are the trouble:
+
+- **They cost far more than their size.** Many small files are expensive
+  wherever storage is accounted in blocks. With SnapRAID, each file
+  occupies whole parity blocks, so every file wastes half a block on
+  average. **Measured** with a 1 MiB block: one unpacked tree of 324,263
+  files holding about 18 GiB wastes about 310 GiB of parity; another of
+  488,000 files and about 20 GiB wastes about 465 GiB. The archives they
+  came from total 12.2 GiB.
+- **They cannot simply be deleted.** A tree that mirrors a remote source
+  is re-synchronised by path: `rsync` skips a file only if it exists at
+  the same path with the same size and modification time. Delete or
+  reshape the tree and the next pull copies everything again. The exact
+  layout is the valuable part.
+- **The archives often cannot change either.** An archive that came from
+  a torrent must stay byte-for-byte identical to keep seeding. So
+  repacking into a friendlier format is not generally available.
+
+What is wanted: the unpacked layout stays visible exactly as it is, while
+the bytes are stored once, inside the original, unmodified archives.
+
+### Alternative considered and rejected: a packed image
+
+Packing the unpacked tree into a squashfs image mounted at the same path
+uses only stock software and keeps the layout by construction. Rejected
+because it stores the content a second time, in a worse encoding than
+the archive: squashfs compresses blocks of at most 1 MiB independently
+and lacks 7z's content filters. **Measured** on the content of one solid
+7z archive (1,027 MiB unpacked): the original is 151 MiB; independent xz
+blocks give 210 MiB at 1 MiB and 278 MiB at 128 KiB (an estimate from
+the concatenated stream, not a `mksquashfs` run). Acceptable for one
+small collection, wrong as the general answer for large or seeded packs.
+
+## 2. Goals and non-goals
+
+Goals, in priority order:
+
+1. **Never serve wrong bytes.** A read returns exactly the bytes of the
+   object asked for, or an error. Correctness beats speed and memory
+   everywhere.
+2. **Exact layout, completely.** refold is a general tool, not one
+   built around a single collection: it records and presents everything
+   about a tree that a filesystem can present, for every kind of file,
+   identical to the loose tree at ingest. Section 5.1 is the full list;
+   "it was not in the first collection" is never a reason to leave
+   something out. `rsync -aHAX` from the original source must find
+   nothing to copy.
+3. **Nothing is lost by choosing what to store.** Every object stays
+   derivable, byte for byte, from the stored ones. A change of what is
+   stored commits only after the round trip is proven, and can be
+   undone (`restore`). refold itself never deletes an original.
+4. **Sources untouched.** Files left in place as stored objects (an
+   archive that is being seeded) are opened read-only, never rewritten,
+   moved or renamed, and never held in a way that stops a torrent
+   client seeding them or a parity tool reading them.
+5. **Random access at usable speed** into every supported format,
+   including long solid streams, so files can be played and copied, not
+   only listed.
+6. **Bounded memory.** The target is a busy file server with little
+   memory to spare. Resident memory must not grow with the number of
+   files in a view (section 9).
+7. **Usable without the filesystem.** Everything can be read, checked
+   and rebuilt with the command-line tool alone (section 4).
+8. **Caches are only caches.** Indexes and decoded or re-encoded data
+   are regenerable from the stored objects and the manifests, which are
+   the only durable state.
+
+Non-goals:
+
+- Writing through the mount. It is read-only; changes land elsewhere in
+  the union (section 8).
+- Producing new archives or new encodings for distribution. An archive
+  refold derives is always a byte-exact original that existed; the
+  better encodings it stores are its own business.
+- Replacing a union filesystem, a parity tool or a backup tool.
+- Mounting arbitrary archives dropped into a directory. refold serves
+  ingested layouts; the layout comes from a tree that existed, or from
+  the sources' own records (section 6.1).
+
+Later work, not excluded: encrypted archives and encrypted console
+formats (with keys supplied by the operator). Section 6 says which
+formats are supported from the start and which are future work.
+
+## 3. What the data looks like (measured)
+
+The measurements come from one collection of chiptune and game-music
+archives: 385 archives, and two unpacked copies of it.
+
+- **Formats:** of the 384 archives that have an unpacked directory,
+  246 zip, 130 7z, 8 rar.
+- **7z archives are solid.** 23 of the first 25 7z/rar archives report
+  `Solid = +`; nearly all are a single compressed block holding every
+  file (one has 45,792 files in one 151 MiB block). The two rar files in
+  that sample are not solid.
+- **Methods seen in 7z:** LZMA2 with dictionaries from 96 KiB to 256 MiB
+  (`LZMA2:48m`, `LZMA2:26` = 64 MiB), LZMA (`LZMA:24`), and chains with
+  filters: `Delta LZMA2:28`, `LZMA:305m PPMD BCJ2` (one archive with
+  several blocks using different methods). rar: `m3`.
+- **Unpacked files do not carry the archives' times.** Of 240,875
+  top-level members sampled across 120 archives, 240,354 have a
+  different modification time in the loose tree than in the archive, 182
+  are equal, 339 equal but for a time zone. So metadata must come from
+  the loose tree, not from the archive.
+- **Not everything is in an archive.** Comparing size and CRC-32 of
+  every loose file against the archive directories: in one tree, 358 of
+  383 directories are fully contained, 20 hold files that are not in the
+  archive or differ (1,786 such files), and 5 archives fail their own
+  integrity test.
+- **Nested archives exist:** an archive member that is itself an archive,
+  unpacked into a directory beside it.
+- **Several archives can feed one directory** (`A.zip` and `A.rar` both
+  unpacked into `A/`).
+- **Hard links inside the loose tree.** 286,749 of one tree's inodes
+  (14.4 GiB) have names in more than one of its directories, the result
+  of an earlier byte-for-byte dedupe. 772 files (30 MiB) are also
+  hard-linked to files outside the tree.
+- **Names are not always valid UTF-8.** Treat names as bytes.
+
+That collection is one small corner of the library it lives in. A
+survey of the whole library (file names of about 7.6 million files, and
+the member lists of about 8,000 sampled archives) decided which formats
+section 6.2 supports. Most of the library is different in kind from the
+measured collection: large packs of big media files, some seeded;
+multi-volume sets; tar archives; disc images and compressed disc
+images. For those, the survey gives presence and proportions only; the
+measurements that matter (index sizes, seek costs) are still to be
+taken (section 12). The design must not assume small files, or any one
+format.
+
+## 4. Architecture
+
+refold is **not only a filesystem**. It is an engine with three faces:
+
+- a **library** that knows objects, recipes, manifests, the store and
+  the caches, and can produce the bytes of any object;
+- a **command-line tool** over that library, which is where all work
+  that changes anything happens (ingest, recompress, verify, index,
+  materialize, garbage collection) and which can also read any object
+  directly (`cat`, `extract`) with no mount at all;
+- a **FUSE daemon**, a thin read-only face of the same library, for
+  programs that need to see files at paths: media players, emulators,
+  rsync, a torrent client.
+
+The filesystem alone would not be the right shape. Everything that
+decides what is stored is a deliberate, verifiable, batch operation with
+a report and an exit status, which is what a CLI is for; a mount should
+never be the place where data changes. And recovery must not depend on
+a daemon or a kernel module: with the library and CLI, the store and
+manifests stay usable on any machine, in a container, or in a script.
+The library also lets other tools (a backup job, a deduplicator, a
+collection manager) ask questions like "which stored objects does this
+path depend on" without parsing anything.
+
+The parts:
+
+```
+            loose tree + archives
+                    |
+              [ ingest ]  --->  manifest + content store (durable)
+                                    |
+   archives (unchanged) ---> [ view daemon (FUSE, read-only) ] ---> mount
+                                    |
+                           index + block cache (regenerable)
+```
+
+- **Manifest:** the durable description of one view: every directory and
+  file with its metadata and, for each file, where its bytes come from.
+  Built once by ingest from a loose tree that exists.
+- **Content store:** the bytes of files that no archive reproduces
+  (section 4.3). With the manifest, the only things that must be backed
+  up besides the archives.
+- **View daemon:** a read-only FUSE filesystem serving one or more
+  manifests under one mount point.
+- **Index:** per archive, what is needed for random access (section 6).
+  Derived; a cache.
+- **Block cache:** decompressed data kept for a while, for formats or
+  blocks where an index does not help. Derived; a cache.
+- **CLI:** section 10.
+
+### 4.0 Objects and recipes
+
+The model underneath all of it. Every artifact is an **object**,
+identified by a strong hash of its bytes: an archive, a disc image
+inside it, one track of that image, a file inside the image's
+filesystem, a FLAC encoding of an audio track. An object is either
+
+- **stored**: its bytes are on disk (as an ordinary file such as an
+  archive left in place, or in the content store), or
+- **derived**: a **recipe** names a versioned, pure function and its
+  input objects, and applying it yields exactly the object's bytes.
+
+A manifest maps paths to objects. Any object may be presented as a file.
+
+Recipes come in two classes, and the difference matters for safety:
+
+- **Decoding recipes** (member of an archive, decompressed stream,
+  sector range of an image, decoded FLAC audio, a patch applied to a
+  base file). Deterministic by the format's specification.
+- **Exact re-encoding recipes** (the deflate stream a particular encoder
+  produced, a zip assembled around such streams, a disc image assembled
+  from tracks). Deterministic only because the recipe pins one precise
+  encoder behaviour (section 6.5).
+
+Which objects are stored is a storage decision, separate from what is
+presented, and it can change over time as long as every object stays
+derivable from stored ones:
+
+- **Unpacking** (sections 1 to 6.4): the archive is stored; the files in
+  it are derived by decoding recipes.
+- **Recompression** (section 6.5): a better encoding is stored (FLAC for
+  the audio tracks of a disc image, a modern codec for the data); the
+  original image, and the original archive it was distributed in, are
+  derived, byte for byte, so the archive can keep seeding while only the
+  smaller encoding occupies the disk.
+
+Both are the same graph with different leaves. `restore` (section 10)
+moves between them.
+
+### 4.1 Sources of a file
+
+In the terms of 4.0, the common unpacking case:
+
+Each regular file in a manifest has exactly one source:
+
+- `chain`: a path through layers (section 6.1) that ends in a byte
+  range: for example "file F on disk" then "zip member M" then "ISO
+  9660 file P"; or "file F" then "gzip stream" then "tar member M"; or
+  "file F" then "CHD image, track 1 user data" and nothing more, which
+  presents the decoded image itself as a file. Each step records what
+  the layer needs to find its data again (member identifier, extent,
+  track) and the size and checksum the layer itself records, if any.
+- `stored`: the bytes are kept in the view's own content store, by hash
+  (section 4.3).
+- No source: the file is **residue** left loose on a normal disk, and is
+  not presented by the view at all (section 4.3).
+
+Hard links are one manifest inode with several names. An inode that also
+has names outside the ingested tree (772 files in the collection of
+section 3) cannot share storage with them through a FUSE mount. Ingest
+reports each one and the operator chooses per view: leave it as residue
+(the link survives, the file stays loose), or take it into the view (the
+outside name becomes an independent file with the same content; the
+manifest records the original link count).
+
+### 4.2 Archive identity
+
+An archive is identified in the manifest by its path, size, modification
+time and a strong hash of its full content (taken at ingest). On open the
+daemon checks size and time; a mismatch makes every file from that
+archive return `EIO` and logs once, until `verify` or a re-ingest
+resolves it. The full hash is rechecked by `verify`, not on every open.
+Archive paths are stored relative to a configured root so that moving
+an archive between the disks of a union (same union path) does not break
+a view.
+
+### 4.3 Files no archive reproduces
+
+Some files in a tree come from no archive: edited after unpacking, added
+later, or belonging to an archive that is broken. Two ways to handle
+them, chosen per view:
+
+- **Content store (default for a complete view).** Their bytes are kept
+  in a content-addressed store beside the manifest (one object per
+  distinct content, named by its strong hash, verified on every read).
+  The view then presents the whole tree and the loose tree can go
+  entirely. The store is durable data like the manifest, not a cache.
+- **Residue left loose.** The files keep existing as loose files, in the
+  same union directory, on an ordinary branch. The union merges the
+  directory from the view branch and the disk branch, so it still shows
+  the complete tree. The view must never present a path that also
+  exists as residue (ingest guarantees it; the daemon does not check
+  other branches).
+
+Directories exist in the view if the manifest has them, including empty
+ones; their metadata comes from the manifest. With residue left loose
+the same directory can also exist on a disk branch, and ingest must
+leave its metadata identical there. (**To verify** per union
+configuration, e.g. mergerfs `func.getattr=newest`: which branch's
+directory metadata the union reports, and that rsync sees no change.)
+
+## 5. The manifest
+
+Requirements, not a format (the implementer chooses; SQLite or a flat
+sorted file with an mmap-friendly layout both fit):
+
+- Lookup of a name in a directory and of an inode's attributes in
+  O(log n) without loading the manifest into memory.
+- `readdir` streams a directory in a stable order.
+- Stores, per inode and per name, everything in section 5.1, plus a
+  strong content hash for files and each file's source (section 4.1).
+- Atomic replacement: a new manifest version becomes visible in one
+  step; a running daemon picks it up on a signal or keeps the old one.
+- A format version and the tool version that wrote it.
+- Deterministic: ingesting the same tree twice gives the same manifest,
+  so it diffs and tests cleanly.
+
+### 5.1 What is recorded and presented
+
+The rule: if a filesystem interface can report it, the manifest records
+it at ingest and the view reports the same. Ingest records everything
+the user running it can see and fails loudly on anything it cannot read
+or does not understand; it never skips silently. Some data is visible
+to root only (`trusted.*` and some `security.*` attributes): when not
+run as root, ingest says in its report that these could not be looked
+for, so "none found" is never confused with "could not look".
+
+| Data | Recorded | Presented by the view |
+|---|---|---|
+| Names | exact bytes, any encoding | same bytes |
+| File types | regular, directory, symlink, FIFO, socket, character and block device (with device numbers) | all; device nodes need the mount to allow them, off by default |
+| Size | yes | yes |
+| Mode | all 12 bits (setuid, setgid, sticky) | yes |
+| Owner, group | numeric ids, and the names at ingest for reference | numeric ids; optional id mapping at mount |
+| mtime | nanoseconds | yes |
+| atime | nanoseconds | the recorded value (never updated) |
+| ctime | nanoseconds | the recorded value (a FUSE filesystem reports its own) |
+| Birth time | where the source filesystem has one (`statx`) | yes, through `statx` |
+| Hard links | groups and link count, including links to names outside the tree | one inode per group; recorded link count |
+| Inode numbers | original device and inode | the original number when it is unique within the mount, else a stable generated one |
+| Symlinks | target bytes, owner, times | yes |
+| Extended attributes | every namespace visible to root: `user.*`, `trusted.*`, `security.*` (capabilities, labels), `system.*` | yes, read-only |
+| POSIX ACLs | access and default | yes, and enforced (`FUSE_POSIX_ACL`) |
+| Other ACL schemes | as the xattrs that carry them (NFSv4, Samba `security.NTACL`) | yes, as xattrs |
+| Alternate data streams | as stored by the SMB server (xattrs such as `user.DosStream.*`) | yes, as xattrs |
+| Inode flags | `FS_IOC_GETFLAGS` and `FS_IOC_FSGETXATTR` (immutable, append-only, nodump, project id, ...) | yes, through the same interfaces, read-only |
+| Sparse files | the map of holes and data | `SEEK_HOLE`/`SEEK_DATA` answer from the map; holes read as zeros without touching an archive |
+| Allocated size | `st_blocks` | the recorded value |
+| Directory size, link count | yes | yes |
+
+What no FUSE filesystem can present, recorded where it can be read so
+that nothing is lost to a later tool:
+
+- **Shared extents (reflinks)** between files: FUSE has no `fiemap`.
+  Recorded as groups of files sharing extents.
+- **The device number** (`st_dev`): the mount has its own.
+- **Directory entry order:** depends on the source filesystem's
+  internals. The view uses a stable order of its own.
+- **Filesystem-level state:** compression, checksums, encryption and
+  fs-verity of the source filesystem, quotas, open file locks.
+
+Security-relevant attributes need a decision at mount time, not at
+ingest: whether `security.*` labels and capabilities are honoured or
+only reported, and whether setuid bits and device nodes are live
+(`nosuid`, `nodev` by default). See section 13.
+
+`materialize` (section 10) rebuilds a loose tree from a manifest and can
+set less than the view presents (a real filesystem will not let a tool
+set ctime, birth time or inode numbers); it reports what it could not
+set.
+
+Inode numbers: stable for the life of a manifest and unique within the
+mount. They need not equal the loose files' old numbers (mergerfs
+may recompute inode numbers anyway), but names that
+were hard links must share one, and the number must survive daemon
+restarts (NFS exports of the union depend on stable file handles).
+
+## 6. Formats and random access
+
+### 6.1 Layers
+
+A source is a chain of layers. Each layer turns something below it into
+something above it, and layers nest in any order and to any depth (a zip
+holding an ISO holding a tar.gz). The kinds:
+
+| Kind | Turns |
+|---|---|
+| Stream codec | a byte stream into a byte stream |
+| Container | a byte stream into named members |
+| Join | several files into one byte stream |
+| Disc or disk image format | a file (or several) into a sector-addressed image and its tracks |
+| Filesystem in an image | an image into named members |
+| Partition table, virtual disk format | a disk image into partitions; a file into a raw disk image |
+
+A layer implementation provides: a probe, listing (for ingest),
+sequential decode (the baseline), and, where the format allows, random
+access. The daemon and CLI compose them; a read at the top becomes reads
+of byte ranges at each layer below.
+
+**Formats are recognised by content, not by file name.** Extensions lie
+and many formats share one. In the surveyed collections most files named
+`.iso` are not ISO 9660 at all (console disc images with their own
+layouts, or the bare data track of a disc whose audio tracks sit beside
+it), `.img` is usually a CloneCD image, `.bin` can be anything, and a
+`.cbr` is sometimes a zip. Each layer supplies a probe; ingest records
+which layer it chose, and the operator can override it.
+
+Two consequences of the model:
+
+- **The decoded form of any layer can itself be a view file**: the
+  `.iso` inside a `.chd` or `.cso`, the `.tar` inside a `.tar.gz`, the
+  `bin`/`cue` pair of a CHD. A program that needs the plain image reads
+  it from the view while only the compressed original is stored (and
+  seeded). Acceptance for every such layer is byte equality with the
+  reference tool's output for that format.
+- **A manifest can be built from the source alone**, when there is no
+  loose tree: `ingest --from-source` takes names and metadata from what
+  the format records (tar headers including pax times, xattrs, ACLs and
+  sparse maps; Rock Ridge owners, modes and symlinks; zip extra
+  fields). What a format does not record is absent or defaulted, and the
+  report says which. With a loose tree, the tree's metadata wins, as
+  before.
+
+### 6.2 Supported formats
+
+The supported set is what a survey of one large real library found, at
+the top level and inside other containers (a census of every file name,
+then the member lists of about 8,000 archives sampled across all
+collections). Everything else that was considered is kept in section
+6.6 as future work. "Baseline" means whole-unit decode into the block
+cache; every format gets it first, and the faster schemes below are
+optimisations that must be provably equivalent (section 7).
+
+**Stream codecs**
+
+| Format | Random access |
+|---|---|
+| gzip, zlib, raw deflate | checkpoints with 32 KiB windows (the well-known zran scheme); windows can be sparse as in 6.3 |
+| bzip2 | independent blocks (at most 900 KiB): an index of block bit offsets |
+| xz, lzma | xz with several blocks: by block. A single large block, and the legacy `.lzma` format: sparse checkpoints (6.3) |
+| zstd | independent frames or the seekable format: by frame. One large frame: window checkpoints, sparse as in 6.3 |
+| compress (`.Z`, LZW) | baseline; the dictionary resets when it fills, so an index of reset points is possible if a large file needs it |
+
+**Containers**
+
+| Format | Random access |
+|---|---|
+| zip: stored | member offset + file offset. About half of all zip members surveyed are stored |
+| zip: deflate, deflate64, bzip2, lzma, ppmd, and the legacy shrink and implode methods | per member, with the codec's scheme for large members; legacy methods baseline only |
+| 7z, non-solid (about half of those surveyed) | per member, as zip |
+| 7z solid, LZMA / LZMA2 | sparse checkpoints (6.3) |
+| 7z with BCJ, ARM64, Delta filters | filter state is a few bytes plus position; part of the checkpoint |
+| 7z BCJ2 (four streams) | baseline first; checkpoints only if a real set needs it |
+| 7z PPMD | baseline only: the model is the state and is as large as its memory setting |
+| rar (RAR4 and RAR5), stored (`m0`) | member offset + file offset |
+| rar, compressed, non-solid | per member, baseline (the format's decoder gives no cheaper way in) |
+| rar, solid | baseline |
+| tar (ustar, GNU, pax, with long names), cpio, ar | members are contiguous and uncompressed: member offset + file offset. All the cost is in the stream codec underneath |
+| lha / lzh (`-lh0-`, `-lh5-`, `-lh6-`, `-lh7-`) | per member, baseline |
+| cab (MSZIP, LZX) | per folder, baseline |
+| arj | per member, baseline |
+| nested source | the inner source is a virtual file served by the same machinery, with its own index |
+
+tar has no directory: listing one means reading it end to end, and for
+a compressed tar, decompressing all of it. (In the survey, listing a
+single multi-hundred-gigabyte tar had to be abandoned.) Listing a tar
+is therefore an indexing pass whose result is kept, never a casual
+operation.
+
+Composite formats are chains of the above and need only recognition:
+`.deb` (ar holding tar.gz, tar.xz or tar.lzma), `.rpm` (header plus a
+gzip- or xz-compressed cpio), `.tar.gz`/`.tgz`/`.tar.bz2`/`.tar.Z`,
+`.cbz`/`.cbr`, `.jar`/`.apk`/`.epub` and office documents (zip), `.msi`
+(cab streams inside a compound document), `.zipx` (zip with newer
+methods).
+
+**Joins**
+
+| Format | Random access |
+|---|---|
+| split files (`.001`, `.002`, ...) of any format | arithmetic: which piece, which offset |
+| multi-volume rar (`.rar` + `.r00`..., `.partN.rar`), stored: the usual form of scene releases | arithmetic over the volumes' data areas, no decompression: a seeded release serves its media file directly |
+| multi-volume rar, 7z or zip, compressed | as the single-volume format over a join |
+| cue sheets with several `bin` files; `gdi` with its tracks | arithmetic over the track files |
+
+Sets of 2 to nearly 100 volumes are common. A set is one source made of
+several files: its identity (section 4.2) covers every piece, and one
+missing or changed piece fails the whole source.
+
+**Disc images**
+
+| Format | Random access |
+|---|---|
+| raw images: `iso` (2048-byte sectors), `bin`/`cue`, CloneCD `img`/`ccd`/`sub`, `mdf`/`mds`, `nrg`, `cdi`, `toc`, BlindWrite | arithmetic: 2352-byte sectors hold 2048 or 2336 user bytes at a fixed offset; track boundaries and subchannel files from the descriptor |
+| bare data track + audio tracks as separate files (wav, or lossless-compressed: FLAC, Monkey's Audio, WavPack) + cue | arithmetic over the track files, through an audio decoding recipe for compressed tracks (section 6.5) |
+| CHD | fixed-size hunks compressed independently (zlib, LZMA, FLAC, Huffman, zstd; CD codecs split data and subcode) with a hunk map: by hunk. Parent/child CHDs: follow the chain |
+| CSO | fixed-size zlib blocks with an offset table: by block |
+| GCZ, RVZ, WBFS | block- or chunk-based with tables; RVZ regenerates removed padding deterministically: by block |
+| PBP (disc images inside) | block-compressed with tables: by block |
+| DMG | chunk table (zlib, bzip2, ADC, raw, zero): by chunk |
+| console package and cartridge formats: NSP, XCI, NSZ, NCA; ZArchive (`wua`); CIA, 3DS; NDS; PKG | container structure parsed where it is in the clear (partition tables, file tables, compressed blocks: by block); encrypted content is passed through as stored bytes, not decrypted |
+
+**Filesystems in images**
+
+| Format | Random access |
+|---|---|
+| ISO 9660 with Rock Ridge and Joliet; UDF | files are extents of sectors: extent offset + file offset (multi-extent files: a list). All the cost is in whatever holds the image |
+| HFS, HFS+ (inside DMG, with or without an Apple partition map) | extent lists from the catalog; HFS+ compressed files: baseline per file |
+| disk images of 8-bit and 16-bit computers with a simple filesystem (Commodore D64/D81/T64, Atari ATR, ImageDisk, Amiga DMS, generic `dsk`) | small enough for the baseline; parse the directory, serve from the decoded image |
+
+FUSE passthrough of file data to the kernel is possible only when a view
+file is, byte for byte, one whole file on disk (which is then not worth
+a view). All other reads go through the daemon.
+
+Most image formats were designed for random access, so they are cheap,
+and stored members of zip and rar are free. The expensive cases are
+long single compressed streams: solid 7z and rar, and large tar files
+written as one compressed stream. Section 6.3 is about those.
+
+What the survey says about priorities (shares of what was sampled, not
+of bytes):
+
+- zip dominates by count; half its members are stored, and about four
+  in ten zip files carry the TorrentZip mark, which matters for exact
+  re-encoding (section 6.5).
+- 7z is half solid, almost entirely LZMA or LZMA2; BCJ2 chains are a
+  noticeable minority; PPMD and Delta are rare.
+- rar is mostly compressed (`m3`, `m5`); about one member in eight is
+  stored; multi-volume sets are common.
+- Patches found, loose and inside archives: IPS, BPS, PPF, APS, xdelta
+  (VCDIFF). They are the transformation recipes of section 6.5 to
+  support first.
+- Encrypted members exist (zip AES, 7z AES). Without a key they are
+  opaque stored bytes, which is always correct; decryption is future
+  work.
+
+Fidelity notes that ingest must respect:
+
+- A disc image is more than its filesystem: audio tracks, subchannel
+  data, mixed-mode layouts, boot areas, data outside any file. A view of
+  the files inside an image does not replace the image; presenting the
+  decoded image as a file does.
+- One image can hold several filesystems or several views of one
+  (ISO 9660 with both Joliet and Rock Ridge names, UDF bridge discs,
+  multi-session discs). Ingest names which one a view uses.
+- tar and zip can hold the same path more than once, absolute paths and
+  `..` components. A member is identified by its position in the
+  archive, never by its name alone, and ingest refuses or maps unsafe
+  names explicitly.
+
+### 6.3 Sparse checkpoints for long streams
+
+The technique applies to every dictionary coder (deflate, LZMA, zstd,
+lz4): what differs is the window size and the decoder state to save. It
+is described and measured here for LZMA in a solid 7z block, the hardest
+case because the window is largest; a `.tar.xz` written as one block is
+the same problem.
+
+In a solid block all files are one stream. To start decoding in the
+middle, a decoder needs its state at that point and the dictionary: the
+last D bytes of output, where D is the dictionary size (16 MiB to 305 MiB
+in this data). Storing full windows is hopeless. But later data does not
+read the whole window, and which bytes it reads is known exactly from
+the stream. So:
+
+- Choose checkpoint positions in the block's output, every S bytes.
+- A checkpoint holds:
+  1. the decoder state: probability tables, range coder registers, the
+     four rep distances, the state machine value, the previous byte, the
+     input position (and for LZMA2 the chunk position; for filters their
+     state);
+  2. the **needed bytes**: exactly those output positions before the
+     checkpoint that decoding from this checkpoint to the next one
+     reads. "Reads" means every dictionary read: match copies and the
+     matched-literal lookups at the rep0 distance.
+- To serve a read at output offset x: take the last checkpoint at or
+  before x, restore state, place the needed bytes at their positions in
+  the dictionary buffer, decode forward to x. Bytes the segment itself
+  produces are regenerated, so copies of copies need nothing extra.
+- Decoding past the next checkpoint: the decoder now holds everything
+  since its starting checkpoint but not the older bytes the next segment
+  needs. At each checkpoint boundary, merge in that checkpoint's needed
+  bytes before continuing.
+- The whole index is a **cache**: one sequential pass over the block
+  produces every checkpoint, since the decoder sees each read as it
+  happens. There is no smaller durable form worth keeping: a list of
+  byte ranges without the bytes can only be filled by decoding from the
+  start, which is the same pass that rediscovers the ranges.
+
+**Measured** on the content of one solid 7z archive (45,792 files,
+1,027 MiB unpacked, one solid block, 64 MiB dictionary):
+
+| checkpoint every | checkpoints | full windows | needed bytes | of unpacked | separate ranges |
+|---|---|---|---|---|---|
+| 16 MiB | 64 | 4,000 MiB | 122 MiB (113 MiB distinct) | 11.8% | 1,462,487 |
+| 64 MiB | 16 | 1,024 MiB | 58 MiB | 5.6% | 736,858 |
+| 256 MiB | 4 | 256 MiB | 9.5 MiB | 0.9% | 133,996 |
+
+- The ranges are short (about 80 bytes on average) and scattered:
+  rounding to 4 KiB pages would need 436 MiB at 64 MiB spacing. Store
+  byte ranges, not pages.
+- Counts are before compressing the index; the bytes are file content
+  and will compress.
+- **Caveats:** one archive; and the stream measured was the archive's
+  content recompressed with `xz --format=lzma` at the same dictionary
+  size (157 MiB against the original 151), because the measuring tool
+  reads a bare LZMA stream. The reference pattern of 7-Zip's own encoder
+  is close but not identical. The first implementation milestone
+  repeats this on real 7z streams across the whole set.
+- Method: a small LZMA decoder with a hook in the one function every
+  dictionary read goes through, counting per checkpoint spacing the
+  distinct earlier positions each segment reads.
+
+Policy for when to checkpoint (defaults to tune from measurements):
+
+- A block whose unpacked size is at most the spacing gets no checkpoints:
+  the baseline decodes it in one go. Most blocks in the measured
+  collection are this small.
+- Default spacing 64 MiB of output; configurable per view.
+- LZMA2 note: its chunks can reset decoder state or the dictionary. A
+  checkpoint at a state-reset chunk boundary needs no probability
+  tables; at a dictionary reset it needs nothing at all. Prefer such
+  boundaries when one is near the target position. (**To verify** how
+  often 7-Zip's encoder emits them inside a solid block; usually only
+  state resets.)
+
+### 6.4 Block cache
+
+- Holds decompressed blocks or members for the baseline path, and may
+  hold recently decoded segments for the checkpoint path.
+- On disk, not in RAM: a configured directory, best on storage outside
+  any parity scheme and outside the backup, with a size limit and
+  least-recently-used eviction.
+- Entries are written to a temporary name and renamed when complete and
+  checked; a partial entry is never served.
+- Concurrent readers of the same block wait for one decode, they do not
+  start a second.
+
+### 6.5 Recompression: deriving originals from a better encoding
+
+The use case: old formats compress badly. A CD image with audio tracks,
+distributed as a zip, is mostly raw PCM that deflate barely shrinks,
+while FLAC removes a third or more of it. The owner wants to store the
+FLAC, and still have the exact original image and the exact original zip
+(for seeding, and for hash-verified preservation sets).
+
+**The image** is the easy half. Only decoding must be deterministic, and
+it is: raw CD audio sectors are exactly the decoded samples; the sync,
+header and error-correction bytes of data sectors are regenerated from
+the user data, with exceptions stored for discs where they are
+deliberately or accidentally wrong; the track layout comes from the cue
+sheet. Existing formats already do exactly this (CHD with its CD
+codecs): prefer storing in such a format over inventing one.
+
+**The archive** is the hard half. A zip's bytes depend on exactly how
+each deflate stream was encoded, so decoding and compressing again does
+not give the same file. Split it:
+
+- the **container** (local headers, central directory, order, extra
+  fields, comments, data descriptors) is small: stored verbatim as a
+  skeleton with holes where the compressed streams go;
+- each **compressed stream** is re-encoded exactly, in one of three
+  ways, tried in this order:
+  1. *A known deterministic packer.* Tools such as TorrentZip exist so
+     that the same files always produce the same archive, and
+     preservation sets are commonly distributed that way. The recipe is
+     that packer's exact encoder settings.
+  2. *Reconstruction data.* For an arbitrary deflate stream, find the
+     encoder parameters that come closest and store the corrections
+     that make the result exact (the approach of the preflate and
+     precomp tools). Small for streams made by the common encoder,
+     larger for exotic ones.
+  3. *No exact re-encoder* (proprietary or unidentified encoders, most
+     solid archives): the stream stays a stored object. No saving, no
+     risk.
+
+Ingest reports per archive which path each stream took and what is
+saved. A stream is only ever derived when the saving is worth the risk
+(a threshold, default to be set from measurements).
+
+Safety rules for exact re-encoding recipes, on top of section 7:
+
+- **The encoder is part of the format.** Each recipe version names one
+  vendored encoder implementation, built reproducibly, never the system
+  library, with frozen settings and test vectors that may never change.
+  A new encoder version is a new recipe version; old ones stay.
+- **Determinism is tested, not assumed:** across CPU models, thread
+  counts and memory limits, as part of the build.
+- **A conversion commits only after a full round trip.** The original is
+  rebuilt from the new stored objects by the same code that will serve
+  it, and compared by strong hash; where a torrent file exists, its
+  piece hashes are checked too, as an independent witness. Only then may
+  the original be marked removable. Removing it is still the operator's
+  separate step.
+- **`restore` is always possible while the store is intact:** it turns
+  any derived object back into a stored one.
+
+Serving a re-encoded stream is sequential and slow in a way decoding is
+not: to produce bytes in the middle of a member the encoder must run
+from the member's start, and strong deflate settings encode at a small
+fraction of decode speed. A torrent client asks for random pieces. So:
+
+- regenerated streams go to the block cache, whole, on first touch;
+- an archive that is requested often ends up living in the cache, and
+  then recompressing it saved nothing: `status` reports, per archive,
+  how much the cache holds against how much recompression saved, so the
+  operator can `restore` the busy ones;
+- the first request for a piece of a cold archive can take as long as
+  encoding the member it falls in. Whether a torrent client tolerates
+  that is to be measured (section 13).
+
+Other transformations the same model carries, each a recipe with the
+same proof obligation: a binary patch applied to a base file (IPS, BPS,
+PPF, APS, xdelta, all found in the surveyed library); a header added or
+removed; byte order swapped; lossless audio decoded back to raw samples
+(FLAC, Monkey's Audio and WavPack are all found beside cue sheets);
+lossless image transcodes that are reversible by design (JPEG to and
+from JPEG XL's lossless JPEG mode).
+
+### 6.6 Future work: formats not in the surveyed library
+
+Considered, designed for by the layer model, and left out of the first
+versions because the survey found none (or, where noted, a handful).
+Each needs only a layer implementation; nothing else in the design
+changes.
+
+| Kind | Formats | Random access, when added |
+|---|---|---|
+| Stream codecs | lz4, lzip | lz4: by block, or 64 KiB window checkpoints for linked blocks. lzip: sparse checkpoints (6.3) |
+| Containers | xar, zoo, ace, StuffIt (one file found), InstallShield and script-driven installers | per member, baseline |
+| Web archives | WARC (usually one gzip member per record), ZIM | WARC: an index of record offsets (a `.cdx` beside it can seed it). ZIM: clusters compressed independently, with a directory |
+| Windows imaging | WIM, ESD | WIM: chunked resources (XPRESS, LZX), by chunk. ESD (solid LZMS): baseline |
+| Compressed disc images | ZSO, DAX, JSO, CISO, ISZ, WIA, ECM, WUX, XCZ, Xbox CCI | block tables: by block. ECM is sequential and needs an index of record offsets |
+| Filesystems | FAT, exFAT, NTFS, ext2/3/4, APFS (a few DMGs found), squashfs (one AppImage found), cramfs, romfs, Xbox XDVDFS | extent lists from the filesystem's own structures; compressed files baseline |
+| Partition tables | MBR, GPT (Apple partition map is supported with DMG) | arithmetic |
+| Virtual disks | VHD, VHDX, VMDK, QCOW2, VDI | the format's block map; backing-file chains |
+| Patches | UPS, bsdiff | recipes, as the supported patch formats |
+| Encryption | zip AES, 7z AES, rar encryption, console content keys | with keys supplied by the operator |
+
+Deliberately out of scope unless a real collection needs them:
+flux-level floppy and tape images (they describe a signal, not files),
+game-engine asset archives (hundreds of formats), chunk-deduplicating
+backup repositories, and the tracks and attachments inside media
+containers.
+
+## 7. Integrity
+
+The archive formats give per-member checksums (CRC-32), the manifest
+gives a strong hash per file taken from the loose bytes at ingest. Use
+both:
+
+- **Ingest** maps a loose file to a member only when size and the
+  archive's recorded CRC agree with the loose file, then **confirms by
+  content**: before a
+  view is declared ready, `verify` reads every file through the same
+  read path the daemon uses and compares the strong hash with the loose
+  file's. CRC-32 alone is not accepted as proof.
+- **Index equivalence:** for every block with checkpoints, `verify`
+  decodes from each checkpoint to the next and compares the output with
+  the baseline's. A debug build poisons dictionary positions that no
+  checkpoint filled and aborts on any read of one.
+- **At run time:** when a member is decoded in full (baseline, or a
+  sequential read from its first byte to its last), its CRC is checked
+  and a mismatch returns `EIO` and marks the archive bad. Random reads
+  through checkpoints rely on the equivalence proof plus the archive
+  identity check; `verify` can be rerun at any time.
+- **Failure is always loud:** a missing or changed archive, an unreadable
+  index, a cache error: `EIO` for the affected files, one log line, a
+  nonzero `status`. Never zeros, never short reads, never stale data.
+- Archives that fail their own test are not used as a source; the files
+  unpacked from them go to the content store or stay loose (section
+  4.3).
+- refold never deletes anything. Removing the loose files is a
+  separate step the operator takes after `verify` passed on the mounted
+  view (`list-loose`, section 10). Until then loose tree and view
+  coexist, with the view mounted elsewhere for comparison.
+
+## 8. Deployment under a union filesystem
+
+The intended setting is a file server whose data disks are pooled by a
+union filesystem (mergerfs), exported over NFS and SMB, protected by a
+parity tool that reads the disks directly (SnapRAID), and backed up by
+disk path.
+
+Placement:
+
+- One daemon, one mount, for example `/mnt/views`, holding each view at
+  its union-relative path.
+- That mount is added to the union as one more branch, read-only. The
+  union then shows view files and residue in the same directories.
+- The daemon reads archives through their disk paths, never through the
+  union it is a branch of: a view reading through the union would loop
+  back into itself.
+- Mounted from `/etc/fstab` as a `fuse.refold` type with a mount
+  helper, so the service manager owns the daemon's lifetime.
+
+Interactions, each **to verify** by test before relying on it:
+
+- **A FUSE branch in mergerfs.** Lookups, `readdir` merging, inode
+  calculation, `statfs`, and that mergerfs's own I/O passthrough simply
+  falls back to normal I/O for files on this branch.
+- **New files from an rsync.** With a path-preserving create policy, a
+  file created in a directory that exists only on the read-only view
+  branch should be created on a writable branch with the path cloned.
+  rsync writes a temporary file in the target directory and renames it;
+  that should stay on the writable branch. Deleting or changing a view
+  file through the union must fail cleanly (`EROFS`) and leave the view
+  intact (see the open question on whiteouts, section 13).
+- **rsync's quick check** (size and mtime) finds every view file
+  unchanged against a source tree identical to the ingested one,
+  including directory times, with `-a`, and with `-H` for hard links.
+  `rsync -c` reads everything and must also pass, slowly.
+- **NFS and SMB** export of the union with view files: stable handles
+  across a daemon restart, no stale-handle errors.
+- **Parity and backup** tools that read disk paths do not see the view.
+  The archives stay ordinary protected files. The manifest lives on a
+  protected path; index and block cache do not. Backup file sets should
+  exclude the view mount explicitly, so the unpacked content can never
+  be backed up a second time.
+- **Drive spin-down.** Serving metadata must not touch the archives: a
+  directory listing or `stat` storm (rsync's quick check, a media
+  scanner) reads only the manifest. Archives are opened on first data
+  read, and closed again when idle so a disk can spin down.
+- **A torrent client** seeding the same archives concurrently: both only
+  read.
+- **Writers of xattrs** (checksum taggers) get `EROFS` on view files and
+  must tolerate or skip the branch.
+
+## 9. The daemon
+
+- libfuse 3, low-level API, read-only (`EROFS` for every modifying
+  operation), `default_permissions` with `allow_other`, as a union
+  branch needs.
+- Immutable content while a manifest version is live: long attribute and
+  entry timeouts, `FOPEN_KEEP_CACHE`, so the kernel page cache does the
+  work for repeated reads and the daemon is not asked twice.
+- Multi-threaded: metadata never waits behind a decode. One decode per
+  block at a time; other readers of the block wait on it.
+- Memory: metadata from the manifest by lookup, not loaded; decoder
+  dictionaries are the unavoidable cost (up to the archive's dictionary
+  size per active decode: 305 MiB for one archive here). Limit
+  concurrent decodes so the total stays under a configured budget, and
+  queue beyond it.
+- Readiness and shutdown by events, not sleeps: the mount helper returns
+  when the filesystem is serving (`Type=notify` or the fuse mount
+  completing), unmount drains in-flight reads.
+- Reload on `SIGHUP` or a control command: pick up new or replaced
+  manifests without remounting.
+- Logs to the journal; a `status` command and a metrics file for the
+  Prometheus textfile collector (views, files, archives missing or bad,
+  cache size, decodes, errors).
+- Runs as any user: nothing in the daemon, the CLI or the store assumes
+  root or a particular account. The usual deployment is a dedicated
+  unprivileged user that can read the stored objects; `allow_other`
+  mounts then need `user_allow_other` in the FUSE configuration.
+  Presenting recorded owners, modes and ACLs to other users, and
+  enforcing them, is done by the kernel (`default_permissions`), not by
+  the daemon's own identity.
+- All locations (manifests, content store, index, block cache) and the
+  caches' size limits are configuration, with no built-in paths.
+
+## 10. The command-line tool
+
+One program, `refold`, with subcommands. Everything the daemon can do
+the CLI can do without it; everything that changes the store or a
+manifest is CLI only. Every subcommand has a dry run that reports what
+it would do, machine-readable output (JSON lines), and an exit status
+that reflects any mismatch.
+
+Building views:
+
+- `ingest --tree DIR --archives DIR [...] --view NAME`: read-only over
+  both. Pairs archives with directories (same stem, several archives
+  per directory, nested archives, a common top directory dropped),
+  matches files to members, writes a manifest and a report: files
+  mapped, files no archive reproduces with the reason for each, sources
+  failing their own test. Never modifies the tree.
+- `ingest --from-source SOURCE... --view NAME`: a manifest from what the
+  sources themselves record (section 6.1).
+- `index VIEW`: build or rebuild indexes; resumable; idle priority.
+
+Changing what is stored:
+
+- `recompress OBJECT|VIEW [--to ENCODING]`: plan and carry out section
+  6.5 for the named objects: store the better encoding, prove the round
+  trip, report the saving. Does not remove the original; prints what
+  became removable.
+- `restore OBJECT|VIEW`: make derived objects stored again.
+- `list-loose VIEW` / `list-removable`: print the loose files, or stored
+  objects, that a passed `verify` proved redundant, for the operator's
+  deletion step to consume. Print only.
+- `gc`: remove cache entries and store objects no manifest refers to
+  (the latter only with an explicit flag and a listing first).
+
+Reading without a mount:
+
+- `cat OBJECT|VIEW:PATH [--range A-B]`: the bytes to standard output.
+- `extract VIEW[:PATH] DEST` / `materialize VIEW DEST`: the reverse of
+  ingest. Rebuilds a loose tree, or part of one, into an empty
+  directory from the manifest, the stored objects and the recipes,
+  checking every byte, with all metadata a real filesystem accepts
+  (section 5.1). A view is therefore never a one-way door.
+- `ls`, `stat`: names and recorded metadata from a manifest.
+- `explain OBJECT|VIEW:PATH`: the chain of recipes and stored objects a
+  file depends on, and which of them are cached.
+
+Checking:
+
+- `verify VIEW [--against TREE]`: section 7.
+- `status`: views, sources missing or changed, cache use, per-archive
+  saving against cache held (section 6.5), errors.
+
+Serving:
+
+- `mount` (the helper used by the mount unit), `reload`.
+
+## 11. Implementation constraints
+
+- **Repository:** its own, with this document as the first file.
+- **Build:** a Bazel module, dependencies through Bazel, tests that run
+  the real programs.
+- **Licence:** to be chosen by the owner before the first dependency is
+  vendored (section 13); until then use only permissively licensed
+  dependencies.
+- **Language:** C++; `-Wall -Werror`; two-space indentation; no trailing
+  whitespace.
+- **Decoders:** do not write compression codecs or format parsers from
+  scratch where a maintained library exists. Candidates: the
+  public-domain LZMA SDK (its decoder exposes the state needed for
+  checkpoints, and it parses 7z containers and filter chains), liblzma
+  (0BSD), zlib, bzip2, zstd (BSD; has a seekable format),
+  libarchive (BSD; lists and sequentially reads tar, cpio, zip, 7z, rar
+  including RAR5, cab, lha, xar and ISO 9660 with Rock Ridge and
+  Joliet: good for ingest and the baseline, not for random access),
+  libchdr (BSD) for CHD. Some formats have only copyleft reference
+  implementations (RVZ/WIA in Dolphin, several image formats in libcdio
+  and libmirage): decide per format whether to link, reimplement from
+  the format's documentation, or leave the format out of a permissively
+  licensed build. Layers are plug-ins behind one interface so that such
+  a choice stays local. Checkpointing needs decoder
+  internals, so expect to vendor the LZMA decoder with a small, clearly
+  separated extension rather than patch a system library. Check each
+  licence before vendoring; unrar's own source carries a restriction,
+  prefer libarchive for rar.
+- **No sleeps or timeouts as logic** in code or tests: wait for the
+  event itself; a timeout may only turn a hang into a failure.
+- **Tests** must be able to fail, use real archives made by the real
+  tools (`7z`, `zip`, `rar` files checked in as small fixtures), and
+  never depend on machine speed.
+
+## 12. Milestones and acceptance
+
+1. **Measure for real.** Parse 7z containers; run the sparse-checkpoint
+   measurement on actual 7z streams across a whole collection, per
+   method. Deliver the table of index size against spacing, the share of
+   blocks small enough to need no index, and what PPMD and BCJ2 archives
+   cost under the baseline. Decide default spacing. *Accept:* numbers
+   recorded; go/no-go on checkpoints confirmed.
+2. **Layer interface, manifest, ingest and materialize** for zip, 7z,
+   rar, several
+   archives per directory, nested archives, hard links, non-UTF-8 names,
+   the content store, and every row of section 5.1. *Accept:*
+   deterministic output; files no archive reproduces listed with
+   reasons; results agree with an independent size-and-CRC comparison;
+   a fixture tree holding every kind of data in section 5.1 survives
+   ingest then materialize unchanged, apart from what a real filesystem
+   cannot be told to set.
+3. **Baseline daemon:** read-only FUSE over a manifest, every format via
+   whole-block decode and the disk cache. *Accept:* `diff -r` and a
+   comparison of everything in section 5.1 between the loose tree and
+   the mounted view show nothing, on fixtures and on one real archive; `rsync -aHAX -n --itemize-changes`
+   from the loose tree to the view lists nothing; faults (archive
+   removed, truncated, replaced; cache full; cache corrupted) give `EIO`
+   and never wrong data.
+4. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
+   *Accept:* the equivalence proof of section 7 passes on every block of
+   a real collection; random-read tests compare against the baseline
+   byte for byte; seek cost bounded by the spacing.
+5. **In a union:** the section 8 interactions under mergerfs, with NFS.
+   *Accept:* each item verified, or its limitation documented.
+6. **First real deployment** of one small-file collection: mount beside
+   the loose tree, full `verify`, then remove the loose files. *Accept:*
+   union tree identical before and after.
+7. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
+   their indexes; `ingest --from-source`. *Accept:* fixtures made with
+   the real tools, including pax archives carrying xattrs, ACLs, sparse
+   files and hard links; random reads equal the baseline; index size
+   and seek cost measured on a large single-stream `.tar.gz`, `.tar.xz`
+   and `.tar.zst`.
+8. **Images:** ISO 9660 (Rock Ridge, Joliet) and UDF; raw `bin`/`cue`;
+   CHD and CSO first among the compressed formats, then the others of
+   section 6.2; joins, including stored multi-volume rar; the decoded
+   image presented as a file. *Accept:* the presented image is byte for
+   byte what the format's reference tool extracts; files inside match a
+   kernel loop mount of the same image, names and metadata included;
+   audio and mixed-mode discs round-trip as images.
+9. **Large and seeded packs:** measure one; extend formats or tuning as
+   it requires.
+10. **Recompression** (section 6.5): recipes for CD images with FLAC
+   audio; zip skeletons; the deterministic packer and reconstruction
+   data paths for deflate; `recompress`, `restore`, `explain`.
+   *Accept:* for a set of real archives, the rebuilt archive equals the
+   original by strong hash and by torrent piece hashes; determinism
+   tests pass across machines; the report states saving per archive and
+   which streams stayed stored; serving cost measured against a real
+   torrent client.
+
+## 13. Open questions
+
+1. When a mirror's source changes or deletes a file that the view
+   serves, rsync cannot change it in place. Accept the error, or support
+   "whiteouts" so the union can shadow a view file with a loose one?
+2. Should `user.shatag.*` xattrs be presented (read-only) so checksum
+   taggers see view files as already tagged?
+3. Size limits for the index and block cache, and the eviction policy
+   when the limit is smaller than what active use needs.
+4. Security attributes at mount time: are `security.*` labels and file
+   capabilities honoured or only reported; are setuid bits and device
+   nodes ever live, or is the mount always `nosuid,nodev`?
+5. Files with hard links outside the ingested tree: which of the two
+   choices in section 4.1 is the default?
+6. Owner and group: present the recorded numeric ids always, or offer a
+   mapping by name for a view moved to another machine?
+7. **Proof before an original may be removed** (section 6.5): is the
+   round trip plus the torrent's piece hashes enough, or must the
+   original also be known to exist on a verified backup?
+8. **Which exact re-encoders first?** Proposed: the TorrentZip packer,
+   the common deflate encoder through reconstruction data, and CD images
+   with FLAC audio; then measure how much of a real collection those
+   cover before adding more.
+9. **Seeding from derived archives:** is regenerate-on-first-touch
+   acceptable when the first piece of a cold archive can take as long as
+   re-encoding a whole member, and how does a torrent client behave
+   while it waits?
+10. **The saving threshold** below which a stream is left stored rather
+   than derived.
+11. **Staging:** recompression is specified here as part of refold
+   because it is the same object graph, but is it built after the
+   read-only view works (proposed), or alongside?
+12. **Licence** of the project, which decides whether the copyleft-only
+   format implementations (section 11) can be linked.
+13. **The supported set** (section 6.2) follows one library. Is
+   anything in section 6.6 wanted sooner, or anything in 6.2 too rare to
+   carry in the first versions (the 8-bit disk images, `arj`, the legacy
+   zip methods)?
+
+## 14. Related work
+
+- **ratarmount, rapidgzip, indexed_gzip, zran:** checkpoint indexes for
+  gzip, bzip2, zstd and xz, where a checkpoint is small. They do not
+  give random access inside a 7z solid LZMA block; their index designs
+  (and rapidgzip's sparse windows for deflate, the same idea as 6.3)
+  are worth reading first.
+- **archivemount, fuse-archive, avfs, fuse-zip** (the first, third and
+  fourth are in Ubuntu's archive): mount one archive, sequential
+  decompression underneath, no layout manifest, no metadata override.
+- **fuseiso, the kernel's loop mounts, cdemu, chdman, maxcso, Dolphin:**
+  each handles one layer (a filesystem in an image, or one image
+  format). None composes layers, serves a recorded layout, or presents
+  the decoded image from a compressed one as a file without writing it
+  out.
+- **7-Zip / p7zip:** no random access within a solid block.
+- **squashfs, EROFS, DwarFS:** repacking formats; see section 1.
+
+## 15. How well this document has been checked
+
+So that the implementer knows what to trust:
+
+- **Surveyed on real data:** which formats exist and in what
+  proportions (sections 3 and 6.2), from a file-name census of a whole
+  library and the member lists of about 8,000 sampled archives, listed
+  with 7-Zip and Python's zipfile. A sample, so a rare format inside
+  some container can have been missed; about 1,000 files named `.iso`
+  could not be opened by the lister and were classified by where they
+  sat, not by content.
+- **Measured on real data:** the figures in sections 1, 3 and 6.3. The
+  checkpoint figures have the caveats stated there (one archive, and a
+  recompressed stream rather than the original); milestone 1 repeats
+  them properly.
+- **Checked against the Linux kernel source (7.0):** what a FUSE
+  filesystem can present in section 5.1: `statx` with birth time, file
+  attribute flags, `SEEK_HOLE`, POSIX ACLs, special inodes, and the
+  absence of `fiemap`. Not checked: which libfuse version exposes each.
+- **Built and exercised as a prototype** (a script, not this design's
+  code): matching loose files to archives by content, recording
+  metadata including xattrs and ACLs, storing unmatched files by hash,
+  and rebuilding a tree that compares equal. That is the basis of
+  sections 4.3, 5.1 and `materialize`.
+- **Written from memory of the formats, not from their specifications
+  or reference implementations:** every per-format statement in the
+  tables of sections 6.2 and 6.6 other than zip, tar, gzip, bzip2, xz
+  and 7z with LZMA. In particular the block structures of the disc-image formats
+  (CHD, CSO, GCZ, WIA, RVZ, WBFS, DMG, PBP and the console formats),
+  and LZMA2 chunk resets. Verify each before implementing it.
+- **Written from memory of the tools:** what TorrentZip guarantees, what
+  the preflate and precomp tools can reconstruct and at what cost, and
+  how stable the common deflate encoder's output is across versions
+  (section 6.5). The whole of section 6.5 is reasoning, with no
+  measurement behind it yet.
+- **Not tested at all:** every interaction in section 8, the memory
+  behaviour in section 9, and the seeding behaviour in section 6.5.

@@ -502,6 +502,9 @@ missing or changed piece fails the whole source.
 | GCZ, RVZ, WBFS | block- or chunk-based with tables; RVZ regenerates removed padding deterministically: by block |
 | PBP (disc images inside) | block-compressed with tables: by block |
 | DMG | chunk table (zlib, bzip2, ADC, raw, zero): by chunk |
+| ECM (found inside archives) | removes and regenerates sector error-correction data; a sequential format, so an index of record offsets |
+| virtual disks: VHD, VMDK (found inside archives) | the format's block map; presented as the raw disk image. Filesystems inside them are future work (6.6) |
+| WIM (found inside disc images) | chunked resources (XPRESS, LZX): by chunk |
 | console package and cartridge formats: NSP, XCI, NSZ, NCA; ZArchive (`wua`); CIA, 3DS; NDS; PKG | container structure parsed where it is in the clear (partition tables, file tables, compressed blocks: by block); encrypted content is passed through as stored bytes, not decrypted |
 
 **Filesystems in images**
@@ -510,7 +513,7 @@ missing or changed piece fails the whole source.
 |---|---|
 | ISO 9660 with Rock Ridge and Joliet; UDF | files are extents of sectors: extent offset + file offset (multi-extent files: a list). All the cost is in whatever holds the image |
 | HFS, HFS+ (inside DMG, with or without an Apple partition map) | extent lists from the catalog; HFS+ compressed files: baseline per file |
-| disk images of 8-bit and 16-bit computers with a simple filesystem (Commodore D64/D81/T64, Atari ATR, ImageDisk, Amiga DMS, generic `dsk`) | small enough for the baseline; parse the directory, serve from the decoded image |
+| disk images of 8-bit and 16-bit computers with a simple filesystem (Commodore D64/D81/T64, Atari ATR, Atari ST and MSA, Amiga ADF and DMS, ImageDisk, D88, generic `dsk`/`ima`) | small enough for the baseline; parse the directory, serve from the decoded image |
 
 FUSE passthrough of file data to the kernel is possible only when a view
 file is, byte for byte, one whole file on disk (which is then not worth
@@ -531,8 +534,8 @@ of bytes):
   noticeable minority; PPMD and Delta are rare.
 - rar is mostly compressed (`m3`, `m5`); about one member in eight is
   stored; multi-volume sets are common.
-- Patches found, loose and inside archives: IPS, BPS, PPF, APS, xdelta
-  (VCDIFF). They are the transformation recipes of section 6.5 to
+- Patches found, loose and inside archives: IPS, BPS, UPS, PPF, APS,
+  xdelta (VCDIFF), bsdiff. They are the transformation recipes of section 6.5 to
   support first.
 - Encrypted members exist (zip AES, 7z AES). Without a key they are
   opaque stored bytes, which is always correct; decryption is future
@@ -715,7 +718,7 @@ fraction of decode speed. A torrent client asks for random pieces. So:
 
 Other transformations the same model carries, each a recipe with the
 same proof obligation: a binary patch applied to a base file (IPS, BPS,
-PPF, APS, xdelta, all found in the surveyed library); a header added or
+UPS, PPF, APS, xdelta, bsdiff, all found in the surveyed library); a header added or
 removed; byte order swapped; lossless audio decoded back to raw samples
 (FLAC, Monkey's Audio and WavPack are all found beside cue sheets);
 lossless image transcodes that are reversible by design (JPEG to and
@@ -731,14 +734,13 @@ changes.
 | Kind | Formats | Random access, when added |
 |---|---|---|
 | Stream codecs | lz4, lzip | lz4: by block, or 64 KiB window checkpoints for linked blocks. lzip: sparse checkpoints (6.3) |
-| Containers | xar, zoo, ace, StuffIt (one file found), InstallShield and script-driven installers | per member, baseline |
+| Containers | xar, zoo, ace, arc and StuffIt with BinHex and Compact Pro (a handful found), InstallShield and script-driven installers | per member, baseline |
 | Web archives | WARC (usually one gzip member per record), ZIM | WARC: an index of record offsets (a `.cdx` beside it can seed it). ZIM: clusters compressed independently, with a directory |
-| Windows imaging | WIM, ESD | WIM: chunked resources (XPRESS, LZX), by chunk. ESD (solid LZMS): baseline |
-| Compressed disc images | ZSO, DAX, JSO, CISO, ISZ, WIA, ECM, WUX, XCZ, Xbox CCI | block tables: by block. ECM is sequential and needs an index of record offsets |
-| Filesystems | FAT, exFAT, NTFS, ext2/3/4, APFS (a few DMGs found), squashfs (one AppImage found), cramfs, romfs, Xbox XDVDFS | extent lists from the filesystem's own structures; compressed files baseline |
+| Windows imaging | ESD (solid LZMS) | baseline |
+| Compressed disc images | ZSO, DAX, JSO, CISO, ISZ, WIA, WUX, XCZ, Xbox CCI | block tables: by block |
+| Filesystems | FAT, exFAT, NTFS, ext2/3/4 (whatever the found virtual disks hold), APFS (a few DMGs found), squashfs (two found), cramfs, romfs, Xbox XDVDFS | extent lists from the filesystem's own structures; compressed files baseline |
 | Partition tables | MBR, GPT (Apple partition map is supported with DMG) | arithmetic |
-| Virtual disks | VHD, VHDX, VMDK, QCOW2, VDI | the format's block map; backing-file chains |
-| Patches | UPS, bsdiff | recipes, as the supported patch formats |
+| Virtual disks | VHDX, QCOW2, VDI | the format's block map; backing-file chains |
 | Encryption | zip AES, 7z AES, rar encryption, console content keys | with keys supplied by the operator |
 
 Deliberately out of scope unless a real collection needs them:
@@ -1045,8 +1047,9 @@ Serving:
    format implementations (section 11) can be linked.
 13. **The supported set** (section 6.2) follows one library. Is
    anything in section 6.6 wanted sooner, or anything in 6.2 too rare to
-   carry in the first versions (the 8-bit disk images, `arj`, the legacy
-   zip methods)?
+   carry in the first versions (the 8-bit and 16-bit disk images, `arj`,
+   the legacy zip methods, WIM, the virtual disks, each found only a
+   handful of times)?
 
 ## 14. Related work
 
@@ -1073,8 +1076,9 @@ So that the implementer knows what to trust:
 - **Surveyed on real data:** which formats exist and in what
   proportions (sections 3 and 6.2), from a file-name census of a whole
   library and the member lists of about 8,000 sampled archives, listed
-  with 7-Zip and Python's zipfile. A sample, so a rare format inside
-  some container can have been missed; about 1,000 files named `.iso`
+  with 7-Zip and Python's zipfile, one level deep (two for zips inside
+  zips). A sample, so a rare format inside some container can have been
+  missed; about 1,000 files named `.iso`
   could not be opened by the lister and were classified by where they
   sat, not by content.
 - **Measured on real data:** the figures in sections 1, 3 and 6.3. The

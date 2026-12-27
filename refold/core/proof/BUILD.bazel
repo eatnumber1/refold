@@ -449,6 +449,78 @@ core_proof(
 )
 
 core_proof(
+    name = "rar3_bundle",
+    src = "//refold:rar3_filter_steps.h",
+    lib = "//refold:rar3_filter_steps",
+    plants = [
+        (
+            "the_same_way_twice",
+            "bundle",
+            "(undo ? place - bundle : place + bundle)",
+            "(undo ? place + bundle + 0U : place + bundle)",
+        ),
+        (
+            "bits_of_others_lost",
+            "bundle",
+            "~(kRar3FieldMask << (bit % 8))",
+            "~(kRar3FieldMask << 1 << (bit % 8))",
+        ),
+        (
+            "the_wrong_shift",
+            "bundle",
+            "others | place << (bit % 8)",
+            "others | place << (bit % 7)",
+        ),
+        (
+            "the_place_of_another_slot",
+            "bundle",
+            "MoveRar3Place(GetRar3Place(bytes, slot), bundle, undo)",
+            "MoveRar3Place(GetRar3Place(bytes, slot == 1 ? 0 : slot), bundle, undo)",
+        ),
+    ],
+    source = "rar3_bundle_proof.cc",
+)
+
+core_proof(
+    name = "rar3_filter",
+    src = "//refold:rar3_filter_steps.h",
+    lib = "//refold:rar3_filter_steps",
+    plants = [
+        (
+            "a_call_left_over",
+            "call",
+            "return is_left ? other : distance;",
+            "return is_left && place != 77 ? other : distance;",
+        ),
+        (
+            "a_program_of_another_size",
+            "call",
+            "uint32_t other = distance - kRar3ProgramSize;",
+            "uint32_t other = distance - kRar3ProgramSize - 1;",
+        ),
+        (
+            "green_taken_twice",
+            "colour",
+            "undo ? colour + green : colour - green",
+            "undo ? colour - green : colour - green + 0",
+        ),
+        (
+            "it_learns_what_was_packed",
+            "learned-the-same",
+            "undo ? other : byte",
+            "undo && predicted != 0 ? other : byte",
+        ),
+        (
+            "a_sum_for_the_difference",
+            "byte",
+            "predicted - byte",
+            "predicted + byte",
+        ),
+    ],
+    source = "rar3_filter_proof.cc",
+)
+
+core_proof(
     name = "reach",
     src = "//refold/core:reach_step.h",
     lib = "//refold/core:reach_step",

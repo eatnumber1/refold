@@ -1389,9 +1389,16 @@ cc_library(
 )
 
 cc_library(
+    name = "rar3_filter_steps",
+    hdrs = ["rar3_filter_steps.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "rar3_filters",
     srcs = ["rar3_filters.cc"],
     hdrs = ["rar3_filters.h"],
+    deps = [":rar3_filter_steps"],
 )
 
 cc_library(
@@ -1446,7 +1453,10 @@ cc_library(
 )
 
 exports_files(
-    ["coder_range.h"],
+    [
+        "coder_range.h",
+        "rar3_filter_steps.h",
+    ],
     visibility = ["//refold/core/proof:__pkg__"],
 )
 

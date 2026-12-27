@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Proofs of the core by crux-llvm, each with planted breaks it has to find."""
+
+load("@bedrock//bedrock/proof:bitcode.bzl", "bitcode")
+load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
+load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+def _run(name, source, lib, defines = [], plants = []):
+    cc_library(
+        name = name + "_lib",
+        srcs = [source],
+        local_defines = defines,
+        deps = [
+            ":harness",
+            lib,
+        ],
+    )
+    bitcode(
+        name = name + "_bc",
+        dep = ":" + name + "_lib",
+        only_needed = True,
+        overrides = ["@bedrock//bedrock/proof:stubs"],
+        plants = plants,
+    )
+    crux_module(name + "_module", ":" + name + "_bc", extract = False)
+    crux_run(name + "_crux", ":" + name + "_module")
+
+def core_proof(
+        name,
+        source,
+        lib,
+        src,
+        plants):
+    """The proof of `source` over `lib`, for every input that `source` allows.
+
+    Tests: `NAME_proof_test`; `NAME_vacuity_test`, green only if crux gets past
+    the last check of the harness for some input, since a proof that no input
+    reaches says nothing; and `NAME_plant_PLANT_canary_test` for each of
+    `plants`, a break in `src` that crux has to find: its name, what the
+    disproved check is named, the text, and what is put in its place.
+    """
+    _run(name, source, lib)
+    verdict_test(
+        name + "_proof_test",
+        name,
+        ["valid"],
+    )
+    vacuity = name + "_vacuity"
+    _run(vacuity, source, lib, ["VACUITY"])
+    verdict_test(vacuity + "_test", vacuity, ["found", "vacuity"])
+    for plant, what, old, new in plants:
+        run = "%s_plant_%s" % (name, plant)
+        plant_source(
+            name = run + "_plant",
+            src = src,
+            substitutions = {old: new},
+        )
+        cc_library(
+            name = run + "_plant_lib",
+            srcs = [":" + run + "_plant"],
+            deps = [lib],
+        )
+        _run(
+            run,
+            source,
+            lib,
+            plants = [":" + run + "_plant_lib"],
+        )
+        verdict_test(run + "_canary_test", run, ["found", what])

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//refold:__subpackages__"],
+)
+
+cc_library(
+    name = "memory_bytes",
+    srcs = ["memory_bytes.cc"],
+    hdrs = ["memory_bytes.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)

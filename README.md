@@ -157,6 +157,25 @@ libraries that no program uses yet:
 - `refold/subchannel_codec.h` stores subchannel data (a CloneCD `.sub` file): it
   predicts each sector from the one before and keeps the differences.
 
+## The core library
+
+librefold ([the design](DESIGN.md), section 4.4) begins in `refold/core`:
+
+- `bytes.h`: `Bytes`, what everything is read through, stored or derived, and
+  `Slice`, a range of one.
+- `join.h`: `Join`, objects one after another.
+- `pieces.h`: what a format provides so that its containers can be stored in a
+  better form (`Splitter`, `Function`), and `CheckPieces`, which reads each
+  proposed piece back and keeps as raw bytes what did not come back right.
+- `gate.h`: `Compare`, the only maker of the evidence that a commit needs.
+
+Each loop in them is made of small steps, which crux-llvm proves for objects of
+any size in `refold/core/proof`, as tests of the ordinary build. That a loop
+around its step does what the proof takes for granted is an argument in the
+proof's comment, and is tested. Each proof has planted bugs that the tool has to
+find. The first run of all of them takes a few minutes; after that they come
+from the cache.
+
 ## BuildBuddy
 
 Builds and tests run on [BuildBuddy](https://app.buildbuddy.io), so that they

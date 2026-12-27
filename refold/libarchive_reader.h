@@ -40,6 +40,10 @@ class LibarchiveReader final : public StreamReader {
   static absl::StatusOr<std::unique_ptr<LibarchiveReader>> Create(
       ByteSource &source, StreamFormat format,
       const bedrock::TerminationFlag &stop);
+  // The same of one in several volumes.
+  static absl::StatusOr<std::unique_ptr<LibarchiveReader>> Create(
+      std::span<ByteSource *absl_nonnull const> sources, StreamFormat format,
+      const bedrock::TerminationFlag &stop);
 
   // An error is kDataLoss for whatever libarchive cannot make sense of.
   absl::StatusOr<std::optional<StreamEntry>> Next() override;

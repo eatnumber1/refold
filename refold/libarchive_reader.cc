@@ -5,6 +5,7 @@
 #include <sys/types.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -55,9 +56,19 @@ absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
 absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
     ByteSource &source, StreamFormat format,
     const bedrock::TerminationFlag &stop) {
+  const std::array kSources = {&source};
+  return Create(std::span<ByteSource *absl_nonnull const>(kSources), format,
+                stop);
+}
+
+absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
+    std::span<ByteSource *absl_nonnull const> sources, StreamFormat format,
+    const bedrock::TerminationFlag &stop) {
   std::unique_ptr<LibarchiveReader> reader(new LibarchiveReader(stop));
-  reader->volumes_.push_back(
-      {.reader = reader.get(), .source = &source, .hash = {}});
+  for (ByteSource *source : sources) {
+    reader->volumes_.push_back(
+        {.reader = reader.get(), .source = source, .hash = {}});
+  }
   RETURN_IF_ERROR(reader->Open(format));
   return reader;
 }

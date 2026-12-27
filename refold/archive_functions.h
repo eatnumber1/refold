@@ -3,9 +3,12 @@
 #ifndef REFOLD_ARCHIVE_FUNCTIONS_H_
 #define REFOLD_ARCHIVE_FUNCTIONS_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "refold/archive_7z.h"
 #include "refold/core/pieces.h"
@@ -29,6 +32,42 @@ std::string SliceParameters(uint64_t offset, uint64_t size);
 // refold/spool.h.
 std::shared_ptr<const Function> UnpackFunction(std::string directory);
 std::string UnpackParameters(const Block &block, uint64_t size);
+
+// "gather": stretches of the inputs, one after another, as the parts of a file
+// that lies stored in several volumes. The parameters are each one's input,
+// offset and size.
+struct GatheredPart {
+  size_t input = 0;
+  uint64_t offset = 0;
+  uint64_t size = 0;
+};
+std::shared_ptr<const Function> GatherFunction();
+std::string GatherParameters(std::span<const GatheredPart> parts);
+
+// "unrar": the first bytes, or all, of the members of a RAR 5 archive one after
+// another, from one on that can be unpacked without those before it. The inputs
+// are the volumes from the one on that this member begins in. The parameters
+// are how many bytes, where the archive's own header ends in the first input,
+// and where the member's header is.
+//
+// What it makes is kept as by "unpack".
+std::shared_ptr<const Function> UnrarFunction(std::string directory);
+std::string UnrarParameters(uint64_t size, uint64_t header_end,
+                            uint64_t member);
+
+// "unrar4": the same of an archive before RAR 5. No header is read again: the
+// parameters are how many bytes, and then of each member its size, whether it
+// is stored (0), packed (1) or packed and solid (2), how many parts it has, and
+// those as in "gather".
+struct PackedRarMember {
+  uint64_t size = 0;
+  bool is_stored = false;
+  bool solid = false;
+  std::vector<GatheredPart> parts;
+};
+std::shared_ptr<const Function> Unrar4Function(std::string directory);
+std::string Unrar4Parameters(uint64_t size,
+                             std::span<const PackedRarMember> members);
 
 }  // namespace refold
 

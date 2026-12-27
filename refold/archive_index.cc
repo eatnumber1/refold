@@ -5,19 +5,26 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "refold/archive_7z.h"
 #include "refold/archive_functions.h"
@@ -25,6 +32,8 @@
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/hash.h"
+#include "refold/member_name.h"
+#include "refold/rar_archive.h"
 #include "refold/sdk.h"
 #include "refold/store.h"
 #include "refold/zip_archive.h"
@@ -75,10 +84,64 @@ bool IsStored(const Block &block) {
          block.inputs[0].size == block.unpacked_size();
 }
 
+// Of those that are unpacked together, far more than any disk has.
+constexpr uint64_t kMostUnpacked = uint64_t{1} << 62;
+
+std::u16string UnitsOf(std::string_view name) {
+  std::span<const uint8_t> units = bedrock::BlobOf(name);
+  return {units.begin(), units.end()};
+}
+
+uint64_t SetOf(std::string_view name) { return VolumeSet(UnitsOf(name)); }
+
+Member MemberOf(const RarMember &member) {
+  return {.size = member.unpacked_size,
+          .crc32 = member.crc32,
+          .name_end = NameEnd(UnitsOf(member.name)),
+          .volume_set = SetOf(member.name)};
+}
+
+bool IsEmpty(const RarMember &member) {
+  return !member.unknown_size && member.unpacked_size == 0;
+}
+
+bool IsPacked(const RarMember &member) {
+  return member.method != 0 && !member.directory && !IsEmpty(member);
+}
+
+// Whether its bytes lie in the volumes as they are.
+bool IsStored(const RarMember &member) {
+  uint64_t size = 0;
+  for (const RarMember::Part &part : member.parts) size += part.size;
+  return member.method == 0 && size == member.unpacked_size;
+}
+
+absl::Status WhyNotToUnpack(const RarMember &member) {
+  if (member.encrypted) return absl::PermissionDeniedError("It is encrypted");
+  if (member.split_before || member.split_after) {
+    return absl::NotFoundError("A volume that has some of it is missing");
+  }
+  if (member.unknown_size) {
+    return absl::UnimplementedError("Its size is not known");
+  }
+  if (member.method == 0 && !member.directory && !IsStored(member)) {
+    return absl::DataLossError("What is stored is not as long as it says");
+  }
+  constexpr int kOldest = 29;
+  if (member.method != 0 && member.version < kOldest) {
+    return absl::UnimplementedError("A method of RAR 2 or before");
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 ArchiveIndex::ArchiveIndex(const std::string &scratch)
-    : slice_(SliceFunction()), unpack_(UnpackFunction(scratch)) {}
+    : slice_(SliceFunction()),
+      unpack_(UnpackFunction(scratch)),
+      gather_(GatherFunction()),
+      unrar_(UnrarFunction(scratch)),
+      unrar4_(Unrar4Function(scratch)) {}
 
 absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
   ASSIGN_OR_RETURN(Format format, FormatOf(bytes));
@@ -87,104 +150,135 @@ absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
 
 void ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
                              const std::shared_ptr<const Function> &function,
-                             std::string parameters, const ObjectId &input) {
+                             std::string parameters,
+                             std::vector<ObjectId> inputs) {
   // The archive being read may itself be made from an earlier one.
-  size_t archive =
-      function == nullptr ? archives_.size() - 1 : objects_.at(input).archive;
+  size_t archive = function == nullptr ? archives_.size() - 1
+                                       : objects_.at(inputs.at(0)).archive;
   bool is_new = objects_
                     .try_emplace(id, Object{.archive = archive,
                                             .size = size,
                                             .function = function,
                                             .parameters = std::move(parameters),
-                                            .input = input})
+                                            .inputs = std::move(inputs)})
                     .second;
   if (is_new) order_.push_back(id);
 }
 
-void ArchiveIndex::AddProblem(const std::string &where,
+void ArchiveIndex::AddProblem(const Place &place, const std::string &where,
                               const absl::Status &why) {
-  archives_.back().problems.push_back(
+  archives_[place.archive].problems.push_back(
       where.empty() ? why.ToString()
                     : absl::StrCat(where, ": ", why.ToString()));
 }
 
-void ArchiveIndex::Lose(const Member &member, const std::string &where,
-                        const absl::Status &why) {
+void ArchiveIndex::Lose(const Place &place, const Member &member,
+                        const std::string &where, const absl::Status &why) {
   if (member.size == 0) return;
   lost_[member.size].push_back(
       {.crc32 = member.crc32,
-       .why =
-           absl::StrCat(archives_.back().name, " has it but cannot be read (",
-                        where, ": ", why.ToString(), ")")});
+       .why = absl::StrCat(archives_[place.archive].name,
+                           " has it but cannot be read (", where, ": ",
+                           why.ToString(), ")")});
 }
 
 absl::Status ArchiveIndex::Add(std::string name,
                                std::shared_ptr<const Bytes> bytes) {
   ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
   uint64_t size = bytes->size();
+  uint64_t set = SetOf(name);
   archives_.push_back({.name = std::move(name),
                        .bytes = std::move(bytes),
                        .id = id,
                        .problems = {}});
   // One that is in another is still made from that.
-  AddObject(id, size, nullptr, "", id);
-  Place place = {.name = "", .id = id, .bytes = archives_.back().bytes};
-  absl::Status status = ReadArchive(place);
-  if (!status.ok()) AddProblem("", status);
+  AddObject(id, size, nullptr, "", {});
+  Place place = {.name = "",
+                 .id = id,
+                 .bytes = archives_.back().bytes,
+                 .archive = archives_.size() - 1};
+  absl::Status status = ReadArchive(place, set, waiting_);
+  if (!status.ok()) AddProblem(place, "", status);
   return absl::OkStatus();
 }
 
-absl::Status ArchiveIndex::ReadArchive(const Place &place) {
+void ArchiveIndex::ReadVolumes() {
+  ReadSets(waiting_);
+  waiting_ = Volumes();
+}
+
+absl::Status ArchiveIndex::ReadArchive(const Place &place, uint64_t set,
+                                       Volumes &waiting) {
   if (place.depth > kMostDepth) {
     return absl::UnimplementedError("Too many archives, each in the next");
   }
-  if (!searched_.insert(place.id).second) return absl::OkStatus();
   ASSIGN_OR_RETURN(Format format, FormatOf(*place.bytes));
+  if (format == Format::kRar) {
+    ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*place.bytes));
+    if (!archive.is_volume || set == 0) return ReadRar({place});
+    // Each is an open file until the last volume was found.
+    constexpr size_t kMostSpools = 200;
+    if (place.spool != nullptr && !waiting.spools.contains(place.spool)) {
+      if (waiting.spools.size() == kMostSpools) {
+        return absl::UnimplementedError("Too many volumes in one archive");
+      }
+      waiting.spools.insert(place.spool);
+    }
+    waiting.all.push_back({.place = place, .set = set});
+    return absl::OkStatus();
+  }
+  if (!searched_.insert(place.id).second) return absl::OkStatus();
   switch (format) {
     case Format::kNone:
+    case Format::kRar:
       return absl::OkStatus();
     case Format::k7z:
       return Read7z(place);
     case Format::kZip:
       return ReadZip(place);
-    case Format::kRar:
-      return absl::UnimplementedError("rar archives cannot be unpacked yet");
   }
 }
 
 absl::Status ArchiveIndex::Read7z(const Place &place) {
   ASSIGN_OR_RETURN(Archive7z archive, ReadArchive7z(*place.bytes));
+  Volumes waiting;
   for (size_t i = 0; i < archive.blocks.size(); ++i) {
     std::string where = absl::StrCat(place.name, "block ", i);
     absl::Status status = archive.blocks[i].status();
-    if (status.ok()) status = ReadBlock(place, *archive.blocks[i], where);
-    if (!status.ok()) AddProblem(where, status);
+    if (status.ok())
+      status = ReadBlock(place, *archive.blocks[i], where, waiting);
+    if (!status.ok()) AddProblem(place, where, status);
   }
+  ReadSets(waiting);
   return absl::OkStatus();
 }
 
 absl::Status ArchiveIndex::ReadZip(const Place &place) {
   ASSIGN_OR_RETURN(ZipArchive archive, ReadZipArchive(*place.bytes));
+  Volumes waiting;
   for (size_t i = 0; i < archive.members.size(); ++i) {
     const ZipMember &member = archive.members[i];
     if (member.directory || member.unpacked_size == 0) continue;
     std::string where = absl::StrCat(place.name, "member ", i);
-    absl::Status status = ReadZipMember(place, member, where);
-    if (!status.ok()) AddProblem(where, status);
+    absl::Status status = ReadZipMember(place, member, where, waiting);
+    if (!status.ok()) AddProblem(place, where, status);
   }
+  ReadSets(waiting);
   return absl::OkStatus();
 }
 
 absl::Status ArchiveIndex::ReadZipMember(const Place &place,
                                          const ZipMember &member,
-                                         const std::string &where) {
+                                         const std::string &where,
+                                         Volumes &waiting) {
   absl::StatusOr<ZipLocalHeader> header = ReadLocalHeader(*place.bytes, member);
   absl::Status status = header.status();
   if (status.ok() && member.is_encrypted()) {
     status = absl::PermissionDeniedError("It is encrypted");
   }
-  if (status.ok()) return ReadBlock(place, header->block, where);
-  Lose({.size = member.unpacked_size,
+  if (status.ok()) return ReadBlock(place, header->block, where, waiting);
+  Lose(place,
+       {.size = member.unpacked_size,
         .crc32 = member.crc32,
         .name_end = "",
         .volume_set = 0},
@@ -193,22 +287,253 @@ absl::Status ArchiveIndex::ReadZipMember(const Place &place,
 }
 
 absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
-                                     const std::string &where) {
-  // Where the members lie, and from where on.
-  Place from = place;
-  uint64_t begin = 0;
-  bool is_stored = IsStored(block);
+                                     const std::string &where,
+                                     Volumes &waiting) {
+  if (IsStored(block)) {
+    return ReadMembers(place,
+                       {.bytes = place.bytes, .begin = block.inputs[0].offset},
+                       block.members, where, waiting);
+  }
+  absl::StatusOr<std::shared_ptr<const Bytes>> bytes = unpack_->Open(
+      UnpackParameters(block, block.unpacked_size()), {place.bytes});
+  // Not the archive's fault, such as no room for the file.
+  RETURN_IF_ERROR(bytes.status());
+  return ReadMembers(
+      place,
+      {.bytes = *std::move(bytes),
+       .function = unpack_,
+       .parameters =
+           [&block](uint64_t size) { return UnpackParameters(block, size); },
+       .inputs = {place.id}},
+      block.members, where, waiting);
+}
+
+void ArchiveIndex::ReadSets(const Volumes &waiting) {
+  // In the order of their first volumes.
+  std::vector<std::vector<Place>> sets;
+  absl::flat_hash_map<uint64_t, size_t> index;
+  for (const Volume &volume : waiting.all) {
+    auto [found, is_new] = index.try_emplace(volume.set, sets.size());
+    if (is_new) sets.emplace_back();
+    std::vector<Place> &set = sets[found->second];
+    // One may be found twice, such as by two ways to it.
+    if (absl::c_none_of(set, [&](const Place &place) {
+          return place.id == volume.place.id;
+        })) {
+      set.push_back(volume.place);
+    }
+  }
+  for (const std::vector<Place> &volumes : sets) {
+    absl::Status status = ReadRar(volumes);
+    if (status.ok()) continue;
+    std::string where = volumes[0].name;
+    // It ends as that of a part.
+    if (where.ends_with(", ")) where.resize(where.size() - 2);
+    AddProblem(volumes[0], where, status);
+  }
+}
+
+absl::Status ArchiveIndex::ReadRar(const std::vector<Place> &volumes) {
+  std::vector<const Bytes *absl_nonnull> bytes;
+  for (const Place &volume : volumes) bytes.push_back(volume.bytes.get());
+  ASSIGN_OR_RETURN(std::vector<size_t> order, OrderOfRarVolumes(bytes));
+  // Each begins behind a volume that is missing.
+  std::vector<std::vector<Place>> stretches;
+  std::vector<ObjectId> ids;
+  std::optional<RarArchive> last;
+  for (size_t i : order) {
+    ASSIGN_OR_RETURN(RarArchive next, ReadRarVolume(*volumes[i].bytes));
+    bool follows = last.has_value();
+    if (follows && last->volume_number.has_value() &&
+        next.volume_number.has_value()) {
+      follows = *next.volume_number <= *last->volume_number + 1;
+    } else if (follows && !last->members.empty() && !next.members.empty()) {
+      follows =
+          last->members.back().split_after == next.members.front().split_before;
+    }
+    if (!follows) stretches.emplace_back();
+    stretches.back().push_back(volumes[i]);
+    ids.push_back(volumes[i].id);
+    last = std::move(next);
+  }
+  if (!searched_volumes_.insert(ids).second) return absl::OkStatus();
+
   absl::Status status;
-  if (is_stored) {
-    begin = block.inputs[0].offset;
-  } else {
-    absl::StatusOr<std::shared_ptr<const Bytes>> unpacked = unpack_->Open(
-        UnpackParameters(block, block.unpacked_size()), {place.bytes});
-    // Not the archive's fault, such as no room for the file.
-    RETURN_IF_ERROR(unpacked.status());
-    from.bytes = *std::move(unpacked);
+  bool is_whole = stretches.size() == 1;
+  for (const std::vector<Place> &stretch : stretches) {
+    absl::StatusOr<RarArchive> archive = ReadRarStretch(stretch);
+    if (!archive.ok()) {
+      // The others may be good.
+      status.Update(archive.status());
+    } else if (archive->is_volume &&
+               (!archive->is_first_volume || archive->more_volumes)) {
+      is_whole = false;
+    }
+  }
+  RETURN_IF_ERROR(status);
+  if (!is_whole) return absl::NotFoundError("A volume is missing");
+  return absl::OkStatus();
+}
+
+absl::StatusOr<RarArchive> ArchiveIndex::ReadRarStretch(
+    const std::vector<Place> &ordered) {
+  std::vector<const Bytes *absl_nonnull> bytes;
+  for (const Place &volume : ordered) bytes.push_back(volume.bytes.get());
+  absl::StatusOr<RarArchive> archive = ReadRarArchive(bytes);
+  if (!archive.ok()) {
+    // Each says by itself what it has.
+    for (const Place &volume : ordered) {
+      ASSIGN_OR_RETURN(RarArchive alone, ReadRarVolume(*volume.bytes));
+      for (const RarMember &member : alone.members) {
+        Lose(volume, MemberOf(member), absl::StrCat(volume.name, "volume"),
+             archive.status());
+      }
+    }
+    return archive.status();
   }
 
+  const Place &first = ordered[0];
+  Volumes waiting;
+  const std::vector<RarMember> &members = archive->members;
+  for (size_t i = 0; i < members.size(); ++i) {
+    if (members[i].directory || IsEmpty(members[i])) continue;
+    std::string where = absl::StrCat(first.name, "member ", i);
+    absl::Status status = WhyNotToUnpack(members[i]);
+    if (!status.ok()) {
+      Lose(first, MemberOf(members[i]), where, status);
+    } else if (IsStored(members[i])) {
+      status = ReadRarMember(ordered, members[i], where, waiting);
+    }
+    if (!status.ok()) AddProblem(first, where, status);
+  }
+  for (size_t begin = 0; begin < members.size();) {
+    // One that is stored, or a directory, has no part in what is solid, and may
+    // lie between two that belong together.
+    size_t next = begin + 1;
+    while (next < members.size() &&
+           (members[next].solid || !IsPacked(members[next]))) {
+      ++next;
+    }
+    size_t end = next;
+    while (end > begin + 1 && !IsPacked(members[end - 1])) --end;
+    absl::Status status = ReadRarGroup(ordered, *archive, begin, end, waiting);
+    if (!status.ok()) {
+      AddProblem(first, absl::StrCat(first.name, "member ", begin), status);
+    }
+    begin = next;
+  }
+  ReadSets(waiting);
+  return archive;
+}
+
+absl::Status ArchiveIndex::ReadRarMember(const std::vector<Place> &volumes,
+                                         const RarMember &member,
+                                         const std::string &where,
+                                         Volumes &waiting) {
+  std::vector<GatheredPart> parts;
+  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<ObjectId> ids;
+  for (const RarMember::Part &part : member.parts) {
+    parts.push_back(
+        {.input = ids.size(), .offset = part.offset, .size = part.size});
+    inputs.push_back(volumes[part.volume].bytes);
+    ids.push_back(volumes[part.volume].id);
+  }
+  std::string parameters = GatherParameters(parts);
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                   gather_->Open(parameters, std::move(inputs)));
+  const std::array kMembers = {MemberOf(member)};
+  return ReadMembers(
+      volumes[0],
+      {.bytes = std::move(bytes),
+       .function = gather_,
+       .parameters = [&parameters](uint64_t /*size*/) { return parameters; },
+       .inputs = std::move(ids)},
+      kMembers, where, waiting);
+}
+
+absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
+                                        const RarArchive &archive, size_t begin,
+                                        size_t end, Volumes &waiting) {
+  std::span<const RarMember> group =
+      std::span(archive.members).subspan(begin, end - begin);
+  std::string where = absl::StrCat(volumes[0].name, "member ", begin);
+  // Up to one that cannot be unpacked, on which those behind it rest.
+  std::vector<Member> members;
+  std::vector<PackedRarMember> packed;
+  uint64_t size = 0;
+  bool has_packed = false;
+  absl::Status status;
+  if (archive.is_volume && !archive.is_first_volume && group.front().solid) {
+    status = absl::NotFoundError("A volume before it is missing");
+    AddProblem(volumes[0], where, status);
+  }
+  for (const RarMember &member : group) {
+    absl::Status why = WhyNotToUnpack(member);
+    // The others do without it. libarchive would stop at it.
+    if (!why.ok() && member.method == 0 && archive.format == 4) continue;
+    if (status.ok()) status = why;
+    if (status.ok() && member.unpacked_size > kMostUnpacked - size) {
+      status = absl::DataLossError("It is said to be too large");
+      AddProblem(volumes[0], where, status);
+    }
+    if (!status.ok()) {
+      // The one itself is known to be lost already.
+      if (!IsStored(member) && why.ok()) {
+        Lose(volumes[0], MemberOf(member), where, status);
+      }
+      continue;
+    }
+    if (member.directory) continue;
+    members.push_back(MemberOf(member));
+    if (!IsEmpty(member)) {
+      PackedRarMember &added = packed.emplace_back();
+      added.size = member.unpacked_size;
+      added.is_stored = member.method == 0;
+      added.solid = member.solid;
+      for (const RarMember::Part &part : member.parts) {
+        added.parts.push_back(
+            {.input = part.volume - group.front().parts.front().volume,
+             .offset = part.offset,
+             .size = part.size});
+      }
+    }
+    size += member.unpacked_size;
+    has_packed = has_packed || (!IsEmpty(member) && !IsStored(member));
+  }
+  if (!has_packed) return absl::OkStatus();
+
+  const RarMember::Part &front = group.front().parts.front();
+  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<ObjectId> ids;
+  for (size_t i = front.volume; i <= group.back().parts.back().volume; ++i) {
+    inputs.push_back(volumes[i].bytes);
+    ids.push_back(volumes[i].id);
+  }
+  std::function<std::string(uint64_t)> parameters = [&](uint64_t part) {
+    return UnrarParameters(part, archive.header_ends.at(front.volume),
+                           front.header);
+  };
+  if (archive.format == 4) {
+    parameters = [&](uint64_t part) { return Unrar4Parameters(part, packed); };
+  }
+  const std::shared_ptr<const Function> &function =
+      archive.format == 4 ? unrar4_ : unrar_;
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                   function->Open(parameters(size), std::move(inputs)));
+  return ReadMembers(volumes[0],
+                     {.bytes = std::move(bytes),
+                      .function = function,
+                      .parameters = parameters,
+                      .inputs = std::move(ids)},
+                     members, where, waiting);
+}
+
+absl::Status ArchiveIndex::ReadMembers(const Place &place,
+                                       const Unpacked &unpacked,
+                                       std::span<const Member> members,
+                                       const std::string &where,
+                                       Volumes &waiting) {
   struct Found {
     // Which member of the block.
     size_t index = 0;
@@ -217,32 +542,33 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
     std::shared_ptr<const Bytes> bytes;
   };
   std::vector<Found> found;
-  uint64_t end = begin;
-  for (size_t i = 0; i < block.members.size(); ++i) {
-    const Member &member = block.members[i];
+  absl::Status status;
+  uint64_t end = unpacked.begin;
+  for (size_t i = 0; i < members.size(); ++i) {
+    const Member &member = members[i];
     if (!status.ok()) {
-      Lose(member, where, status);
+      Lose(place, member, where, status);
       continue;
     }
     absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
-        Slice(from.bytes, end, member.size);
+        Slice(unpacked.bytes, end, member.size);
     status = bytes.status();
     if (!status.ok()) {
-      Lose(member, where, status);
+      Lose(place, member, where, status);
       continue;
     }
     absl::StatusOr<Digest> digest = DigestOf(**bytes);
     status = digest.status();
     if (!status.ok()) {
-      Lose(member, where, status);
+      Lose(place, member, where, status);
       continue;
     }
     // It may still be the file that was made of it.
     if (member.crc32.value_or(digest->crc32) != digest->crc32) {
       absl::Status damaged =
           absl::DataLossError("The archive says another CRC-32");
-      AddProblem(where, damaged);
-      Lose(member, where, damaged);
+      AddProblem(place, where, damaged);
+      Lose(place, member, where, damaged);
     }
     if (member.size > 0) {
       found.push_back({.index = i,
@@ -253,26 +579,35 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
     end += member.size;
   }
 
-  if (!is_stored && !found.empty()) {
+  ObjectId from = place.id;
+  if (unpacked.function != nullptr && !found.empty()) {
     // As much as can be unpacked.
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> whole,
-                     Slice(from.bytes, 0, end));
-    ASSIGN_OR_RETURN(from.id, IdOf(*whole));
-    AddObject(from.id, end, unpack_, UnpackParameters(block, end), place.id);
+                     Slice(unpacked.bytes, 0, end));
+    ASSIGN_OR_RETURN(from, IdOf(*whole));
+    AddObject(from, end, unpacked.function, unpacked.parameters(end),
+              unpacked.inputs);
   }
   // All of them before what is in them, so that a file that is there twice is
   // made by the shorter way.
   for (const Found &member : found) {
     AddObject(member.id, member.bytes->size(), slice_,
-              SliceParameters(member.offset, member.bytes->size()), from.id);
+              SliceParameters(member.offset, member.bytes->size()), {from});
   }
+  // Those of the other functions lie in their inputs.
+  bool is_spool = unpacked.function == unpack_ || unpacked.function == unrar_ ||
+                  unpacked.function == unrar4_;
+  const Bytes *spool = is_spool ? unpacked.bytes.get() : place.spool;
   for (const Found &member : found) {
     std::string name = absl::StrCat(where, ", member ", member.index);
     absl::Status inner = ReadArchive({.name = absl::StrCat(name, ", "),
                                       .id = member.id,
                                       .bytes = member.bytes,
-                                      .depth = place.depth + 1});
-    if (!inner.ok()) AddProblem(name, inner);
+                                      .archive = place.archive,
+                                      .depth = place.depth + 1,
+                                      .spool = spool},
+                                     members[member.index].volume_set, waiting);
+    if (!inner.ok()) AddProblem(place, name, inner);
   }
   return status;
 }
@@ -285,10 +620,12 @@ absl::StatusOr<ArchiveIndex::Plan> ArchiveIndex::PlanOf(
   // `whole`.
   auto closure = [&](const IdSet &whole) {
     IdSet all;
-    for (ObjectId id : wanted) {
-      while (!whole.contains(id) && all.insert(id).second) {
-        id = objects_.at(id).input;
-      }
+    std::vector<ObjectId> next(wanted.begin(), wanted.end());
+    while (!next.empty()) {
+      ObjectId id = next.back();
+      next.pop_back();
+      if (whole.contains(id) || !all.insert(id).second) continue;
+      absl::c_copy(objects_.at(id).inputs, std::back_inserter(next));
     }
     return all;
   };
@@ -312,7 +649,7 @@ absl::StatusOr<ArchiveIndex::Plan> ArchiveIndex::PlanOf(
                     .function = std::string(object.function->name()),
                     .version = object.function->version(),
                     .parameters = object.parameters,
-                    .inputs = {object.input}},
+                    .inputs = object.inputs},
          .original = nullptr});
   }
   return plan;

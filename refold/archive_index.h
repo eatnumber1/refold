@@ -6,11 +6,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
@@ -20,6 +23,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/rar_archive.h"
 #include "refold/store.h"
 #include "refold/zip_archive.h"
 
@@ -40,14 +44,16 @@ class ArchiveIndex {
     std::vector<std::string> problems;
   };
 
-  // Whether the bytes begin as an archive does: 7z, zip, or rar, which cannot
-  // be read yet.
+  // Whether the bytes begin as an archive does: 7z, zip or rar.
   static absl::StatusOr<bool> IsArchive(const Bytes &bytes);
 
   // Unpacks all that is in it, and in the archives in it. What is damaged or
   // unknown is one of its problems and does not keep the rest from being found.
-  // `bytes` is kept.
+  // `bytes` is kept. A volume of a rar archive waits for the others, which are
+  // known by their names (VolumeSet).
   absl::Status Add(std::string name, std::shared_ptr<const Bytes> bytes);
+  // Reads the archives whose volumes wait. To be called after the last Add.
+  void ReadVolumes();
 
   // In the order in which they were added.
   const std::vector<Archive> &archives() const { return archives_; }
@@ -55,8 +61,12 @@ class ArchiveIndex {
   // Whether an archive has a member with these bytes or is made of them. An
   // empty member is not one.
   bool Has(const ObjectId &id) const { return objects_.contains(id); }
-  // Which one, as an index into archives(). `id` is one that it has.
+  // Which one, as an index into archives(), and of several volumes the first
+  // that has some of it. `id` is one that it has.
   size_t ArchiveOf(const ObjectId &id) const { return objects_.at(id).archive; }
+
+  // All that Has is true of, each after what it is made from.
+  const std::vector<ObjectId> &objects() const { return order_; }
 
   struct Plan {
     // The archives that `wanted` is made from, as indexes into archives().
@@ -86,7 +96,7 @@ class ArchiveIndex {
     // Of the archive itself, not used.
     std::shared_ptr<const Function> function;
     std::string parameters;
-    ObjectId input;
+    std::vector<ObjectId> inputs;
   };
   // An archive that is being read, whether one of archives_ or in one.
   struct Place {
@@ -94,7 +104,33 @@ class ArchiveIndex {
     std::string name;
     ObjectId id;
     std::shared_ptr<const Bytes> bytes;
+    // Which of archives_ it is or is in.
+    size_t archive = 0;
     int depth = 0;
+    // What its bytes lie in if that was unpacked into a file (refold/spool.h).
+    // Many may lie in one.
+    const Bytes *absl_nullable spool = nullptr;
+  };
+  // A volume of a rar archive that waits for the others beside it.
+  struct Volume {
+    Place place;
+    // VolumeSet of its name.
+    uint64_t set = 0;
+  };
+  struct Volumes {
+    std::vector<Volume> all;
+    // What they lie in.
+    absl::flat_hash_set<const Bytes *> spools;
+  };
+  // Bytes that members lie in, one after another from `begin` on.
+  struct Unpacked {
+    std::shared_ptr<const Bytes> bytes;
+    uint64_t begin = 0;
+    // How to make the first bytes of them, up to a size; null if they are the
+    // archive's own.
+    std::shared_ptr<const Function> function = nullptr;
+    std::function<std::string(uint64_t size)> parameters = nullptr;
+    std::vector<ObjectId> inputs = {};
   };
   // A member that cannot be read.
   struct Lost {
@@ -102,30 +138,56 @@ class ArchiveIndex {
     std::string why;
   };
 
-  // Adds what `function` makes of `input`, unless it is known already.
+  // Adds what `function` makes of `inputs`, unless it is known already.
   void AddObject(const ObjectId &id, uint64_t size,
                  const std::shared_ptr<const Function> &function,
-                 std::string parameters, const ObjectId &input);
-  void AddProblem(const std::string &where, const absl::Status &why);
-  void Lose(const Member &member, const std::string &where,
+                 std::string parameters, std::vector<ObjectId> inputs);
+  // `place` is that of the archive, and `where` the part of it.
+  void AddProblem(const Place &place, const std::string &where,
+                  const absl::Status &why);
+  void Lose(const Place &place, const Member &member, const std::string &where,
             const absl::Status &why);
 
-  absl::Status ReadArchive(const Place &place);
+  // `set` is VolumeSet of its name. One of several volumes is added to
+  // `waiting` instead.
+  absl::Status ReadArchive(const Place &place, uint64_t set, Volumes &waiting);
   absl::Status Read7z(const Place &place);
   absl::Status ReadZip(const Place &place);
   absl::Status ReadZipMember(const Place &place, const ZipMember &member,
-                             const std::string &where);
+                             const std::string &where, Volumes &waiting);
   absl::Status ReadBlock(const Place &place, const Block &block,
-                         const std::string &where);
+                         const std::string &where, Volumes &waiting);
+  void ReadSets(const Volumes &waiting);
+  // The volumes of one archive, in any order, of which some may be missing.
+  absl::Status ReadRar(const std::vector<Place> &volumes);
+  // Those that follow each other.
+  absl::StatusOr<RarArchive> ReadRarStretch(const std::vector<Place> &volumes);
+  absl::Status ReadRarMember(const std::vector<Place> &volumes,
+                             const RarMember &member, const std::string &where,
+                             Volumes &waiting);
+  // Those from `begin` to before `end`, which need no other.
+  absl::Status ReadRarGroup(const std::vector<Place> &volumes,
+                            const RarArchive &archive, size_t begin, size_t end,
+                            Volumes &waiting);
+  absl::Status ReadMembers(const Place &place, const Unpacked &unpacked,
+                           std::span<const Member> members,
+                           const std::string &where, Volumes &waiting);
 
   std::shared_ptr<const Function> slice_;
   std::shared_ptr<const Function> unpack_;
+  std::shared_ptr<const Function> gather_;
+  std::shared_ptr<const Function> unrar_;
+  std::shared_ptr<const Function> unrar4_;
   std::vector<Archive> archives_;
   absl::flat_hash_map<ObjectId, Object> objects_;
-  // The keys of objects_, each after its input.
+  // Of archives_ themselves.
+  Volumes waiting_;
+  // The keys of objects_, each after its inputs.
   std::vector<ObjectId> order_;
   // The archives that were read, so that none is twice.
   absl::flat_hash_set<ObjectId> searched_;
+  // The same of those in volumes.
+  absl::flat_hash_set<std::vector<ObjectId>> searched_volumes_;
   // By size.
   absl::flat_hash_map<uint64_t, std::vector<Lost>> lost_;
 };

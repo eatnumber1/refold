@@ -90,6 +90,7 @@ absl::Status AddArchives(const std::vector<std::string> &paths,
     ASSIGN_OR_RETURN(bool is_archive, ArchiveIndex::IsArchive(*bytes));
     if (is_archive) RETURN_IF_ERROR(index.Add(file, std::move(bytes)));
   }
+  index.ReadVolumes();
   return absl::OkStatus();
 }
 

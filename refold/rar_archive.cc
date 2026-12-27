@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/rar_archive.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,7 +24,9 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 #include "refold/fields.h"
+#include "refold/file_bytes.h"
 #include "refold/member_name.h"
 
 namespace refold {
@@ -46,8 +47,7 @@ constexpr uint64_t kMostHeader5 = uint64_t{2} << 20;
 
 class Reader {
  public:
-  Reader(const bedrock::FileDescriptor &file, uint64_t size)
-      : file_(file), size_(size) {}
+  explicit Reader(const Bytes &file) : file_(file), size_(file.size()) {}
 
   absl::StatusOr<RarArchive> Read() {
     ASSIGN_OR_RETURN(std::vector<uint8_t> start,
@@ -141,13 +141,13 @@ class Reader {
   // The last member's data, which are behind its header of this size.
   void AddPart(uint64_t header_size) {
     RarMember &member = archive_.members.back();
-    member.parts.push_back(
-        {.offset = offset_ + header_size, .size = member.packed_size});
+    member.parts.push_back({.header = offset_,
+                            .offset = offset_ + header_size,
+                            .size = member.packed_size});
   }
 
   absl::Status ReadBlocks4() {
     constexpr uint64_t kShortest = 7;
-    bool first = true;
     while (offset_ < size_) {
       ASSIGN_OR_RETURN(std::span<const uint8_t> bytes, Start());
       if (bytes.size() < kShortest) return Cut();
@@ -166,7 +166,7 @@ class Reader {
           RETURN_IF_ERROR(ReadMain4(flags));
           break;
         case 0x74:  // a file
-          if (first) return Damaged();
+          if (archive_.header_ends.empty()) return Damaged();
           RETURN_IF_ERROR(ReadFile4(fields, flags, data));
           break;
         case 0x7A: {  // a service, such as a comment, with the form of a file
@@ -185,9 +185,11 @@ class Reader {
           break;
       }
       if (fields.is_short()) return Damaged();
-      first = false;
       if (type == 0x74) AddPart(header_size);
       RETURN_IF_ERROR(Skip(header_size, data));
+      if (type == 0x73 && archive_.header_ends.empty()) {
+        archive_.header_ends = {offset_};
+      }
     }
     // Old versions write no end.
     return EndVolume4();
@@ -204,6 +206,7 @@ class Reader {
   }
 
   absl::Status EndVolume4() {
+    if (archive_.header_ends.empty()) return Damaged();
     if (archive_.volume_number.has_value()) {
       archive_.is_first_volume = *archive_.volume_number == 0;
     }
@@ -301,6 +304,9 @@ class Reader {
       if (fields.is_short()) return Damaged();
       if (type == 2) AddPart(before + header_size);
       RETURN_IF_ERROR(Skip(before + header_size, data));
+      if (type == 1 && archive_.header_ends.empty()) {
+        archive_.header_ends = {offset_};
+      }
     }
     return Cut();
   }
@@ -376,7 +382,7 @@ class Reader {
     return absl::PermissionDeniedError("The headers are encrypted");
   }
 
-  const bedrock::FileDescriptor &file_;
+  const Bytes &file_;
   uint64_t size_;
   uint64_t offset_ = 0;
   // What was read last, and from where.
@@ -388,23 +394,54 @@ class Reader {
   absl::flat_hash_set<size_t> names_;
 };
 
+// The files as objects, which must not outlive them.
+class Borrowed {
+ public:
+  absl::Status Add(const bedrock::FileDescriptor &file) {
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+    pointers_.push_back(bytes.get());
+    owned_.push_back(std::move(bytes));
+    return absl::OkStatus();
+  }
+  std::span<const Bytes *absl_nonnull const> volumes() const {
+    return pointers_;
+  }
+
+ private:
+  std::vector<std::unique_ptr<const Bytes>> owned_;
+  std::vector<const Bytes *absl_nonnull> pointers_;
+};
+
 }  // namespace
 
+absl::StatusOr<RarArchive> ReadRarVolume(const Bytes &file) {
+  return Reader(file).Read();
+}
+
 absl::StatusOr<RarArchive> ReadRarVolume(const bedrock::FileDescriptor &file) {
-  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
-  return Reader(file, static_cast<uint64_t>(stat.st_size)).Read();
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadRarVolume(*bytes);
 }
 
 absl::StatusOr<RarArchive> ReadRarArchive(
     std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes) {
+  Borrowed files;
+  for (const bedrock::FileDescriptor *volume : volumes) {
+    RETURN_IF_ERROR(files.Add(*volume));
+  }
+  return ReadRarArchive(files.volumes());
+}
+
+absl::StatusOr<RarArchive> ReadRarArchive(
+    std::span<const Bytes *absl_nonnull const> volumes) {
   if (volumes.empty()) return absl::InvalidArgumentError("No volume");
   ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*volumes.front()));
-  uint64_t number = 0;
-  for (const bedrock::FileDescriptor *volume : volumes.subspan(1)) {
-    ASSIGN_OR_RETURN(RarArchive next, ReadRarVolume(*volume));
+  uint64_t number = archive.volume_number.value_or(0);
+  for (size_t i = 1; i < volumes.size(); ++i) {
+    ASSIGN_OR_RETURN(RarArchive next, ReadRarVolume(*volumes[i]));
     ++number;
     for (RarMember &member : next.members) {
-      for (RarMember::Part &part : member.parts) part.volume = number;
+      for (RarMember::Part &part : member.parts) part.volume = i;
     }
     if (archive.more_volumes && next.volume_number.value_or(number) > number) {
       return absl::NotFoundError("A volume between two others is missing");
@@ -420,12 +457,12 @@ absl::StatusOr<RarArchive> ReadRarArchive(
       return absl::DataLossError("A volume does not follow the one before it");
     }
     archive.more_volumes = next.more_volumes;
+    absl::c_copy(next.header_ends, std::back_inserter(archive.header_ends));
     archive.packed_bytes += next.packed_bytes;
     archive.has_metadata = archive.has_metadata || next.has_metadata;
     if ((archive.members.empty() || !archive.members.back().split_after) &&
         (next.members.empty() || !next.members.front().solid)) {
-      archive.runs.push_back(
-          {.volume = number, .member = archive.members.size()});
+      archive.runs.push_back({.volume = i, .member = archive.members.size()});
     }
     std::span<RarMember> rest = next.members;
     if (!rest.empty() && rest.front().split_before) {
@@ -454,23 +491,33 @@ absl::StatusOr<RarArchive> ReadRarArchive(
   return archive;
 }
 
+absl::StatusOr<std::vector<size_t>> OrderOfRarVolumes(
+    std::span<const Bytes *absl_nonnull const> volumes) {
+  // The first, whatever its number, and then by the numbers. Volumes of old
+  // versions have none, and stay as they came.
+  std::vector<std::pair<bool, uint64_t>> keys;
+  std::vector<size_t> order;
+  for (const Bytes *volume : volumes) {
+    ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*volume));
+    order.push_back(keys.size());
+    keys.emplace_back(!archive.is_first_volume,
+                      archive.volume_number.value_or(0));
+  }
+  std::ranges::stable_sort(order, {}, [&](size_t i) { return keys[i]; });
+  return order;
+}
+
 absl::Status OrderRarVolumes(
     std::vector<const bedrock::FileDescriptor *absl_nonnull> &volumes) {
-  struct Place {
-    // The first, whatever its number, and then by the numbers. Volumes of old
-    // versions have none, and stay as they came.
-    std::pair<bool, uint64_t> key;
-    const bedrock::FileDescriptor *absl_nonnull volume;
-  };
-  std::vector<Place> places;
+  Borrowed files;
   for (const bedrock::FileDescriptor *volume : volumes) {
-    ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*volume));
-    places.push_back(
-        {.key = {!archive.is_first_volume, archive.volume_number.value_or(0)},
-         .volume = volume});
+    RETURN_IF_ERROR(files.Add(*volume));
   }
-  std::ranges::stable_sort(places, {}, &Place::key);
-  std::ranges::transform(places, volumes.begin(), &Place::volume);
+  ASSIGN_OR_RETURN(std::vector<size_t> order,
+                   OrderOfRarVolumes(files.volumes()));
+  std::vector<const bedrock::FileDescriptor *absl_nonnull> ordered;
+  for (size_t i : order) ordered.push_back(volumes[i]);
+  volumes = std::move(ordered);
   return absl::OkStatus();
 }
 

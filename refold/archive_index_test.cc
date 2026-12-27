@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/archive_index.h"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -24,9 +25,13 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/rar_archive.h"
 #include "refold/sdk.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/rar3_encoder.h"
+#include "refold/testonly/rar3_files.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -99,6 +104,21 @@ class ArchiveIndexTest : public testing::Test {
       ASSERT_OK_AND_ASSIGN(std::string text, ReadAll(*made));
       EXPECT_TRUE(text == content);
     }
+  }
+
+  // The same of all that it knows, which the ids say to be right.
+  void MakeAll(size_t expected_recipes) {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
+                         Store::Open(absl::StrCat(root_, "/store", ++stores_),
+                                     AllFunctions(root_)));
+    ASSERT_OK_AND_ASSIGN(
+        ArchiveIndex::Plan plan,
+        PlanOf({index_->objects().begin(), index_->objects().end()}));
+    EXPECT_THAT(plan.conversions, SizeIs(expected_recipes));
+    for (size_t archive : plan.archives) {
+      ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
+    }
+    EXPECT_THAT(store->Commit(plan.conversions), IsOk());
   }
 
   std::string root_;
@@ -195,8 +215,7 @@ TEST_F(ArchiveIndexTest, UsesTheOtherMembersOfADamagedZip) {
 
 TEST_F(ArchiveIndexTest, SaysWhatItCannotUnpack) {
   for (std::string_view name :
-       {"encrypted.zip", "encrypted.7z", "encrypted_header.7z", "bzip2.7z",
-        "test_read_format_rar_ppmd_lzss_conversion.rar"}) {
+       {"encrypted.zip", "encrypted.7z", "encrypted_header.7z", "bzip2.7z"}) {
     index_ = std::make_unique<ArchiveIndex>(root_);
     ASSERT_NO_FATAL_FAILURE(Add(name));
     EXPECT_THAT(index_->archives()[0].problems, SizeIs(1)) << name;
@@ -207,6 +226,350 @@ TEST_F(ArchiveIndexTest, SaysWhatItCannotUnpack) {
   ASSERT_NO_FATAL_FAILURE(
       AddBytes("cut.7z", std::string_view(cut).substr(0, cut.size() / 2)));
   EXPECT_THAT(index_->archives().back().problems, SizeIs(1));
+}
+
+// Both formats.
+class RarIndexTest : public ArchiveIndexTest,
+                     public testing::WithParamInterface<int> {};
+INSTANTIATE_TEST_SUITE_P(Formats, RarIndexTest, testing::Values(4, 5));
+
+TEST_P(RarIndexTest, FindsStoredFilesInVolumes) {
+  std::string long_text = absl::StrCat(std::string(2500, 'x'), "the end");
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "a", .contents = "short"},
+                             {.name = "directory", .directory = true},
+                             {.name = "empty"},
+                             {.name = "b", .contents = long_text},
+                             {.name = "c", .contents = "the last"}}};
+  std::vector<std::string> volumes = rar.Volumes(1000);
+  ASSERT_THAT(volumes, SizeIs(3));
+  // In any order, and with another archive between them.
+  for (size_t i : std::array<size_t, 3>{2, 0, 1}) {
+    ASSERT_NO_FATAL_FAILURE(
+        AddBytes(absl::StrCat("d/x.part", i + 1, ".rar"), volumes[i]));
+    ASSERT_NO_FATAL_FAILURE(AddBytes(
+        absl::StrCat("e", i, ".rar"),
+        FakeRar{.format = GetParam(),
+                .members = {{.name = "e", .contents = absl::StrCat("e", i)}}}
+            .Bytes()));
+  }
+  index_->ReadVolumes();
+  for (const ArchiveIndex::Archive &archive : index_->archives()) {
+    EXPECT_THAT(archive.problems, IsEmpty());
+  }
+  Make({"short", long_text, "the last", "e0", "e1", "e2"}, 6);
+  // Only the volumes that have some of it are needed.
+  EXPECT_THAT(ArchivesFor(Id("short")), ElementsAre(2));
+  EXPECT_THAT(ArchivesFor(Id(long_text)), ElementsAre(0, 2, 4));
+  EXPECT_EQ(index_->ArchiveOf(Id(long_text)), 2);
+}
+
+TEST_P(RarIndexTest, UsesWhatTheVolumesThatAreThereHave) {
+  // One in each volume alone, and one over each two.
+  std::vector<std::string> contents = {
+      std::string(900, 'a'), std::string(200, 'b'), std::string(800, 'c'),
+      std::string(200, 'd'), std::string(500, 'e')};
+  FakeRar rar = {.format = GetParam()};
+  for (const std::string &content : contents) {
+    rar.members.push_back({.name = content.substr(0, 1), .contents = content});
+  }
+  std::vector<std::string> volumes = rar.Volumes(1000);
+  ASSERT_THAT(volumes, SizeIs(3));
+  const std::array kHas = {std::vector<size_t>{2, 3, 4},
+                           std::vector<size_t>{0, 4},
+                           std::vector<size_t>{0, 1, 2}};
+  for (size_t missing = 0; missing < volumes.size(); ++missing) {
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    for (size_t i = 0; i < volumes.size(); ++i) {
+      if (i == missing) continue;
+      ASSERT_NO_FATAL_FAILURE(
+          AddBytes(absl::StrCat("x.part", i + 1, ".rar"), volumes[i]));
+    }
+    index_->ReadVolumes();
+    EXPECT_THAT(index_->archives()[0].problems,
+                testing::Contains(HasSubstr("A volume is missing")));
+    std::vector<std::string> found;
+    for (size_t i : kHas.at(missing)) found.push_back(contents[i]);
+    Make(found, found.size());
+    EXPECT_EQ(index_->objects().size(), 2 + found.size()) << missing;
+  }
+}
+
+TEST_P(RarIndexTest, ReadsVolumesThatAreThereTwiceOnce) {
+  std::string content(2500, 'x');
+  std::vector<std::string> volumes = FakeRar{
+      .format = GetParam(),
+      .members = {{.name = "a",
+                   .contents = content}}}.Volumes(1000);
+  for (int round = 0; round < 2; ++round) {
+    for (size_t i = 0; i < volumes.size(); ++i) {
+      ASSERT_NO_FATAL_FAILURE(
+          AddBytes(absl::StrCat("x.part", i + 1, ".rar"), volumes[i]));
+    }
+  }
+  index_->ReadVolumes();
+  EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+  Make({content}, 1);
+}
+
+TEST_P(RarIndexTest, UsesTheVolumesBehindSomeThatDoNotFit) {
+  // Two first ones, as from two places, and then the last.
+  FakeRar only_last = {
+      .format = GetParam(),
+      .members = {{.name = "a", .contents = std::string(3600, 'a')},
+                  {.name = "e", .contents = "in the last"}}};
+  std::vector<std::string> with_last = only_last.Volumes(1200);
+  ASSERT_THAT(with_last, SizeIs(4));
+  std::string changed =
+      FakeRar{.format = GetParam(),
+              .members = {{.name = "b", .contents = std::string(3600, 'b')}}}
+          .Volumes(1200)[0];
+  for (const std::string &volume : {with_last[0], changed, with_last[3]}) {
+    ASSERT_NO_FATAL_FAILURE(AddBytes("x.part1.rar", volume));
+  }
+  index_->ReadVolumes();
+  EXPECT_THAT(index_->archives()[0].problems, testing::Not(IsEmpty()));
+  Make({"in the last"}, 1);
+}
+
+TEST_P(RarIndexTest, FindsManyVolumesInAnArchive) {
+  // Stored in it, or together in one solid block, they need few open files.
+  std::string content(10'000, 'x');
+  std::vector<std::string> volumes = FakeRar{
+      .format = GetParam(),
+      .members = {{.name = "a",
+                   .contents = content}}}.Volumes(40);
+  ASSERT_THAT(volumes, SizeIs(250));
+  FakeRar rar = {.format = GetParam()};
+  FakeZip zip;
+  for (size_t i = 0; i < volumes.size(); ++i) {
+    std::string name = absl::StrCat("x.part", i + 1, ".rar");
+    rar.members.push_back({.name = name, .contents = volumes[i]});
+    zip.members.push_back({.name = name, .contents = volumes[i]});
+  }
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+  EXPECT_TRUE(index_->Has(Id(content)));
+  // Each compressed alone, they would be as many open files.
+  index_ = std::make_unique<ArchiveIndex>(root_);
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", zip.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems,
+              testing::Contains(HasSubstr("Too many volumes")));
+}
+
+TEST_F(ArchiveIndexTest, SurvivesARarArchiveWithoutItsOwnHeader) {
+  std::string archive =
+      FakeRar{.format = 4,
+              .members = {{.name = "a", .contents = "abc", .method = 3}}}
+          .Bytes();
+  // The type of the first block, behind the signature and a CRC-16.
+  ASSERT_EQ(archive[9], 0x73);
+  archive[9] = 0x75;
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", archive));
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(HasSubstr("damaged")));
+}
+
+TEST_P(RarIndexTest, SaysWhatItCannotUnpack) {
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "a", .contents = "a", .encrypted = true},
+                             {.name = "b", .contents = "bb"},
+                             {.name = "c", .contents = "cccc", .crc32 = 1},
+                             {.name = "d", .contents = "dddd", .method = 3},
+                             {.name = "e", .contents = "eeeeee"}}};
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(AllOf(HasSubstr("member 0"), HasSubstr("encrypted")),
+                          AllOf(HasSubstr("member 2"), HasSubstr("CRC-32")),
+                          HasSubstr("member 3")));
+  Make({"bb", "cccc", "eeeeee"}, 3);
+  EXPECT_FALSE(index_->Has(Id("dddd")));
+}
+
+TEST_F(ArchiveIndexTest, UnpacksRarArchives) {
+  struct Case {
+    std::vector<std::string> volumes;
+    // How many it makes: the files, which the archives have the CRC-32 of, and
+    // those of a solid block together.
+    size_t objects;
+  };
+  std::vector<std::string> many;
+  std::vector<std::string> solid;
+  for (int i = 1; i <= 6; ++i) {
+    many.push_back(
+        absl::StrCat("test_rar_multivolume_multiple_files.part", i, ".rar"));
+  }
+  for (int i = 1; i <= 4; ++i) {
+    solid.push_back(absl::StrCat(
+        "test_read_format_rar5_multiarchive_solid.part0", i, ".rar"));
+  }
+  for (const Case &one : std::vector<Case>{
+           {{"test_read_format_rar5_compressed.rar"}, 1},
+           {{"test_read_format_rar5_multiple_files_solid.rar"}, 5},
+           {{"test_read_format_rar_compress_best.rar"}, 3},
+           {{"test_read_format_rar_ppmd_lzss_conversion.rar"}, 1},
+           {many, 1},
+           {solid, 10}}) {
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    for (const std::string &name : one.volumes) {
+      ASSERT_NO_FATAL_FAILURE(Add(name));
+    }
+    index_->ReadVolumes();
+    for (const ArchiveIndex::Archive &archive : index_->archives()) {
+      EXPECT_THAT(archive.problems, IsEmpty()) << archive.name;
+    }
+    MakeAll(one.objects);
+  }
+}
+
+TEST_F(ArchiveIndexTest, UnpacksRar4Archives) {
+  // libarchive fails on most of these, and on all that are solid.
+  constexpr uint32_t kArchives = 4;
+  for (uint32_t seed = 0; seed < kArchives; ++seed) {
+    std::vector<Rar3File> files = RandomRar3Files(seed);
+    FakeRar rar = {.format = 4, .solid = true};
+    std::vector<std::string> contents;
+    size_t packed = 0;
+    for (const Rar3File &file : files) {
+      rar.members.push_back({.name = absl::StrCat(contents.size()),
+                             .contents = file.contents,
+                             .packed = file.packed,
+                             .method = 3,
+                             .solid = file.solid});
+      packed += file.packed.size();
+      if (!file.contents.empty()) contents.push_back(file.contents);
+      // Between two that belong together.
+      std::string stored = absl::StrCat("stored ", contents.size());
+      rar.members.push_back({.name = "s", .contents = stored});
+      packed += stored.size();
+      contents.push_back(stored);
+    }
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    std::vector<std::string> volumes = rar.Volumes(packed / 3 + 1);
+    ASSERT_THAT(volumes, SizeIs(3));
+    for (size_t i = 0; i < volumes.size(); ++i) {
+      ASSERT_NO_FATAL_FAILURE(
+          AddBytes(absl::StrCat("x.part", i + 1, ".rar"), volumes[i]));
+    }
+    index_->ReadVolumes();
+    EXPECT_THAT(index_->archives()[0].problems, IsEmpty()) << seed;
+    for (const std::string &content : contents) {
+      EXPECT_TRUE(index_->Has(Id(content))) << seed << " " << content.size();
+    }
+    MakeAll(index_->objects().size() - volumes.size());
+  }
+}
+
+// The files as RAR 4 packs them, all in one solid block.
+std::vector<FakeRarMember> Packed(const std::vector<std::string> &contents) {
+  Rar3Encoder encoder(/*seed=*/1);
+  std::vector<FakeRarMember> members;
+  for (const std::string &content : contents) {
+    bool solid = !members.empty();
+    encoder.Begin(solid);
+    encoder.Add({.contents = content});
+    members.push_back(
+        {.name = absl::StrCat("x.part", members.size() + 1, ".rar"),
+         .contents = content,
+         .packed = encoder.End(),
+         .method = 3,
+         .solid = solid});
+  }
+  return members;
+}
+
+TEST_F(ArchiveIndexTest, FindsManyVolumesInASolidBlock) {
+  std::string content(10'000, 'x');
+  std::vector<std::string> volumes = FakeRar{
+      .format = 4,
+      .members = {{.name = "a",
+                   .contents = content}}}.Volumes(40);
+  ASSERT_THAT(volumes, SizeIs(250));
+  FakeRar rar = {.format = 4, .members = Packed(volumes), .solid = true};
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+  EXPECT_TRUE(index_->Has(Id(content)));
+}
+
+TEST_F(ArchiveIndexTest, GoesOnBehindAStoredMemberThatItCannotUse) {
+  std::vector<std::string> contents = {
+      std::string(100, 'a'), std::string(200, 'b'), std::string(300, 'c')};
+  FakeRar rar = {.format = 4, .members = Packed(contents), .solid = true};
+  rar.members.insert(rar.members.begin() + 1,
+                     {{.name = "s", .contents = "secret", .encrypted = true},
+                      {.name = "directory", .directory = true},
+                      {.name = "t", .contents = "abcdef", .size = 9}});
+  rar.members.push_back({.name = "u", .contents = "ghijkl", .size = 8});
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(HasSubstr("member 1: PERMISSION_DENIED"),
+                          HasSubstr("member 3: DATA_LOSS"),
+                          HasSubstr("member 6: DATA_LOSS")));
+  for (const std::string &content : contents) {
+    EXPECT_TRUE(index_->Has(Id(content))) << content[0];
+  }
+}
+
+TEST_F(ArchiveIndexTest, SaysThatAMethodOfRar2IsUnknown) {
+  FakeRar rar = {.format = 4, .members = Packed({"abc"})};
+  rar.members[0].version = 20;
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+  EXPECT_THAT(index_->archives()[0].problems, ElementsAre(HasSubstr("RAR 2")));
+}
+
+TEST_F(ArchiveIndexTest, NeedsTheVolumeThatASolidBlockBeginsIn) {
+  std::vector<std::string> contents = {std::string(5000, 'a'), "bbb", "ccc"};
+  FakeRar rar = {.format = 4, .members = Packed(contents), .solid = true};
+  // So that the second volume begins with the second member.
+  std::vector<std::string> volumes = rar.Volumes(rar.members[0].packed->size());
+  for (size_t i = 1; i < volumes.size(); ++i) {
+    ASSERT_NO_FATAL_FAILURE(
+        AddBytes(absl::StrCat("x.part", i + 1, ".rar"), volumes[i]));
+  }
+  index_->ReadVolumes();
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(HasSubstr("A volume before it is missing"),
+                          HasSubstr("A volume is missing")));
+  EXPECT_FALSE(index_->Has(Id("bbb")));
+  EXPECT_THAT(index_->WhyMissing(*InMemory("bbb")),
+              IsOkAndHolds(HasSubstr("has it but cannot be read")));
+}
+
+TEST_F(ArchiveIndexTest, UsesADamagedRarArchiveUpToTheDamage) {
+  std::string_view name = "test_read_format_rar5_multiple_files_solid.rar";
+  ASSERT_NO_FATAL_FAILURE(Add(name));
+  // Behind the block, which comes first.
+  std::vector<ObjectId> files(index_->objects().begin() + 2,
+                              index_->objects().end());
+  ASSERT_THAT(files, SizeIs(4));
+  std::string archive = Text(name);
+  ASSERT_OK_AND_ASSIGN(RarArchive read, ReadRarVolume(*InMemory(archive)));
+  const RarMember::Part &last = read.members.back().parts.at(0);
+  archive[last.offset + last.size / 2] ^= 1;
+  index_ = std::make_unique<ArchiveIndex>(root_);
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", archive));
+  EXPECT_THAT(index_->archives()[0].problems, testing::Not(IsEmpty()));
+  EXPECT_TRUE(index_->Has(files.front()));
+  EXPECT_FALSE(index_->Has(files.back()));
+  MakeAll(index_->objects().size() - 1);
+}
+
+TEST_F(ArchiveIndexTest, FindsVolumesInAnArchive) {
+  // The volumes lie in one block, or each in its own.
+  for (std::string_view name : {"rar_volumes.7z", "rar_volumes_apart.7z"}) {
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    ASSERT_NO_FATAL_FAILURE(Add(name));
+    EXPECT_THAT(index_->archives()[0].problems, IsEmpty()) << name;
+    size_t before = index_->objects().size();
+    MakeAll(before - 1);
+    // What is in them is known already.
+    for (int i = 1; i <= 4; ++i) {
+      ASSERT_NO_FATAL_FAILURE(Add(absl::StrCat(
+          "test_read_format_rar5_multiarchive_solid.part0", i, ".rar")));
+    }
+    index_->ReadVolumes();
+    EXPECT_EQ(index_->objects().size(), before);
+  }
 }
 
 TEST_F(ArchiveIndexTest, SurvivesACoderWithoutAnInput) {

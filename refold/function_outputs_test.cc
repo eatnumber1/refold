@@ -17,6 +17,7 @@
 // An archive's input may also change where its members get other names or other
 // permissions, as when testonly/archives.bzl makes it in another way.
 #include <fcntl.h>
+#include <sys/wait.h>
 
 #include <array>
 #include <cstdint>
@@ -271,6 +272,7 @@ constexpr Pin kPins[] = {
 
 TEST(FunctionOutputsTest, NeverChange) {
   ASSERT_OK_AND_ASSIGN(auto uses, AllUses());
+  const std::set<std::string_view> kInThisProcess = {"gather", "join", "slice"};
   std::set<std::string> found;
   for (const auto &function : AllFunctions(testing::TempDir())) {
     std::string name = absl::StrCat(function->name(), " ", function->version());
@@ -287,6 +289,9 @@ TEST(FunctionOutputsTest, NeverChange) {
       }
       ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
                            function->Open(use.parameters, std::move(opened)));
+      // Those that only put bytes in another order need no process.
+      bool has_process = ::waitpid(-1, nullptr, WNOHANG) == 0;
+      EXPECT_EQ(has_process, !kInThisProcess.contains(function->name()));
       ASSERT_OK_AND_ASSIGN(std::string output, ReadAll(*bytes));
       EXPECT_FALSE(output.empty());
       Add(outputs, output);

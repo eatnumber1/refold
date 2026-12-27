@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/functions.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -16,6 +17,7 @@
 #include "refold/core/pieces.h"
 #include "refold/deflate_pack.h"
 #include "refold/disc_functions.h"
+#include "refold/isolated.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
 
@@ -43,11 +45,18 @@ std::shared_ptr<const Function> JoinFunction() {
 }
 
 Functions AllFunctions(const std::string &scratch) {
-  return {
-      JoinFunction(),         ChdImageFunction(),      SubchannelFunction(),
-      SliceFunction(),        UnpackFunction(scratch), GatherFunction(),
-      UnrarFunction(scratch), Unrar4Function(scratch), ShortGatherFunction(),
-      UnxzFunction(),         DeflatePackFunction()};
+  // Each takes a file number, and memory of its own.
+  constexpr size_t kMostWaiting = 32;
+  Functions functions =
+      Isolated({ChdImageFunction(), UnpackFunction(scratch),
+                UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction(),
+                DeflatePackFunction(), SubchannelFunction()},
+               kMostWaiting);
+  for (const auto &function : {JoinFunction(), SliceFunction(),
+                               GatherFunction(), ShortGatherFunction()}) {
+    functions.push_back(function);
+  }
+  return functions;
 }
 
 }  // namespace refold

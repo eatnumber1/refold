@@ -913,6 +913,49 @@ cc_library(
 )
 
 cc_library(
+    name = "isolated",
+    srcs = ["isolated.cc"],
+    hdrs = ["isolated.h"],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_test(
+    name = "isolated_test",
+    size = "small",
+    srcs = ["isolated_test.cc"],
+    deps = [
+        ":byte_source",
+        ":isolated",
+        ":spool",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "functions",
     srcs = ["functions.cc"],
     hdrs = ["functions.h"],
@@ -920,6 +963,7 @@ cc_library(
         ":archive_functions",
         ":deflate_pack",
         ":disc_functions",
+        ":isolated",
         ":store",
         ":xz_blocks",
         "//refold/core:bytes",

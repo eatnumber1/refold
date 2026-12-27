@@ -26,7 +26,6 @@
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
-#include "refold/zip_plan.h"
 
 namespace refold {
 namespace {
@@ -308,7 +307,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
     const std::shared_ptr<Scratch> &scratch) {
   ObjectPlan plan(scratch);
   Content content = {.name = "", .bytes = bytes};
-  ZipFacts facts;
+  ContainerFacts facts;
   RETURN_IF_ERROR(
       PlanContents(plan, std::span(&content, 1), [&](const Content &inner) {
         return PlanContainer(inner, scratch, facts);
@@ -319,7 +318,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 1, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 2, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

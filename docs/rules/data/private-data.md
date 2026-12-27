@@ -15,6 +15,7 @@ title: Private data stays where it is
 
 - An agent must not copy private data from the machine of the private data.
 - An agent must not write personal information of private data.
+- An agent must not run Bazel with private data.
 - An agent may measure private data on the machine of the private data.
 
 <!-- background -->
@@ -29,6 +30,11 @@ Copying is any way out of that machine: a file, a part of one, a listing, or
 output pasted into a commit, a pull request, a document or a message. Personal
 information is whatever says something about a person. A file or directory name
 can do that, so do not write one down (a reading, not russ's words).
+
+A remote build sends its sources, inputs, command lines, outputs and logs to
+BuildBuddy, so Bazel never gets private data: not as a source, not as an input,
+and not as an argument of `bazel run`. Build the tool with Bazel, then run
+`bazel-bin/refold/measure_7z` itself.
 
 What may leave is a conclusion: counts, sizes, ratios and times over many files,
 which name none of them. It can decide a design, and which [fake

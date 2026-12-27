@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The files of a CD image as one CHD, and where each of them is in it. The
 // sheet that names them (a cue sheet, a GDI or a CloneCD control file) is not
-// in the CHD: it has to be kept as it is.
+// in the CHD: it has to be kept as it is. Neither is subchannel data, which
+// subchannel_codec.h makes far smaller than a CHD can. WriteChd makes a CHD
+// that has it too, for other programs.
 //
 // Nothing here opens a file by its name or decides that the CHD may take the
 // place of the files: whoever does must first read each of them back and
@@ -17,7 +19,6 @@
 #include <string_view>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
@@ -29,8 +30,8 @@ namespace refold {
 
 struct DiscSheet {
   CdSheet sheet;
-  // The file that may be there too, with the subchannel data of all tracks:
-  // only a CloneCD image has one.
+  // The file that may be there too, with the subchannel data of the disc: only
+  // a CloneCD image has one.
   std::optional<std::string> subchannel_name;
 };
 
@@ -58,9 +59,8 @@ struct DiscFile {
   uint64_t size;
 };
 
-// A stretch of the image or of the subchannel data that a CHD has.
+// A stretch of the image that a CHD has.
 struct DiscRange {
-  bool is_subchannel = false;
   uint64_t offset = 0;
   uint64_t size = 0;
 
@@ -69,24 +69,20 @@ struct DiscRange {
 
 struct DiscPlan {
   std::vector<ChdTrack> tracks;
-  // Of each file of the sheet, in its order, and then of the subchannel data
-  // if there is any.
+  // Of each file of the sheet, in its order.
   std::vector<DiscRange> ranges;
 };
 
-// `files` are those of `sheet`, in its order, and `subchannel` is null if there
-// is none. It reads the first sector of each data track whose mode a CloneCD
-// file does not give. The errors are those of ChdTracksOf, and kInvalidArgument
-// if the subchannel data does not have 96 bytes for each sector.
+// `files` are those of `sheet`, in its order. It reads the first sector of each
+// data track whose mode a CloneCD file does not give. The errors are those of
+// ChdTracksOf.
 absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
-                                  std::span<const DiscFile> files,
-                                  const DiscFile *absl_nullable subchannel);
+                                  std::span<const DiscFile> files);
 
 // Writes the CHD of the same files to the empty file `out`, and returns how
 // many bytes that took.
 absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
                                    std::span<const DiscFile> files,
-                                   const DiscFile *absl_nullable subchannel,
                                    const bedrock::FileDescriptor &out);
 
 // Reads the bytes from `offset` of the file that has `range`. kOutOfRange if it

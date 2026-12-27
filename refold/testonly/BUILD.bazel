@@ -70,6 +70,7 @@ cc_binary(
     name = "make_disc",
     srcs = ["make_disc_main.cc"],
     deps = [
+        ":fake_subchannel",
         "//refold:cd_sector",
         "//refold:cd_sheet",
         "@absl//absl/status",
@@ -80,6 +81,13 @@ cc_binary(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:files",
     ],
+)
+
+cc_library(
+    name = "fake_subchannel",
+    srcs = ["fake_subchannel.cc"],
+    hdrs = ["fake_subchannel.h"],
+    deps = ["//refold:cd_sheet"],
 )
 
 cc_library(

@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
-#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -132,8 +131,7 @@ absl::StatusOr<std::vector<size_t>> FindDiscFiles(
 }
 
 absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
-                                  std::span<const DiscFile> files,
-                                  const DiscFile *absl_nullable subchannel) {
+                                  std::span<const DiscFile> files) {
   if (files.size() != sheet.files.size()) {
     return absl::InvalidArgumentError("not all files of the sheet");
   }
@@ -152,29 +150,14 @@ absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
     image_bytes += file.size;
   }
   ASSIGN_OR_RETURN(plan.tracks, ChdTracksOf(sheet, sizes));
-  if (subchannel == nullptr) return plan;
-
-  uint64_t subchannel_bytes = 0;
-  for (ChdTrack &track : plan.tracks) {
-    track.subchannel = ChdTrack::Subchannel::kRwRaw;
-    subchannel_bytes += track.subchannel_bytes();
-  }
-  if (subchannel->size != subchannel_bytes) {
-    return absl::InvalidArgumentError(
-        "the subchannel data does not have 96 bytes for each sector");
-  }
-  plan.ranges.push_back({.is_subchannel = true, .size = subchannel_bytes});
   return plan;
 }
 
 absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
                                    std::span<const DiscFile> files,
-                                   const DiscFile *absl_nullable subchannel,
                                    const bedrock::FileDescriptor &out) {
   JoinedSource image(files);
-  if (subchannel == nullptr) return WriteChd(plan.tracks, image, nullptr, out);
-  FileSource channels(subchannel->file, 0, subchannel->size);
-  return WriteChd(plan.tracks, image, &channels, out);
+  return WriteChd(plan.tracks, image, /*subchannel=*/nullptr, out);
 }
 
 absl::Status ReadDiscFile(ChdReader &chd, const DiscRange &range,
@@ -182,8 +165,7 @@ absl::Status ReadDiscFile(ChdReader &chd, const DiscRange &range,
   if (offset > range.size || out.size() > range.size - offset) {
     return absl::OutOfRangeError("a read past the end of a file of the disc");
   }
-  return range.is_subchannel ? chd.ReadSubchannel(range.offset + offset, out)
-                             : chd.Read(range.offset + offset, out);
+  return chd.Read(range.offset + offset, out);
 }
 
 }  // namespace refold

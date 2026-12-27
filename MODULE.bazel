@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+module(name = "refold")
+
+bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "rules_cc", version = "0.2.25")
+
+# bedrock: system calls, Status helpers and escaping, and the compiler
+# (README.md, "The bedrock pin").
+bazel_dep(name = "bedrock")
+archive_override(
+    module_name = "bedrock",
+    sha256 = "f2db99f2e9efd180975efc091dcebf73999e029bb1d95992a3639593228d50aa",
+    strip_prefix = "bedrock-d92fdffeffd6706e0e9b7185cf27b884c2c8b825",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/d92fdffeffd6706e0e9b7185cf27b884c2c8b825.tar.gz"],
+)
+
+# The pinned clang and libc++ that bedrock is built with.
+llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
+use_repo(llvm, "llvm_toolchain")
+
+register_toolchains("@llvm_toolchain//:all")
+
+http_archive = use_repo_rule(
+    "@bazel_tools//tools/build_defs/repo:http.bzl",
+    "http_archive",
+)
+
+# The LZMA SDK's C decoders and 7z container parser, from 7-Zip's source
+# release (third_party/lzma_sdk/README.md).
+http_archive(
+    name = "lzma_sdk",
+    build_file = "//third_party/lzma_sdk:BUILD.lzma_sdk",
+    sha256 = "9cbde5099c6deb73691b0579063da5827522ccbbcba3f0020fd04e8c8c16c0d4",
+    urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-src.tar.xz"],
+)
+
+# 7-Zip's own program, which makes the archives that the tests read
+# (third_party/7zip/README.md). Nothing links it.
+http_archive(
+    name = "7zip",
+    build_file = "//third_party/7zip:BUILD.7zip",
+    sha256 = "dc99eff5008f1ab79bd7084c68513701547a808a89502bf4133683535ab3c695",
+    urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-linux-x64.tar.xz"],
+)

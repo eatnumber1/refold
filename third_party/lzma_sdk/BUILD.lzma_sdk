@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Only files that say "Public domain" in their first lines: the rest of
+# 7-Zip's source is LGPL (README.md).
+cc_library(
+    name = "lzma_sdk",
+    srcs = [
+        "C/7zArcIn.c",
+        "C/7zBuf.c",
+        "C/7zCrc.c",
+        "C/7zCrcOpt.c",
+        "C/7zDec.c",
+        "C/7zStream.c",
+        "C/Bcj2.c",
+        "C/Bra.c",
+        "C/Bra86.c",
+        "C/CpuArch.c",
+        "C/Delta.c",
+        "C/Lzma2Dec.c",
+        "C/LzmaDec.c",
+        "C/Ppmd7.c",
+        "C/Ppmd7Dec.c",
+    ],
+    hdrs = [
+        "C/7z.h",
+        "C/7zBuf.h",
+        "C/7zCrc.h",
+        "C/7zTypes.h",
+        "C/Bcj2.h",
+        "C/Bra.h",
+        "C/Compiler.h",
+        "C/CpuArch.h",
+        "C/Delta.h",
+        "C/Lzma2Dec.h",
+        "C/LzmaDec.h",
+        "C/Ppmd.h",
+        "C/Ppmd7.h",
+        "C/Precomp.h",
+        "C/RotateDefs.h",
+    ],
+    include_prefix = "lzma_sdk",
+    # The archive's own header may be compressed with PPMd.
+    local_defines = ["Z7_PPMD_SUPPORT"],
+    strip_include_prefix = "C",
+    visibility = ["//visibility:public"],
+)

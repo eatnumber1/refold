@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# MODULE.bazel.lock is never rewritten silently. Change a pin with
+# `bazel mod deps --lockfile_mode=update`.
+common --lockfile_mode=error
+
+# Never fall back to a host compiler: the toolchain is the pinned clang
+# (MODULE.bazel).
+build --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
+# A module in the graph looks for an Android SDK; there is none to find.
+build --repo_env=ANDROID_HOME=
+build --copt=-D_FILE_OFFSET_BITS=64
+# Optimized, with the asserts: the measurement decodes whole collections.
+build --copt=-O2
+build --cxxopt=-fno-exceptions
+build --host_cxxopt=-fno-exceptions
+build --dynamic_mode=off
+
+# Every warning in this repository's code is an error; external code builds
+# with its own flags. The filter is dircachefs's (its .bazelrc explains it).
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Weverything,-Werror,-ferror-limit=0
+build --features=external_include_paths
+# The deny-list, each with its reason.
+# The code is C++23: these say that it is not an older C++.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-c++98-compat
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-c++98-compat-pedantic
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-pre-c++14-compat
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-pre-c++17-compat
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-pre-c++20-compat
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-pre-c++20-compat-pedantic
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-pre-c++23-compat
+# No rule asks for padding to be explicit.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-padded
+# absl_nonnull and absl_nullable are what clang calls an extension.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-nullability-extension
+# It names a copy that was not elided, never a bug.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-nrvo
+# On an enum a default hides -Wswitch for an enumerator someone adds.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-switch-default
+# __COUNTER__ inside the Abseil macros.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-c2y-extensions
+# TEST() and ABSL_FLAG expand to a global constructor, in tests and in the
+# mains of programs only.
+build --per_file_copt=.*_(test|main)\\.cc,-external/.*,-\\x40.*@-Wno-global-constructors
+
+test --test_output=errors
+
+# Coverage of this repository's own code, with the pinned clang's own tools.
+coverage --combined_report=lcov
+coverage --instrumentation_filter=^//refold[/:]
+coverage --experimental_use_llvm_covmap
+coverage --experimental_generate_llvm_lcov

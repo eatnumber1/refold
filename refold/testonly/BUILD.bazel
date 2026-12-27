@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//refold:__pkg__"],
+)
+
+cc_binary(
+    name = "make_members",
+    srcs = ["make_members_main.cc"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+genrule(
+    name = "members",
+    outs = [
+        "code.bin",
+        "mixed.bin",
+        "noise.bin",
+        "text.txt",
+    ],
+    cmd = "$(execpath :make_members) $(execpath text.txt) " +
+          "$(execpath code.bin) $(execpath noise.bin) $(execpath mixed.bin)",
+    tools = [":make_members"],
+)
+
+# The same bytes under another name: a block with both has one long match.
+genrule(
+    name = "noise_again",
+    srcs = ["noise.bin"],
+    outs = ["noise_again.bin"],
+    cmd = "cp $< $@",
+)
+
+# Each archive's 7-Zip switches and members. -mmt=1: more threads could split
+# the streams in another way on another machine. -mtm-: no member's time, so
+# that the archives differ only where encryption makes them.
+ARCHIVES = {
+    "arm": ("-m0=ARM -m1=LZMA2", ["code.bin"]),
+    "arm64": ("-m0=ARM64 -m1=LZMA2", ["code.bin"]),
+    "armt": ("-m0=ARMT -m1=LZMA2", ["code.bin"]),
+    "bcj": ("-m0=BCJ -m1=LZMA:d=64k", ["code.bin"]),
+    "bcj2": ("-mf=BCJ2 -m0=LZMA2", ["code.bin"]),
+    "bzip2": ("-m0=BZip2", ["text.txt"]),
+    "copy": ("-m0=Copy", ["noise.bin"]),
+    "delta": ("-m0=Delta:4 -m1=LZMA2", ["code.bin"]),
+    "encrypted": ("-m0=LZMA2 -psecret", ["text.txt"]),
+    "encrypted_header": ("-m0=LZMA2 -psecret -mhe=on", ["text.txt"]),
+    "end_mark": ("-m0=LZMA:d=64k:eos=on", ["text.txt"]),
+    "ia64": ("-m0=IA64 -m1=LZMA2", ["code.bin"]),
+    # The dictionary is shorter than the block, so the window wraps.
+    "lzma": ("-m0=LZMA:d=64k", ["noise.bin", "text.txt"]),
+    # c=256k begins a new dictionary every 256 KiB. The noise is stored in
+    # chunks of its own.
+    "lzma2": ("-m0=LZMA2:d=64k:c=256k", ["noise.bin", "text.txt"]),
+    # c=16m: one dictionary for the whole block, whose chunks each go on from
+    # the state of the one before.
+    "mixed": ("-m0=LZMA2:d=64k:c=16m", ["mixed.bin"]),
+    "ppc": ("-m0=PPC -m1=LZMA2", ["code.bin"]),
+    "ppmd": ("-m0=PPMd", ["text.txt"]),
+    "repeated": ("-m0=LZMA:d=1m", ["noise.bin", "noise_again.bin"]),
+    "riscv": ("-m0=RISCV -m1=LZMA2", ["code.bin"]),
+    "separate": ("-m0=LZMA2 -ms=off", ["noise.bin", "text.txt"]),
+    "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
+    # 7-Zip stores what it cannot compress.
+    "stored": ("-m0=LZMA2", ["noise.bin"]),
+}
+
+[
+    genrule(
+        name = name + "_archive",
+        srcs = members,
+        outs = [name + ".7z"],
+        cmd = "$(execpath @7zip//:7zzs_bin) a -bso0 -bsp0 -mmt=1 -mtm- " +
+              switches + " $@ $(SRCS)",
+        tools = ["@7zip//:7zzs_bin"],
+    )
+    for name, (switches, members) in ARCHIVES.items()
+]
+
+filegroup(
+    name = "archives",
+    srcs = [name + ".7z" for name in ARCHIVES],
+)
+
+cc_library(
+    name = "test_archives",
+    hdrs = ["test_archives.h"],
+    data = [
+        ":archives",
+        ":members",
+    ],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)

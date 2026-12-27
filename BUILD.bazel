@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Makes the root a package: a module extension that `bazel mod deps` runs
+# (rules_rust's) looks for //:MODULE.bazel.

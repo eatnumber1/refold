@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# 7zzs is the statically linked build of 7zz: it needs nothing of the host.
+filegroup(
+    name = "7zzs_bin",
+    srcs = ["7zzs"],
+    visibility = ["//visibility:public"],
+)

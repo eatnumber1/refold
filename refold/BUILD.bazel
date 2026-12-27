@@ -1,0 +1,342 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:private"])
+
+cc_library(
+    name = "archive_7z",
+    srcs = ["archive_7z.cc"],
+    hdrs = ["archive_7z.h"],
+    deps = [
+        ":sdk",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "archive_paths",
+    srcs = ["archive_paths.cc"],
+    hdrs = ["archive_paths.h"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/status",
+        "@absl//absl/status:status_builder",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:dirents",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+    ],
+)
+
+cc_library(
+    name = "block_decoder",
+    srcs = ["block_decoder.cc"],
+    hdrs = ["block_decoder.h"],
+    deps = [
+        ":archive_7z",
+        ":byte_source",
+        ":lzma_source",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "byte_source",
+    srcs = ["byte_source.cc"],
+    hdrs = ["byte_source.h"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "checkpoint_meter",
+    srcs = ["checkpoint_meter.cc"],
+    hdrs = ["checkpoint_meter.h"],
+    deps = [
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "lzma_source",
+    srcs = ["lzma_source.cc"],
+    hdrs = ["lzma_source.h"],
+    deps = [
+        ":byte_source",
+        ":checkpoint_meter",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "measure",
+    srcs = ["measure.cc"],
+    hdrs = ["measure.h"],
+    deps = [
+        ":archive_7z",
+        ":block_decoder",
+        ":byte_source",
+        ":checkpoint_meter",
+        ":lzma_source",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/time",
+        "@absl//absl/types:span",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+    ],
+)
+
+cc_binary(
+    name = "measure_7z",
+    srcs = ["measure_7z_main.cc"],
+    deps = [
+        ":archive_7z",
+        ":archive_paths",
+        ":measure",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/flags:flag",
+        "@absl//absl/flags:parse",
+        "@absl//absl/flags:usage",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+    ],
+)
+
+cc_library(
+    name = "sdk",
+    srcs = ["sdk.cc"],
+    hdrs = ["sdk.h"],
+    deps = [
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+        "@lzma_sdk",
+    ],
+)
+
+cc_test(
+    name = "archive_7z_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["archive_7z_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":byte_source",
+        ":sdk",
+        "//refold/testonly:test_archives",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "archive_paths_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["archive_paths_test.cc"],
+    deps = [
+        ":archive_paths",
+        "@absl//absl/cleanup",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "block_decoder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["block_decoder_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":block_decoder",
+        ":byte_source",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "byte_source_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["byte_source_test.cc"],
+    deps = [
+        ":byte_source",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "checkpoint_meter_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["checkpoint_meter_test.cc"],
+    deps = [
+        ":checkpoint_meter",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "lzma_source_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["lzma_source_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":byte_source",
+        ":checkpoint_meter",
+        ":lzma_source",
+        ":sdk",
+        "//refold/testonly:test_archives",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/types:span",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+        "@lzma_sdk",
+    ],
+)
+
+cc_test(
+    name = "measure_7z_main_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["measure_7z_main_test.cc"],
+    data = [":measure_7z"],
+    deps = [
+        "//refold/testonly:test_archives",
+        "@absl//absl/cleanup",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "measure_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["measure_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":checkpoint_meter",
+        ":measure",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sdk_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sdk_test.cc"],
+    deps = [
+        ":sdk",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
+        "@googletest//:gtest_main",
+        "@lzma_sdk",
+    ],
+)

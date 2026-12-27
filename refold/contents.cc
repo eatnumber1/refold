@@ -72,7 +72,7 @@ class ContentsPlanner {
       : plan_(plan), contents_(contents), stretches_(contents.size()) {}
 
   // Finds the CD images, and makes them CHDs.
-  absl::Status PlanDiscs();
+  absl::Status PlanDiscs(ContainerPlanner plan_container);
   // Makes the sound of CDs a CHD of one track, or packs it if that is smaller.
   absl::Status PlanAudio();
   absl::Status PlanContainers(ContainerPlanner plan_container);
@@ -84,11 +84,11 @@ class ContentsPlanner {
   // throughout, or of the others.
   absl::Status PackLoose(bool is_read_throughout);
   // `directory` has the contents that lie in the one of the sheet.
-  absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory);
+  absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
+                        ContainerPlanner plan_container);
   // Has one of the contents made from these pieces of its disc.
   absl::Status AddPieces(size_t index, std::span<const FormPiece> pieces,
-                         const std::optional<ObjectId> &chd,
-                         const std::optional<ObjectId> &subchannel);
+                         const DiscObjects &objects);
 
   ObjectPlan &plan_;
   std::span<const Content> contents_;
@@ -96,7 +96,7 @@ class ContentsPlanner {
   std::vector<std::vector<Stretch>> stretches_;
 };
 
-absl::Status ContentsPlanner::PlanDiscs() {
+absl::Status ContentsPlanner::PlanDiscs(ContainerPlanner plan_container) {
   std::map<std::string_view, std::vector<size_t>> directories;
   for (size_t i = 0; i < contents_.size(); ++i) {
     std::string_view name = contents_[i].name;
@@ -106,7 +106,7 @@ absl::Status ContentsPlanner::PlanDiscs() {
   for (const auto &[name, directory] : directories) {
     for (size_t i : directory) {
       if (!IsSheet(contents_[i].name)) continue;
-      absl::Status status = PlanDisc(i, directory);
+      absl::Status status = PlanDisc(i, directory, plan_container);
       if (!IsOfStrangeDisc(status)) RETURN_IF_ERROR(status);
     }
   }
@@ -114,7 +114,8 @@ absl::Status ContentsPlanner::PlanDiscs() {
 }
 
 absl::Status ContentsPlanner::PlanDisc(size_t sheet,
-                                       std::span<const size_t> directory) {
+                                       std::span<const size_t> directory,
+                                       ContainerPlanner plan_container) {
   std::vector<std::string> names;
   size_t sheet_place = 0;
   for (size_t place = 0; place < directory.size(); ++place) {
@@ -138,8 +139,17 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
     return !stretches_[directory[file.first]].empty();
   });
   if (forms.files.empty()) return absl::OkStatus();
-  std::optional<ObjectId> chd;
-  std::optional<ObjectId> subchannel;
+  DiscObjects objects;
+  ASSIGN_OR_RETURN(
+      std::optional<DiscImage> image,
+      PlanDiscImage(
+          forms,
+          [&](size_t place) { return contents_[directory[place]].bytes; },
+          plan_.scratch(), plan_container));
+  if (image.has_value()) {
+    objects.image = image->id;
+    plan_.Add(std::move(image->plan));
+  }
   auto is_used = [&](FormPiece::Source source) {
     return absl::c_any_of(forms.files, [&](const auto &file) {
       return absl::c_linear_search(
@@ -147,25 +157,24 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
     });
   };
   if (forms.chd != nullptr && is_used(FormPiece::Source::kChd)) {
-    ASSIGN_OR_RETURN(chd, plan_.Keep(forms.chd));
+    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(forms.chd));
   }
   if (forms.subchannel != nullptr && is_used(FormPiece::Source::kSubchannel)) {
-    ASSIGN_OR_RETURN(subchannel, plan_.Keep(forms.subchannel));
+    ASSIGN_OR_RETURN(objects.subchannel, plan_.Keep(forms.subchannel));
   }
   for (const auto &[place, pieces] : forms.files) {
-    RETURN_IF_ERROR(AddPieces(directory[place], pieces, chd, subchannel));
+    RETURN_IF_ERROR(AddPieces(directory[place], pieces, objects));
   }
   return absl::OkStatus();
 }
 
-absl::Status ContentsPlanner::AddPieces(
-    size_t index, std::span<const FormPiece> pieces,
-    const std::optional<ObjectId> &chd,
-    const std::optional<ObjectId> &subchannel) {
+absl::Status ContentsPlanner::AddPieces(size_t index,
+                                        std::span<const FormPiece> pieces,
+                                        const DiscObjects &objects) {
   uint64_t offset = 0;
   for (const FormPiece &piece : pieces) {
     Stretch stretch = {.offset = offset, .size = piece.size, .object = {}};
-    std::optional<Making> making = MakingOf(piece, chd, subchannel);
+    std::optional<Making> making = MakingOf(piece, objects);
     if (making.has_value()) {
       ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
                        Slice(contents_[index].bytes, offset, piece.size));
@@ -209,8 +218,9 @@ absl::Status ContentsPlanner::PlanAudio() {
       stretches_[i].push_back({.offset = 0, .size = groups[0], .object = id});
       continue;
     }
-    ASSIGN_OR_RETURN(ObjectId chd, plan_.Keep(forms->chd));
-    RETURN_IF_ERROR(AddPieces(i, forms->files.at(1), chd, std::nullopt));
+    DiscObjects objects;
+    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(forms->chd));
+    RETURN_IF_ERROR(AddPieces(i, forms->files.at(1), objects));
   }
   return absl::OkStatus();
 }
@@ -328,11 +338,57 @@ bool IsSheet(std::string_view name) {
          absl::EndsWithIgnoreCase(name, ".ccd");
 }
 
+absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
+    DiscForms &forms,
+    absl::FunctionRef<std::shared_ptr<const Bytes>(size_t)> bytes_of,
+    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_container) {
+  if (forms.chd == nullptr) return std::nullopt;
+  struct Part {
+    FormPiece *piece;
+    std::shared_ptr<const Bytes> bytes;
+  };
+  std::vector<Part> parts;
+  for (auto &[file, pieces] : forms.files) {
+    uint64_t offset = 0;
+    for (FormPiece &piece : pieces) {
+      if (piece.source == FormPiece::Source::kChd) {
+        ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                         Slice(bytes_of(file), offset, piece.size));
+        parts.push_back({.piece = &piece, .bytes = std::move(bytes)});
+      }
+      offset += piece.size;
+    }
+  }
+  // Another sheet has them already.
+  if (parts.empty()) return std::nullopt;
+  // Two are at one place only if the first is empty.
+  absl::c_sort(parts, [](const Part &a, const Part &b) {
+    return std::pair(a.piece->offset, a.piece->size) <
+           std::pair(b.piece->offset, b.piece->size);
+  });
+  std::vector<std::shared_ptr<const Bytes>> bytes;
+  for (const Part &part : parts) bytes.push_back(part.bytes);
+  Content content = {.name = "", .bytes = nullptr};
+  ASSIGN_OR_RETURN(content.bytes, Join(std::move(bytes)));
+  DiscImage image = {.plan = ObjectPlan(scratch), .id = {}};
+  ASSIGN_OR_RETURN(image.id, PlanContents(image.plan, std::span(&content, 1),
+                                          plan_container));
+  if (image.plan.stored_bytes() >= forms.chd->size()) return std::nullopt;
+  forms.chd = nullptr;
+  uint64_t end = 0;
+  for (const Part &part : parts) {
+    part.piece->source = FormPiece::Source::kImage;
+    part.piece->offset = end;
+    end += part.piece->size;
+  }
+  return image;
+}
+
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container) {
   ContentsPlanner planner(plan, contents);
-  RETURN_IF_ERROR(planner.PlanDiscs());
+  RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
   RETURN_IF_ERROR(planner.PlanAudio());
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
   return planner.Finish();

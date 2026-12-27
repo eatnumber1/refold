@@ -37,6 +37,8 @@ struct FormPiece {
     kChd,
     // All that `subchannel` unpacks to.
     kSubchannel,
+    // Another object that has the image, from `offset` on (contents.h).
+    kImage,
   };
   Source source = Source::kFile;
   uint64_t offset = 0;
@@ -72,11 +74,16 @@ absl::StatusOr<DiscForms> MakeDiscForms(
     absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open,
     FileMaker make_file);
 
-// How the store makes a piece from the two, once they are objects. nullopt for
-// one that is only the file itself.
+// What the files are made from, once it is in objects.
+struct DiscObjects {
+  std::optional<ObjectId> chd;
+  std::optional<ObjectId> subchannel;
+  std::optional<ObjectId> image;
+};
+// How the store makes a piece from them. nullopt for one that is only the file
+// itself.
 std::optional<Making> MakingOf(const FormPiece &piece,
-                               const std::optional<ObjectId> &chd,
-                               const std::optional<ObjectId> &subchannel);
+                               const DiscObjects &objects);
 
 }  // namespace refold
 

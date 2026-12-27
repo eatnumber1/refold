@@ -19,6 +19,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "refold/archive_functions.h"
 #include "refold/byte_source.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
@@ -153,19 +154,22 @@ absl::StatusOr<DiscForms> MakeDiscForms(
 }
 
 std::optional<Making> MakingOf(const FormPiece &piece,
-                               const std::optional<ObjectId> &chd,
-                               const std::optional<ObjectId> &subchannel) {
+                               const DiscObjects &objects) {
   switch (piece.source) {
     case FormPiece::Source::kFile:
       return std::nullopt;
     case FormPiece::Source::kChd:
       return Making{.function = ChdImageFunction(),
                     .parameters = ChdImageParameters(piece.offset, piece.size),
-                    .inputs = {chd.value()}};
+                    .inputs = {objects.chd.value()}};
     case FormPiece::Source::kSubchannel:
       return Making{.function = SubchannelFunction(),
                     .parameters = "",
-                    .inputs = {subchannel.value()}};
+                    .inputs = {objects.subchannel.value()}};
+    case FormPiece::Source::kImage:
+      return Making{.function = SliceFunction(),
+                    .parameters = SliceParameters(piece.offset, piece.size),
+                    .inputs = {objects.image.value()}};
   }
 }
 

@@ -420,6 +420,9 @@ TEST_F(RecompressZipTest, OfTwoSheetsOfOneDiscOnlyOneMakesACHD) {
   StoredContainer two;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), two));
   EXPECT_LT(two.stored_bytes, one.stored_bytes + 10'000);
+  // The second sheet's image has nothing left to be.
+  ASSERT_OK_AND_ASSIGN(ObjectId empty, IdOf(*InMemory("")));
+  EXPECT_THAT(store_->FindRecipe(empty), IsOkAndHolds(std::nullopt));
 }
 
 TEST_F(RecompressZipTest, WhatIsNoZipIsRefused) {

@@ -637,7 +637,7 @@ TEST_F(RefoldTest, ListsTheFunctionsThatTheStoreNeeds) {
   ASSERT_OK_AND_ASSIGN(Result functions, Refold({"functions"}));
   EXPECT_EQ(functions.status, 0);
   EXPECT_EQ(functions.output,
-            "{\"function\":\"chd-image\",\"version\":1,\"objects\":1,"
+            "{\"function\":\"unxz\",\"version\":1,\"objects\":1,"
             "\"known\":true}\n");
 }
 

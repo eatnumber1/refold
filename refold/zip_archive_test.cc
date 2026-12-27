@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -244,6 +245,20 @@ TEST(ReadLocalHeaderTest, RefusesAMemberThatHasNoRoom) {
   EXPECT_THAT(header_of(zip, 0), IsOk());
   EXPECT_THAT(header_of(zip, 1),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("no room")));
+}
+
+TEST(ReadZipArchiveTest, KnowsTorrentZipsOwnZipFromOthers) {
+  for (const auto &[name, mark] :
+       std::vector<std::pair<std::string_view, ZipMark>>{
+           {"torrentzip.zip", ZipMark::kTorrentZip},
+           {"info_zip.zip", ZipMark::kNone},
+           {"7zip_deflate.zip", ZipMark::kNone}}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile(name));
+    ASSERT_OK_AND_ASSIGN(ZipArchive archive, ReadZipArchive(file));
+    EXPECT_THAT(archive.members, SizeIs(2));
+    EXPECT_EQ(archive.mark, mark);
+  }
 }
 
 TEST(ReadLocalHeaderTest, SkipsTheHeaderOfLzma) {

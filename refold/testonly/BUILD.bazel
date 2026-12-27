@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load(":zips.bzl", "zip_of")
 
 package(
     default_testonly = True,
@@ -262,25 +263,46 @@ cc_binary(
     for name, (switches, members) in ARCHIVES.items()
 ]
 
-# Zip archives, for what fake_zip.h does not make.
+# Zip archives, of the programs that make them: each one's program, switches and
+# members.
 ZIPS = {
-    "bzip2": ("-mm=BZip2", ["text.txt"]),
-    "deflate64": ("-mm=Deflate64", ["text.txt"]),
-    "encrypted": ("-mm=Deflate -psecret", ["text.txt"]),
-    "lzma": ("-mm=LZMA", ["text.txt"]),
+    "7zip_deflate": ("7zip", ["-mm=Deflate"], ["noise.bin", "text.txt"]),
+    "bzip2": ("7zip", ["-mm=BZip2"], ["text.txt"]),
+    "deflate64": ("7zip", ["-mm=Deflate64"], ["text.txt"]),
+    "encrypted": ("7zip", ["-mm=Deflate", "-psecret"], ["text.txt"]),
+    "info_zip": ("info_zip", ["-X"], ["text.txt", "noise.bin"]),
+    "lzma": ("7zip", ["-mm=LZMA"], ["text.txt"]),
+    "torrentzip": ("torrentzip", [], ["text.txt", "noise.bin"]),
 }
 
 [
-    genrule(
+    zip_of(
         name = name + "_zip",
-        srcs = members,
-        outs = [name + ".zip"],
-        cmd = "$(execpath @7zip//:7zzs_bin) a -tzip -bso0 -bsp0 -mmt=1 " +
-              switches + " $@ $(SRCS)",
-        tools = ["@7zip//:7zzs_bin"],
+        out = name + ".zip",
+        members = members,
+        program = program,
+        switches = switches,
     )
-    for name, (switches, members) in ZIPS.items()
+    for name, (program, switches, members) in ZIPS.items()
 ]
+
+cc_binary(
+    name = "make_zip",
+    srcs = ["make_zip_main.cc"],
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = ["-static"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
 
 # Names that 7-Zip only gives to a file that is in an archive already: one of
 # another file, and two outside the directory it is unpacked to.

@@ -11,6 +11,11 @@ build --repo_env=ANDROID_HOME=
 build --copt=-D_FILE_OFFSET_BITS=64
 # Optimized, with the asserts: the measurement decodes whole collections.
 build --copt=-O2
+# Floating point is done as it is written, for the models that stored data
+# depends on (refold/exact_float.h): no two operations become one, and no
+# square root calls the math library.
+build --copt=-ffp-contract=off
+build --copt=-fno-math-errno
 build --cxxopt=-fno-exceptions
 build --host_cxxopt=-fno-exceptions
 build --dynamic_mode=off

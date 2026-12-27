@@ -112,6 +112,16 @@ http_archive(
     urls = ["https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz"],
 )
 
+# Floating point made of integers, which says what the machine's has to give
+# (third_party/softfloat/README.md).
+http_archive(
+    name = "softfloat",
+    build_file = "//third_party/softfloat:BUILD.softfloat",
+    sha256 = "c0535b9b8cf9871c20d6cc9f4dd9762e4f5260e1a573ae475bb2e7e80ce5a391",
+    strip_prefix = "berkeley-softfloat-3-c7108fe3ed4138751b141840b1cc359af0f1d445",
+    urls = ["https://github.com/ucb-bar/berkeley-softfloat-3/archive/c7108fe3ed4138751b141840b1cc359af0f1d445.tar.gz"],
+)
+
 # FFmpeg's own program, which makes the pictures that a test compares with
 # (third_party/ffmpeg/README.md). Nothing links it.
 http_archive(

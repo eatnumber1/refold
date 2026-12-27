@@ -42,6 +42,9 @@ ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
           "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
           "not checked: only a whole object can be");
+ABSL_FLAG(std::vector<std::string>, archives, {},
+          "for ingest: archives, or directories that have some, separated by "
+          "commas; a file of the tree that one of them has is made from it");
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize and restore: say what "
           "would be written, and write nothing");
@@ -88,14 +91,32 @@ std::vector<std::string> Escaped(std::vector<std::string> texts) {
 }
 
 absl::Status Ingest(Store &store, std::string_view path) {
+  std::vector<std::string> archives = absl::GetFlag(FLAGS_archives);
+  bool has_archives = !archives.empty();
   ASSIGN_OR_RETURN(IngestedTree tree,
-                   IngestTree(store, absl::GetFlag(FLAGS_store),
-                              std::string(path), absl::GetFlag(FLAGS_dry_run)));
-  return WriteLine({{"tree", bedrock::EscapeBytes(path)},
-                    {"manifest", tree.manifest.Hex()},
-                    {"inodes", tree.inodes},
-                    {"size", tree.bytes},
-                    {"not_looked_for", Escaped(tree.not_looked_for)}});
+                   IngestTree(store, std::string(path),
+                              {.store_path = absl::GetFlag(FLAGS_store),
+                               .archives = std::move(archives),
+                               .dry_run = absl::GetFlag(FLAGS_dry_run)}));
+  for (const SearchedArchive &archive : tree.archives) {
+    RETURN_IF_ERROR(WriteLine({{"archive", bedrock::EscapeBytes(archive.path)},
+                               {"object", archive.id.Hex()},
+                               {"files", archive.files},
+                               {"stored", archive.is_stored},
+                               {"problems", Escaped(archive.problems)}}));
+  }
+  for (const LooseFile &file : tree.loose) {
+    RETURN_IF_ERROR(WriteLine({{"path", bedrock::EscapeBytes(file.path)},
+                               {"size", file.size},
+                               {"loose", bedrock::EscapeBytes(file.reason)}}));
+  }
+  Json line = {{"tree", bedrock::EscapeBytes(path)},
+               {"manifest", tree.manifest.Hex()},
+               {"inodes", tree.inodes},
+               {"size", tree.bytes},
+               {"not_looked_for", Escaped(tree.not_looked_for)}};
+  if (has_archives) line["size_from_archives"] = tree.from_archives;
+  return WriteLine(line);
 }
 
 absl::Status Materialize(Store &store, std::string_view text,
@@ -203,15 +224,36 @@ absl::Status Explain(Store &store, std::string_view text) {
   return absl::OkStatus();
 }
 
-absl::Status Verify(Store &store, std::string_view text) {
-  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
-  absl::Status status = store.Verify(id);
-  Json line = {{"object", id.Hex()}, {"ok", status.ok()}};
-  if (!status.ok()) {
-    line["error"] = bedrock::EscapeBytes(status.ToString());
+// All that the store has if none is named.
+absl::Status Verify(Store &store, std::span<const std::string> texts) {
+  std::vector<ObjectId> ids;
+  if (texts.empty()) {
+    ASSIGN_OR_RETURN(ids, store.List());
   }
-  RETURN_IF_ERROR(WriteLine(line));
-  return status;
+  uint64_t failed = 0;
+  for (const std::string &text : texts) {
+    absl::StatusOr<ObjectId> id = ParseId(text);
+    if (id.ok()) {
+      ids.push_back(*id);
+      continue;
+    }
+    ++failed;
+    RETURN_IF_ERROR(
+        WriteLine({{"object", bedrock::EscapeBytes(text)},
+                   {"ok", false},
+                   {"error", bedrock::EscapeBytes(id.status().ToString())}}));
+  }
+  RETURN_IF_ERROR(store.VerifyEach(
+      ids, [&](const ObjectId &id, const absl::Status &status) {
+        Json line = {{"object", id.Hex()}, {"ok", status.ok()}};
+        if (!status.ok()) {
+          ++failed;
+          line["error"] = bedrock::EscapeBytes(status.ToString());
+        }
+        return WriteLine(line);
+      }));
+  if (failed == 0) return absl::OkStatus();
+  return absl::DataLossError(absl::StrCat(failed, " objects failed"));
 }
 
 absl::Status Restore(Store &store, std::string_view text) {
@@ -227,12 +269,12 @@ absl::Status Restore(Store &store, std::string_view text) {
 
 struct Command {
   std::string_view name;
-  // For each argument. Null for materialize, which takes two.
+  // For each argument. Null for those that take them together.
   absl::Status (*run)(Store &store, std::string_view argument);
 };
 constexpr Command kCommands[] = {
     {"put", Put},         {"ingest", Ingest},      {"recompress", Recompress},
-    {"cat", Cat},         {"explain", Explain},    {"verify", Verify},
+    {"cat", Cat},         {"explain", Explain},    {"verify", nullptr},
     {"restore", Restore}, {"materialize", nullptr}};
 
 int Fail(const absl::Status &status, int exit_status) {
@@ -258,25 +300,24 @@ int Main(Arguments arguments) {
                       command->run == Recompress) &&
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
-      path, AllFunctions(),
+      path, AllFunctions(path),
       makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail);
   if (!store.ok()) return Fail(store.status(), kBadUsage);
 
   std::vector<std::string> objects(arguments.begin() + 1, arguments.end());
-  if (command->run == Verify && objects.empty()) {
-    absl::StatusOr<std::vector<ObjectId>> all = (*store)->List();
-    if (!all.ok()) return Fail(all.status(), kSomeFailed);
-    for (const ObjectId &id : *all) objects.push_back(id.Hex());
-  } else if (objects.empty()) {
+  bool is_verify = command->name == "verify";
+  if (objects.empty() && !is_verify) {
     return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
   }
   if (command->run == nullptr) {
-    if (objects.size() != 2) {
+    if (!is_verify && objects.size() != 2) {
       return Fail(absl::InvalidArgumentError(
                       "materialize takes a manifest and a directory"),
                   kBadUsage);
     }
-    absl::Status status = Materialize(**store, objects[0], objects[1]);
+    absl::Status status = is_verify
+                              ? Verify(**store, objects)
+                              : Materialize(**store, objects[0], objects[1]);
     if (!status.ok()) return Fail(status, kSomeFailed);
     objects.clear();
   }
@@ -300,7 +341,7 @@ int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
-      "       refold --store=DIR ingest TREE...\n"
+      "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR recompress SHEET...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"

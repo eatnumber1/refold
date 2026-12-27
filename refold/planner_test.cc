@@ -67,7 +67,8 @@ class PlannerTest : public testing::Test {
   void SetUp() override {
     ASSERT_OK_AND_ASSIGN(std::string root, bedrock::MakeTempDirectory(
                                                testing::TempDir(), "refold"));
-    ASSERT_OK_AND_ASSIGN(store_, Store::Open(root + "/store", AllFunctions()));
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root + "/store", AllFunctions(root)));
     for (int i = 0; image_.size() < kSectors * 2352; ++i) {
       absl::StrAppend(&image_, i);
     }

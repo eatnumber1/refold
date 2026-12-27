@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/archive_7z.h"
 
-#include <sys/stat.h>
-#include <sys/types.h>
-
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +13,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/hash/hash.h"
@@ -25,6 +24,8 @@
 #include "bedrock/syscalls.h"
 #include "lzma_sdk/7z.h"
 #include "lzma_sdk/7zTypes.h"
+#include "refold/core/bytes.h"
+#include "refold/file_bytes.h"
 #include "refold/member_name.h"
 #include "refold/sdk.h"
 
@@ -35,8 +36,7 @@ namespace {
 struct SdkFile {
   // First, so that the SDK's pointer to it is a pointer to the whole.
   ISeekInStream interface;
-  const bedrock::FileDescriptor *file;
-  Int64 size;
+  const Bytes *absl_nonnull file;
   Int64 position = 0;
   // The first failed read, which the SDK's error code cannot carry.
   absl::Status status;
@@ -48,14 +48,15 @@ SdkFile &FromInterface(ISeekInStreamPtr interface) {
 
 SRes ReadSdkFile(ISeekInStreamPtr interface, void *buffer, size_t *size) {
   SdkFile &file = FromInterface(interface);
-  absl::StatusOr<size_t> count = bedrock::syscalls::pread(
-      *file.file, buffer, *size, static_cast<off_t>(file.position));
-  if (!count.ok()) {
-    file.status.Update(count.status());
-    return SZ_ERROR_READ;
-  }
-  *size = *count;
-  file.position += static_cast<Int64>(*count);
+  // The SDK reads past the end to find it, but never before the beginning.
+  uint64_t position = static_cast<uint64_t>(file.position);
+  uint64_t end = file.file->size();
+  *size = static_cast<size_t>(
+      std::min<uint64_t>(*size, position < end ? end - position : 0));
+  file.status = file.file->ReadAt(
+      position, bedrock::SpanOf(static_cast<uint8_t *>(buffer), *size));
+  if (!file.status.ok()) return SZ_ERROR_READ;
+  file.position += static_cast<Int64>(*size);
   return SZ_OK;
 }
 
@@ -69,9 +70,11 @@ SRes SeekSdkFile(ISeekInStreamPtr interface, Int64 *position, ESzSeek origin) {
       base = file.position;
       break;
     case SZ_SEEK_END:
-      base = file.size;
+      base = static_cast<Int64>(file.file->size());
       break;
   }
+  // A damaged header may lead anywhere.
+  if (*position < -base) return SZ_ERROR_ARCHIVE;
   file.position = base + *position;
   *position = file.position;
   return SZ_OK;
@@ -233,11 +236,9 @@ ArchiveFacts FactsOf(const CSzArEx &archive) {
 
 }  // namespace
 
-absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file) {
-  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
+absl::StatusOr<Archive7z> ReadArchive7z(const Bytes &file) {
   SdkFile sdk_file = {.interface = {.Read = &ReadSdkFile, .Seek = &SeekSdkFile},
                       .file = &file,
-                      .size = stat.st_size,
                       .status = {}};
   constexpr size_t kLookBuffer = size_t{1} << 16;
   std::vector<Byte> buffer(kLookBuffer);
@@ -263,6 +264,11 @@ absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file) {
     blocks.blocks.push_back(BlockOf(archive, i));
   }
   return blocks;
+}
+
+absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadArchive7z(*bytes);
 }
 
 }  // namespace refold

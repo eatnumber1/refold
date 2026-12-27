@@ -25,11 +25,14 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/synchronization/mutex.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
@@ -100,6 +103,12 @@ class Store {
   // Reads the object, and all that it is made from, from the disk to its end.
   // kDataLoss if one of them is not what its id says.
   absl::Status Verify(const ObjectId &id) const;
+  // The same for each of `ids`, one after what it is made from, so that what
+  // many share is read once. Stops at the first error of `report`.
+  absl::Status VerifyEach(std::span<const ObjectId> ids,
+                          absl::FunctionRef<absl::Status(
+                              const ObjectId &id, const absl::Status &status)>
+                              report) const;
 
   // Stores the bytes that the object's recipe makes, in place of any that are
   // stored, which may be damaged. kFailedPrecondition if there is no recipe.
@@ -147,6 +156,9 @@ class Store {
                                                    Care care,
                                                    const Recipes &before,
                                                    Opened &opened) const;
+  // The function that the recipe names.
+  absl::StatusOr<const Function *absl_nonnull> FunctionOf(
+      const Recipe &recipe) const;
   absl::StatusOr<std::shared_ptr<const Bytes>> Make(const Recipe &recipe,
                                                     Care care,
                                                     const Recipes &before,
@@ -166,6 +178,27 @@ class Store {
   bedrock::FileDescriptor directory_;
   std::shared_ptr<FilePool> files_;
   Functions functions_;
+
+  // Objects that were made by a function that keeps its work, those used last
+  // at the end, so that ten thousand files of one solid archive are not ten
+  // thousand times the work of the last. Empty at the beginning and the end of
+  // each call that changes the store: what was made of removed bytes, or by a
+  // recipe that was not taken, is not used again.
+  class Kept {
+   public:
+    std::shared_ptr<const Bytes> Find(const ObjectId &id);
+    void Keep(const ObjectId &id, std::shared_ptr<const Bytes> bytes);
+    void Clear();
+
+   private:
+    struct Object {
+      ObjectId id;
+      std::shared_ptr<const Bytes> bytes;
+    };
+    absl::Mutex mutex_;
+    std::vector<Object> objects_ ABSL_GUARDED_BY(mutex_);
+  };
+  mutable Kept kept_;
 };
 
 }  // namespace refold

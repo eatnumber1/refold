@@ -56,7 +56,8 @@ class MaterializeTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "materialize"));
     ASSERT_THAT(bedrock::MakeDirectory(At("")), IsOk());
-    ASSERT_OK_AND_ASSIGN(store_, Store::Open(root_ + "/store", AllFunctions()));
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
   std::string At(std::string_view name) const {
@@ -76,9 +77,9 @@ class MaterializeTest : public testing::Test {
                 IsOk());
   }
   absl::StatusOr<ObjectId> Ingest() {
-    ASSIGN_OR_RETURN(IngestedTree tree,
-                     IngestTree(*store_, root_ + "/store", root_ + "/tree",
-                                /*dry_run=*/false));
+    ASSIGN_OR_RETURN(
+        IngestedTree tree,
+        IngestTree(*store_, root_ + "/tree", {.store_path = root_ + "/store"}));
     return tree.manifest;
   }
   absl::StatusOr<MaterializedTree> Materialize(const ObjectId &manifest,

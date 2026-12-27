@@ -14,6 +14,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -68,6 +69,7 @@ struct ZipArchive {
 };
 
 // kInvalidArgument if it is not a zip archive.
+absl::StatusOr<ZipArchive> ReadZipArchive(const Bytes &file);
 absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file);
 
 // What only the header in front of a member says.
@@ -81,6 +83,8 @@ struct ZipLocalHeader {
   uint64_t packed_begin = 0;
 };
 
+absl::StatusOr<ZipLocalHeader> ReadLocalHeader(const Bytes &file,
+                                               const ZipMember &member);
 absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
     const bedrock::FileDescriptor &file, const ZipMember &member);
 

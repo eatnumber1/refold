@@ -31,6 +31,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(
 absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
     bedrock::FileDescriptor file, ReadFrom from = ReadFrom::kAnywhere);
 
+// The same of a file of any type that stays the caller's, and must outlive it.
+absl::StatusOr<std::unique_ptr<const Bytes>> BorrowFile(
+    const bedrock::FileDescriptor &file);
+
 }  // namespace refold
 
 #endif  // REFOLD_FILE_BYTES_H_

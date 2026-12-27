@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load(":rar.bzl", "rar_archive")
 
@@ -135,5 +136,89 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+write_file(
+    name = "small_text",
+    out = "small.txt",
+    content = ["some text, some text, a text and text and text and a"] * 2,
+)
+
+# Archives that the test names, of other files.
+OTHERS = {
+    "disc": [
+        "//refold/testonly:discs/clone.ccd",
+        "//refold/testonly:discs/clone.img",
+        "//refold/testonly:discs/clone.sub",
+    ],
+    "zip_inside": [
+        "text.txt",
+        "//refold/testonly:disc.zip",
+    ],
+    "small": ["small.txt"],
+}
+
+[
+    rar_archive(
+        name = name,
+        srcs = files,
+        switches = [
+            "-m3",
+            "-mt1",
+        ],
+    )
+    for name, files in OTHERS.items()
+]
+
+# rar packs a file without bytes to a few that those behind it need.
+[
+    write_file(
+        name = name + "_text",
+        out = name + ".txt",
+        content = [],
+    )
+    for name in [
+        "empty",
+        "empty_too",
+    ]
+]
+
+rar_archive(
+    name = "with_empty_files",
+    srcs = [
+        "empty.txt",
+        "text.txt",
+        "empty_too.txt",
+        "code.bin",
+    ],
+    switches = [
+        "-m3",
+        "-mt1",
+        "-s",
+    ],
+)
+
+# The last volume does not say which one it is.
+rar_archive(
+    name = "volumes_without_end",
+    srcs = INPUTS,
+    switches = [
+        "-m3",
+        "-mt1",
+        "-en",
+        "-v150k",
+    ],
+)
+
+# As NAME.rar, NAME.r00 and so on.
+rar_archive(
+    name = "old_names",
+    srcs = INPUTS,
+    switches = [
+        "-m3",
+        "-mt1",
+        "-v150k",
+        "-vn",
     ],
 )

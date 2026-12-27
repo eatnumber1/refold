@@ -207,21 +207,7 @@ absl::Status RecompressSheet(Store &store, std::string_view path) {
   return WriteLine(line);
 }
 
-absl::Status RecompressArchive(Store &store, std::string_view path) {
-  absl::StatusOr<StoredZip> zip =
-      RecompressZip(store, std::string(path),
-                    {.scratch = absl::GetFlag(FLAGS_store),
-                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
-  Json line = {{"zip", bedrock::EscapeBytes(path)}, {"ok", zip.ok()}};
-  if (!zip.ok()) {
-    line["error"] = bedrock::EscapeBytes(zip.status().ToString());
-    RETURN_IF_ERROR(WriteLine(line));
-    return zip.status();
-  }
-  const ZipFacts &facts = zip->facts;
-  line["object"] = zip->id.Hex();
-  line["size"] = zip->size;
-  line["stored_size"] = zip->stored_bytes;
+void AddZipFacts(const ZipFacts &facts, Json &line) {
   line["archives"] = facts.archives;
   line["archives_without_directory"] = facts.without_directory;
   line["members"] = facts.members;
@@ -234,13 +220,73 @@ absl::Status RecompressArchive(Store &store, std::string_view path) {
   line["other_members"] = facts.other_members;
   line["rebuilt_size"] = facts.rebuilt_bytes;
   line["record_size"] = facts.record_bytes;
+}
+
+void AddRarFacts(const RarFacts &facts, Json &line) {
+  line["archives"] = facts.archives;
+  line["unreadable_archives"] = facts.unreadable_archives;
+  line["members"] = facts.members;
+  line["stored_members"] = facts.stored_members;
+  line["rebuilt_members"] = facts.rebuilt_members;
+  line["unpredictable_members"] = facts.unpredictable_members;
+  line["damaged_members"] = facts.damaged_members;
+  line["too_long_members"] = facts.too_long_members;
+  line["other_members"] = facts.other_members;
+  line["rebuilt_size"] = facts.rebuilt_bytes;
+  line["record_size"] = facts.record_bytes;
+}
+
+absl::Status RecompressZipFile(Store &store, std::string_view path) {
+  absl::StatusOr<StoredZip> zip =
+      RecompressZip(store, std::string(path),
+                    {.scratch = absl::GetFlag(FLAGS_store),
+                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
+  Json line = {{"zip", bedrock::EscapeBytes(path)}, {"ok", zip.ok()}};
+  if (!zip.ok()) {
+    line["error"] = bedrock::EscapeBytes(zip.status().ToString());
+    RETURN_IF_ERROR(WriteLine(line));
+    return zip.status();
+  }
+  line["object"] = zip->id.Hex();
+  line["size"] = zip->size;
+  line["stored_size"] = zip->stored_bytes;
+  AddZipFacts(zip->facts.zips, line);
+  if (zip->facts.rars.archives != 0) AddRarFacts(zip->facts.rars, line["rars"]);
   return WriteLine(line);
 }
 
-// A disc is named by its sheet. Anything else has to be a zip archive.
+absl::Status RecompressRarFile(Store &store, std::string_view path) {
+  absl::StatusOr<StoredRar> rar =
+      RecompressRar(store, std::string(path),
+                    {.scratch = absl::GetFlag(FLAGS_store),
+                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
+  Json line = {{"rar", bedrock::EscapeBytes(path)}, {"ok", rar.ok()}};
+  if (!rar.ok()) {
+    line["error"] = bedrock::EscapeBytes(rar.status().ToString());
+    RETURN_IF_ERROR(WriteLine(line));
+    return rar.status();
+  }
+  for (const StoredFile &volume : rar->volumes) {
+    RETURN_IF_ERROR(WriteLine({{"object", volume.id.Hex()},
+                               {"name", bedrock::EscapeBytes(volume.name)},
+                               {"size", volume.size}}));
+  }
+  line["volumes"] = rar->volumes.size();
+  line["size"] = rar->size;
+  line["stored_size"] = rar->stored_bytes;
+  AddRarFacts(rar->facts.rars, line);
+  if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
+  return WriteLine(line);
+}
+
+// A disc is named by its sheet, and a rar archive by any of its volumes.
+// Anything else has to be a zip archive.
 absl::Status Recompress(Store &store, std::string_view path) {
-  return NamesDisc(path) ? RecompressSheet(store, path)
-                         : RecompressArchive(store, path);
+  if (NamesDisc(path)) return RecompressSheet(store, path);
+  // A file that cannot be read fails there again.
+  absl::StatusOr<bool> is_rar = IsRar(std::string(path));
+  return is_rar.ok() && *is_rar ? RecompressRarFile(store, path)
+                                : RecompressZipFile(store, path);
 }
 
 absl::Status Cat(Store &store, std::string_view text) {
@@ -546,7 +592,7 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR locate FILE...\n"
       "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
-      "       refold --store=DIR recompress SHEET|ZIP...\n"
+      "       refold --store=DIR recompress SHEET|ZIP|RAR...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"
       "       refold --store=DIR verify [OBJECT...]\n"

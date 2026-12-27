@@ -364,6 +364,35 @@ TEST_F(RefoldTest, RecompressesAZipAndGivesItBack) {
   EXPECT_THAT(result.output, HasSubstr("\"ok\":false,\"error\":"));
 }
 
+TEST_F(RefoldTest, RecompressesTheVolumesOfARar) {
+  const std::string kRar = "refold/testonly/rar/old_names/old_names.r00";
+  ASSERT_OK_AND_ASSIGN(std::string volume, bedrock::ReadFileToString(kRar));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(volume)));
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kRar}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(
+      result.output,
+      AllOf(HasSubstr(absl::StrCat("{\"object\":\"", id.Hex(),
+                                   "\",\"name\":\"old_names.r00\",\"size\":",
+                                   volume.size(), "}\n")),
+            HasSubstr("\"name\":\"old_names.rar\""),
+            HasSubstr(absl::StrCat("{\"rar\":\"", kRar, "\",\"ok\":true,")),
+            HasSubstr("\"members\":5,")));
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_TRUE(cat.output == volume);
+  // Without the one between them.
+  for (std::string_view name : {".rar", ".r01"}) {
+    ASSERT_OK_AND_ASSIGN(volume, bedrock::ReadFileToString(absl::StrCat(
+                                     kRar.substr(0, kRar.size() - 4), name)));
+    ASSERT_THAT(
+        bedrock::WriteStringToFile(absl::StrCat(root_, "/a", name), volume),
+        IsOk());
+  }
+  ASSERT_OK_AND_ASSIGN(result, Refold({"recompress", root_ + "/a.rar"}));
+  EXPECT_EQ(result.status, 1);
+  EXPECT_THAT(result.output, HasSubstr("\"ok\":false,\"error\":"));
+}
+
 TEST_F(RefoldTest, SaysWhatTheSheetCallsATrack) {
   const std::string kDisc = root_ + "/disc";
   ASSERT_THAT(bedrock::syscalls::mkdir(kDisc, 0700), IsOk());

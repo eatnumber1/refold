@@ -6,21 +6,35 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "absl/status/statusor.h"
 #include "refold/contents.h"
+#include "refold/core/bytes.h"
 #include "refold/object_plan.h"
+#include "refold/rar_plan.h"
 #include "refold/scratch.h"
 #include "refold/zip_plan.h"
 
 namespace refold {
+
+// Of a container and of those inside it, by their kind.
+struct ContainerFacts {
+  ZipFacts zips;
+  RarFacts rars;
+};
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes
 // the object that has them. Whether it is any smaller is for the caller to look
 // at. nullopt if it is of no kind that is known. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
     const Content &content, const std::shared_ptr<Scratch> &scratch,
-    ZipFacts &facts);
+    ContainerFacts &facts);
+
+// The same of the volumes of one rar archive, as PlanRar takes them.
+absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
+    std::span<const std::shared_ptr<const Bytes>> volumes,
+    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts);
 
 }  // namespace refold
 

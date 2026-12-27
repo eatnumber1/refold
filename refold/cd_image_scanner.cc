@@ -149,6 +149,43 @@ absl::Status EncoderError(const FLAC__StreamEncoder &encoder) {
 
 }  // namespace
 
+CdCodedCounts &CdCodedCounts::operator+=(const CdCodedCounts &other) {
+  sectors += other.sectors;
+  exact += other.exact;
+  wrong_edc += other.wrong_edc;
+  wrong_ecc += other.wrong_ecc;
+  wrong_edc_and_ecc += other.wrong_edc_and_ecc;
+  wrong_zeros += other.wrong_zeros;
+  return *this;
+}
+
+CdImageCounts &CdImageCounts::operator+=(const CdImageCounts &other) {
+  if (sectors == 0) stride = other.stride;
+  if (other.sectors != 0 && stride != other.stride) stride = 0;
+  sectors += other.sectors;
+  trailing_bytes += other.trailing_bytes;
+  audio_sectors += other.audio_sectors;
+  silent_sectors += other.silent_sectors;
+  big_endian_sectors += other.big_endian_sectors;
+  flac_bytes += other.flac_bytes;
+  mode0_sectors += other.mode0_sectors;
+  mode0_not_zero += other.mode0_not_zero;
+  mode1 += other.mode1;
+  form1 += other.form1;
+  form2_sectors += other.form2_sectors;
+  form2_exact += other.form2_exact;
+  form2_zero_edc += other.form2_zero_edc;
+  form2_wrong_edc += other.form2_wrong_edc;
+  formless_sectors += other.formless_sectors;
+  unknown_mode_sectors += other.unknown_mode_sectors;
+  addresses_in_place += other.addresses_in_place;
+  addresses_elsewhere += other.addresses_elsewhere;
+  addresses_not_bcd += other.addresses_not_bcd;
+  address_jumps += other.address_jumps;
+  empty_subchannels += other.empty_subchannels;
+  return *this;
+}
+
 bool MayBeRawCdImage(std::span<const uint8_t> front, uint64_t size,
                      std::string_view name) {
   if (HasSyncAt(front, 0)) return true;

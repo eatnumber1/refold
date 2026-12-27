@@ -137,6 +137,8 @@ libraries that no program uses yet:
 - `refold/cd_image_scanner.h` reads an image once, as a stream, and counts its
   sectors by kind, those that can be rebuilt, the faults of the others, and the
   size of its audio as FLAC.
+- `refold/cd_sheet.h` reads a cue sheet, a GDI or a CloneCD control file into
+  the list of the image's files and where its tracks are in them.
 
 ## BuildBuddy
 

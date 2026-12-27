@@ -1,0 +1,31 @@
+REM GENRE Imaginary
+REM DATE 1901
+REM DISCID 00000003
+REM COMMENT "Made up for a test"
+PERFORMER "Various Inventions"
+TITLE "All the "Commands" at Once"
+SONGWRITER "A. N. Author"
+CDTEXTFILE "full.cdt"
+CATALOG 0000000000000
+FILE "full.bin" BINARY
+  TRACK 01 AUDIO
+    FLAGS DCP   PRE
+    ISRC XXXXX0100001
+    PREGAP 00:00:30
+    POSTGAP 00:01:00
+    TITLE "One"
+    PERFORMER "First Invention"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    FLAGS 4CH
+    TITLE Two
+    PERFORMER "Second Invention"
+    SONGWRITER "Somebody Else"
+    REM REPLAYGAIN_TRACK_GAIN -1.50 dB
+    INDEX 00 00:01:10
+    INDEX 01 00:01:41
+  TRACK 03 AUDIO
+    TITLE "Noise"
+    INDEX 00 00:02:20
+    INDEX 01 00:02:30
+    INDEX 02 00:02:50

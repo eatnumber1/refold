@@ -19,6 +19,7 @@ namespace {
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::SizeIs;
 
 using FileKind = CdSheet::FileKind;
@@ -381,6 +382,43 @@ TEST(ParseCcdTest, RefusesWhatItDoesNotUnderstand) {
   }
   EXPECT_THAT(ParseCcd(with("Sessions=1", "Sessions=2"), "a"),
               StatusIs(absl::StatusCode::kUnimplemented));
+}
+
+TEST(ReadCueFieldsTest, ReadsTheDiscsAndTheTracks) {
+  EXPECT_THAT(ReadCueFields(R"(REM GENRE Imaginary
+REM REPLAYGAIN_ALBUM_GAIN "-1.50 dB"
+REM made by hand
+REM COMMENT
+PERFORMER "Various Inventions"
+title "All the "Commands" at Once"
+CATALOG 0000000000000
+FILE "TITLE.bin" BINARY
+  TRACK 01 AUDIO
+    FLAGS DCP   PRE
+    TITLE Without Quotes
+    SONGWRITER ""
+    INDEX 01 00:00:00
+  TRACK 07 AUDIO
+    TITLE "Not closed
+    REM COMMENT "Of the track"
+    ISRC XXXXX0100001
+)"),
+              ElementsAre(CueField{0, "GENRE", "Imaginary"},
+                          CueField{0, "REPLAYGAIN_ALBUM_GAIN", "-1.50 dB"},
+                          CueField{0, "PERFORMER", "Various Inventions"},
+                          CueField{0, "TITLE", "All the \"Commands\" at Once"},
+                          CueField{0, "CATALOG", "0000000000000"},
+                          CueField{1, "FLAGS", "DCP   PRE"},
+                          CueField{1, "TITLE", "Without Quotes"},
+                          CueField{7, "TITLE", "\"Not closed"},
+                          CueField{7, "COMMENT", "Of the track"},
+                          CueField{7, "ISRC", "XXXXX0100001"}));
+}
+
+TEST(ReadCueFieldsTest, KeepsTheBytesOfAnotherEncoding) {
+  EXPECT_THAT(ReadCueFields("TITLE \"\xC9t\xE9\"\r\n"),
+              ElementsAre(CueField{0, "TITLE", "\xC9t\xE9"}));
+  EXPECT_THAT(ReadCueFields(""), IsEmpty());
 }
 
 }  // namespace

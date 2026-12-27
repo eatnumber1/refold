@@ -106,6 +106,7 @@ cc_library(
     hdrs = ["cd_sheet.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -455,6 +456,9 @@ cc_test(
         ":chd_track",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

@@ -6,8 +6,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/statusor.h"
 #include "refold/cd_sheet.h"
@@ -54,6 +56,15 @@ absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
 // The track of such a text. kDataLoss if it is not one, or not for `number`;
 // kUnimplemented for a track with subchannel data.
 absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text);
+
+// The tracks of a sheet whose files have the lengths `file_bytes`. Their image
+// is the bytes of those files, one after the other: a gap at the end of the
+// file before its track is in the image too. kUnimplemented for files that are
+// not of little-endian sectors, tracks with subchannel data or of a mode that
+// the sheet does not give, bytes that belong to no track, and a track with one
+// gap in a file and another that is not.
+absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
+    const CdSheet &sheet, std::span<const uint64_t> file_bytes);
 
 }  // namespace refold
 

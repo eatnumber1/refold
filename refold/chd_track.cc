@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/chd_track.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -124,6 +127,96 @@ absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text) {
   }
   return absl::DataLossError(
       absl::StrCat("track ", number, " of the CHD has an unknown type"));
+}
+
+absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
+    const CdSheet &sheet, std::span<const uint64_t> file_bytes) {
+  if (file_bytes.size() != sheet.files.size()) {
+    return absl::InvalidArgumentError("not a length for each file");
+  }
+  for (const CdSheet::File &file : sheet.files) {
+    if (file.kind != CdSheet::FileKind::kBinary) {
+      return absl::UnimplementedError(
+          "a file that is not of little-endian sectors");
+    }
+  }
+
+  std::vector<ChdTrack> tracks;
+  // The file that the tracks have come to, and how much of it is theirs.
+  uint32_t file = 0;
+  uint64_t used_bytes = 0;
+  uint64_t used_sectors = 0;
+  for (size_t i = 0; i < sheet.tracks.size(); ++i) {
+    const CdSheet::Track &from = sheet.tracks[i];
+    auto error = [&](std::string_view what) {
+      return absl::UnimplementedError(
+          absl::StrCat("track ", from.number, ": ", what));
+    };
+    auto too_short = [&] {
+      return absl::InvalidArgumentError(
+          absl::StrCat("track ", from.number, " ends before an index of it"));
+    };
+    if (from.type == TrackType::kCdg || from.type == TrackType::kData) {
+      return error("its subchannel data or its mode is not known");
+    }
+    ChdTrack track = {
+        // A CHD has no name for CD-i, whose sectors are of mode 2.
+        .type = from.type == TrackType::kCdi ? TrackType::kMode2 : from.type,
+        .sector_bytes = from.sector_bytes,
+        .pregap = from.pregap,
+        .postgap = from.postgap};
+    // Gives the track what is left of the file, and goes to the next one.
+    auto end_file = [&] {
+      uint64_t left = file_bytes[file] - used_bytes;
+      track.sectors += left / track.sector_bytes;
+      ++file;
+      used_bytes = 0;
+      used_sectors = 0;
+      return left % track.sector_bytes == 0;
+    };
+
+    const CdSheet::Index &start = from.indexes.front();
+    if (start.file != file || start.sector != used_sectors) {
+      return error("sectors before it belong to no track");
+    }
+    uint64_t last_index = 0;
+    for (const CdSheet::Index &index : from.indexes) {
+      if (index.file != file) {
+        if (index.file != file + 1 || index.sector != 0) {
+          return error("sectors within it belong to no index");
+        }
+        if (!end_file()) return error("a file ends within a sector");
+        if (last_index > track.sectors) return too_short();
+      }
+      last_index = track.sectors + index.sector - used_sectors;
+      if (start.number != 0 || index.number != 1) continue;
+      if (from.pregap != 0) return error("a gap both in a file and not");
+      track.pregap = last_index;
+      track.pregap_in_image = track.pregap != 0;
+    }
+
+    if (i + 1 < sheet.tracks.size() &&
+        sheet.tracks[i + 1].indexes.front().file == file) {
+      uint64_t sectors =
+          sheet.tracks[i + 1].indexes.front().sector - used_sectors;
+      if (sectors > (file_bytes[file] - used_bytes) / track.sector_bytes) {
+        return absl::InvalidArgumentError(
+            absl::StrCat("the file ends within track ", from.number));
+      }
+      track.sectors += sectors;
+      used_bytes += sectors * track.sector_bytes;
+      used_sectors += sectors;
+    } else if (!end_file()) {
+      return error("its file ends within a sector");
+    }
+    // Two tracks at one place, or an index past the end of the file.
+    if (last_index >= track.sectors) return too_short();
+    tracks.push_back(track);
+  }
+  if (file != sheet.files.size()) {
+    return absl::UnimplementedError("a file that belongs to no track");
+  }
+  return tracks;
 }
 
 }  // namespace refold

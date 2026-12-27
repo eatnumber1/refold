@@ -80,7 +80,7 @@ absl::StatusOr<Chd> Write(std::span<const ChdTrack> tracks,
 }
 
 TEST(ChdTest, AMixedDiscSurvives) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   EXPECT_LT(chd.bytes, disc.image.size() * 2 / 3);
 
@@ -93,7 +93,7 @@ TEST(ChdTest, AMixedDiscSurvives) {
 }
 
 TEST(ChdTest, ReadsAtAnyPlace) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   ASSERT_OK_AND_ASSIGN(ChdReader opened, ChdReader::Open(chd.file));
   ChdReader reader = std::move(opened);
@@ -158,7 +158,7 @@ TEST(ChdTest, StoresARepeatedHunkOnce) {
 }
 
 TEST(ChdTest, TheHeaderHasTheHashOfTheFrames) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   // Read with nothing of refold's: libchdr closes neither `stream` nor the
   // file behind it.
@@ -220,7 +220,7 @@ uint64_t NumberAt(const Chd &chd, uint64_t offset, uint64_t size) {
 constexpr uint64_t kMapOffsetAt = 40;
 
 TEST(ChdTest, DamageIsAnErrorAndNeverWrongBytes) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   uint64_t map = NumberAt(chd, kMapOffsetAt, 8);
   int errors = 0;
@@ -248,7 +248,7 @@ TEST(ChdTest, DamageIsAnErrorAndNeverWrongBytes) {
 }
 
 TEST(ChdTest, ComparesTheHashOfAllFrames) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
   EXPECT_THAT(reader.Check(), IsOk());
@@ -266,7 +266,7 @@ TEST(ChdTest, ComparesTheHashOfAllFrames) {
 }
 
 TEST(ChdTest, WhatItCannotServeIsRefused) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   auto open_with = [&](uint64_t offset, std::span<const uint8_t> bytes) {
     absl::StatusOr<Chd> chd = Write(disc.tracks, disc.image);
     if (!chd.ok()) return chd.status();
@@ -293,7 +293,7 @@ TEST(ChdTest, WhatItCannotServeIsRefused) {
 }
 
 TEST(ChdTest, AnErrorOfTheFileIsReported) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
   // The reader's file becomes one that nobody can read.
@@ -344,7 +344,7 @@ TEST(ChdTest, AMapThatLeadsNowhereIsAnError) {
 }
 
 TEST(ChdTest, AFileThatIsCutShortIsAnError) {
-  FakeDisc disc = MixedDisc();
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
   ASSERT_THAT(bedrock::syscalls::ftruncate(chd.file, 5000), IsOk());

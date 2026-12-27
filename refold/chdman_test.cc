@@ -59,8 +59,15 @@ absl::Status WriteWithRefold(const FakeDisc &disc) {
   return WriteChd(disc.tracks, image, out).status();
 }
 
-TEST(ChdmanTest, ExtractsTheImageOfRefoldsFile) {
-  FakeDisc disc = MixedDisc();
+class ChdmanTest : public testing::TestWithParam<std::string_view> {};
+
+INSTANTIATE_TEST_SUITE_P(Discs, ChdmanTest, testing::ValuesIn(kFakeDiscs),
+                         [](const auto &test) {
+                           return std::string(test.param);
+                         });
+
+TEST_P(ChdmanTest, ExtractsTheImageOfRefoldsFile) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc(GetParam()));
   ASSERT_THAT(WriteWithRefold(disc), IsOk());
 
   // Checks both SHA-1s of the file.
@@ -73,28 +80,9 @@ TEST(ChdmanTest, ExtractsTheImageOfRefoldsFile) {
   EXPECT_TRUE(extracted == TextOf(disc.image));
 }
 
-TEST(ChdmanTest, RefoldReadsItsFile) {
-  FakeDisc disc = MixedDisc();
-  ASSERT_THAT(
-      bedrock::WriteStringToFile(PathOf("disc.bin"), TextOf(disc.image)),
-      IsOk());
-  // The tracks of MixedDisc.
-  ASSERT_THAT(bedrock::WriteStringToFile(PathOf("disc.cue"),
-                                         R"(FILE "disc.bin" BINARY
-  TRACK 01 MODE1/2352
-    INDEX 01 00:00:00
-  TRACK 02 MODE2/2352
-    PREGAP 00:02:00
-    INDEX 01 00:00:33
-  TRACK 03 AUDIO
-    INDEX 00 00:00:51
-    INDEX 01 00:01:26
-  TRACK 04 AUDIO
-    INDEX 01 00:01:67
-    POSTGAP 00:00:03
-)"),
-              IsOk());
-  ASSERT_THAT(Chdman({"createcd", "-f", "-i", PathOf("disc.cue"), "-o",
+TEST_P(ChdmanTest, RefoldReadsItsFile) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc(GetParam()));
+  ASSERT_THAT(Chdman({"createcd", "-f", "-i", disc.sheet_path, "-o",
                       PathOf("chdman.chd")}),
               IsOk());
   ASSERT_OK_AND_ASSIGN(

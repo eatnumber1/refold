@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "absl/algorithm/container.h"
 
@@ -17,20 +18,52 @@ namespace {
 constexpr auto kHighProfiles = std::to_array<uint32_t>(
     {44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 244});
 
-void SkipScalingList(H264Bits &bits, uint32_t size) {
+// What stands for a list that says no more than that it is the default one
+// (tables 7-3 and 7-4): of intra, and of motion.
+constexpr std::array<std::array<uint8_t, 16>, 2> kSmallScaling = {
+    {{6, 13, 13, 20, 20, 20, 28, 28, 28, 28, 32, 32, 32, 37, 37, 42},
+     {10, 14, 14, 20, 20, 20, 24, 24, 24, 24, 27, 27, 27, 30, 30, 34}}};
+constexpr std::array<std::array<uint8_t, 64>, 2> kLargeScaling = {
+    {{6,  10, 10, 13, 11, 13, 16, 16, 16, 16, 18, 18, 18, 18, 18, 23,
+      23, 23, 23, 23, 23, 25, 25, 25, 25, 25, 25, 25, 27, 27, 27, 27,
+      27, 27, 27, 27, 29, 29, 29, 29, 29, 29, 29, 31, 31, 31, 31, 31,
+      31, 33, 33, 33, 33, 33, 36, 36, 36, 36, 38, 38, 38, 40, 40, 42},
+     {9,  13, 13, 15, 13, 15, 17, 17, 17, 17, 19, 19, 19, 19, 19, 21,
+      21, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 24, 24, 24, 24,
+      24, 24, 24, 24, 25, 25, 25, 25, 25, 25, 25, 27, 27, 27, 27, 27,
+      27, 28, 28, 28, 28, 28, 30, 30, 30, 30, 32, 32, 32, 33, 33, 35}}};
+
+template <size_t kSize>
+std::array<uint8_t, kSize> ReadScalingList(
+    H264Bits &bits, const std::array<uint8_t, kSize> &standard) {
+  std::array<uint8_t, kSize> list = {};
   int32_t last = 8;
   int32_t next = 8;
-  for (uint32_t i = 0; i < size && bits.ok(); ++i) {
+  for (size_t i = 0; i < kSize && bits.ok(); ++i) {
     // Of the difference only the low 8 bits count.
     if (next != 0) next = (last + (bits.Signed() & 0xFF)) & 0xFF;
+    if (next == 0 && i == 0) return standard;
     if (next != 0) last = next;
+    list[i] = static_cast<uint8_t>(last);
   }
+  return list;
 }
 
-void SkipScalingLists(H264Bits &bits, uint32_t count) {
-  for (uint32_t i = 0; i < count; ++i) {
-    if (bits.Bit()) SkipScalingList(bits, i < 6 ? 16 : 64);
+// Those after the first `count` are not there.
+H264Scaling ReadScaling(H264Bits &bits, size_t count) {
+  H264Scaling scaling;
+  for (size_t i = 0; i < count; ++i) {
+    if (!bits.Bit()) continue;
+    if (i < 6) {
+      scaling.small[i] = ReadScalingList(bits, kSmallScaling[i / 3]);
+    } else {
+      // Those after the second are for chroma of 4:4:4.
+      std::array<uint8_t, 64> list =
+          ReadScalingList(bits, kLargeScaling[i % 2]);
+      if (i < 8) scaling.large[i - 6] = list;
+    }
   }
+  return scaling;
 }
 
 // After the number of the set.
@@ -45,9 +78,10 @@ std::optional<H264Sequence> ReadSequence(H264Bits &bits, uint32_t profile) {
     if (luma > 6 || chroma > 6) return std::nullopt;
     sequence.luma_bits = 8 + luma;
     sequence.chroma_bits = 8 + chroma;
-    // qpprime_y_zero_transform_bypass changes no syntax.
-    bits.Bit();
-    if (bits.Bit()) SkipScalingLists(bits, sequence.chroma == 3 ? 12 : 8);
+    sequence.may_skip_transform = bits.Bit();
+    if (bits.Bit()) {
+      sequence.scaling = ReadScaling(bits, sequence.chroma == 3 ? 12 : 8);
+    }
   }
   uint32_t frame_number_bits = bits.Unsigned();
   sequence.order_type = bits.Unsigned();
@@ -59,14 +93,16 @@ std::optional<H264Sequence> ReadSequence(H264Bits &bits, uint32_t profile) {
     sequence.order_bits = 4 + order_bits;
   } else if (sequence.order_type == 1) {
     sequence.has_no_order_deltas = bits.Bit();
-    bits.Signed();
-    bits.Signed();
+    sequence.order_offset = bits.Signed();
+    sequence.bottom_offset = bits.Signed();
     uint32_t offsets = bits.Unsigned();
     if (offsets > 255) return std::nullopt;
-    for (uint32_t i = 0; i < offsets; ++i) bits.Signed();
+    for (uint32_t i = 0; i < offsets; ++i) {
+      sequence.order_offsets.push_back(bits.Signed());
+    }
   }
-  bits.Unsigned();  // max_num_ref_frames
-  bits.Bit();       // gaps_in_frame_num_value_allowed_flag
+  sequence.most_references = bits.Unsigned();
+  bits.Bit();  // gaps_in_frame_num_value_allowed_flag
   uint32_t width = bits.Unsigned();
   uint32_t height = bits.Unsigned();
   // More than any level has (table A-1).
@@ -81,44 +117,75 @@ std::optional<H264Sequence> ReadSequence(H264Bits &bits, uint32_t profile) {
   return sequence;
 }
 
-void SkipReordering(H264Bits &bits) {
-  if (!bits.Bit()) return;
-  while (bits.ok() && bits.Unsigned() != 3) bits.Unsigned();
+// There may be far more steps than make sense; only this many are kept.
+constexpr size_t kMostSteps = 66;
+
+std::vector<H264Step> ReadReordering(H264Bits &bits) {
+  std::vector<H264Step> steps;
+  if (!bits.Bit()) return steps;
+  while (bits.ok()) {
+    H264Step step = {.operation = bits.Unsigned()};
+    if (step.operation == 3) break;
+    step.number = bits.Unsigned();
+    if (steps.size() < kMostSteps) steps.push_back(step);
+  }
+  return steps;
 }
 
-void SkipWeights(H264Bits &bits, const H264Sequence &sequence,
-                 const H264SliceHeader &header) {
-  bits.Unsigned();
-  if (sequence.chroma != 0) bits.Unsigned();
-  for (uint32_t pictures : header.references) {
-    for (uint32_t i = 0; i < pictures; ++i) {
-      if (bits.Bit()) {
-        bits.Signed();
-        bits.Signed();
+void ReadWeights(H264Bits &bits, const H264Sequence &sequence,
+                 H264SliceHeader &header) {
+  bool has_chroma = sequence.chroma != 0;
+  header.weight_bits[0] = bits.Unsigned();
+  if (has_chroma) header.weight_bits[1] = bits.Unsigned();
+  auto one = [&](size_t plane) {
+    uint32_t shift = header.weight_bits[plane == 0 ? 0 : 1];
+    return shift < 8 ? 1 << shift : 0;
+  };
+  for (size_t list = 0; list < 2; ++list) {
+    for (uint32_t i = 0; i < header.references[list]; ++i) {
+      H264Weight weight = {.weights = {one(0), one(1), one(2)}};
+      bool has_luma = bits.Bit();
+      if (has_luma) {
+        weight.weights[0] = bits.Signed();
+        weight.offsets[0] = bits.Signed();
       }
-      if (sequence.chroma != 0 && bits.Bit()) {
-        for (int number = 0; number < 4; ++number) bits.Signed();
+      if (has_chroma && bits.Bit()) {
+        for (size_t plane = 1; plane <= 2; ++plane) {
+          weight.weights[plane] = bits.Signed();
+          weight.offsets[plane] = bits.Signed();
+        }
       }
+      header.weights[list].push_back(weight);
     }
   }
 }
 
 // dec_ref_pic_marking
-void SkipMarking(H264Bits &bits, uint32_t unit_type) {
-  if (unit_type == 5) {
-    bits.Bits(2);
+void ReadMarking(H264Bits &bits, H264SliceHeader &header) {
+  if (header.idr.has_value()) {
+    bits.Bit();  // no_output_of_prior_pics_flag
+    header.is_long_term = bits.Bit();
     return;
   }
   if (!bits.Bit()) return;
+  header.markings.emplace();
   while (bits.ok()) {
-    uint32_t operation = bits.Unsigned();
-    if (operation == 0) return;
-    if (operation != 5) bits.Unsigned();
-    if (operation == 3) bits.Unsigned();
+    H264Step step = {.operation = bits.Unsigned()};
+    if (step.operation == 0) return;
+    if (step.operation != 5) step.number = bits.Unsigned();
+    if (step.operation == 3) step.second = bits.Unsigned();
+    if (header.markings->size() < kMostSteps) header.markings->push_back(step);
   }
 }
 
 }  // namespace
+
+H264Scaling H264DefaultScaling() {
+  H264Scaling scaling;
+  for (size_t i = 0; i < 6; ++i) scaling.small[i] = kSmallScaling[i / 3];
+  for (size_t i = 0; i < 2; ++i) scaling.large[i] = kLargeScaling[i];
+  return scaling;
+}
 
 bool H264Bits::Bit() {
   if (at_ / 8 >= bytes_.size()) {
@@ -193,11 +260,19 @@ void H264ParameterSets::Read(uint32_t unit_type,
     if (quantizer < -62 || quantizer > 25) return;
     set.quantizer = 26 + quantizer;
     bits.Signed();  // pic_init_qs_minus26
-    bits.Signed();  // chroma_qp_index_offset
+    set.chroma_quantizers.fill(bits.Signed());
     set.has_deblocking = bits.Bit();
-    bits.Bit();  // constrained_intra_pred_flag
+    set.has_constrained_intra = bits.Bit();
     set.has_redundant_pictures = bits.Bit();
-    if (bits.HasMore()) set.has_8x8 = bits.Bit();
+    if (bits.HasMore()) {
+      set.has_8x8 = bits.Bit();
+      if (!bits.ok()) return;
+      // The walk needs none of the rest, so it may be cut off.
+      if (bits.Bit()) set.scaling = ReadScaling(bits, set.has_8x8 ? 8 : 6);
+      set.chroma_quantizers[1] = bits.Signed();
+      if (number < 256) parameters_[number] = set;
+      return;
+    }
   }
   if (bits.ok() && number < 256) parameters_[number] = set;
 }
@@ -240,16 +315,17 @@ std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
     header.is_field = bits.Bit();
     if (header.is_field) bits.Bit();  // bottom_field_flag
   }
-  if (unit_type == 5) bits.Unsigned();  // idr_pic_id
+  header.is_reference = reference != 0;
+  if (unit_type == 5) header.idr = bits.Unsigned();
   bool has_order_delta = set.has_order_delta && !header.is_field;
   if (whole.order_type == 0) {
-    bits.Bits(whole.order_bits);
-    if (has_order_delta) bits.Signed();
+    header.order = bits.Bits(whole.order_bits);
+    if (has_order_delta) header.order_deltas[1] = bits.Signed();
   } else if (whole.order_type == 1 && !whole.has_no_order_deltas) {
-    bits.Signed();
-    if (has_order_delta) bits.Signed();
+    header.order_deltas[0] = bits.Signed();
+    if (has_order_delta) header.order_deltas[1] = bits.Signed();
   }
-  if (is_b) bits.Bit();  // direct_spatial_mv_pred_flag
+  if (is_b) header.is_direct_spatial = bits.Bit();
   size_t lists = is_i ? 0 : is_b ? 2 : 1;
   for (size_t i = 0; i < lists; ++i) header.references[i] = set.references[i];
   if (lists > 0 && bits.Bit()) {
@@ -259,11 +335,13 @@ std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
       header.references[i] = others + 1;
     }
   }
-  for (size_t i = 0; i < lists; ++i) SkipReordering(bits);
-  if ((set.weighs_p && lists == 1) || (set.weighs_b == 1 && is_b)) {
-    SkipWeights(bits, whole, header);
+  for (size_t i = 0; i < lists; ++i) {
+    header.reorderings[i] = ReadReordering(bits);
   }
-  if (reference != 0) SkipMarking(bits, unit_type);
+  if ((set.weighs_p && lists == 1) || (set.weighs_b == 1 && is_b)) {
+    ReadWeights(bits, whole, header);
+  }
+  if (reference != 0) ReadMarking(bits, header);
   if (set.has_cabac && !is_i) {
     uint32_t table = bits.Unsigned();
     if (table > 2) return std::nullopt;
@@ -274,9 +352,11 @@ std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
   header.quantizer = set.quantizer + change;
   auto lowest = -6 * static_cast<int32_t>(whole.luma_bits - 8);
   if (header.quantizer < lowest || header.quantizer > 51) return std::nullopt;
-  if (set.has_deblocking && bits.Unsigned() != 1) {
-    bits.Signed();
-    bits.Signed();
+  if (set.has_deblocking) {
+    header.deblocking = bits.Unsigned();
+    if (header.deblocking != 1) {
+      header.deblocking_offsets = {bits.Signed(), bits.Signed()};
+    }
   }
   if (!bits.ok()) return std::nullopt;
   header.data_bit = bits.position();

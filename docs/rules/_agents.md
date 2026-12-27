@@ -45,6 +45,7 @@ it has, these stand in place of the dcfs rules that need them:
 <!-- rule: style/warnings-are-errors -->
 <!-- rule: style/everything-through-bazel -->
 <!-- rule: process/bazel-kvm -->
+<!-- rule: process/build-on-buildbuddy -->
 <!-- rule: style/no-timers -->
 <!-- rule: style/test-each-behaviour-one-way -->
 

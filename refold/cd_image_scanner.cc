@@ -160,7 +160,8 @@ CdCodedCounts &CdCodedCounts::operator+=(const CdCodedCounts &other) {
 }
 
 CdImageCounts &CdImageCounts::operator+=(const CdImageCounts &other) {
-  if (stride != other.stride) stride = 0;
+  if (sectors == 0) stride = other.stride;
+  if (other.sectors != 0 && stride != other.stride) stride = 0;
   sectors += other.sectors;
   trailing_bytes += other.trailing_bytes;
   audio_sectors += other.audio_sectors;

@@ -258,6 +258,12 @@ TEST(CdImageCountsTest, AddsEachField) {
   EXPECT_EQ(sum.stride, counts.stride);
   for (size_t i = 1; i < kFields; ++i) EXPECT_EQ(sums[i], 2 * numbers[i]) << i;
 
+  CdImageCounts total;
+  total += counts;
+  EXPECT_EQ(total, counts);
+  total += CdImageCounts();
+  EXPECT_EQ(total, counts);
+
   counts.stride += 96;
   sum += counts;
   EXPECT_EQ(sum.stride, 0);

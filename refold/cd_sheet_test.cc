@@ -105,6 +105,34 @@ TEST(ParseCueTest, ReadsAFileForEachTrack) {
                           Index{.number = 1, .file = 1, .sector = 0}));
 }
 
+TEST(ParseCueTest, TakesTheSessionsFromTheRemarks) {
+  ASSERT_OK_AND_ASSIGN(
+      CdSheet sheet,
+      ParseCue("REM SESSION 01\nFILE a BINARY\n"
+               "TRACK 01 AUDIO\nINDEX 01 00:00:00\nREM SESSION of 2004\n"
+               "REM SESSION 02\nTRACK 02 MODE1/2352\nINDEX 01 00:02:00"));
+  ASSERT_THAT(sheet.tracks, SizeIs(2));
+  EXPECT_EQ(sheet.tracks[0].session, 1);
+  EXPECT_EQ(sheet.tracks[1].session, 2);
+}
+
+TEST(ParseCueTest, PassesOverWhatIsNotAboutTheLayout) {
+  std::string text =
+      "FILE a MP3\nFILE b AIFF\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n";
+  for (std::string_view command :
+       {"ARRANGER", "CATALOG", "CDTEXTFILE", "COMPOSER", "FLAGS", "ISRC",
+        "MESSAGE", "PERFORMER", "REM", "SONGWRITER", "TITLE"}) {
+    absl::StrAppend(&text, command, " \"x\"\n");
+  }
+  text += '\x1A';
+  text += '\0';
+  ASSERT_OK_AND_ASSIGN(CdSheet sheet, ParseCue(text));
+  EXPECT_THAT(
+      sheet.files,
+      ElementsAre(CdSheet::File{.name = "a", .kind = FileKind::kAudioFile},
+                  CdSheet::File{.name = "b", .kind = FileKind::kAudioFile}));
+}
+
 TEST(ParseCueTest, KnowsEveryTrackType) {
   struct Case {
     std::string_view name;
@@ -160,6 +188,8 @@ TEST(ParseCueTest, RefusesWhatItDoesNotUnderstand) {
            "INDEX 01 00:00:01\nINDEX 01 00:00:02",
            "INDEX 01 00:00:01\nINDEX 02 00:00:00",
            "INDEX 01 00:00:00\nSOMETHING else",
+           "PREGAP 2\nINDEX 01 00:00:00",
+           "PREGAP 00:02:00\nPREGAP 00:00:01\nINDEX 01 00:00:00",
            "INDEX 01 00:00:00\nTRACK 01 AUDIO\nINDEX 01 00:00:01",
            "INDEX 01 00:00:02\nTRACK 02 AUDIO\nINDEX 01 00:00:01",
        }) {
@@ -189,14 +219,17 @@ TEST(ParseGdiTest, ReadsItsTracks) {
               ElementsAre(Track{.number = 1,
                                 .type = TrackType::kData,
                                 .sector_bytes = 2352,
+                                .address = 0,
                                 .indexes = {{.number = 1, .file = 0}}},
                           Track{.number = 2,
                                 .type = TrackType::kAudio,
                                 .sector_bytes = 2352,
+                                .address = 600,
                                 .indexes = {{.number = 1, .file = 1}}},
                           Track{.number = 3,
                                 .type = TrackType::kData,
                                 .sector_bytes = 2048,
+                                .address = 45000,
                                 .indexes = {{.number = 1, .file = 2}}}));
 }
 
@@ -222,7 +255,7 @@ TEST(ParseGdiTest, RefusesWhatItDoesNotUnderstand) {
 constexpr std::string_view kCcd = R"([CloneCD]
 Version=3
 [Disc]
-TocEntries=5
+TocEntries=6
 Sessions=1
 [Session 1]
 PreGapMode=1
@@ -280,7 +313,7 @@ TEST(ParseCcdTest, ReadsTheTableOfContents) {
 
 TEST(ParseCcdTest, TakesTheModesAndGapsOfTheTrackSections) {
   std::string text = absl::StrReplaceAll(
-      absl::StrCat(kCcd,
+      absl::StrCat(kCcd, "[CDText]\nEntries=1\nEntry 0=80 00 00 00\n",
                    "[TRACK 1]\nMODE=1\nINDEX 1=0\n"
                    "[TRACK 2]\nMODE=0\nINDEX 0=450\nINDEX 1=600\n"),
       {{"\n", "\r\n"}});
@@ -291,6 +324,23 @@ TEST(ParseCcdTest, TakesTheModesAndGapsOfTheTrackSections) {
   EXPECT_THAT(sheet.tracks[1].indexes,
               ElementsAre(Index{.number = 0, .sector = 450},
                           Index{.number = 1, .sector = 600}));
+}
+
+TEST(ParseCcdTest, KnowsMode2) {
+  ASSERT_OK_AND_ASSIGN(
+      CdSheet sheet, ParseCcd(absl::StrCat(kCcd, "[TRACK 1]\nMODE=2\n"), "a"));
+  ASSERT_THAT(sheet.tracks, SizeIs(2));
+  EXPECT_EQ(sheet.tracks[0].type, TrackType::kMode2);
+}
+
+TEST(ParseCcdTest, RefusesAnIncompleteTableOfContents) {
+  // The file ends early.
+  EXPECT_THAT(ParseCcd(kCcd.substr(0, kCcd.find("[Entry 4]")), "a"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  // Track 2 is missing, but not from the count.
+  EXPECT_THAT(
+      ParseCcd(absl::StrReplaceAll(kCcd, {{"Point=0x02", "Point=0x03"}}), "a"),
+      StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(ParseCcdTest, RefusesWhatItDoesNotUnderstand) {
@@ -321,6 +371,14 @@ TEST(ParseCcdTest, RefusesWhatItDoesNotUnderstand) {
   // A data mode for a track that the table says is audio.
   EXPECT_THAT(ParseCcd(absl::StrCat(kCcd, "[TRACK 2]\nMODE=1\n"), "a"),
               StatusIs(absl::StatusCode::kInvalidArgument));
+  for (std::string_view section :
+       {"[TRACK 1]\nMODE=3\n", "[TRACK 1]\nMODE=1\nINDEX 100=0\n",
+        "[TRACK 2]\nMODE=0\nINDEX 0=601\n", "[TRACK 3]\nMODE=0\n",
+        "[TRACK 01]\nMODE=1\n"}) {
+    EXPECT_THAT(ParseCcd(absl::StrCat(kCcd, section), "a"),
+                StatusIs(absl::StatusCode::kInvalidArgument))
+        << section;
+  }
   EXPECT_THAT(ParseCcd(with("Sessions=1", "Sessions=2"), "a"),
               StatusIs(absl::StatusCode::kUnimplemented));
 }

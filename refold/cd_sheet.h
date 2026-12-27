@@ -7,6 +7,7 @@
 #define REFOLD_CD_SHEET_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,7 +27,8 @@ struct CdSheet {
     kAudioFile,
   };
   struct File {
-    // The bytes in the sheet, relative to its directory.
+    // The bytes in the sheet: normally relative to its directory, but some
+    // sheets have a whole path. Two files may have the same name.
     std::string name;
     FileKind kind = FileKind::kBinary;
 
@@ -59,6 +61,10 @@ struct CdSheet {
     TrackType type = TrackType::kAudio;
     // Of each sector in the file.
     uint32_t sector_bytes = 0;
+    // A cue sheet of several sessions has them in remarks (REM SESSION 02).
+    uint32_t session = 1;
+    // Where the track starts on the disc, in a GDI.
+    std::optional<uint64_t> address = std::nullopt;
     // Sectors of silence before and after the track that are in no file.
     uint64_t pregap = 0;
     uint64_t postgap = 0;

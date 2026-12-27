@@ -49,6 +49,8 @@ struct Line {
 
 std::vector<Line> LinesOf(std::string_view text) {
   absl::ConsumePrefix(&text, kByteOrderMark);
+  // Programs for DOS ended a text with Ctrl-Z, and with zeros after it.
+  while (text.ends_with('\0') || text.ends_with('\x1A')) text.remove_suffix(1);
   std::vector<Line> lines;
   size_t number = 0;
   for (std::string_view line : absl::StrSplit(text, '\n')) {
@@ -103,8 +105,8 @@ constexpr FileType kFileTypes[] = {
 
 // The commands of a cue sheet that say nothing about where the sectors are.
 constexpr std::string_view kOtherCommands[] = {
-    "REM",       "CATALOG", "CDTEXTFILE", "FLAGS",
-    "PERFORMER", "TITLE",   "SONGWRITER", "ISRC",
+    "ARRANGER", "CATALOG", "CDTEXTFILE", "COMPOSER",   "FLAGS",
+    "ISRC",     "MESSAGE", "PERFORMER",  "SONGWRITER", "TITLE",
 };
 
 // "mm:ss:ff" as a number of sectors, with 75 to the second.
@@ -149,10 +151,23 @@ class CueParser {
     if (absl::EqualsIgnoreCase(command, "POSTGAP")) {
       return SetGap(text, &Track::postgap);
     }
+    if (absl::EqualsIgnoreCase(command, "REM")) {
+      ReadRemark(text);
+      return absl::OkStatus();
+    }
     for (std::string_view other : kOtherCommands) {
       if (absl::EqualsIgnoreCase(command, other)) return absl::OkStatus();
     }
     return Error("unknown command");
+  }
+
+  // A remark is free text, so one that is not about a session is no error.
+  void ReadRemark(std::string_view text) {
+    uint32_t session = 0;
+    if (absl::EqualsIgnoreCase(TakeWord(text), "SESSION") &&
+        absl::SimpleAtoi(text, &session)) {
+      session_ = session;
+    }
   }
 
   absl::Status AddFile(std::string_view text) {
@@ -193,6 +208,7 @@ class CueParser {
       sheet_.tracks.push_back({.number = number,
                                .type = format.type,
                                .sector_bytes = format.sector_bytes,
+                               .session = session_,
                                .indexes = {}});
       return absl::OkStatus();
     }
@@ -223,7 +239,9 @@ class CueParser {
     if (sheet_.tracks.empty()) return Error("a gap before any track");
     std::optional<uint64_t> sectors = ParseTime(text);
     if (!sectors.has_value()) return Error("the time is not mm:ss:ff");
-    sheet_.tracks.back().*gap = *sectors;
+    uint64_t &place = sheet_.tracks.back().*gap;
+    if (place != 0) return Error("a gap for the 2nd time");
+    place = *sectors;
     return absl::OkStatus();
   }
 
@@ -238,6 +256,8 @@ class CueParser {
 
   CdSheet sheet_;
   size_t line_ = 1;
+  // Of the tracks to come.
+  uint32_t session_ = 1;
   // The last index in the last file, which the next one cannot be before.
   uint64_t next_sector_ = 0;
 };
@@ -284,6 +304,7 @@ absl::Status AddGdiTrack(const Line &line, CdSheet &sheet) {
       {.number = number,
        .type = is_audio ? TrackType::kAudio : TrackType::kData,
        .sector_bytes = sector_bytes,
+       .address = address,
        .indexes = {
            {.number = 1, .file = static_cast<uint32_t>(sheet.files.size())}}});
   sheet.files.push_back({.name = std::string(name)});
@@ -439,9 +460,16 @@ absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
         absl::StrCat("a CloneCD image with ", sessions, " sessions"));
   }
 
+  ASSIGN_OR_RETURN(int64_t toc_entries,
+                   NumberOf(sections["disc"], "tocentries"));
+
   absl::btree_map<uint32_t, Track> tracks;
+  int64_t entries = 0;
+  int64_t track_sections = 0;
   for (const auto &[name, section] : sections) {
+    if (absl::StartsWith(name, "track ")) ++track_sections;
     if (!absl::StartsWith(name, "entry ")) continue;
+    ++entries;
     ASSIGN_OR_RETURN(std::optional<Track> track, CcdTrackOf(section));
     if (!track.has_value()) continue;
     uint32_t number = track->number;
@@ -451,6 +479,11 @@ absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
     }
   }
   if (tracks.empty()) return absl::InvalidArgumentError("no tracks");
+  if (entries != toc_entries ||
+      tracks.rbegin()->first - tracks.begin()->first + 1 != tracks.size()) {
+    return absl::InvalidArgumentError(
+        "entries of the table of contents are missing");
+  }
 
   CdSheet sheet;
   sheet.files.push_back({.name = std::string(image_name)});
@@ -458,6 +491,7 @@ absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
     auto section = sections.find(absl::StrCat("track ", number));
     if (section != sections.end()) {
       RETURN_IF_ERROR(AddCcdTrackSection(section->second, track));
+      --track_sections;
     }
     if (!sheet.tracks.empty() &&
         track.indexes.front().sector <
@@ -466,6 +500,10 @@ absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
           absl::StrCat("track ", number, " is before the one before it"));
     }
     sheet.tracks.push_back(std::move(track));
+  }
+  if (track_sections != 0) {
+    return absl::InvalidArgumentError(
+        "a section for a track that is not in the table of contents");
   }
   return sheet;
 }

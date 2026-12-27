@@ -273,6 +273,24 @@ TEST(SurveyZipTest, MembersThatOnlySeemEmptyTakeBlocks) {
   EXPECT_EQ(group["unmeasured_blocks"], 89);
 }
 
+TEST(SurveyZipTest, EachEmptyMemberInsideTakesBytes) {
+  FakeZip inner;
+  for (int i = 0; i < 100; ++i) {
+    inner.members.push_back({.name = absl::StrCat(i), .level = {}});
+  }
+  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  ASSERT_OK_AND_ASSIGN(
+      Surveyed surveyed,
+      Survey(file, {}, uint64_t{1} << 30, {.bytes = uint64_t{10} << 16}));
+  const Json &group =
+      surveyed
+          .blocks[0]["streams"][0]["members"][0]["archive"]["block_records"][0];
+  EXPECT_EQ(group["empty_streams"], 10);
+  EXPECT_EQ(group["unmeasured_blocks"], 90);
+}
+
 TEST(SurveyZipTest, TheBlocksOfA7zInsideTakeTheirBytes) {
   ASSERT_OK_AND_ASSIGN(std::string separate, TestFile("separate.7z"));
   FakeZip outer = {.members = {{.name = "b", .contents = separate}}};

@@ -2,6 +2,7 @@
 #include "refold/contents.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -31,6 +32,7 @@
 #include "refold/object_plan.h"
 #include "refold/planner.h"
 #include "refold/store.h"
+#include "refold/text_bytes.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
@@ -57,6 +59,13 @@ std::string LowerExtension(std::string_view name) {
   return absl::AsciiStrToLower(base.substr(dot + 1));
 }
 
+// Whether it is for what is no disc, or one that no CHD can have. That is
+// packed as other files are.
+bool IsOfStrangeDisc(const absl::Status &status) {
+  return absl::IsInvalidArgument(status) || absl::IsUnimplemented(status) ||
+         absl::IsDataLoss(status) || absl::IsOutOfRange(status);
+}
+
 class ContentsPlanner {
  public:
   ContentsPlanner(ObjectPlan &plan, std::span<const Content> contents)
@@ -64,6 +73,8 @@ class ContentsPlanner {
 
   // Finds the CD images, and makes them CHDs.
   absl::Status PlanDiscs();
+  // Makes the sound of CDs a CHD of one track, or packs it if that is smaller.
+  absl::Status PlanAudio();
   absl::Status PlanContainers(ContainerPlanner plan_container);
   // Packs what has no object yet, and joins it all.
   absl::StatusOr<ObjectId> Finish();
@@ -74,6 +85,10 @@ class ContentsPlanner {
   absl::Status PackLoose(bool is_read_throughout);
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory);
+  // Has one of the contents made from these pieces of its disc.
+  absl::Status AddPieces(size_t index, std::span<const FormPiece> pieces,
+                         const std::optional<ObjectId> &chd,
+                         const std::optional<ObjectId> &subchannel);
 
   ObjectPlan &plan_;
   std::span<const Content> contents_;
@@ -92,11 +107,7 @@ absl::Status ContentsPlanner::PlanDiscs() {
     for (size_t i : directory) {
       if (!IsSheet(contents_[i].name)) continue;
       absl::Status status = PlanDisc(i, directory);
-      // What is no disc, or a strange one, is packed as other files are.
-      if (!absl::IsInvalidArgument(status) && !absl::IsUnimplemented(status) &&
-          !absl::IsDataLoss(status) && !absl::IsOutOfRange(status)) {
-        RETURN_IF_ERROR(status);
-      }
+      if (!IsOfStrangeDisc(status)) RETURN_IF_ERROR(status);
     }
   }
   return absl::OkStatus();
@@ -142,20 +153,64 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
     ASSIGN_OR_RETURN(subchannel, plan_.Keep(forms.subchannel));
   }
   for (const auto &[place, pieces] : forms.files) {
-    size_t index = directory[place];
-    uint64_t offset = 0;
-    for (const FormPiece &piece : pieces) {
-      Stretch stretch = {.offset = offset, .size = piece.size, .object = {}};
-      std::optional<Making> making = MakingOf(piece, chd, subchannel);
-      if (making.has_value()) {
-        ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
-                         Slice(contents_[index].bytes, offset, piece.size));
-        ASSIGN_OR_RETURN(stretch.object,
-                         plan_.Make(*std::move(making), std::move(original)));
-      }
-      stretches_[index].push_back(stretch);
-      offset += piece.size;
+    RETURN_IF_ERROR(AddPieces(directory[place], pieces, chd, subchannel));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::AddPieces(
+    size_t index, std::span<const FormPiece> pieces,
+    const std::optional<ObjectId> &chd,
+    const std::optional<ObjectId> &subchannel) {
+  uint64_t offset = 0;
+  for (const FormPiece &piece : pieces) {
+    Stretch stretch = {.offset = offset, .size = piece.size, .object = {}};
+    std::optional<Making> making = MakingOf(piece, chd, subchannel);
+    if (making.has_value()) {
+      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
+                       Slice(contents_[index].bytes, offset, piece.size));
+      ASSIGN_OR_RETURN(stretch.object,
+                       plan_.Make(*std::move(making), std::move(original)));
     }
+    stretches_[index].push_back(stretch);
+    offset += piece.size;
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::PlanAudio() {
+  const std::string kNames[] = {"audio.cue", "audio.bin"};
+  auto sheet = std::make_shared<TextBytes>(
+      "FILE \"audio.bin\" BINARY\n"
+      "  TRACK 01 AUDIO\n"
+      "    INDEX 01 00:00:00\n");
+  for (size_t i = 0; i < contents_.size(); ++i) {
+    if (!contents_[i].is_cd_audio || contents_[i].bytes->size() == 0) continue;
+    absl::StatusOr<DiscForms> forms = MakeDiscForms(
+        0, kNames,
+        [&](size_t place) -> absl::StatusOr<DiscFile> {
+          std::shared_ptr<const Bytes> bytes = contents_[i].bytes;
+          if (place == 0) bytes = sheet;
+          ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
+          return DiscFile{.bytes = std::move(bytes), .id = id};
+        },
+        [&](auto write) { return plan_.scratch()->MakeFile(write); });
+    // Only of sound that is longer than any CHD, which no test has: 39 GB.
+    if (IsOfStrangeDisc(forms.status())) continue;
+    RETURN_IF_ERROR(forms.status());
+    // Null for noise.
+    if (forms->chd == nullptr) continue;
+    // The music of old games repeats itself, which FLAC does not see.
+    ObjectPlan packed(plan_.scratch());
+    std::array groups = {contents_[i].bytes->size()};
+    ASSIGN_OR_RETURN(ObjectId id, packed.Pack(contents_[i].bytes, groups));
+    if (packed.stored_bytes() < forms->chd->size()) {
+      plan_.Add(std::move(packed));
+      stretches_[i].push_back({.offset = 0, .size = groups[0], .object = id});
+      continue;
+    }
+    ASSIGN_OR_RETURN(ObjectId chd, plan_.Keep(forms->chd));
+    RETURN_IF_ERROR(AddPieces(i, forms->files.at(1), chd, std::nullopt));
   }
   return absl::OkStatus();
 }
@@ -278,6 +333,7 @@ absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       ContainerPlanner plan_container) {
   ContentsPlanner planner(plan, contents);
   RETURN_IF_ERROR(planner.PlanDiscs());
+  RETURN_IF_ERROR(planner.PlanAudio());
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
   return planner.Finish();
 }

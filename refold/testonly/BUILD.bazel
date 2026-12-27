@@ -104,6 +104,37 @@ cc_binary(
 )
 
 cc_library(
+    name = "fake_cd_image",
+    srcs = ["fake_cd_image.cc"],
+    hdrs = ["fake_cd_image.h"],
+    deps = [
+        "//refold:cd_runs",
+        "//refold:cd_sector",
+        "@absl//absl/log:check",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_binary(
+    name = "make_cd_image",
+    srcs = ["make_cd_image_main.cc"],
+    deps = [
+        ":fake_cd_image",
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+run_binary(
+    name = "track",
+    outs = ["track.bin"],
+    args = ["$(execpath track.bin)"],
+    tool = ":make_cd_image",
+)
+
+cc_library(
     name = "disk_recorder",
     srcs = ["disk_recorder.cc"],
     hdrs = ["disk_recorder.h"],

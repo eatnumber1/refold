@@ -250,7 +250,26 @@ cc_library(
         ":scratch",
         "//refold/core:bytes",
         "//refold/core:recipe",
-        "@absl//absl/algorithm:container",
+        ":text_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "cd_image_plan",
+    srcs = ["cd_image_plan.cc"],
+    hdrs = ["cd_image_plan.h"],
+    deps = [
+        ":cd_image_split",
+        ":cd_runs",
+        ":contents",
+        ":object_plan",
+        ":scratch",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        ":text_bytes",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -262,6 +281,7 @@ cc_library(
     srcs = ["container_plan.cc"],
     hdrs = ["container_plan.h"],
     deps = [
+        ":cd_image_plan",
         ":contents",
         ":gamecube_plan",
         ":object_plan",
@@ -280,17 +300,18 @@ cc_library(
     srcs = ["contents.cc"],
     hdrs = ["contents.h"],
     deps = [
-        ":scratch",
-        "@absl//absl/algorithm:container",
         ":archive_functions",
         ":disc_forms",
         ":object_plan",
         ":planner",
+        ":scratch",
         ":store",
         ":xz_blocks",
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:recipe",
+        ":text_bytes",
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
@@ -1043,6 +1064,7 @@ cc_library(
 # The proofs plant breaks in them.
 exports_files(
     [
+        "cd_runs.cc",
         "gamecube_map.cc",
         "gcz_table.cc",
     ],
@@ -1083,6 +1105,35 @@ cc_library(
         "@absl//absl/synchronization",
         "@bedrock//bedrock:status",
         "@zlib",
+    ],
+)
+
+cc_library(
+    name = "cd_runs",
+    srcs = ["cd_runs.cc"],
+    hdrs = ["cd_runs.h"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
+    deps = ["//refold/core:encoding"],
+)
+
+cc_library(
+    name = "cd_image_split",
+    srcs = ["cd_image_split.cc"],
+    hdrs = ["cd_image_split.h"],
+    deps = [
+        ":cd_runs",
+        ":cd_sector",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -1315,6 +1366,7 @@ cc_library(
     hdrs = ["functions.h"],
     deps = [
         ":archive_functions",
+        ":cd_image_split",
         ":deflate_pack",
         ":disc_functions",
         ":gamecube_disc",
@@ -2442,6 +2494,35 @@ cc_test(
 )
 
 cc_test(
+    name = "recompress_cd_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["recompress_cd_test.cc"],
+    data = ["//refold/testonly/rar:track"],
+    deps = [
+        ":cd_sector",
+        ":functions",
+        ":recompress",
+        ":store",
+        ":upgrade",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_cd_image",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:real_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "recompress_gamecube_test",
     size = "small",
     timeout = "moderate",
@@ -2578,6 +2659,8 @@ cc_test(
     timeout = "short",
     srcs = ["refold_main_test.cc"],
     data = [
+        "//refold/testonly:track.bin",
+        "//refold/testonly/rar:track",
         ":refold_for_tests",
         "//refold/testonly:archives",
         "//refold/testonly:discs",
@@ -3380,6 +3463,43 @@ cc_test(
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
         "@zlib",
+    ],
+)
+
+cc_test(
+    name = "cd_runs_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_runs_test.cc"],
+    deps = [
+        ":cd_runs",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "cd_image_split_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_image_split_test.cc"],
+    deps = [
+        ":cd_image_split",
+        ":cd_runs",
+        ":cd_sector",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_cd_image",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -4335,6 +4455,8 @@ cc_test(
     srcs = ["function_outputs_test.cc"],
     data = ["//refold/testonly:gamecube_discs"],
     deps = [
+        ":cd_image_split",
+        "//refold/testonly:fake_cd_image",
         ":chunk_table",
         ":deflate_pack",
         ":xz_blocks",

@@ -48,6 +48,7 @@
 #include "refold/archive_7z.h"
 #include "refold/archive_functions.h"
 #include "refold/byte_source.h"
+#include "refold/cd_image_split.h"
 #include "refold/chd_writer.h"
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -58,6 +59,7 @@
 #include "refold/hash.h"
 #include "refold/rar_archive.h"
 #include "refold/subchannel_codec.h"
+#include "refold/testonly/fake_cd_image.h"
 #include "refold/testonly/fake_disc.h"
 #include "refold/testonly/fake_gamecube.h"
 #include "refold/testonly/file_bytes.h"
@@ -295,6 +297,17 @@ absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
   return std::vector<Use>{std::move(use)};
 }
 
+absl::StatusOr<std::vector<Use>> UsesOfCdImage() {
+  std::string image = MakeCdImage() + "end";
+  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(InMemory(image)));
+  Use use = {.parameters = "", .inputs = {std::move(split.record)}};
+  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+    if (stream == nullptr) return absl::InternalError("not every stream");
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*stream));
+  }
+  return std::vector<Use>{std::move(use)};
+}
+
 // Without a rest, and with one.
 absl::StatusOr<std::vector<Use>> UsesOfGcz() {
   ASSIGN_OR_RETURN(std::string gcz, bedrock::ReadFileToString(
@@ -454,6 +467,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   uses["unrar4 1"] = UsesOfUnrar4();
   ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
   ASSIGN_OR_RETURN(uses["subchannel 1"], UsesOfSubchannel());
+  ASSIGN_OR_RETURN(uses["cd-image 1"], UsesOfCdImage());
   ASSIGN_OR_RETURN(uses["gamecube-disc 1"], UsesOfGameCubeDisc());
   ASSIGN_OR_RETURN(uses["gcz 1"], UsesOfGcz());
   return uses;
@@ -472,6 +486,9 @@ struct Pin {
   std::string_view outputs;
 };
 constexpr Pin kPins[] = {
+    {"cd-image 1",
+     "efce54a69e252ab52dd7733d8b13327c2b8fa86e150759af31851da35fa56b1d",
+     "82ccb4bc9a0dbb15d301489d58214e976032cecca91b990458dc05a838fec685"},
     {"chd-image 1",
      "706edb8674f372ca3fe76e6f52131225477a6d35b5619624e4dfb964b623bf64",
      "68503abf1b3f7fb04f79e30cd96690db64e91c2d25355e2581f0d2798b248813"},

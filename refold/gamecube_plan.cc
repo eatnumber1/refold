@@ -6,11 +6,9 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
-#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -20,6 +18,7 @@
 #include "refold/gcz.h"
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
+#include "refold/text_bytes.h"
 
 namespace refold {
 namespace {
@@ -30,22 +29,6 @@ absl::StatusOr<ObjectId> Pack(ObjectPlan &plan,
   std::array groups = {bytes->size()};
   return plan.Pack(std::move(bytes), groups);
 }
-
-class Text : public Bytes {
- public:
-  explicit Text(std::string text) : text_(std::move(text)) {}
-
-  uint64_t size() const override { return text_.size(); }
-
-  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
-    RETURN_IF_ERROR(CheckRange(text_.size(), offset, out.size()));
-    absl::c_copy(std::span(text_).subspan(offset, out.size()), out.begin());
-    return absl::OkStatus();
-  }
-
- private:
-  std::string text_;
-};
 
 absl::StatusOr<bool> IsImage(const Bytes &file) {
   std::array<uint8_t, kGameCubeHeaderBytes> front{};
@@ -62,8 +45,9 @@ absl::StatusOr<bool> PlanImage(ObjectPlan &plan,
   if (absl::IsInvalidArgument(split.status())) return false;
   RETURN_IF_ERROR(split.status());
   std::vector<ObjectId> inputs;
-  ASSIGN_OR_RETURN(inputs.emplace_back(),
-                   Pack(plan, std::make_shared<Text>(std::move(split->map))));
+  ASSIGN_OR_RETURN(
+      inputs.emplace_back(),
+      Pack(plan, std::make_shared<TextBytes>(std::move(split->map))));
   for (std::shared_ptr<const Bytes> &part : split->data) {
     ASSIGN_OR_RETURN(inputs.emplace_back(), Pack(plan, std::move(part)));
   }
@@ -95,8 +79,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanGcz(
   ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(file, **image));
   ASSIGN_OR_RETURN(ObjectId image_id, IdOf(**image));
   std::vector<ObjectId> inputs = {image_id};
-  ASSIGN_OR_RETURN(inputs.emplace_back(),
-                   Pack(plan, std::make_shared<Text>(std::move(split.record))));
+  ASSIGN_OR_RETURN(
+      inputs.emplace_back(),
+      Pack(plan, std::make_shared<TextBytes>(std::move(split.record))));
   if (split.rest != nullptr) {
     ASSIGN_OR_RETURN(inputs.emplace_back(), Pack(plan, std::move(split.rest)));
   }

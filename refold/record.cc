@@ -7,12 +7,15 @@
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -51,18 +54,24 @@ absl::Status Changed() {
   return absl::AbortedError("It changed while the tree was read");
 }
 
-// What getpwuid_r or getgrgid_r finds for an id. Empty if it finds nothing.
+// What getpwuid_r or getgrgid_r finds for an id. Empty if there is nothing.
 template <typename Record>
-std::string NameOf(uint32_t id,
-                   int (*find)(uint32_t, Record *, char *, size_t, Record **),
-                   char *Record::*name) {
+absl::StatusOr<std::string> NameOf(uint32_t id,
+                                   int (*find)(uint32_t, Record *, char *,
+                                               size_t, Record **),
+                                   char *Record::*name) {
   std::string buffer(size_t{1} << 10, '\0');
   while (true) {
     Record record = {};
     Record *found = nullptr;
     int error = find(id, &record, buffer.data(), buffer.size(), &found);
+    if (found != nullptr) return std::string(found->*name);
+    // All of these may mean that there is no such id (getpwnam(3)).
+    constexpr std::array kNothing = {0, ENOENT, ESRCH, EBADF, EPERM};
+    if (absl::c_linear_search(kNothing, error)) return std::string();
     if (error != ERANGE) {
-      return found == nullptr ? std::string() : std::string(found->*name);
+      return bedrock::ErrnoToStatus(
+          error, absl::StrCat("looking for the name of id ", id));
     }
     buffer.resize(buffer.size() * 2);
   }
@@ -88,6 +97,7 @@ class Recorder {
       absl::Status status = RecordDirectory(i);
       if (!status.ok()) return At(std::move(status), PathOf(i));
     }
+    RETURN_IF_ERROR(CheckNothingChanged());
     std::vector<uint64_t> groups =
         GroupByExtents(std::move(extents_), tree_.nodes.size());
     for (size_t i = 0; i < groups.size(); ++i) {
@@ -136,14 +146,14 @@ class Recorder {
     ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                      bedrock::syscalls::openat(root_, ".", kFlags));
     for (; !names.empty(); names.pop_back()) {
-      ASSIGN_OR_RETURN(file,
-                       bedrock::syscalls::openat(file, names.back(), kFlags));
+      absl::StatusOr<bedrock::FileDescriptor> next =
+          bedrock::syscalls::openat(file, names.back(), kFlags);
+      if (bedrock::CarriedErrno(next.status()) == ENOENT) return Changed();
+      RETURN_IF_ERROR(next.status());
+      file = *std::move(next);
     }
     ASSIGN_OR_RETURN(struct statx stat, StatOf(file));
-    if (KeyOf(stat) != origins_[node].key ||
-        !IsUnchanged(tree_.nodes[node].inode, stat)) {
-      return Changed();
-    }
+    if (!IsSame(node, stat)) return Changed();
     return file;
   }
 
@@ -177,13 +187,45 @@ class Recorder {
     return absl::OkStatus();
   }
 
+  // A file may have changed long after it was read, or have been moved from a
+  // directory that was not read yet to one that was.
+  absl::Status CheckNothingChanged() {
+    for (size_t i = 0; i < tree_.nodes.size(); ++i) {
+      if (!S_ISDIR(tree_.nodes[i].inode.mode)) continue;
+      absl::StatusOr<bedrock::FileDescriptor> directory = Open(i);
+      if (!directory.ok()) return At(directory.status(), PathOf(i));
+      for (const Entry &entry : tree_.nodes[i].entries) {
+        size_t node = static_cast<size_t>(entry.inode - 1);
+        absl::StatusOr<struct statx> stat = bedrock::syscalls::statx(
+            *directory, entry.name, AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT,
+            kStatMask);
+        absl::Status status = stat.status();
+        if (bedrock::CarriedErrno(status) == ENOENT ||
+            (stat.ok() && !IsSame(node, *stat))) {
+          status = Changed();
+        }
+        if (!status.ok()) {
+          return At(std::move(status),
+                    absl::StrCat(PathOf(i), "/", entry.name));
+        }
+      }
+    }
+    return absl::OkStatus();
+  }
+  bool IsSame(size_t node, const struct statx &now) const {
+    return KeyOf(now) == origins_[node].key &&
+           IsUnchanged(tree_.nodes[node].inode, now);
+  }
+
   // The number of the inode that `name` is of, which is a new one unless it is
   // a file that had another name before.
   absl::StatusOr<uint64_t> Find(const bedrock::FileDescriptor &directory,
                                 size_t parent, const std::string &name) {
-    ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
-                     bedrock::syscalls::openat(
-                         directory, name, O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    absl::StatusOr<bedrock::FileDescriptor> opened = bedrock::syscalls::openat(
+        directory, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    // It was in the listing.
+    if (bedrock::CarriedErrno(opened.status()) == ENOENT) return Changed();
+    ASSIGN_OR_RETURN(bedrock::FileDescriptor file, std::move(opened));
     ASSIGN_OR_RETURN(struct statx stat, StatOf(file));
     if (!S_ISDIR(stat.stx_mode)) {
       auto found = files_.find(KeyOf(stat));
@@ -208,13 +250,19 @@ class Recorder {
     }
     size_t node = tree_.nodes.size();
     Inode inode = InodeOf(stat);
-    inode.file_system = FileSystemOf(stat);
-    inode.owner_name = OwnerName(inode.owner);
-    inode.group_name = GroupName(inode.group);
+    ASSIGN_OR_RETURN(inode.file_system, FileSystemOf(file, stat));
+    ASSIGN_OR_RETURN(inode.owner_name, OwnerName(inode.owner));
+    ASSIGN_OR_RETURN(inode.group_name, GroupName(inode.group));
     if (!S_ISDIR(inode.mode)) {
       RETURN_IF_ERROR(ReadAttributes(file, inode));
       if (S_ISREG(inode.mode)) {
-        RETURN_IF_ERROR(ReadRegular(file, stat, node, inode));
+        absl::Status status = ReadRegular(file, stat, node, inode);
+        // A file that becomes longer or shorter looks damaged.
+        if (absl::IsDataLoss(status)) {
+          ASSIGN_OR_RETURN(struct statx now, StatOf(file));
+          if (!IsUnchanged(inode, now)) return Changed();
+        }
+        RETURN_IF_ERROR(status);
       } else if (S_ISLNK(inode.mode)) {
         RETURN_IF_ERROR(ReadTarget(file, inode));
       }
@@ -235,16 +283,18 @@ class Recorder {
                            Inode &inode) {
     ASSIGN_OR_RETURN(bedrock::FileDescriptor opened, OpenToRead(file));
     RETURN_IF_ERROR(ReadFlags(opened, inode));
-    RETURN_IF_ERROR(ReadVerity(opened, inode));
-    ASSIGN_OR_RETURN(std::vector<Stretch> shared, ReadSharedExtents(opened));
+    ASSIGN_OR_RETURN(bool says_verity, ReadVerity(opened, stat, inode));
+    if (!says_verity) no_verity_.insert(inode.file_system);
+    ASSIGN_OR_RETURN(std::optional<std::vector<Stretch>> shared,
+                     ReadExtents(opened, inode));
+    if (!shared.has_value()) no_extents_.insert(inode.file_system);
     uint64_t disk = DiskOf(stat);
-    for (const Stretch &extent : shared) {
+    for (const Stretch &extent : shared.value_or(std::vector<Stretch>())) {
       extents_.push_back({.disk = disk,
                           .offset = extent.offset,
                           .size = extent.size,
                           .file = node});
     }
-    RETURN_IF_ERROR(ReadHoles(opened, inode));
     // A file of /proc says that it has no bytes, and has some.
     char more = '\0';
     ASSIGN_OR_RETURN(size_t count,
@@ -271,7 +321,8 @@ class Recorder {
     return (uint64_t{major} << kMinorBits) | minor;
   }
 
-  uint64_t FileSystemOf(const struct statx &stat) {
+  absl::StatusOr<uint64_t> FileSystemOf(const bedrock::FileDescriptor &file,
+                                        const struct statx &stat) {
     std::vector<FileSystem> &all = tree_.info.file_systems;
     auto found = absl::c_find_if(all, [&](const FileSystem &one) {
       return one.major == stat.stx_dev_major && one.minor == stat.stx_dev_minor;
@@ -280,6 +331,8 @@ class Recorder {
       FileSystem next;
       next.major = stat.stx_dev_major;
       next.minor = stat.stx_dev_minor;
+      ASSIGN_OR_RETURN(struct statfs statfs, bedrock::syscalls::fstatfs(file));
+      next.type = static_cast<uint64_t>(statfs.f_type);
       auto mount = mounts_.find(stat.stx_mnt_id);
       if (mount != mounts_.end()) {
         next.name = mount->second.type;
@@ -290,15 +343,21 @@ class Recorder {
     return static_cast<uint64_t>(found - all.begin());
   }
 
-  const std::string &OwnerName(uint32_t id) {
-    auto [found, is_new] = owners_.try_emplace(id);
-    if (is_new) found->second = NameOf(id, &::getpwuid_r, &passwd::pw_name);
-    return found->second;
+  absl::StatusOr<std::string> OwnerName(uint32_t id) {
+    auto found = owners_.find(id);
+    if (found != owners_.end()) return found->second;
+    ASSIGN_OR_RETURN(std::string name,
+                     NameOf(id, &::getpwuid_r, &passwd::pw_name));
+    owners_.emplace(id, name);
+    return name;
   }
-  const std::string &GroupName(uint32_t id) {
-    auto [found, is_new] = groups_.try_emplace(id);
-    if (is_new) found->second = NameOf(id, &::getgrgid_r, &group::gr_name);
-    return found->second;
+  absl::StatusOr<std::string> GroupName(uint32_t id) {
+    auto found = groups_.find(id);
+    if (found != groups_.end()) return found->second;
+    ASSIGN_OR_RETURN(std::string name,
+                     NameOf(id, &::getgrgid_r, &group::gr_name));
+    groups_.emplace(id, name);
+    return name;
   }
 
   absl::Status NoteWhatIsNotLookedFor() {
@@ -311,6 +370,20 @@ class Recorder {
     if (!is_init || !credentials.cap_effective.Has(CAP_SYS_ADMIN)) {
       notes.emplace_back(
           "trusted.* attributes: Linux hides them from all but root");
+    }
+    if (!is_init) {
+      notes.emplace_back(
+          "the owners and groups that this user namespace has no ids for: they "
+          "are recorded as the ids that stand for all of them");
+    }
+    // In the order of the file systems, so that the same tree has the same.
+    for (uint64_t i : no_extents_) {
+      notes.push_back(absl::StrCat("which files share extents on file system ",
+                                   i, ": it does not say"));
+    }
+    for (uint64_t i : no_verity_) {
+      notes.push_back(absl::StrCat("fs-verity digests on file system ", i,
+                                   ": it does not say whether it has any"));
     }
     if (has_special_) {
       notes.emplace_back(
@@ -332,6 +405,9 @@ class Recorder {
   std::vector<SharedExtent> extents_;
   absl::flat_hash_map<uint32_t, std::string> owners_;
   absl::flat_hash_map<uint32_t, std::string> groups_;
+  // The file systems that do not say.
+  std::set<uint64_t> no_extents_;
+  std::set<uint64_t> no_verity_;
   bool has_special_ = false;
   bool failure_has_path_ = false;
 };

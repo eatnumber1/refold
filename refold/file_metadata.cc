@@ -10,14 +10,17 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -63,12 +66,54 @@ absl::StatusOr<std::string> ReadGrowing(
   }
 }
 
+// Appends `next`, which begins where `data` ends or later, cut off at `size`.
+void AppendData(std::vector<Stretch> &data, Stretch next, uint64_t size) {
+  if (next.offset >= size) return;
+  next.size = std::min(next.size, size - next.offset);
+  if (!data.empty() && data.back().offset + data.back().size == next.offset) {
+    data.back().size += next.size;
+  } else {
+    data.push_back(next);
+  }
+}
+void SetData(std::vector<Stretch> data, Inode &inode) {
+  bool is_full =
+      inode.size == 0 || (data.size() == 1 && data.front().offset == 0 &&
+                          data.front().size == inode.size);
+  if (!is_full) inode.data = std::move(data);
+}
+
+// For a file system without FIEMAP. Others may say that what was allocated, not
+// written, and then read is data, as long as it is in the page cache.
+absl::Status SeekData(const bedrock::FileDescriptor &file, Inode &inode) {
+  std::vector<Stretch> data;
+  uint64_t offset = 0;
+  while (offset < inode.size) {
+    absl::StatusOr<off_t> begin =
+        bedrock::syscalls::lseek(file, static_cast<off_t>(offset), SEEK_DATA);
+    // There is a hole from here to the end.
+    if (bedrock::CarriedErrno(begin.status()) == ENXIO) break;
+    RETURN_IF_ERROR(begin.status());
+    ASSIGN_OR_RETURN(off_t end,
+                     bedrock::syscalls::lseek(file, *begin, SEEK_HOLE));
+    uint64_t data_begin = static_cast<uint64_t>(*begin);
+    uint64_t data_end = static_cast<uint64_t>(end);
+    if (data_begin < offset || data_end <= data_begin) {
+      return absl::AbortedError("The file changed while it was read");
+    }
+    AppendData(data, {.offset = data_begin, .size = data_end - data_begin},
+               inode.size);
+    offset = data_end;
+  }
+  SetData(std::move(data), inode);
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::StatusOr<struct statx> StatOf(const bedrock::FileDescriptor &file) {
-  return bedrock::syscalls::statx(
-      file, "", AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW,
-      STATX_BASIC_STATS | STATX_BTIME | STATX_MNT_ID);
+  return bedrock::syscalls::statx(file, "", AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW,
+                                  kStatMask);
 }
 
 Inode InodeOf(const struct statx &stat) {
@@ -172,36 +217,8 @@ absl::Status ReadFlags(const bedrock::FileDescriptor &file, Inode &inode) {
   return absl::OkStatus();
 }
 
-absl::Status ReadHoles(const bedrock::FileDescriptor &file, Inode &inode) {
-  std::vector<Stretch> data;
-  uint64_t offset = 0;
-  bool has_hole = false;
-  while (offset < inode.size) {
-    absl::StatusOr<off_t> begin =
-        bedrock::syscalls::lseek(file, static_cast<off_t>(offset), SEEK_DATA);
-    // There is a hole from here to the end.
-    if (bedrock::CarriedErrno(begin.status()) == ENXIO) {
-      has_hole = true;
-      break;
-    }
-    RETURN_IF_ERROR(begin.status());
-    ASSIGN_OR_RETURN(off_t end,
-                     bedrock::syscalls::lseek(file, *begin, SEEK_HOLE));
-    uint64_t data_begin = static_cast<uint64_t>(*begin);
-    uint64_t data_end = static_cast<uint64_t>(end);
-    if (data_begin < offset || data_end <= data_begin ||
-        data_end > inode.size) {
-      return absl::AbortedError("The file changed while it was read");
-    }
-    has_hole = has_hole || data_begin > offset;
-    data.push_back({.offset = data_begin, .size = data_end - data_begin});
-    offset = data_end;
-  }
-  if (has_hole) inode.data = std::move(data);
-  return absl::OkStatus();
-}
-
-absl::Status ReadVerity(const bedrock::FileDescriptor &file, Inode &inode) {
+absl::StatusOr<bool> ReadVerity(const bedrock::FileDescriptor &file,
+                                const struct statx &stat, Inode &inode) {
   constexpr size_t kLargestDigest = 64;
   constexpr size_t kDigestAt = sizeof(struct fsverity_digest);
   std::array<char, kDigestAt + kLargestDigest> answer{};
@@ -213,8 +230,11 @@ absl::Status ReadVerity(const bedrock::FileDescriptor &file, Inode &inode) {
                                      FS_IOC_MEASURE_VERITY, answer.data())
           .status();
   // ENODATA: the file has none, though others of the file system may.
-  if (bedrock::CarriedErrno(status) == ENODATA || IsUnknownRequest(status)) {
-    return absl::OkStatus();
+  if (bedrock::CarriedErrno(status) == ENODATA) return true;
+  if (IsUnknownRequest(status)) {
+    // Not the same as none, unless statx knows of fs-verity there.
+    return (stat.stx_attributes_mask & STATX_ATTR_VERITY) != 0 &&
+           (stat.stx_attributes & STATX_ATTR_VERITY) == 0;
   }
   RETURN_IF_ERROR(status);
   head = bedrock::Load<struct fsverity_digest>(answer);
@@ -225,15 +245,16 @@ absl::Status ReadVerity(const bedrock::FileDescriptor &file, Inode &inode) {
                                 .substr(kDigestAt, head.digest_size);
   inode.verity =
       absl::StrCat(head.digest_algorithm, ":", absl::BytesToHexString(digest));
-  return absl::OkStatus();
+  return true;
 }
 
-absl::StatusOr<std::vector<Stretch>> ReadSharedExtents(
-    const bedrock::FileDescriptor &file) {
+absl::StatusOr<std::optional<std::vector<Stretch>>> ReadExtents(
+    const bedrock::FileDescriptor &file, Inode &inode) {
   // chosen: a file has few extents, and the calls that a larger one takes are
   // cheap beside reading it.
   constexpr uint32_t kExtents = 64;
   std::vector<Stretch> shared;
+  std::vector<Stretch> data;
   uint64_t offset = 0;
   while (true) {
     std::array<char,
@@ -251,7 +272,8 @@ absl::StatusOr<std::vector<Stretch>> ReadSharedExtents(
             .status();
     // EBADR: it does not know the flag.
     if (IsUnknownRequest(status) || bedrock::CarriedErrno(status) == EBADR) {
-      return shared;
+      RETURN_IF_ERROR(SeekData(file, inode));
+      return std::nullopt;
     }
     RETURN_IF_ERROR(status);
     head = bedrock::Load<struct fiemap>(answer);
@@ -264,16 +286,24 @@ absl::StatusOr<std::vector<Stretch>> ReadSharedExtents(
       is_last = is_last || (extent.fe_flags & FIEMAP_EXTENT_LAST) != 0;
       if ((extent.fe_flags & FIEMAP_EXTENT_SHARED) != 0 &&
           (extent.fe_flags & FIEMAP_EXTENT_UNKNOWN) == 0) {
-        shared.push_back(
-            {.offset = extent.fe_physical, .size = extent.fe_length});
+        bool is_compressed = (extent.fe_flags & FIEMAP_EXTENT_ENCODED) != 0;
+        shared.push_back({.offset = extent.fe_physical,
+                          .size = is_compressed ? 1 : extent.fe_length});
       }
       uint64_t end = extent.fe_logical + extent.fe_length;
       if (end <= offset) {
-        return absl::DataLossError("The extents of the file go backwards");
+        return absl::AbortedError("The file changed while it was read");
+      }
+      if ((extent.fe_flags & FIEMAP_EXTENT_UNWRITTEN) == 0) {
+        uint64_t begin = std::max(uint64_t{extent.fe_logical}, offset);
+        AppendData(data, {.offset = begin, .size = end - begin}, inode.size);
       }
       offset = end;
     }
-    if (is_last) return shared;
+    if (is_last) {
+      SetData(std::move(data), inode);
+      return shared;
+    }
   }
 }
 

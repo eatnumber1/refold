@@ -15,6 +15,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 
 namespace refold {
@@ -26,7 +27,7 @@ absl::StatusOr<absl::flat_hash_map<uint64_t, Mount>> ParseMountinfo(
   // "-".
   constexpr size_t kDevice = 2;
   constexpr size_t kOptions = 5;
-  constexpr size_t kAfterDash = 4;
+  constexpr ptrdiff_t kAfterDash = 4;
   absl::flat_hash_map<uint64_t, Mount> mounts;
   for (std::string_view line :
        absl::StrSplit(mountinfo, '\n', absl::SkipEmpty())) {
@@ -38,7 +39,7 @@ absl::StatusOr<absl::flat_hash_map<uint64_t, Mount>> ParseMountinfo(
                     : fields.end();
     uint64_t id = 0;
     Mount mount;
-    if (std::distance(dash, fields.end()) != kAfterDash ||
+    if (std::distance(dash, fields.end()) < kAfterDash ||
         !absl::SimpleAtoi(fields[0], &id)) {
       return absl::InvalidArgumentError(
           absl::StrCat("Not a line of a mountinfo: ", line));
@@ -51,7 +52,10 @@ absl::StatusOr<absl::flat_hash_map<uint64_t, Mount>> ParseMountinfo(
           absl::StrCat("Not a line of a mountinfo: ", line));
     }
     mount.type = std::string(*std::next(dash));
-    mount.options = absl::StrCat(fields[kOptions], ",", fields.back());
+    // Some file systems do not escape the spaces in their options.
+    mount.options = absl::StrCat(
+        fields[kOptions], ",",
+        absl::StrJoin(std::next(dash, kAfterDash - 1), fields.end(), " "));
     mounts.insert_or_assign(id, std::move(mount));
   }
   return mounts;

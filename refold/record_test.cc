@@ -4,14 +4,19 @@
 #include "refold/record.h"
 
 #include <fcntl.h>
+#include <grp.h>
+#include <linux/fs.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #include <array>
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +27,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/ioctl_requests.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -66,6 +72,14 @@ class RecordTest : public testing::Test {
   }
   void Write(std::string_view name, std::string_view text) {
     ASSERT_THAT(bedrock::WriteStringToFile(At(name), text), IsOk());
+  }
+  // So that any change moves its time, also where the clock is a slow one.
+  void MakeOld(std::string_view name) {
+    const std::array kTimes = {timespec{.tv_sec = 1, .tv_nsec = 0},
+                               timespec{.tv_sec = 1, .tv_nsec = 0}};
+    ASSERT_THAT(
+        bedrock::syscalls::utimensat(DirFd::kCwd, At(name), kTimes.data(), 0),
+        IsOk());
   }
   absl::StatusOr<Tree> Record(std::string outside = "") {
     auto keep = [&](const Bytes &bytes) -> absl::StatusOr<ObjectId> {
@@ -124,7 +138,14 @@ TEST_F(RecordTest, HasEveryNameInTheOrderOfAManifest) {
     EXPECT_EQ(listed[entry.place], entry.name);
   }
   EXPECT_EQ(tree.info.written_by, "a test");
-  EXPECT_THAT(tree.info.file_systems, SizeIs(1));
+  ASSERT_THAT(tree.info.file_systems, SizeIs(1));
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor root,
+      bedrock::syscalls::openat(DirFd::kCwd, root_, O_RDONLY | O_DIRECTORY));
+  ASSERT_OK_AND_ASSIGN(struct statfs statfs, bedrock::syscalls::fstatfs(root));
+  EXPECT_EQ(tree.info.file_systems[0].type, statfs.f_type);
+  EXPECT_NE(tree.info.file_systems[0].name, "");
+  EXPECT_THAT(tree.info.file_systems[0].options, testing::StartsWith("rw"));
   EXPECT_THAT(EncodeManifest(tree), IsOk());
 }
 
@@ -164,14 +185,24 @@ TEST_F(RecordTest, HasWhatStatSays) {
             (TimeStamp{.seconds = -5, .nanoseconds = 999'999'999}));
   EXPECT_EQ(inode.changed, (TimeStamp{.seconds = stat.stx_ctime.tv_sec,
                                       .nanoseconds = stat.stx_ctime.tv_nsec}));
-  EXPECT_EQ(inode.born.has_value(), (stat.stx_mask & STATX_BTIME) != 0);
+  if ((stat.stx_mask & STATX_BTIME) != 0) {
+    EXPECT_EQ(inode.born, (TimeStamp{.seconds = stat.stx_btime.tv_sec,
+                                     .nanoseconds = stat.stx_btime.tv_nsec}));
+  } else {
+    EXPECT_EQ(inode.born, std::nullopt);
+  }
+  const passwd *owner = ::getpwuid(::geteuid());
+  EXPECT_EQ(inode.owner_name, owner == nullptr ? "" : owner->pw_name);
+  const group *group = ::getgrgid(stat.stx_gid);
+  EXPECT_EQ(inode.group_name, group == nullptr ? "" : group->gr_name);
   EXPECT_EQ(inode.number, stat.stx_ino);
   EXPECT_FALSE(inode.data.has_value());
 
-  // Reading it was no access.
+  // Reading it was no access. Its blocks may be allocated only then.
   ASSERT_OK_AND_ASSIGN(stat, bedrock::syscalls::statx(DirFd::kCwd, At("file"),
                                                       0, STATX_BASIC_STATS));
   EXPECT_EQ(stat.stx_atime.tv_sec, 1'000'000'000);
+  EXPECT_EQ(inode.blocks, stat.stx_blocks);
 }
 
 TEST_F(RecordTest, HasEveryTypeThatTakesNoRoot) {
@@ -233,6 +264,68 @@ TEST_F(RecordTest, HasTheAttributesOfFilesAndDirectories) {
   }
 }
 
+TEST_F(RecordTest, HasTheFlagsOfFilesAndDirectories) {
+  ASSERT_NO_FATAL_FAILURE(Write("file", ""));
+  ASSERT_THAT(bedrock::MakeDirectory(At("directory")), IsOk());
+  for (std::string_view name : {"file", "directory"}) {
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(DirFd::kCwd, At(name), O_RDONLY));
+    int flags = 0;
+    if (!bedrock::syscalls::ioctl<FS_IOC_GETFLAGS>(file, &flags).ok()) {
+      GTEST_SKIP() << "The file system of the test has no flags";
+    }
+    flags |= FS_NODUMP_FL;
+    ASSERT_THAT(bedrock::syscalls::ioctl<FS_IOC_SETFLAGS>(file, &flags),
+                IsOk());
+    ASSERT_THAT(bedrock::syscalls::ioctl<FS_IOC_GETFLAGS>(file, &flags),
+                IsOk());
+    struct fsxattr extended = {};
+    bool has_extended =
+        bedrock::syscalls::ioctl<FS_IOC_FSGETXATTR>(file, &extended).ok();
+    ASSERT_OK_AND_ASSIGN(Tree tree, Record());
+    EXPECT_EQ(InodeAt(tree, name).flags, static_cast<uint32_t>(flags)) << name;
+    EXPECT_NE(flags & FS_NODUMP_FL, 0);
+    ASSERT_EQ(InodeAt(tree, name).extended_flags.has_value(), has_extended);
+    if (has_extended) {
+      EXPECT_EQ(InodeAt(tree, name).extended_flags->flags, extended.fsx_xflags);
+      EXPECT_NE(extended.fsx_xflags & FS_XFLAG_NODUMP, 0U);
+    }
+  }
+}
+
+TEST_F(RecordTest, SaysWhetherItCouldSeeTrustedAttributes) {
+  ASSERT_NO_FATAL_FAILURE(Write("file", ""));
+  bool may_see =
+      bedrock::syscalls::setxattr(At("file"), "trusted.t", {}, 0).ok();
+  ASSERT_OK_AND_ASSIGN(Tree tree, Record());
+  auto note = Contains(HasSubstr("trusted.*"));
+  if (may_see) {
+    EXPECT_THAT(tree.info.not_looked_for, testing::Not(note));
+    EXPECT_THAT(InodeAt(tree, "file").attributes,
+                Contains(Field(&Attribute::name, "trusted.t")));
+  } else {
+    EXPECT_THAT(tree.info.not_looked_for, note);
+  }
+}
+
+// What was allocated and never written looks like data once it was read.
+TEST_F(RecordTest, AllocatedSpaceIsAHoleEachTime) {
+  constexpr off_t kMiB = off_t{1} << 20;
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       bedrock::syscalls::openat(DirFd::kCwd, At("file"),
+                                                 O_WRONLY | O_CREAT, 0600));
+  absl::Status status = bedrock::syscalls::fallocate(file, 0, 0, 4 * kMiB);
+  if (!status.ok()) GTEST_SKIP() << status;
+  ASSERT_THAT(bedrock::syscalls::pwrite(file, "x", 1, kMiB), IsOk());
+  ASSERT_OK_AND_ASSIGN(Tree first, Record());
+  ASSERT_OK_AND_ASSIGN(Tree second, Record());
+  EXPECT_EQ(InodeAt(first, "file"), InodeAt(second, "file"));
+  ASSERT_TRUE(InodeAt(first, "file").data.has_value());
+  ASSERT_THAT(*InodeAt(first, "file").data, SizeIs(1));
+  EXPECT_EQ(InodeAt(first, "file").data->front().offset, kMiB);
+}
+
 TEST_F(RecordTest, HasTheHoles) {
   constexpr off_t kMiB = off_t{1} << 20;
   constexpr uint64_t kSize = 3 * kMiB;
@@ -287,7 +380,7 @@ TEST_F(RecordTest, FailsIfAFileChangesWhileItIsRead) {
   ASSERT_THAT(bedrock::MakeDirectory(At("in")), IsOk());
   ASSERT_NO_FATAL_FAILURE(Write("in/file", "before"));
   while_kept_ = [&](std::string_view) {
-    return bedrock::WriteStringToFile(At("in/file"), "after!");
+    return bedrock::WriteStringToFile(At("in/file"), "changed");
   };
   EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted,
                                  testing::StartsWith("./in/file: ")));
@@ -307,12 +400,41 @@ TEST_F(RecordTest, FailsIfAFileChangesBeforeItsNextName) {
                                  testing::StartsWith("./c: ")));
 }
 
+TEST_F(RecordTest, FailsIfAFileChangesAfterItWasRead) {
+  ASSERT_NO_FATAL_FAILURE(Write("a", "a"));
+  ASSERT_NO_FATAL_FAILURE(Write("b", "b"));
+  while_kept_ = [&](std::string_view text) {
+    return text == "b" ? bedrock::WriteStringToFile(At("a"), "changed")
+                       : absl::OkStatus();
+  };
+  EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted,
+                                 testing::StartsWith("./a: ")));
+}
+
+TEST_F(RecordTest, FailsIfAFileMovesToADirectoryThatWasRead) {
+  ASSERT_THAT(bedrock::MakeDirectory(At("a")), IsOk());
+  ASSERT_THAT(bedrock::MakeDirectory(At("b")), IsOk());
+  ASSERT_THAT(bedrock::MakeDirectory(At("b/in")), IsOk());
+  ASSERT_NO_FATAL_FAILURE(Write("b/file", "in b"));
+  ASSERT_NO_FATAL_FAILURE(Write("b/in/moves", "moves"));
+  ASSERT_NO_FATAL_FAILURE(MakeOld("a"));
+  while_kept_ = [&](std::string_view text) {
+    return text == "in b"
+               ? bedrock::syscalls::renameat2(DirFd::kCwd, At("b/in/moves"),
+                                              DirFd::kCwd, At("a/moves"), 0)
+               : absl::OkStatus();
+  };
+  EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted));
+}
+
 TEST_F(RecordTest, FailsIfADirectoryChanges) {
   // While it is read, and between when it is found and when it is read.
   for (std::string_view name : {"new", "in/new"}) {
     ASSERT_NO_FATAL_FAILURE(SetUp());
     ASSERT_THAT(bedrock::MakeDirectory(At("in")), IsOk());
     ASSERT_NO_FATAL_FAILURE(Write("last", ""));
+    ASSERT_NO_FATAL_FAILURE(MakeOld("in"));
+    ASSERT_NO_FATAL_FAILURE(MakeOld("."));
     while_kept_ = [&](std::string_view) {
       return bedrock::WriteStringToFile(At(name), "");
     };

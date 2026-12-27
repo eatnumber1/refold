@@ -32,7 +32,9 @@ struct RecordOptions {
 // what we may not read otherwise was accessed, symbolic links among it.
 //
 // It fails at the first file that it cannot read whole, or that changed while
-// the tree was read, and names it: kAborted for a change. What was kept until
+// the tree was read, and names it: kAborted for a change. Everything is looked
+// at once more at the end. A change shows if it moves a time that the file
+// system has, which some move only every few milliseconds. What was kept until
 // then is kept. kInvalidArgument if the tree has `outside` in it.
 absl::StatusOr<Tree> RecordTree(const std::string &path, KeepBytes keep,
                                 const RecordOptions &options);

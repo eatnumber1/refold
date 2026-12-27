@@ -31,6 +31,16 @@ TEST(MountsTest, HasTheTypeAndAllOptionsOfEachMount) {
   EXPECT_EQ(mounts[37].options, "ro,rw,compress=zstd:3");
 }
 
+// One that has nothing to do with the tree must not keep it from being read.
+TEST(MountsTest, OptionsMayHaveSpaces) {
+  ASSERT_OK_AND_ASSIGN(
+      auto mounts,
+      ParseMountinfo(
+          "1 0 0:5 / /c rw - 9p C:\\ rw,path=C:\\Program Files\\x\n"));
+  EXPECT_EQ(mounts[1].type, "9p");
+  EXPECT_EQ(mounts[1].options, "rw,rw,path=C:\\Program Files\\x");
+}
+
 TEST(MountsTest, RefusesALineThatItDoesNotUnderstand) {
   for (const char *line :
        {"36", "36 35 98:0 /a /b rw master:1 ext3 root rw",

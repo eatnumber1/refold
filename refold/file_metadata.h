@@ -5,6 +5,7 @@
 
 #include <sys/stat.h>
 
+#include <optional>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -13,6 +14,9 @@
 
 namespace refold {
 
+// What InodeOf and IsUnchanged need.
+inline constexpr unsigned int kStatMask =
+    STATX_BASIC_STATS | STATX_BTIME | STATX_MNT_ID;
 // Of what `file` refers to, which may be open with O_PATH.
 absl::StatusOr<struct statx> StatOf(const bedrock::FileDescriptor &file);
 
@@ -36,15 +40,19 @@ absl::Status ReadAttributes(const bedrock::FileDescriptor &file, Inode &inode);
 absl::Status ReadTarget(const bedrock::FileDescriptor &file, Inode &inode);
 // `file` is open for reading. Neither, for a file system that has none.
 absl::Status ReadFlags(const bedrock::FileDescriptor &file, Inode &inode);
-// Where a regular file has data, and its fs-verity digest.
-absl::Status ReadHoles(const bedrock::FileDescriptor &file, Inode &inode);
-absl::Status ReadVerity(const bedrock::FileDescriptor &file, Inode &inode);
+// The fs-verity digest of a regular file. False if the file system does not say
+// whether there is one.
+absl::StatusOr<bool> ReadVerity(const bedrock::FileDescriptor &file,
+                                const struct statx &stat, Inode &inode);
 
-// Where on its disk a regular file has the extents that it shares, with any
-// file or with itself. What was written lately is written out first. None for
-// a file system that does not say.
-absl::StatusOr<std::vector<Stretch>> ReadSharedExtents(
-    const bedrock::FileDescriptor &file);
+// Sets where a regular file has data, and returns where on its disk it has the
+// extents that it shares, with any file or with itself: nullopt if the file
+// system does not say. Of an extent that is compressed on the disk only the
+// first byte is given, because its size there is not known. What was written
+// lately is written out first. Space that was allocated and never written is a
+// hole.
+absl::StatusOr<std::optional<std::vector<Stretch>>> ReadExtents(
+    const bedrock::FileDescriptor &file, Inode &inode);
 
 }  // namespace refold
 

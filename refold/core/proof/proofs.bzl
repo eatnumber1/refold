@@ -39,12 +39,14 @@ def core_proof(
         lib,
         src,
         plants,
+        parts = [],
         stand_ins = []):
     """The proof of `source` over `lib`, for every input that `source` allows.
 
     Tests: `NAME_proof_test`; `NAME_vacuity_test`, green only if crux gets past
     the last check of the harness for some input, since a proof that no input
-    reaches says nothing; and `NAME_plant_PLANT_canary_test` for each of
+    reaches says nothing; the same for each of `parts`, which the harness names
+    where it calls ReachedPart; and `NAME_plant_PLANT_canary_test` for each of
     `plants`, a break in `src` that crux has to find: its name, what the
     disproved check is named, the text, and what is put in its place.
 
@@ -63,6 +65,8 @@ def core_proof(
     vacuity = name + "_vacuity"
     _run(vacuity, source, lib, stand_ins, ["VACUITY"])
     verdict_test(vacuity + "_test", vacuity, ["found", "vacuity"])
+    for part in parts:
+        verdict_test("%s_%s_test" % (vacuity, part), vacuity, ["found", part])
     for plant, what, old, new in plants:
         run = "%s_plant_%s" % (name, plant)
         plant_source(

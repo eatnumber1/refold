@@ -218,6 +218,13 @@ writes_script(
     tags = ["manual"],
 )
 
+filegroup(
+    name = "a_kernel_of_bedrock",
+    # A file, not the step that makes it.
+    srcs = ["@bedrock//third_party/linux:qemu_6_18.bzImage"],
+    tags = ["manual"],
+)
+
 [
     found_test(
         name = name + "_found_test",
@@ -230,6 +237,13 @@ writes_script(
         "a_guests_script_elsewhere": ["workspace_status.sh is a script"],
         "a_guests_tool": ["workspace_status.sh is a script"],
         "a_genrule": ["a genrule runs its command in the host's shell"],
+        # What this does not find any more, take out of `_KNOWN` in
+        # host_programs.bzl.
+        "a_kernel_of_bedrock": [
+            "@@bedrock+//third_party/linux:qemu_6_18_%s: " % step +
+            "a genrule runs its command in the host's shell"
+            for step in ("provides", "fragment", "config", "build")
+        ],
         "a_script": ["a_script.sh is a script for /bin/sh"],
         "a_name": ["Action runs python3 of the host"],
         "a_shell": ["Action runs /bin/sh of the host"],

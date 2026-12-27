@@ -416,15 +416,20 @@ argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
 No build step or test may use a program of the machine it runs on: no shell, no
 coreutils, no python, no compiler, and no shared library
 ([the rule](/AGENTS.md#what-protects-the-product)). `bazel test //...` fails for a
-target that names one (`tools/host_programs.bzl`). In place of a `genrule`, run a
-pinned program with `run_in_directory` (`tools/run_in_directory.bzl`). A script
-that bedrock packs for a guest is allowed: the guest's shell runs it.
+target that names one, or that depends on a target of another module that does
+(`tools/host_programs.bzl`). In place of a `genrule`, run a pinned program with
+`run_in_directory` (`tools/run_in_directory.bzl`). A script that bedrock packs for a
+guest is allowed: the guest's shell runs it.
 
 This is what is still taken, and why:
 
 - Bazel, and the bash script in which it starts each test. That script needs
   bash and coreutils, and Bazel gives no way to replace it.
 - The kernel.
+- A shell and what it runs, to build the Linux kernel that the test guests boot:
+  bedrock's four steps for it are genrules, and the kernel's makefiles run
+  `/bin/sh` and `/bin/bash`. Only tests use that kernel. `_KNOWN` in
+  `tools/host_programs.bzl` lists the steps.
 - git, which reads the repository's commits: for the Weakens check, in the first
   steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
   script outside the build, so it can't be a program that the build makes.
@@ -443,8 +448,9 @@ This is what is still taken, and why:
   It shows only the steps that are not in the cache. No test can run so, as
   Bazel's script needs bash.
 
-The check does not see everything: not a target tagged `manual`, not one in a
-BUILD file of `third_party`, not a script whose name does not end like one, and not
+The check does not see everything: not a target tagged `manual`, even if
+another needs it; not a toolchain, nor a step that another rule's aspect adds; not a
+script whose name does not end like one, nor any script of another module; and not
 what a program runs once it is started. A reviewer looks for those.
 
 Everything that the build and the tests run is linked statically, so it needs no C

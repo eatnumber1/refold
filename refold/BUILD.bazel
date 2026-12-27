@@ -1989,6 +1989,13 @@ cc_library(
 )
 
 cc_library(
+    name = "exact_float",
+    srcs = ["exact_float.cc"],
+    hdrs = ["exact_float.h"],
+    deps = ["@softfloat"],
+)
+
+cc_library(
     name = "logits",
     hdrs = ["logits.h"],
 )
@@ -3646,6 +3653,17 @@ cc_test(
     srcs = ["bit_coder_test.cc"],
     deps = [
         ":bit_coder",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "exact_float_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["exact_float_test.cc"],
+    deps = [
+        ":exact_float",
         "@googletest//:gtest_main",
     ],
 )

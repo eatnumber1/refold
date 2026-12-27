@@ -1154,6 +1154,11 @@ float idea too"):
 6. The weights of a model are an input of the recipe: a stored object, with
    its size counted among all that use it.
 
+`refold/exact_float.h` has the numbers for rules 1 to 5: `ExactFloat`, which uses
+the processor, and `SoftFloat`, which uses integers alone (Berkeley SoftFloat).
+A model is a template over the two. It has no fused multiply-add, which not
+every processor that refold runs on can do.
+
 ## 7. Integrity
 
 The archive formats give per-member checksums (CRC-32), the manifest

@@ -85,12 +85,14 @@ Goals, in priority order:
    client seeding them or a parity tool reading them.
 5. **The smallest stored form.** Among encodings that keep goals 1 to 4,
    the best compression ratio wins, over the time to encode and over the
-   speed to read (section 6.5). Damage does not end this: what can be
+   speed to read, as long as goal 6 holds (section 6.5). Damage does not end this: what can be
    parsed of a damaged container is compressed, and only the rest is kept
    as it is (section 6.7).
-6. **Random access at usable speed** into every supported format,
-   including long solid streams, so files can be played and copied, not
-   only listed.
+6. **Random access at constant cost.** A read at any offset costs at
+   most a fixed amount of work, however large the file, the member or the
+   solid block around it. The constant may be large; a cost that grows
+   with the size may not be (russ, 2026-12-26: "Any O(1) performance
+   overhead is acceptable"). Section 6.0 says what this asks of a format.
 7. **Bounded memory.** The target is a busy file server with little
    memory to spare. Resident memory must not grow with the number of
    files in a view (section 9).
@@ -166,7 +168,7 @@ format.
 
 refold is **not only a filesystem**. It is an engine with three faces:
 
-- a **core library** that knows objects, recipes, manifests, the store and
+- a **core library**, librefold, that knows objects, recipes, manifests, the store and
   the caches, and can produce the bytes of any object (section 4.4);
 - a **command-line tool** over that library, which is where all work
   that changes anything happens (ingest, recompress, verify, index,
@@ -313,7 +315,7 @@ leave its metadata identical there. (**To verify** per union
 configuration, e.g. mergerfs `func.getattr=newest`: which branch's
 directory metadata the union reports, and that rsync sees no change.)
 
-### 4.4 The core library
+### 4.4 The core library, librefold
 
 The command-line tool and the daemon are both thin: they parse arguments
 or FUSE requests, and call the core. Whatever decides which bytes an
@@ -412,6 +414,34 @@ restarts (NFS exports of the union depend on stable file handles).
 
 ## 6. Formats and random access
 
+### 6.0 Constant cost
+
+To read k bytes at offset x, refold may decode at most C + k bytes, where
+C is a constant of the encoding and not of the object's size n. Finding
+the place in an index may take O(log n), and each layer of a chain
+(section 6.1) adds its own constant. This holds for the first read of a
+cold object, so the block cache does not count as a way to meet it: a
+cache makes the second read cheap, not the first.
+
+An encoding meets it in one of three ways:
+
+- **Arithmetic:** stored members, raw images.
+- **Independent blocks** of at most a fixed size.
+- **Checkpoints** at a fixed spacing (section 6.3), for one long stream.
+  They work for any coder, because its state has a fixed size: at worst
+  the whole state is saved, a PPMD model for example. What varies is the
+  size of the index, and that counts as stored bytes when encodings are
+  compared.
+
+The index is made when the object is ingested or converted, in the pass
+that reads it anyway, never on the first read. It is a cache still: if it
+is lost, one pass over the object makes it again.
+
+"Baseline" in the tables below, decoding a whole unit, is where the
+implementation of a format begins, and is constant only for units of
+limited size. A format whose units can be long is finished when it has
+one of the three.
+
 ### 6.1 Layers
 
 A source is a chain of layers. Each layer turns something below it into
@@ -486,7 +516,7 @@ optimisations that must be provably equivalent (section 7).
 | 7z solid, LZMA / LZMA2 | sparse checkpoints (6.3) |
 | 7z with BCJ, ARM64, Delta filters | filter state is a few bytes plus position; part of the checkpoint |
 | 7z BCJ2 (four streams) | baseline first; checkpoints only if a real set needs it |
-| 7z PPMD | baseline only: the model is the state and is as large as its memory setting |
+| 7z PPMD | baseline first; then checkpoints that hold the whole model, which is as large as its memory setting, so few of them |
 | rar (RAR4 and RAR5), stored (`m0`) | member offset + file offset |
 | rar, compressed, non-solid | per member, baseline (the format's decoder gives no cheaper way in) |
 | rar, solid | baseline |
@@ -677,14 +707,19 @@ Policy for when to checkpoint (defaults to tune from measurements):
 
 ### 6.5 Recompression: deriving originals from a better encoding
 
-**Choosing the encoding.** The ratio decides. For each kind of content
+**Choosing the encoding.** The ratio decides: the default is the
+strongest compressor there is for the content (russ, 2026-12-26). For each kind of content
 refold tries several candidates and keeps the smallest that passes the
 round trip, however long encoding takes. That means strong settings,
 large dictionaries, a codec made for the content where there is one
 (audio, images, machine code), and similar objects compressed together,
-also across archives. What a read then costs is bounded only by a limit
-on the time and memory to decode, which the operator sets (question 15).
-Which candidates to try is settled by measurement.
+also across archives. A slow decoder is no reason against a candidate. A
+decoder that has to start at the beginning is: each candidate is measured
+with the blocks or checkpoints that make its reads constant (section
+6.0), index included. It also has to run in the memory that the operator
+allows (goal 7). One whose cost is extreme, in time or in memory, is not
+taken or dropped on refold's or an implementer's own judgement: its
+numbers go to the owner, who decides. Which candidates to try is settled by measurement.
 
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
@@ -747,19 +782,22 @@ Safety rules for exact re-encoding recipes, on top of section 7:
 - **`restore` is always possible while the store is intact:** it turns
   any derived object back into a stored one.
 
-Serving a re-encoded stream is sequential and slow in a way decoding is
-not: to produce bytes in the middle of a member the encoder must run
-from the member's start, and strong deflate settings encode at a small
-fraction of decode speed. A torrent client asks for random pieces. So:
+Serving a re-encoded stream is slower than decoding one, as strong
+deflate settings encode at a small fraction of decode speed, and a
+torrent client asks for random pieces. It has to be constant all the same
+(section 6.0), so the **encoder** has checkpoints too: its state at a
+fixed spacing of its output, from which it goes on exactly as it did. For
+deflate that is the last 32 KiB of input, the match finder's tables,
+which can be made again from that input if the encoder is written for it,
+and the block that is being collected. (**To verify** for each encoder.)
+An encoder that cannot be stopped and resumed is not used for a member
+longer than the spacing, and that stream stays stored.
 
-- regenerated streams go to the block cache, whole, on first touch;
-- an archive that is requested often ends up living in the cache, and
-  then recompressing it saved nothing: `status` reports, per archive,
-  how much the cache holds against how much recompression saved, so the
-  operator can `restore` the busy ones;
-- the first request for a piece of a cold archive can take as long as
-  encoding the member it falls in. Whether a torrent client tolerates
-  that is to be measured (section 13).
+The block cache then only saves work. An archive that is requested often
+can end up living in it, and then recompressing it saved nothing:
+`status` reports, per archive, how much the cache holds against how much
+recompression saved, so the operator can `restore` the busy ones. Whether
+a torrent client tolerates the constant is to be measured (section 13).
 
 Other transformations the same model carries, each a recipe with the
 same proof obligation: a binary patch applied to a base file (IPS, BPS,
@@ -1151,14 +1189,17 @@ Serving:
 
 ## 12. Milestones and acceptance
 
+librefold comes first (russ, 2026-12-26). Milestones 2 to 6 need the
+command-line tool only; the daemon follows.
+
 1. **Measure for real.** Parse 7z containers; run the sparse-checkpoint
    measurement on actual 7z streams across a whole collection, per
    method. Deliver the table of index size against spacing, the share of
    blocks small enough to need no index, and what PPMD and BCJ2 archives
    cost under the baseline. Decide default spacing. *Accept:* numbers
    recorded; go/no-go on checkpoints confirmed.
-2. **The core library, with the layer interface, manifest, ingest and
-   materialize** for zip, 7z, rar, several
+2. **librefold, the core library, with the layer interface, manifest,
+   ingest and materialize** for zip, 7z, rar, several
    archives per directory, nested archives, hard links, non-UTF-8 names,
    the content store, and every row of section 5.1. *Accept:*
    deterministic output; files no archive reproduces listed with
@@ -1168,39 +1209,13 @@ Serving:
    cannot be told to set; the proofs 1 and 2 of section 7.1 pass, and so
    does 3 for each transformation that exists; the build check of
    section 4.4 fails for a tool that uses a codec directly.
-3. **Baseline daemon:** read-only FUSE over a manifest, every format via
-   whole-block decode and the disk cache. Needs fusewire with the gaps of
-   section 9.1 closed; milestones 1 and 2 do not. *Accept:* `diff -r`
-   and a comparison of everything in section 5.1 between the loose tree and
-   the mounted view show nothing, on fixtures and on one real archive; `rsync -aHAX -n --itemize-changes`
-   from the loose tree to the view lists nothing; faults (archive
-   removed, truncated, replaced; cache full; cache corrupted) give `EIO`
-   and never wrong data.
-4. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
+3. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
    *Accept:* the equivalence proof of section 7 passes on every block of
    a real collection; random-read tests compare against the baseline
-   byte for byte; seek cost bounded by the spacing.
-5. **In a union:** the section 8 interactions under mergerfs, with NFS.
-   *Accept:* each item verified, or its limitation documented.
-6. **First real deployment** of one small-file collection: mount beside
-   the loose tree, full `verify`, then remove the loose files. *Accept:*
-   union tree identical before and after.
-7. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
-   their indexes; `ingest --from-source`. *Accept:* fixtures made with
-   the real tools, including pax archives carrying xattrs, ACLs, sparse
-   files and hard links; random reads equal the baseline; index size
-   and seek cost measured on a large single-stream `.tar.gz`, `.tar.xz`
-   and `.tar.zst`.
-8. **Images:** ISO 9660 (Rock Ridge, Joliet) and UDF; raw `bin`/`cue`;
-   CHD and CSO first among the compressed formats, then the others of
-   section 6.2; joins, including stored multi-volume rar; the decoded
-   image presented as a file. *Accept:* the presented image is byte for
-   byte what the format's reference tool extracts; files inside match a
-   kernel loop mount of the same image, names and metadata included;
-   audio and mixed-mode discs round-trip as images.
-9. **Large and seeded packs:** measure one; extend formats or tuning as
-   it requires.
-10. **Recompression** (section 6.5): recipes for CD images with
+   byte for byte; the bytes decoded for a
+   read stay under the constant of section 6.0, counted, on streams of
+   growing length.
+4. **Recompression** (section 6.5): recipes for CD images with
    losslessly compressed audio; damaged containers (section 6.7); zip skeletons; the deterministic packer and reconstruction
    data paths for deflate; `recompress`, `restore`, `explain`.
    *Accept:* for a set of real archives, the rebuilt archive equals the
@@ -1209,8 +1224,37 @@ Serving:
    which streams stayed stored; every kind of damage in section 6.7's
    table, made on purpose in generated files, comes back byte for byte
    with no more raw bytes than the table says; the proofs of section 7.1
-   pass for the codecs in use; serving cost measured against a real
-   torrent client.
+   pass for the codecs in use; a random read of a rebuilt
+   archive stays under the constant of section 6.0.
+5. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
+   their indexes; `ingest --from-source`. *Accept:* fixtures made with
+   the real tools, including pax archives carrying xattrs, ACLs, sparse
+   files and hard links; random reads equal the baseline; index size
+   and seek cost measured on a large single-stream `.tar.gz`, `.tar.xz`
+   and `.tar.zst`.
+6. **Images:** ISO 9660 (Rock Ridge, Joliet) and UDF; raw `bin`/`cue`;
+   CHD and CSO first among the compressed formats, then the others of
+   section 6.2; joins, including stored multi-volume rar; the decoded
+   image presented as a file. *Accept:* the presented image is byte for
+   byte what the format's reference tool extracts; files inside match a
+   kernel loop mount of the same image, names and metadata included;
+   audio and mixed-mode discs round-trip as images.
+7. **Baseline daemon:** read-only FUSE over a manifest, every format that
+   librefold reads, by its index or whole. Needs fusewire with the gaps of
+   section 9.1 closed; nothing before this milestone does. *Accept:* `diff -r`
+   and a comparison of everything in section 5.1 between the loose tree and
+   the mounted view show nothing, on fixtures and on one real archive; `rsync -aHAX -n --itemize-changes`
+   from the loose tree to the view lists nothing; faults (archive
+   removed, truncated, replaced; cache full; cache corrupted) give `EIO`
+   and never wrong data.
+8. **In a union:** the section 8 interactions under mergerfs, with NFS,
+   and a torrent client that seeds a rebuilt archive.
+   *Accept:* each item verified, or its limitation documented.
+9. **First real deployment** of one small-file collection: mount beside
+   the loose tree, full `verify`, then remove the loose files. *Accept:*
+   union tree identical before and after.
+10. **Large and seeded packs:** measure one; extend formats or tuning as
+   it requires.
 
 ## 13. Open questions
 
@@ -1235,18 +1279,12 @@ Serving:
    the common deflate encoder through reconstruction data, and CD images
    with compressed audio; then measure how much of a real collection those
    cover before adding more.
-9. **Seeding from derived archives:** is regenerate-on-first-touch
-   acceptable when the first piece of a cold archive can take as long as
-   re-encoding a whole member, and how does a torrent client behave
-   while it waits?
+9. **Seeding from derived archives:** how large may the constant of
+   section 6.0 be before a torrent client gives up on a piece?
 10. **The saving threshold** below which a stream is left stored rather
    than derived.
-11. **Staging:** recompression is specified here as part of refold
-   because it is the same object graph, but is it built after the
-   read-only view works (proposed at first), or alongside? Now that the
-   smallest stored form is a goal of its own (goal 5), the core and
-   recompression before the daemon looks better: they need no FUSE, and
-   the daemon waits for fusewire anyway.
+11. *Settled 2026-12-26:* librefold, with recompression, is built before
+   the daemon (section 12).
 12. *Settled 2026-12-27:* the licence is PolyForm Noncommercial 1.0.0
    (section 11).
 13. **The supported set** (section 6.2) follows one library. Is
@@ -1258,10 +1296,10 @@ Serving:
 14. **Which lossless audio codec?** Being settled. It has to have source
    that refold may build and that can be proven in part (section 7.1),
    not only the best ratio.
-15. **How slow may a read become** for the sake of ratio? The strongest
-   compressors need as long to decode as to encode, and gigabytes of
-   memory. A limit per object, on the time and memory to decode it, has
-   to be chosen before the candidates of section 6.5 can be compared.
+15. *Settled 2026-12-26:* a read may be slow by any constant, never by
+   an amount that grows with the size (section 6.0). The strongest
+   compressor is the default, and one of extreme cost is the owner's
+   decision (section 6.5).
 
 ## 14. Related work
 

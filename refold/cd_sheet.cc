@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/btree_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -506,6 +507,42 @@ absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
         "a section for a track that is not in the table of contents");
   }
   return sheet;
+}
+
+std::vector<CueField> ReadCueFields(std::string_view text) {
+  std::vector<CueField> fields;
+  uint32_t track = 0;
+  for (const Line &line : LinesOf(text)) {
+    std::string_view value = line.text;
+    std::string name = absl::AsciiStrToUpper(TakeWord(value));
+    if (name == "TRACK") {
+      uint32_t number = 0;
+      if (absl::SimpleAtoi(TakeWord(value), &number)) track = number;
+      continue;
+    }
+    if (name == "REM") {
+      // Any other remark is free text.
+      std::string_view word = TakeWord(value);
+      if (!absl::c_all_of(word, [](char c) {
+            return absl::ascii_isupper(static_cast<unsigned char>(c)) ||
+                   absl::ascii_isdigit(static_cast<unsigned char>(c)) ||
+                   c == '_';
+          })) {
+        continue;
+      }
+      name = word;
+    } else if (!absl::c_linear_search(kOtherCommands, name)) {
+      continue;
+    }
+    // The value may have quotes of its own.
+    if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+      value = value.substr(1, value.size() - 2);
+    }
+    if (value.empty()) continue;
+    fields.push_back(
+        {.track = track, .name = std::move(name), .value = std::string(value)});
+  }
+  return fields;
 }
 
 }  // namespace refold

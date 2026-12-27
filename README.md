@@ -73,6 +73,9 @@ libraries that no program uses yet:
   size of its audio as FLAC.
 - `refold/cd_sheet.h` reads a cue sheet, a GDI or a CloneCD control file into
   the list of the image's files and where its tracks are in them.
+  It also reads a cue sheet's titles, performers and other fields, as
+  [cue2pb](https://github.com/eatnumber1/cue2pb) does. The sheet itself has to
+  be stored as it is.
 - `refold/chd_reader.h` reads a CD image out of a CHD, MAME's compressed format,
   at any offset. Tests compare it and `refold/chd_writer.h`, which writes one,
   with MAME's own tool, chdman. It is how refold stores discs, for now.

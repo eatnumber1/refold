@@ -42,25 +42,6 @@ uint32_t LoadLittleEndian32(std::span<const uint8_t, 4> bytes) {
          uint32_t{bytes[2]} << 16 | uint32_t{bytes[3]} << 24;
 }
 
-struct PpmdProps {
-  unsigned order = 0;
-  uint32_t memory = 0;
-};
-
-absl::StatusOr<PpmdProps> ParsePpmdProps(std::span<const uint8_t> props) {
-  if (props.size() != 5) {
-    return absl::UnimplementedError("PPMd properties: unknown form");
-  }
-  PpmdProps parsed = {.order = props[0],
-                      .memory = LoadLittleEndian32(props.subspan<1, 4>())};
-  if (parsed.order < PPMD7_MIN_ORDER || parsed.order > PPMD7_MAX_ORDER ||
-      parsed.memory < PPMD7_MIN_MEM_SIZE ||
-      parsed.memory > PPMD7_MAX_MEM_SIZE) {
-    return absl::UnimplementedError("PPMd properties: out of range");
-  }
-  return parsed;
-}
-
 class PpmdSource : public ByteSource {
  public:
   static absl::StatusOr<std::unique_ptr<ByteSource>> Create(
@@ -306,8 +287,7 @@ class Bcj2Source : public ByteSource {
 };
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
-    const bedrock::FileDescriptor &file, const Block &block,
-    const Coder &coder) {
+    const Block &block, const Coder &coder, PackedOpener open_packed) {
   size_t expected = coder.method == Method::kBcj2 ? BCJ2_NUM_STREAMS : 1;
   if (coder.inputs.size() != expected) {
     return absl::UnimplementedError(
@@ -316,7 +296,7 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
   }
   std::array<std::unique_ptr<ByteSource>, BCJ2_NUM_STREAMS> inputs;
   for (size_t i = 0; i < expected; ++i) {
-    ASSIGN_OR_RETURN(inputs[i], OpenInput(file, block, coder.inputs[i]));
+    ASSIGN_OR_RETURN(inputs[i], OpenInput(block, coder.inputs[i], open_packed));
   }
   if (coder.method == Method::kCopy) return std::move(inputs[0]);
   if (coder.method == Method::kBcj2) {
@@ -336,6 +316,20 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
 }
 
 }  // namespace
+
+absl::StatusOr<PpmdProps> ParsePpmdProps(std::span<const uint8_t> props) {
+  if (props.size() != 5) {
+    return absl::UnimplementedError("PPMd properties: unknown form");
+  }
+  PpmdProps parsed = {.order = props[0],
+                      .memory = LoadLittleEndian32(props.subspan<1, 4>())};
+  if (parsed.order < PPMD7_MIN_ORDER || parsed.order > PPMD7_MAX_ORDER ||
+      parsed.memory < PPMD7_MIN_MEM_SIZE ||
+      parsed.memory > PPMD7_MAX_MEM_SIZE) {
+    return absl::UnimplementedError("PPMd properties: out of range");
+  }
+  return parsed;
+}
 
 std::string MethodName(Method method) {
   switch (method) {
@@ -410,17 +404,25 @@ absl::StatusOr<uint64_t> DecoderMemory(const Block &block) {
 }
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(
-    const bedrock::FileDescriptor &file, const Block &block, size_t index) {
+    const Block &block, size_t index, PackedOpener open_packed) {
   const CoderInput &input = block.inputs[index];
   if (input.coder.has_value()) {
-    return OpenCoder(file, block, block.coders[*input.coder]);
+    return OpenCoder(block, block.coders[*input.coder], open_packed);
   }
-  return std::make_unique<FileSource>(file, input.offset, input.size);
+  return open_packed(index);
+}
+
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
+    const Block &block, PackedOpener open_packed) {
+  return OpenCoder(block, block.coders[block.main_coder], open_packed);
 }
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
     const bedrock::FileDescriptor &file, const Block &block) {
-  return OpenCoder(file, block, block.coders[block.main_coder]);
+  return OpenBlock(block, [&](size_t index) {
+    const CoderInput &input = block.inputs[index];
+    return std::make_unique<FileSource>(file, input.offset, input.size);
+  });
 }
 
 }  // namespace refold

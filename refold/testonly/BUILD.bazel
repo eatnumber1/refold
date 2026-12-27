@@ -84,12 +84,14 @@ genrule(
     name = "members",
     outs = [
         "code.bin",
+        "long_noise.bin",
         "mixed.bin",
         "noise.bin",
         "text.txt",
     ],
     cmd = "$(execpath :make_members) $(execpath text.txt) " +
-          "$(execpath code.bin) $(execpath noise.bin) $(execpath mixed.bin)",
+          "$(execpath code.bin) $(execpath noise.bin) $(execpath mixed.bin) " +
+          "$(execpath long_noise.bin)",
     tools = [":make_members"],
 )
 
@@ -99,6 +101,13 @@ genrule(
     srcs = ["noise.bin"],
     outs = ["noise_again.bin"],
     cmd = "cp $< $@",
+)
+
+# An image of a CD: three sectors of silence.
+genrule(
+    name = "silence",
+    outs = ["silence.bin"],
+    cmd = "head -c 7056 /dev/zero > $@",
 )
 
 # Each archive's 7-Zip switches and members. -mmt=1: more threads could split
@@ -119,17 +128,24 @@ ARCHIVES = {
     "ia64": ("-m0=IA64 -m1=LZMA2", ["code.bin"]),
     # The dictionary is shorter than the block, so the window wraps.
     "lzma": ("-m0=LZMA:d=64k", ["noise.bin", "text.txt"]),
+    # Longer than any buffer, and no shorter packed than unpacked.
+    "long": ("-mx=1 -m0=LZMA:d=1m", ["long_noise.bin"]),
     # c=256k begins a new dictionary every 256 KiB. The noise is stored in
     # chunks of its own.
     "lzma2": ("-m0=LZMA2:d=64k:c=256k", ["noise.bin", "text.txt"]),
     # c=16m: one dictionary for the whole block, whose chunks each go on from
     # the state of the one before.
     "mixed": ("-m0=LZMA2:d=64k:c=16m", ["mixed.bin"]),
+    # Archives inside an archive, one of them two deep. 7-Zip puts a block's
+    # members in the order of their names.
+    "nested": ("-m0=LZMA2", ["copy.7z", "separate.7z", "text.txt"]),
+    "nested_twice": ("-m0=LZMA2", ["nested.7z", "noise.bin"]),
     "ppc": ("-m0=PPC -m1=LZMA2", ["code.bin"]),
     "ppmd": ("-m0=PPMd", ["text.txt"]),
     "repeated": ("-m0=LZMA:d=1m", ["noise.bin", "noise_again.bin"]),
     "riscv": ("-m0=RISCV -m1=LZMA2", ["code.bin"]),
     "separate": ("-m0=LZMA2 -ms=off", ["noise.bin", "text.txt"]),
+    "silence": ("-m0=LZMA2", ["silence.bin"]),
     "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
     # 7-Zip stores what it cannot compress.
     "stored": ("-m0=LZMA2", ["noise.bin"]),
@@ -147,9 +163,66 @@ ARCHIVES = {
     for name, (switches, members) in ARCHIVES.items()
 ]
 
+# Names that 7-Zip only gives to a file that is in an archive already: one of
+# another file, and two outside the directory it is unpacked to.
+genrule(
+    name = "names_archive",
+    outs = ["names.7z"],
+    cmd = """
+zip=$$PWD/$(execpath @7zip//:7zzs_bin)
+out=$$PWD/$@
+cd $$(mktemp -d)
+mkdir directory
+touch empty
+for name in drive: same other up root dots..; do echo $$name > $$name; done
+touch -d @1000000000 *
+$$zip a -bso0 -bsp0 -mmt=1 $$out *
+$$zip rn -bso0 -bsp0 $$out other same up ../up root /root
+""",
+    tools = ["@7zip//:7zzs_bin"],
+)
+
+# Ten archives, each inside the next.
+genrule(
+    name = "deep_archive",
+    srcs = ["text.txt"],
+    outs = ["deep.7z"],
+    cmd = """
+zip=$$PWD/$(execpath @7zip//:7zzs_bin)
+out=$$PWD/$@
+cp $(execpath text.txt) $(@D)/deep.0
+cd $(@D)
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  $$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=Copy deep.$$i.7z deep.$$((i - 1))*
+done
+mv deep.10.7z $$out
+""",
+    tools = ["@7zip//:7zzs_bin"],
+)
+
+# A block of 40 archives.
+genrule(
+    name = "forty_archive",
+    srcs = ["copy.7z"],
+    outs = ["forty.7z"],
+    cmd = """
+zip=$$PWD/$(execpath @7zip//:7zzs_bin)
+out=$$PWD/$@
+in=$$PWD/$<
+cd $$(mktemp -d)
+for i in $$(seq 10 49); do cp $$in $$i; done
+$$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=LZMA2 $$out *
+""",
+    tools = ["@7zip//:7zzs_bin"],
+)
+
 filegroup(
     name = "archives",
-    srcs = [name + ".7z" for name in ARCHIVES],
+    srcs = [name + ".7z" for name in ARCHIVES] + [
+        "deep.7z",
+        "forty.7z",
+        "names.7z",
+    ],
 )
 
 cc_library(

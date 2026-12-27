@@ -164,6 +164,9 @@ absl::StatusOr<bool> LzmaSource::Step(size_t limit) {
       std::min<uint64_t>(std::min(limit - begin, StepLimit()), chunk_left_));
   uint32_t old_state = state_resets_ ? 0 : lzma.state;
   uint32_t old_rep0 = lzma.reps[0];
+  // Read now: a literal may take the place of this byte in the window.
+  uint8_t matched =
+      !meters_.empty() && old_state >= kFirstMatchState ? MatchedByte() : 0;
   std::span<const uint8_t> packed = input();
   SizeT used = packed.size();
   ELzmaStatus status = LZMA_STATUS_NOT_SPECIFIED;
@@ -177,28 +180,43 @@ absl::StatusOr<bool> LzmaSource::Step(size_t limit) {
   input_begin_ += used;
   size_t made = lzma.dicPos - begin;
   if (made > 0 && !chunk_stored_) {
-    ReportReads(old_state, old_rep0, made);
+    ReportReads(old_state, old_rep0, matched, made);
   }
   position_ += made;
   if (made > 0 && !chunk_stored_ && state_resets_) {
     // The symbol was decoded from fresh probabilities, and has changed them.
-    ReportState(true);
+    for (CheckpointMeter &meter : meters_) {
+      meter.OnState(position_, StateBytes(true));
+    }
     state_resets_ = false;
   }
   chunk_left_ -= made;
   return made > 0 || used > 0;
 }
 
+uint8_t LzmaSource::MatchedByte() const {
+  const CLzmaDec &lzma = decoder_.decoder;
+  size_t distance = lzma.reps[0];
+  size_t back = lzma.dicPos >= distance ? 0 : window_size_;
+  return bedrock::SpanOf(window_.get(),
+                         window_size_)[lzma.dicPos + back - distance];
+}
+
 void LzmaSource::ReportReads(uint32_t old_state, uint32_t old_rep0,
-                             uint64_t made) {
+                             uint8_t matched, uint64_t made) {
   const CLzmaDec &lzma = decoder_.decoder;
   bool literal = lzma.state < kFirstMatchState;
   // A literal just after a match is decoded with the byte that the match
   // would have copied next; any other literal reads no dictionary.
   if (literal && old_state < kFirstMatchState) return;
   uint32_t distance = literal ? old_rep0 : lzma.reps[0];
+  // What a match made is what it read.
+  std::span<const uint8_t> bytes =
+      literal ? std::span<const uint8_t>(&matched, 1)
+              : bedrock::SpanOf(window_.get(), window_size_)
+                    .subspan(lzma.dicPos - made, made);
   for (CheckpointMeter &meter : meters_) {
-    meter.OnRead(position_, distance, made);
+    meter.OnRead(position_, distance, bytes);
   }
 }
 
@@ -230,9 +248,13 @@ absl::Status LzmaSource::NextChunk() {
         // A compressed chunk that resets the state begins with fresh
         // probabilities, and so does the first one after a stored chunk that
         // resets the dictionary. Any other chunk may go on from the old ones.
-        if (decoder_.control == kLzma2StoredResetDictionary ||
-            decoder_.control >= kLzma2ResetState) {
-          ReportState(false);
+        for (CheckpointMeter &meter : meters_) {
+          if (decoder_.control == kLzma2StoredResetDictionary ||
+              decoder_.control >= kLzma2ResetDictionary) {
+            meter.OnDictionaryReset(position_, StateBytes(false));
+          } else if (decoder_.control >= kLzma2ResetState) {
+            meter.OnState(position_, StateBytes(false));
+          }
         }
         if (decoder_.control >= kLzma2ResetState) {
           state_resets_ = true;
@@ -267,14 +289,12 @@ Lzma2Resets LzmaSource::resets() const {
   return resets;
 }
 
-void LzmaSource::ReportState(bool probabilities) {
+uint64_t LzmaSource::StateBytes(bool probabilities) const {
   const CLzmaProps &prop = decoder_.decoder.prop;
   uint64_t count = probabilities ? kBaseProbabilities + (kLiteralProbabilities
                                                          << (prop.lc + prop.lp))
                                  : 0;
-  for (CheckpointMeter &meter : meters_) {
-    meter.OnState(position_, count * sizeof(CLzmaProb) + kRegisterBytes);
-  }
+  return count * sizeof(CLzmaProb) + kRegisterBytes;
 }
 
 }  // namespace refold

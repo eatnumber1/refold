@@ -114,6 +114,26 @@ TEST(ReadArchive7zTest, LinksTheFourStreamsOfBcj2) {
   EXPECT_EQ(streams, block.unpacked_size());
 }
 
+TEST(ReadArchive7zTest, CountsWhatTheHeaderListsOfItsFiles) {
+  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadTestArchive("names.7z"));
+  const ArchiveFacts &facts = archive.facts;
+  EXPECT_EQ(facts.files, 8);
+  EXPECT_EQ(facts.directories, 1);
+  EXPECT_EQ(facts.empty_files, 1);
+  EXPECT_EQ(facts.with_modification_time, 8);
+  EXPECT_EQ(facts.with_creation_time, 0);
+  EXPECT_EQ(facts.with_attributes, 8);
+  // "same" twice.
+  EXPECT_EQ(facts.duplicate_names, 1);
+  // "drive:", "../up" and "/root", but not "dots..".
+  EXPECT_EQ(facts.unsafe_names, 3);
+  // -mtm-.
+  ASSERT_OK_AND_ASSIGN(archive, ReadTestArchive("copy.7z"));
+  EXPECT_EQ(archive.facts.with_modification_time, 0);
+  EXPECT_EQ(archive.facts.packed_begin, 32);
+  EXPECT_EQ(archive.facts.packed_end, 32 + 100'000);
+}
+
 TEST(ReadArchive7zTest, SaysWhyAFileCannotBeRead) {
   EXPECT_THAT(ReadBytes("not an archive, but longer than a 7z start header"),
               StatusIs(absl::StatusCode::kInvalidArgument));

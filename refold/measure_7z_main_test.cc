@@ -7,11 +7,13 @@
 #include <limits.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstddef>
+#include <cstdio>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -22,6 +24,9 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
+#include "absl/strings/str_split.h"
+#include "bedrock/status.h"
 #include "bedrock/subprocess.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
@@ -39,10 +44,15 @@ using ::testing::AllOf;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
+// A test may write nowhere else.
+std::string SpoolFlag() {
+  return absl::StrCat("--spool_dir=", ::testing::TempDir());
+}
+
 absl::StatusOr<bedrock::ProgramRun> Measure7z(
     std::initializer_list<std::string> arguments,
     bedrock::Capture capture = bedrock::Capture::kStdout) {
-  std::vector<std::string> argv = {"measure_7z"};
+  std::vector<std::string> argv = {"measure_7z", SpoolFlag()};
   argv.insert(argv.end(), arguments);
   return bedrock::RunProgram("refold/measure_7z", argv, capture);
 }
@@ -63,15 +73,119 @@ TEST(Measure7zTest, SummarizesTheArchivesItIsGiven) {
                                 HasSubstr("| 1 MiB | 3 | 100.00% | 100.00% |"),
                                 Not(HasSubstr("separate"))));
   EXPECT_THAT(bedrock::ReadFileToString(json),
-              ::absl_testing::IsOkAndHolds(
-                  AllOf(HasSubstr("lzma.7z\",\"block\":0,"),
-                        HasSubstr("separate.7z\",\"block\":1,"))));
+              ::absl_testing::IsOkAndHolds(AllOf(
+                  ::testing::ContainsRegex("lzma.7z\"[^{]*\"block\":0,"),
+                  ::testing::ContainsRegex("separate.7z\"[^{]*\"block\":1,"))));
 
-  // The results of the first run are not overwritten by another.
+  // The same records give the same summary, with no archive.
   ASSERT_OK_AND_ASSIGN(
       bedrock::ProgramRun again,
+      Measure7z({"--spacing=64KiB,1MiB", absl::StrCat("--json=", json)}));
+  EXPECT_EQ(WEXITSTATUS(again.wait_status), 0);
+  EXPECT_EQ(again.output, run.output);
+  // They are not mixed with those of other spacings.
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::ProgramRun other,
       Measure7z({absl::StrCat("--json=", json), TestFilePath("copy.7z")}));
-  EXPECT_EQ(WEXITSTATUS(again.wait_status), 2);
+  EXPECT_EQ(WEXITSTATUS(other.wait_status), 2);
+}
+
+TEST(Measure7zTest, AnotherRunMeasuresOnlyWhatIsNotFinished) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  std::string copy = absl::StrCat(directory, "/separate.7z");
+  ASSERT_OK_AND_ASSIGN(std::string bytes,
+                       bedrock::ReadFileToString(TestFilePath("separate.7z")));
+  ASSERT_THAT(bedrock::WriteStringToFile(copy, bytes), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first,
+                       Measure7z({json, copy, TestFilePath("copy.7z")}));
+  EXPECT_EQ(WEXITSTATUS(first.wait_status), 0);
+  // The lines: the header, the two blocks and the archive's own, the other's
+  // two. Without the last three, one block and the other archive are left.
+  std::string path = absl::StrCat(directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(std::string records, bedrock::ReadFileToString(path));
+  std::vector<std::string> lines = absl::StrSplit(records, '\n');
+  ASSERT_EQ(lines.size(), 7);
+  std::string kept = absl::StrCat(lines[0], "\n", lines[1], "\n");
+  ASSERT_THAT(bedrock::WriteStringToFile(path, kept), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun second,
+                       Measure7z({json, copy, TestFilePath("copy.7z")}));
+  EXPECT_EQ(WEXITSTATUS(second.wait_status), 0);
+  EXPECT_THAT(second.output, HasSubstr("2 archives, 3 blocks measured"));
+  ASSERT_OK_AND_ASSIGN(records, bedrock::ReadFileToString(path));
+  EXPECT_THAT(records, ::testing::StartsWith(kept));
+  lines = absl::StrSplit(records, '\n');
+  EXPECT_EQ(lines.size(), 7);
+  EXPECT_THAT(lines[2], HasSubstr("\"block\":1,"));
+  // With everything finished, nothing is added.
+  ASSERT_THAT(Measure7z({json, copy, TestFilePath("copy.7z")}), IsOk());
+  EXPECT_THAT(bedrock::ReadFileToString(path),
+              ::absl_testing::IsOkAndHolds(records));
+}
+
+TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  ASSERT_OK_AND_ASSIGN(std::string bytes,
+                       bedrock::ReadFileToString(TestFilePath("copy.7z")));
+  // Names with a new line, and with a byte that is not UTF-8.
+  std::string line_break = absl::StrCat(directory, "/a\nb.7z");
+  std::string not_text = absl::StrCat(directory, "/\xFF.7z");
+  std::string not_text_either = absl::StrCat(directory, "/\xFE.7z");
+  std::string gone = absl::StrCat(directory, "/gone\xFF.7z");
+  for (const std::string &path : {line_break, not_text, not_text_either}) {
+    ASSERT_THAT(bedrock::WriteStringToFile(path, bytes), IsOk());
+  }
+  std::string list = absl::StrCat(directory, "/list");
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_THAT(bedrock::WriteStringToFile(
+                  list, absl::StrJoin({line_break, not_text, not_text_either,
+                                       gone, TestFilePath("lzma.7z")},
+                                      std::string_view("\0", 1))),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::ProgramRun run,
+      Measure7z({absl::StrCat("--paths_from=", list), "--jobs=3", json,
+                 "--memory=40MiB", TestFilePath("ppmd.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  EXPECT_THAT(run.output, AllOf(HasSubstr("6 archives, 5 blocks measured"),
+                                HasSubstr("| input or output | 1 | 0 |"),
+                                Not(HasSubstr("gone"))));
+  // The records can tell the two names that are not text apart. In JSON the
+  // backslash of the escape is doubled.
+  EXPECT_THAT(bedrock::ReadFileToString(absl::StrCat(directory, "/out.json")),
+              ::absl_testing::IsOkAndHolds(AllOf(HasSubstr(R"(/\\xff.7z")"),
+                                                 HasSubstr(R"(/\\xfe.7z")"))));
+}
+
+TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
+  constexpr int kOpenFiles = RLIMIT_NOFILE;
+  ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
+                       bedrock::syscalls::getrlimit(kOpenFiles));
+  ASSERT_THAT(bedrock::syscalls::setrlimit(
+                  kOpenFiles, {.rlim_cur = 32, .rlim_max = old_limit.rlim_max}),
+              IsOk());
+  // The program inherits it. The block's 40 archives are open together.
+  absl::StatusOr<bedrock::ProgramRun> run =
+      Measure7z({TestFilePath("forty.7z")});
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, old_limit), IsOk());
+  ASSERT_THAT(run, IsOk());
+  EXPECT_EQ(WEXITSTATUS(run->wait_status), 0);
+  EXPECT_THAT(run->output, HasSubstr("40 archives, 40 blocks measured"));
+}
+
+TEST(Measure7zTest, ItsProgressNamesNoArchive) {
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
+                       Measure7z({TestFilePath("copy.7z"), "/nowhere.7z"},
+                                 bedrock::Capture::kOutput));
+  EXPECT_THAT(run.output,
+              AllOf(HasSubstr("2 of 2 archives\n"), Not(HasSubstr("copy.7z")),
+                    Not(HasSubstr("nowhere"))));
 }
 
 TEST(Measure7zTest, GoesOnAfterAnArchiveItCannotMeasure) {
@@ -81,9 +195,9 @@ TEST(Measure7zTest, GoesOnAfterAnArchiveItCannotMeasure) {
                  TestFilePath("bzip2.7z"), TestFilePath("copy.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
   EXPECT_THAT(run.output, AllOf(HasSubstr("4 archives, 1 blocks measured"),
-                                HasSubstr("| NOT_FOUND | 1 |"),
-                                HasSubstr("| INVALID_ARGUMENT | 1 |"),
-                                HasSubstr("| UNIMPLEMENTED (BZip2) | 1 |")));
+                                HasSubstr("| input or output | 1 | 0 |"),
+                                HasSubstr("| not 7z | 1 | 0 |"),
+                                HasSubstr("| unsupported (BZip2) | 0 | 1 |")));
 }
 
 TEST(Measure7zTest, RefusesACommandLineThatAsksForNothing) {
@@ -107,7 +221,8 @@ TEST(Measure7zTest, ASpacingGivenTwiceCountsOnce) {
 }
 
 TEST(Measure7zTest, ASummaryThatCannotBeWrittenIsAFailure) {
-  std::vector<std::string> argv = {"measure_7z", TestFilePath("copy.7z")};
+  std::vector<std::string> argv = {"measure_7z", SpoolFlag(),
+                                   TestFilePath("copy.7z")};
   std::vector<bedrock::syscalls::SpawnAction> actions = {
       bedrock::syscalls::SpawnAction::Open(STDOUT_FILENO, "/dev/full", O_WRONLY,
                                            0)};
@@ -126,13 +241,15 @@ TEST(Measure7zTest, ResultsThatCannotBeWrittenEndTheRunWithItsSummary) {
   absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
   // Named outside a macro's arguments: RLIMIT_FSIZE is a macro of itself.
   constexpr int kFileSize = RLIMIT_FSIZE;
-  // The program inherits both: a write past the limit fails with EFBIG.
+  // The program inherits both: a write past the limit fails with EFBIG. The
+  // records of the first archive fit, and not those of the second.
   ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
                        bedrock::syscalls::getrlimit(kFileSize));
   ASSERT_THAT(bedrock::syscalls::sigaction(SIGXFSZ, SIG_IGN), IsOk());
-  ASSERT_THAT(bedrock::syscalls::setrlimit(
-                  kFileSize, {.rlim_cur = 0, .rlim_max = old_limit.rlim_max}),
-              IsOk());
+  ASSERT_THAT(
+      bedrock::syscalls::setrlimit(
+          kFileSize, {.rlim_cur = 1500, .rlim_max = old_limit.rlim_max}),
+      IsOk());
   absl::StatusOr<bedrock::ProgramRun> run =
       Measure7z({absl::StrCat("--json=", directory, "/out.json"),
                  TestFilePath("copy.7z"), TestFilePath("lzma.7z")});
@@ -143,6 +260,48 @@ TEST(Measure7zTest, ResultsThatCannotBeWrittenEndTheRunWithItsSummary) {
   EXPECT_THAT(run->output,
               AllOf(HasSubstr("1 archives, 1 blocks measured"),
                     HasSubstr("The run was stopped before the end.")));
+}
+
+TEST(Measure7zTest, AFileThatIsNoRegularOneDoesNotStopIt) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string fifo = absl::StrCat(directory, "/fifo");
+  ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
+                       Measure7z({fifo, TestFilePath("copy.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  EXPECT_THAT(run.output, AllOf(HasSubstr("2 archives, 1 blocks measured"),
+                                HasSubstr("| not 7z | 1 | 0 |")));
+}
+
+TEST(Measure7zTest, AnArchiveThatWasAwayIsNotMeasuredAgain) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  std::string path = absl::StrCat(directory, "/a.7z");
+  std::string away = absl::StrCat(directory, "/away");
+  ASSERT_OK_AND_ASSIGN(std::string bytes,
+                       bedrock::ReadFileToString(TestFilePath("copy.7z")));
+  ASSERT_THAT(bedrock::WriteStringToFile(path, bytes), IsOk());
+  std::string list = absl::StrCat(directory, "/list");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, path), IsOk());
+  std::string from = absl::StrCat("--paths_from=", list);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first, Measure7z({json, from}));
+  ASSERT_EQ(std::rename(path.c_str(), away.c_str()), 0);
+  ASSERT_THAT(Measure7z({json, from}), IsOk());
+  ASSERT_EQ(std::rename(away.c_str(), path.c_str()), 0);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun last, Measure7z({json, from}));
+  EXPECT_EQ(WEXITSTATUS(last.wait_status), 0);
+  EXPECT_EQ(last.output, first.output);
+  ASSERT_OK_AND_ASSIGN(
+      std::string records,
+      bedrock::ReadFileToString(absl::StrCat(directory, "/out.json")));
+  std::vector<std::string> blocks = absl::StrSplit(records, "\"block\":");
+  EXPECT_EQ(blocks.size(), 2);
 }
 
 TEST(Measure7zTest, ADirectoryThatCannotBeSearchedIsCounted) {
@@ -158,49 +317,69 @@ TEST(Measure7zTest, ADirectoryThatCannotBeSearchedIsCounted) {
   while (path.size() + 100 < PATH_MAX) path += "/.";
   ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({path}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output, AllOf(HasSubstr("0 archives, 0 blocks measured"),
+  EXPECT_THAT(run.output, AllOf(HasSubstr("1 archives, 0 blocks measured"),
                                 HasSubstr("## Not measured")));
+  // When it can be searched, no failure is left in the records.
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(run, Measure7z({json, path}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  bedrock::RemoveAll(absl::StrCat(directory, "/", below));
+  ASSERT_OK_AND_ASSIGN(run, Measure7z({json, path}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0);
 }
 
-TEST(Measure7zTest, ASignalEndsTheRunWithItsSummary) {
-  // The program names each archive as it starts it. These names are far more
-  // than the output's buffers hold, so it cannot end before the signal that
-  // is sent when the first of them is read.
-  constexpr size_t kArchives = 1000;
-  std::string padding;
-  while (padding.size() < 1000) padding += "./";
-  std::vector<std::string> argv = {"measure_7z"};
-  argv.resize(1 + kArchives, absl::StrCat(padding, TestFilePath("copy.7z")));
-
+// Runs the program and sends it SIGINT when it first writes something.
+absl::StatusOr<bedrock::ProgramRun> Interrupt(
+    const std::vector<std::string> &argv) {
   sigset_t interrupt;
   sigemptyset(&interrupt);
   sigaddset(&interrupt, SIGINT);
-  ASSERT_OK_AND_ASSIGN(
-      sigset_t old_mask,
-      bedrock::syscalls::pthread_sigmask_old(SIG_BLOCK, interrupt));
+  ASSIGN_OR_RETURN(sigset_t old_mask, bedrock::syscalls::pthread_sigmask_old(
+                                          SIG_BLOCK, interrupt));
   absl::Cleanup restore = [&] {
     EXPECT_THAT(bedrock::syscalls::pthread_sigmask(SIG_SETMASK, old_mask),
                 IsOk());
   };
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor signals,
-                       bedrock::syscalls::signalfd(interrupt));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor signals,
+                   bedrock::syscalls::signalfd(interrupt));
   bool sent = false;
   auto send_once = [&](std::string_view) {
     if (sent) return;
     sent = true;
     EXPECT_THAT(bedrock::syscalls::kill(getpid(), SIGINT), IsOk());
   };
-  ASSERT_OK_AND_ASSIGN(
-      bedrock::ProgramRun run,
-      bedrock::RunProgram(
-          "refold/measure_7z", argv, bedrock::Capture::kOutput,
-          {.on_output = send_once, .forwarded_signals = &signals}));
+  return bedrock::RunProgram(
+      "refold/measure_7z", argv, bedrock::Capture::kOutput,
+      {.on_output = send_once, .forwarded_signals = &signals});
+}
+
+TEST(Measure7zTest, ASignalEndsTheRunWithItsSummary) {
+  // The program counts the archives as it goes. The counts are far more than
+  // a pipe holds, so it cannot end before the signal that is sent when the
+  // first of them is read.
+  constexpr size_t kArchives = 20'000;
+  std::vector<std::string> argv = {"measure_7z", SpoolFlag()};
+  argv.resize(2 + kArchives, TestFilePath("copy.7z"));
+
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Interrupt(argv));
   ASSERT_TRUE(WIFEXITED(run.wait_status));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
   EXPECT_THAT(run.output,
               AllOf(HasSubstr("## Decoding whole blocks"),
                     HasSubstr("The run was stopped before the end."),
-                    Not(HasSubstr("1000 archives"))));
+                    Not(HasSubstr("20000 of 20000"))));
+}
+
+TEST(Measure7zTest, ASignalEndsTheBlockThatIsBeingMeasured) {
+  // The signal comes when the first is finished. The second takes seconds.
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::ProgramRun run,
+      Interrupt({"measure_7z", SpoolFlag(), TestFilePath("copy.7z"),
+                 TestFilePath("long.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  EXPECT_THAT(run.output,
+              AllOf(HasSubstr("1 archives, 1 blocks measured"),
+                    HasSubstr("The run was stopped before the end.")));
 }
 
 }  // namespace

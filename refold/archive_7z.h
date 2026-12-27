@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -57,6 +58,9 @@ struct CoderInput {
 struct Member {
   uint64_t size = 0;
   std::optional<uint32_t> crc32;
+  // The last characters of its name, such as ".bin"; "?" for one that is not
+  // ASCII.
+  std::string name_end;
 };
 
 // One compressed stream, which holds many files in a solid archive. Each coder
@@ -72,7 +76,28 @@ struct Block {
   uint64_t unpacked_size() const { return coders[main_coder].unpacked_size; }
 };
 
+// What a header says of the archive's files, in blocks or not.
+struct ArchiveFacts {
+  uint64_t files = 0;
+  uint64_t empty_files = 0;
+  uint64_t directories = 0;
+  // Entries with each property. The SDK passes over access times.
+  uint64_t with_modification_time = 0;
+  uint64_t with_creation_time = 0;
+  uint64_t with_attributes = 0;
+  // Entries whose name another one before it has.
+  uint64_t duplicate_names = 0;
+  // Names that would leave the directory they are unpacked in, or that hold a
+  // backslash, a drive's colon or a control character.
+  uint64_t unsafe_names = 0;
+  // The packed streams of the blocks lie in [packed_begin, packed_end) of the
+  // file; all else is the header.
+  uint64_t packed_begin = 0;
+  uint64_t packed_end = 0;
+};
+
 struct Archive7z {
+  ArchiveFacts facts;
   // An error stands for a block whose coders cannot be described here.
   std::vector<absl::StatusOr<Block>> blocks;
 };

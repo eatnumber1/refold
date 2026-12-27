@@ -9,10 +9,15 @@
 #include <cstring>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/hash/hash.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/span_of.h"
@@ -86,6 +91,25 @@ bool AllCodersReached(const Block &block) {
   return reached.size() == block.coders.size();
 }
 
+// The name of file `index`.
+std::u16string NameOf(const CSzArEx &archive, size_t index) {
+  // With the 0 at its end.
+  std::vector<UInt16> units(SzArEx_GetFileNameUtf16(&archive, index, nullptr));
+  SzArEx_GetFileNameUtf16(&archive, index, units.data());
+  units.pop_back();
+  return std::u16string(units.begin(), units.end());
+}
+
+std::string NameEnd(std::u16string_view name) {
+  constexpr size_t kLength = 4;
+  name.remove_prefix(name.size() - std::min(name.size(), kLength));
+  std::string end;
+  for (char16_t unit : name) {
+    end.push_back(unit < 0x80 ? static_cast<char>(unit) : '?');
+  }
+  return end;
+}
+
 std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
   // The SDK makes none of the tables below for a header that lists no files.
   if (archive.NumFiles == 0) return {};
@@ -105,11 +129,13 @@ std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
   for (size_t i = first_file[folder]; i < first_file[folder + 1]; ++i) {
     // An empty file or a directory stands between the files of a block.
     if (folder_of[i] != folder) continue;
-    Member member = {.size = positions[i + 1] - positions[i], .crc32 = {}};
+    Member member = {.size = positions[i + 1] - positions[i],
+                     .crc32 = {},
+                     .name_end = NameEnd(NameOf(archive, i))};
     if (!has_crc.empty() && (has_crc[i / 8] & (0x80U >> (i % 8))) != 0) {
       member.crc32 = crcs[i];
     }
-    members.push_back(member);
+    members.push_back(std::move(member));
   }
   return members;
 }
@@ -168,6 +194,63 @@ absl::StatusOr<Block> BlockOf(const CSzArEx &archive, UInt32 index) {
   return block;
 }
 
+// How many of the first `count` bits are set. `bits` is null if none is.
+uint64_t CountBits(const Byte *bits, UInt32 count) {
+  if (bits == nullptr) return 0;
+  std::span<const Byte> bytes = bedrock::SpanOf(bits, (size_t{count} + 7) / 8);
+  uint64_t set = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if ((bytes[i / 8] & (0x80U >> (i % 8))) != 0) ++set;
+  }
+  return set;
+}
+
+bool IsUnsafeName(std::u16string_view name) {
+  if (name.starts_with(u'/')) return true;
+  for (char16_t unit : name) {
+    if (unit < 0x20 || unit == u'\\' || unit == u':') return true;
+  }
+  while (true) {
+    size_t slash = name.find(u'/');
+    if (name.substr(0, slash) == u"..") return true;
+    if (slash == std::u16string_view::npos) return false;
+    name.remove_prefix(slash + 1);
+  }
+}
+
+ArchiveFacts FactsOf(const CSzArEx &archive) {
+  const CSzAr &db = archive.db;
+  ArchiveFacts facts = {
+      .files = archive.NumFiles,
+      .with_modification_time = CountBits(archive.MTime.Defs, archive.NumFiles),
+      .with_creation_time = CountBits(archive.CTime.Defs, archive.NumFiles),
+      .with_attributes = CountBits(archive.Attribs.Defs, archive.NumFiles),
+      .packed_begin = archive.dataPos,
+      .packed_end = archive.dataPos};
+  if (db.NumPackStreams > 0) {
+    facts.packed_end += bedrock::SpanOf(
+        db.PackPositions, size_t{db.NumPackStreams} + 1)[db.NumPackStreams];
+  }
+  // The SDK makes none of the tables below for a header that lists no files.
+  if (archive.NumFiles == 0) return facts;
+  facts.directories = CountBits(archive.IsDirs, archive.NumFiles);
+  std::span<const UInt32> folder_of =
+      bedrock::SpanOf(archive.FileToFolder, archive.NumFiles);
+  constexpr UInt32 kNoFolder = ~UInt32{0};
+  facts.empty_files =
+      static_cast<uint64_t>(absl::c_count(folder_of, kNoFolder)) -
+      facts.directories;
+  // Hashes, as there may be millions of names. Two different names with the
+  // same 64 bits are too rare to matter to a count.
+  absl::flat_hash_set<size_t> names;
+  for (size_t i = 0; i < archive.NumFiles; ++i) {
+    std::u16string name = NameOf(archive, i);
+    if (IsUnsafeName(name)) ++facts.unsafe_names;
+    if (!names.insert(absl::HashOf(name)).second) ++facts.duplicate_names;
+  }
+  return facts;
+}
+
 }  // namespace
 
 absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file) {
@@ -195,7 +278,7 @@ absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file) {
   RETURN_IF_ERROR(sdk_file.status);
   RETURN_IF_ERROR(SdkStatus(result, "7z header"));
 
-  Archive7z blocks;
+  Archive7z blocks = {.facts = FactsOf(archive), .blocks = {}};
   for (UInt32 i = 0; i < archive.db.NumFolders; ++i) {
     blocks.blocks.push_back(BlockOf(archive, i));
   }

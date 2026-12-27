@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
+#include "absl/functional/function_ref.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
@@ -27,14 +29,27 @@ std::string MethodNames(const Block &block);
 // The format of an LZMA or LZMA2 coder, nullopt for any other.
 std::optional<LzmaFormat> LzmaFormatOf(const Coder &coder);
 
+struct PpmdProps {
+  unsigned order = 0;
+  uint32_t memory = 0;
+};
+absl::StatusOr<PpmdProps> ParsePpmdProps(std::span<const uint8_t> props);
+
 // The memory that decoding the block keeps: LZMA dictionaries, no longer than
 // what they hold, and PPMd models.
 absl::StatusOr<uint64_t> DecoderMemory(const Block &block);
 
+// Opens the packed bytes that Block::inputs[index] names.
+using PackedOpener =
+    absl::FunctionRef<std::unique_ptr<ByteSource>(size_t index)>;
+
 // The input `index` of the block's coders, and the block's whole output.
-// `file` must outlive the source.
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(
-    const bedrock::FileDescriptor &file, const Block &block, size_t index);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(const Block &block,
+                                                      size_t index,
+                                                      PackedOpener open_packed);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Block &block,
+                                                      PackedOpener open_packed);
+// The same, straight from the archive's file, which must outlive the source.
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
     const bedrock::FileDescriptor &file, const Block &block);
 

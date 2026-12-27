@@ -61,11 +61,14 @@ class LzmaSource : public ByteSource {
   absl::StatusOr<bool> Step(size_t limit);
   // The most bytes the next step may make, so that they are all of one kind.
   size_t StepLimit() const;
-  // Tells the meters the size of a decoder state saved from here on: the
-  // registers and, if what follows may go on from them, the probabilities that
-  // the literal settings use.
-  void ReportState(bool probabilities);
-  void ReportReads(uint32_t old_state, uint32_t old_rep0, uint64_t made);
+  // The size of a decoder state saved from here on: the registers and, if what
+  // follows may go on from them, the probabilities that the literal settings
+  // use.
+  uint64_t StateBytes(bool probabilities) const;
+  // The byte that a literal just after a match is decoded with.
+  uint8_t MatchedByte() const;
+  void ReportReads(uint32_t old_state, uint32_t old_rep0, uint8_t matched,
+                   uint64_t made);
   // Reads the header of the next LZMA2 chunk.
   absl::Status NextChunk();
   absl::Status Refill();

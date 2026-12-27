@@ -38,6 +38,8 @@ build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-nrvo
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-switch-default
 # __COUNTER__ inside the Abseil macros.
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-c2y-extensions
+# It wants !mutex_ in the attribute, and absl::Mutex has no operator!.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-thread-safety-negative
 # TEST() and ABSL_FLAG expand to a global constructor, in tests and in the
 # mains of programs only.
 build --per_file_copt=.*_(test|main)\\.cc,-external/.*,-\\x40.*@-Wno-global-constructors

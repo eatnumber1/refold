@@ -56,6 +56,8 @@ def run_in_directory(name, out, steps, srcs = [], tools = [], **kwargs):
           PREFIX000, PREFIX001 and so on;
         ["env", NAME, VALUE]: for the programs that run after it;
         ["run", PROGRAM, ARGUMENT, ...]: fails unless PROGRAM exits with 0;
+        ["keep", NAME]: makes `out` of the file NAME in the directory, for a
+          program that chooses the name itself;
         ["expect", FILE, TEXT]: fails unless FILE has TEXT in it.
         FILE and PROGRAM are $(execpath LABEL). In VALUE, an ARGUMENT and the
         FILE of an "expect", {out} is the path of `out`, and {root} the

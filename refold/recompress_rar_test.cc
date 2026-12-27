@@ -312,8 +312,8 @@ TEST_F(RecompressRarTest, ADiscInsideIsStoredAsALooseOneIs) {
       Write("a.zip",
             Zip(std::array{ZippedFile{.name = "a.rar", .contents = rar}},
                 ZipProgram::kInfoZip, {})));
-  ASSERT_OK_AND_ASSIGN(StoredZip zip,
-                       RecompressZip(*store_, path, {.scratch = root_}));
+  ASSERT_OK_AND_ASSIGN(StoredContainer zip,
+                       RecompressContainer(*store_, path, {.scratch = root_}));
   EXPECT_EQ(zip.facts.rars.rebuilt_members, 3);
   EXPECT_LT(zip.stored_bytes, disc.stored_bytes + more + 4096);
   EXPECT_THAT(store_->Verify(zip.id), IsOk());

@@ -89,6 +89,15 @@ TEST_F(RunInDirectoryTest, TheLastPartOfASplitFileIsTheRest) {
               IsOkAndHolds("e"));
 }
 
+TEST_F(RunInDirectoryTest, KeepsAFileOfTheDirectoryAsTheOutput) {
+  EXPECT_THAT(Do({{"write", "a", "some text"}, {"keep", "a"}}), IsEmpty());
+  EXPECT_EQ(exit_code_, 0);
+  EXPECT_THAT(bedrock::ReadFileToString("out"), IsOkAndHolds("some text"));
+  // As when a program did not make it, whatever it says.
+  EXPECT_THAT(Do({{"keep", "b"}}), HasSubstr("NOT_FOUND"));
+  EXPECT_EQ(exit_code_, 1);
+}
+
 TEST_F(RunInDirectoryTest, WhatIsNotAStepIsAnError) {
   for (const std::vector<std::string> &step :
        {std::vector<std::string>{"touch", "a"},

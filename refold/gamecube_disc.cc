@@ -51,8 +51,10 @@ constexpr size_t kEntryBytes = 12;
 // Far more than the table of any disc has.
 constexpr uint64_t kMaxTableBytes = uint64_t{64} << 20;
 
-// Shorter runs cost more in the map than they save.
+// Shorter runs cost more in the map than they save. Those of one byte may be
+// shorter, as 28 zeros lie after each file of most discs.
 constexpr uint64_t kLeastRun = 32;
+constexpr uint64_t kLeastFill = 16;
 
 struct Extent {
   uint64_t begin = 0;
@@ -176,24 +178,24 @@ absl::Status TooManyPieces() {
 }
 
 // The map: the seed, the number of pieces, and of each the numbers of
-// CodeDiscPiece, the second one of a fill as one byte and of padding not at
+// CodeGameCubePiece, the second one of a fill as one byte and of padding not at
 // all. Then a hash of all that.
-std::string EncodeMap(uint32_t seed, std::span<const DiscPiece> pieces) {
+std::string EncodeMap(uint32_t seed, std::span<const GameCubePiece> pieces) {
   std::string map;
   AppendNumber(map, seed);
   AppendNumber(map, pieces.size());
   uint64_t data_end = 0;
-  for (const DiscPiece &piece : pieces) {
-    CodedDiscPiece coded = CodeDiscPiece(piece, data_end);
+  for (const GameCubePiece &piece : pieces) {
+    CodedGameCubePiece coded = CodeGameCubePiece(piece, data_end);
     AppendShortNumber(map, coded.size_and_kind);
     switch (piece.kind) {
-      case DiscPieceKind::kData:
+      case GameCubePieceKind::kData:
         AppendShortNumber(map, coded.value);
         data_end = piece.value + piece.size;
         break;
-      case DiscPieceKind::kPadding:
+      case GameCubePieceKind::kPadding:
         break;
-      case DiscPieceKind::kFill:
+      case GameCubePieceKind::kFill:
         map.push_back(static_cast<char>(coded.value));
         break;
     }
@@ -236,24 +238,26 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenDisc(
   uint64_t at = 0;
   uint64_t data_end = 0;
   for (; count != 0; --count) {
-    CodedDiscPiece coded = {.size_and_kind = decoder.ShortNumber(), .value = 0};
+    CodedGameCubePiece coded = {.size_and_kind = decoder.ShortNumber(),
+                                .value = 0};
     // What it is made of is known before what its value is.
-    std::optional<DiscPiece> piece = DecodeDiscPiece(coded, at, data_end);
+    std::optional<GameCubePiece> piece =
+        DecodeGameCubePiece(coded, at, data_end);
     if (!decoder.ok || !piece.has_value()) return DamagedMap();
     switch (piece->kind) {
-      case DiscPieceKind::kData: {
+      case GameCubePieceKind::kData: {
         coded.value = decoder.ShortNumber();
-        piece = DecodeDiscPiece(coded, at, data_end);
+        piece = DecodeGameCubePiece(coded, at, data_end);
         if (!decoder.ok || !piece.has_value()) return DamagedMap();
         ASSIGN_OR_RETURN(parts.emplace_back(),
                          Slice(data, piece->value, piece->size));
         data_end = piece->value + piece->size;
         break;
       }
-      case DiscPieceKind::kPadding:
+      case GameCubePieceKind::kPadding:
         parts.push_back(PaddingBytes(padding, at, piece->size));
         break;
-      case DiscPieceKind::kFill: {
+      case GameCubePieceKind::kFill: {
         std::string_view byte = decoder.Bytes(1);
         if (byte.empty()) return DamagedMap();
         parts.push_back(
@@ -311,7 +315,7 @@ class GapScanner {
   }
 
   // Appends the pieces of `gap`. Of kData, the value is not set.
-  absl::Status Scan(Extent gap, std::vector<DiscPiece> &pieces) {
+  absl::Status Scan(Extent gap, std::vector<GameCubePiece> &pieces) {
     size_t first = pieces.size();
     uint64_t run_begin = gap.begin;
     std::optional<GapRun> run;
@@ -349,19 +353,20 @@ class GapScanner {
 
   // Data goes on in the piece before it, if that is of the same gap.
   static void Add(uint64_t begin, const GapRun &run, size_t first,
-                  std::vector<DiscPiece> &pieces) {
-    DiscPiece piece = {.begin = begin,
-                       .size = run.size,
-                       .kind = DiscPieceKind::kPadding,
-                       .value = 0};
-    if (run.size < kLeastRun) {
-      piece.kind = DiscPieceKind::kData;
-      if (pieces.size() > first && pieces.back().kind == DiscPieceKind::kData) {
+                  std::vector<GameCubePiece> &pieces) {
+    GameCubePiece piece = {.begin = begin,
+                           .size = run.size,
+                           .kind = GameCubePieceKind::kPadding,
+                           .value = 0};
+    if (run.size < (run.is_padding ? kLeastRun : kLeastFill)) {
+      piece.kind = GameCubePieceKind::kData;
+      if (pieces.size() > first &&
+          pieces.back().kind == GameCubePieceKind::kData) {
         pieces.back().size += piece.size;
         return;
       }
     } else if (!run.is_padding) {
-      piece.kind = DiscPieceKind::kFill;
+      piece.kind = GameCubePieceKind::kFill;
       piece.value = run.byte;
     }
     pieces.push_back(piece);
@@ -377,13 +382,13 @@ class GapScanner {
 class DataBuilder {
  public:
   DataBuilder(std::shared_ptr<const Bytes> image,
-              std::vector<DiscPiece> &pieces)
+              std::vector<GameCubePiece> &pieces)
       : image_(std::move(image)), pieces_(pieces) {}
 
   absl::Status Add(Extent extent) {
     pieces_.push_back({.begin = extent.begin,
                        .size = extent.end - extent.begin,
-                       .kind = DiscPieceKind::kData,
+                       .kind = GameCubePieceKind::kData,
                        .value = end_});
     end_ += extent.end - extent.begin;
     while (extent.begin < extent.end) {
@@ -409,7 +414,7 @@ class DataBuilder {
 
  private:
   std::shared_ptr<const Bytes> image_;
-  std::vector<DiscPiece> &pieces_;
+  std::vector<GameCubePiece> &pieces_;
   std::vector<std::shared_ptr<const Bytes>> data_;
   std::vector<std::shared_ptr<const Bytes>> slices_;
   uint64_t part_bytes_ = 0;
@@ -427,7 +432,7 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
     const std::shared_ptr<const Bytes> &image) {
   ASSIGN_OR_RETURN(std::vector<uint8_t> header,
                    ReadFrom(*image, 0, kGameCubeHeaderBytes));
-  if (!IsGameCubeDisc(header) || image->size() > kMaxDiscBytes) {
+  if (!IsGameCubeDisc(header) || image->size() > kMaxGameCubeBytes) {
     return absl::InvalidArgumentError("not the image of a GameCube disc");
   }
   uint32_t seed =
@@ -435,7 +440,7 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
   ASSIGN_OR_RETURN(Used used, FindUsed(*image, header));
 
   SplitDisc split;
-  std::vector<DiscPiece> pieces;
+  std::vector<GameCubePiece> pieces;
   DataBuilder data(image, pieces);
   Claims claims(image->size());
   // Each by itself: images of one disc may differ in one and not in another.
@@ -461,23 +466,24 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
       split.padding_bytes += size;
       pieces.push_back({.begin = extent.begin,
                         .size = size,
-                        .kind = DiscPieceKind::kPadding,
+                        .kind = GameCubePieceKind::kPadding,
                         .value = 0});
     }
   }
 
-  std::vector<DiscPiece> found;
+  std::vector<GameCubePiece> found;
   for (const auto &[begin, end] : claims.free()) {
     RETURN_IF_ERROR(scanner.Scan({.begin = begin, .end = end}, found));
   }
-  for (const DiscPiece &piece : found) {
-    if (piece.kind == DiscPieceKind::kData) {
+  for (const GameCubePiece &piece : found) {
+    if (piece.kind == GameCubePieceKind::kData) {
       RETURN_IF_ERROR(
           data.Add({.begin = piece.begin, .end = piece.begin + piece.size}));
       continue;
     }
-    (piece.kind == DiscPieceKind::kPadding ? split.padding_bytes
-                                           : split.filled_bytes) += piece.size;
+    (piece.kind == GameCubePieceKind::kPadding ? split.padding_bytes
+                                               : split.filled_bytes) +=
+        piece.size;
     pieces.push_back(piece);
   }
   RETURN_IF_ERROR(data.EndPart());
@@ -485,12 +491,12 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
   for (Extent extent : files) RETURN_IF_ERROR(data.Add(extent));
   RETURN_IF_ERROR(data.EndPart());
 
-  absl::c_sort(pieces, [](const DiscPiece &a, const DiscPiece &b) {
+  absl::c_sort(pieces, [](const GameCubePiece &a, const GameCubePiece &b) {
     return a.begin < b.begin;
   });
   if (pieces.size() > kMaxPieces) return TooManyPieces();
   Coverage coverage = {.size = image->size(), .covered = 0};
-  for (const DiscPiece &piece : pieces) {
+  for (const GameCubePiece &piece : pieces) {
     if (piece.begin != coverage.covered || !coverage.Step(piece.size)) {
       return absl::InternalError("the pieces of a disc do not cover it");
     }

@@ -16,6 +16,13 @@
 
 namespace refold {
 
+// How much an archive or a disc of `size` bytes may unpack to, unless its owner
+// says otherwise. The image of a GameCube disc has 1.4 GB, however short its
+// GCZ is.
+constexpr uint64_t MostUnpacked(uint64_t size) {
+  return (uint64_t{1} << 31) + 100 * size;
+}
+
 // All that is made lies in one file without a name, so that any number of
 // things take one descriptor. It is for one thread.
 class Scratch : public std::enable_shared_from_this<Scratch> {

@@ -393,6 +393,40 @@ TEST_F(RefoldTest, RecompressesTheVolumesOfARar) {
   EXPECT_THAT(result.output, HasSubstr("\"ok\":false,\"error\":"));
 }
 
+TEST_F(RefoldTest, SaysWhatTwoFormsOfAGameCubeDiscShare) {
+  const std::string kDiscs = "refold/testonly/gamecube/";
+  ASSERT_OK_AND_ASSIGN(Result result,
+                       Refold({"recompress", kDiscs + "padded.iso",
+                               kDiscs + "moved.gcz", kDiscs + "none.iso"}));
+  EXPECT_EQ(result.status, 1);
+  EXPECT_THAT(
+      result.output,
+      AllOf(HasSubstr("{\"gamecube\":\"refold/testonly/gamecube/padded.iso\","),
+            HasSubstr("\"shared_size\":0,\"gamecube_discs\":1,\"gczs\":0,"),
+            HasSubstr("\"gamecube_discs\":1,\"gczs\":1,"),
+            HasSubstr("{\"file\":\"refold/testonly/gamecube/none.iso\","
+                      "\"ok\":false,")));
+  // Once for the disc, which shares nothing, and not for its GCZ.
+  EXPECT_EQ(result.output.find("\"shared_size\":0,"),
+            result.output.rfind("\"shared_size\":0,"));
+}
+
+TEST_F(RefoldTest, AFileThatIsGivenTwiceSharesAllThatIsStored) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string gcz,
+      bedrock::ReadFileToString("refold/testonly/gamecube/padded.gcz"));
+  // Cut short, it is stored as it is, and has hashes.
+  gcz.resize(700'000);
+  const std::string kFile = root_ + "/cut.gcz";
+  ASSERT_THAT(bedrock::WriteStringToFile(kFile, gcz), IsOk());
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kFile, kFile}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(
+      result.output,
+      AllOf(HasSubstr("\"stored_size\":700000,\"shared_size\":0,"),
+            HasSubstr("\"stored_size\":700000,\"shared_size\":700000,")));
+}
+
 TEST_F(RefoldTest, SaysWhatTheSheetCallsATrack) {
   const std::string kDisc = root_ + "/disc";
   ASSERT_THAT(bedrock::syscalls::mkdir(kDisc, 0700), IsOk());

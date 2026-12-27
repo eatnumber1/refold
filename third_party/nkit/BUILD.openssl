@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+exports_files(
+    [
+        "lib/libcrypto.so.3",
+        "lib/libssl.so.3",
+    ],
+    visibility = ["@@//refold/testonly:__pkg__"],
+)

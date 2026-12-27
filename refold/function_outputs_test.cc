@@ -12,6 +12,9 @@
 //
 // - chd-image: ChdmanTest.RefoldReadsItsFile reads what chdman wrote.
 // - unxz: xz's own files are read, and XzBlocksTest.XzCanReadIt.
+// - gamecube-disc: GameCubeDiscTest.Version1MeansTheSameForever has an old map.
+// - gcz: GczFunctionTest.Version1MeansTheSameForever has an old record and
+// file.
 // - subchannel: SubchannelCodecTest.Version1IsStillRead has old bytes.
 //
 // An archive's input may also change where its members get other names or other
@@ -20,6 +23,7 @@
 #include <sys/wait.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <map>
@@ -49,10 +53,13 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/disc_functions.h"
 #include "refold/functions.h"
+#include "refold/gamecube_disc.h"
+#include "refold/gcz.h"
 #include "refold/hash.h"
 #include "refold/rar_archive.h"
 #include "refold/subchannel_codec.h"
 #include "refold/testonly/fake_disc.h"
+#include "refold/testonly/fake_gamecube.h"
 #include "refold/testonly/file_bytes.h"
 #include "refold/testonly/rar3_files.h"
 #include "refold/testonly/test_archives.h"
@@ -276,6 +283,36 @@ absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
                           {.parameters = "", .inputs = {contents, lz}}};
 }
 
+absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
+  std::string image = MakeGameCube({.files = MakeGameFiles(3, 10'000),
+                                    .gap = 5'000,
+                                    .size = size_t{1} << 20});
+  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+  Use use = {.parameters = "", .inputs = {std::move(split.map)}};
+  for (const std::shared_ptr<const Bytes> &part : split.data) {
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*part));
+  }
+  return std::vector<Use>{std::move(use)};
+}
+
+// Without a rest, and with one.
+absl::StatusOr<std::vector<Use>> UsesOfGcz() {
+  ASSIGN_OR_RETURN(std::string gcz, bedrock::ReadFileToString(
+                                        "refold/testonly/gamecube/moved.gcz"));
+  std::vector<Use> uses;
+  for (const std::string &file : {gcz, gcz + "more"}) {
+    std::shared_ptr<const Bytes> bytes = InMemory(file);
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenGczImage(bytes));
+    ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(bytes, *image));
+    Use &use = uses.emplace_back();
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*image));
+    use.inputs.push_back(std::move(split.record));
+    if (split.rest == nullptr) continue;
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*split.rest));
+  }
+  return uses;
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -296,6 +333,8 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   uses["unrar4 1"] = UsesOfUnrar4();
   ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
   ASSIGN_OR_RETURN(uses["subchannel 1"], UsesOfSubchannel());
+  ASSIGN_OR_RETURN(uses["gamecube-disc 1"], UsesOfGameCubeDisc());
+  ASSIGN_OR_RETURN(uses["gcz 1"], UsesOfGcz());
   return uses;
 }
 
@@ -324,10 +363,18 @@ constexpr Pin kPins[] = {
     {"gather 2",
      "745f1c700cc9485a5fe4efc4bbe4aac678fa78337538e3f6f81c362d0716b333",
      "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},
+    {"gamecube-disc 1",
+     "7a0fad17c03edbbbe7152a33a652eac376461b915779a4284fa07bf9ba12f84c",
+     "57e18ed5b49d2f06169b8b668af00663b75c561195299f37518abba93a2e239d"},
+    {"gcz 1",
+     "03509e996acca267f31560e36cc78487d0947bcd11d70e6769a8a513e7ac8728",
+     "1511f3cdb7082b2a7d8e22c90cdc710498a7729c274e432b1d4e8c361b310c00"},
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
-    {"rar4-pack 1", "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4", "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
+    {"rar4-pack 1",
+     "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4",
+     "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
     {"slice 1",
      "1f643f8b95ff1293071980598df72e8bbcebbf058ceeda2ea7598ab2cd667d93",
      "f8f73a3b9b0f5ac5630d038d9d44815f9d89e72e4b18939bfd0c099dd034f254"},

@@ -13,30 +13,33 @@ constexpr unsigned kKindBits = 2;
 
 }  // namespace
 
-CodedDiscPiece CodeDiscPiece(const DiscPiece &piece, uint64_t data_end) {
-  CodedDiscPiece coded = {.size_and_kind = (piece.size << kKindBits) |
-                                           static_cast<uint64_t>(piece.kind),
-                          .value = piece.value};
-  if (piece.kind == DiscPieceKind::kData) {
+CodedGameCubePiece CodeGameCubePiece(const GameCubePiece &piece,
+                                     uint64_t data_end) {
+  CodedGameCubePiece coded = {
+      .size_and_kind =
+          (piece.size << kKindBits) | static_cast<uint64_t>(piece.kind),
+      .value = piece.value};
+  if (piece.kind == GameCubePieceKind::kData) {
     coded.value = DistanceOf(data_end, piece.value);
   }
   return coded;
 }
 
-std::optional<DiscPiece> DecodeDiscPiece(CodedDiscPiece coded, uint64_t begin,
-                                         uint64_t data_end) {
+std::optional<GameCubePiece> DecodeGameCubePiece(CodedGameCubePiece coded,
+                                                 uint64_t begin,
+                                                 uint64_t data_end) {
   uint64_t kind = coded.size_and_kind & ((uint64_t{1} << kKindBits) - 1);
-  DiscPiece piece = {.begin = begin,
-                     .size = coded.size_and_kind >> kKindBits,
-                     .kind = static_cast<DiscPieceKind>(kind),
-                     .value = coded.value};
-  if (kind > static_cast<uint64_t>(DiscPieceKind::kFill) || piece.size == 0 ||
-      piece.size > kMaxDiscBytes) {
+  GameCubePiece piece = {.begin = begin,
+                         .size = coded.size_and_kind >> kKindBits,
+                         .kind = static_cast<GameCubePieceKind>(kind),
+                         .value = coded.value};
+  if (kind > static_cast<uint64_t>(GameCubePieceKind::kFill) ||
+      piece.size == 0 || piece.size > kMaxGameCubeBytes) {
     return std::nullopt;
   }
-  if (piece.kind == DiscPieceKind::kData) {
+  if (piece.kind == GameCubePieceKind::kData) {
     piece.value = PlaceAt(data_end, coded.value);
-    if (piece.value > kMaxDiscBytes) return std::nullopt;
+    if (piece.value > kMaxGameCubeBytes) return std::nullopt;
   }
   return piece;
 }

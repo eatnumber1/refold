@@ -69,6 +69,7 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
   for (const auto &[id, bytes] : kept_) {
     parts.push_back({.id = id,
                      .is_made = false,
+                     .size = bytes->size(),
                      .stored_bytes = bytes->size() + TreeBytes(bytes->size()),
                      .inputs = {}});
   }
@@ -77,6 +78,7 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
     parts.push_back(
         {.id = recipe.object,
          .is_made = true,
+         .size = recipe.size,
          .stored_bytes = EncodeRecipe(recipe).size() + TreeBytes(recipe.size),
          .inputs = recipe.inputs});
   }

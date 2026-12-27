@@ -2,6 +2,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//tools:built_test.bzl", "built_test")
 load("//tools:commit_header.bzl", "commit_header")
+load("//tools:type_names.bzl", "shared_names_test")
 load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])
@@ -239,12 +240,34 @@ cc_library(
 )
 
 cc_library(
+    name = "gamecube_plan",
+    srcs = ["gamecube_plan.cc"],
+    hdrs = ["gamecube_plan.h"],
+    deps = [
+        ":gamecube_disc",
+        ":gcz",
+        ":object_plan",
+        ":planner",
+        ":scratch",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "container_plan",
     srcs = ["container_plan.cc"],
     hdrs = ["container_plan.h"],
     deps = [
         ":scratch",
         ":contents",
+        ":gamecube_plan",
         ":object_plan",
         ":rar_plan",
         ":zip_plan",
@@ -1042,6 +1065,8 @@ cc_library(
         ":archive_functions",
         ":deflate_pack",
         ":disc_functions",
+        ":gamecube_disc",
+        ":gcz",
         ":isolated",
         ":store",
         ":xz_blocks",
@@ -1472,6 +1497,7 @@ commit_header(
             "//refold/core:note",
             "//refold/core:recipe",
             "@absl//absl/algorithm:container",
+            "@absl//absl/base:no_destructor",
             "@absl//absl/container:flat_hash_set",
             "@absl//absl/flags:flag",
             "@absl//absl/flags:parse",
@@ -2137,6 +2163,33 @@ cc_test(
 )
 
 cc_test(
+    name = "recompress_gamecube_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["recompress_gamecube_test.cc"],
+    data = ["//refold/testonly:gamecube_discs"],
+    deps = [
+        ":functions",
+        ":recompress",
+        ":store",
+        ":upgrade",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:real_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "recompress_zip_test",
     size = "small",
     timeout = "moderate",
@@ -2246,6 +2299,7 @@ cc_test(
         ":refold_for_tests",
         "//refold/testonly:archives",
         "//refold/testonly:discs",
+        "//refold/testonly:gamecube_discs",
         "//refold/testonly:members",
         "//refold/testonly/rar:old_names",
     ],
@@ -2897,6 +2951,7 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["gamecube_disc_test.cc"],
+    data = ["//refold/testonly:gamecube_discs"],
     deps = [
         ":gamecube_disc",
         "//refold/core:bytes",
@@ -2912,6 +2967,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )
@@ -3816,6 +3872,7 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["function_outputs_test.cc"],
+    data = ["//refold/testonly:gamecube_discs"],
     deps = [
         ":chunk_table",
         ":deflate_pack",
@@ -3826,12 +3883,15 @@ cc_test(
         ":chd_writer",
         ":disc_functions",
         ":functions",
+        ":gamecube_disc",
+        ":gcz",
         ":hash",
         ":rar_archive",
         ":subchannel_codec",
         "//refold/core:bytes",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_disc",
+        "//refold/testonly:fake_gamecube",
         "//refold/testonly:file_bytes",
         "//refold/testonly:rar3_files",
         "//refold/testonly:test_archives",
@@ -3865,3 +3925,6 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+# Last, to see all of the above.
+shared_names_test(name = "shared_names_test")

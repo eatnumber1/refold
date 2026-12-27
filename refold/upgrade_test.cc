@@ -466,6 +466,19 @@ TEST_F(UpgradeTest, UndoPutsBackWhatWasThere) {
 }
 
 // With what this refold has.
+TEST_F(UpgradeTest, AShortFileMayUnpackToAWholeDisc) {
+  Ask(Twice("a"));
+  bool may_unpack = false;
+  Candidate disc = {.name = "disc", .number = 1, .plan = nullptr};
+  disc.plan = [&](const std::shared_ptr<const Bytes> &,
+                  const std::shared_ptr<Scratch> &scratch) {
+    may_unpack = scratch->TakeUnpacked(1'459'978'240);
+    return std::nullopt;
+  };
+  Run(disc);
+  EXPECT_TRUE(may_unpack);
+}
+
 TEST_F(UpgradeTest, PacksWhatIsStoredWhole) {
   std::string text;
   for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i * i, "\n");

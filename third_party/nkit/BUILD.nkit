@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# NKit's own program, dynamic: run it by the pinned loader.
+exports_files(
+    ["nkit"],
+    visibility = ["@@//refold/testonly:__pkg__"],
+)

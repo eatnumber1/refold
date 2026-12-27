@@ -256,7 +256,10 @@ libraries that no program uses yet:
 
 ## GameCube discs
 
-Libraries that no program uses yet:
+`refold recompress` stores a disc once, whether it is given as an image or as a GCZ
+(`refold/gamecube_plan.h`). A second form of a disc that the store has needs a few
+kilobytes more: the header, the table and the map, and 8 bytes for each block of a
+GCZ, before they are packed. Of that it uses:
 
 - `refold/gamecube_padding.h` makes the padding between a disc's files again. It
   looks random, but a known generator made it.
@@ -328,12 +331,16 @@ all of it back, and says every difference from what was recorded
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip or a rar archive. For a rar in volumes name one of
+`recompress` gets has to be a zip archive, a rar archive or a GameCube disc. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
-DIR has to be a store, and needs room for about three times what the archive unpacks
+Of those, `shared_size` counts what the archives and GameCube discs named before it
+on the same command line are made from too. A GameCube disc that no plan can be made
+for, such as a GCZ that is cut short, counts in `unplanned_discs` and is stored as it
+is.
+DIR has to be a store, and needs room for about three times what the file unpacks
 to:
 
 ```bash
@@ -341,7 +348,7 @@ bazel run //refold -- --store=DIR put FILE...
 bazel run //refold -- --store=DIR locate FILE...
 bazel run //refold -- --store=DIR [--archives=DIR,...] ingest TREE...
 bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
-bazel run //refold -- --store=DIR recompress SHEET|ZIP|RAR...
+bazel run //refold -- --store=DIR recompress SHEET|FILE...
 ```
 
 A program over the library may use no codec or format library itself:
@@ -393,8 +400,8 @@ This is what is still taken, and why:
   script outside the build, so it can't be a program that the build makes.
 - What bedrock's toolchain needs, until bedrock changes it. Its compiler wrapper
   is a bash script. Its steps for crux-llvm start their programs with bash,
-  and crux-llvm with timeout of coreutils. Its pinned clang, crux-llvm and z3 load
-  the machine's C library and a few others. On BuildBuddy all this comes from an
+  and crux-llvm with timeout of coreutils. Its pinned clang, llvm-dwarfdump,
+  crux-llvm and z3 load the machine's C library and a few others. On BuildBuddy all this comes from an
   image that is pinned by its digest.
 
 The check does not see everything: not a target tagged `manual`, not one in a
@@ -498,3 +505,10 @@ done
 during the build by [7-Zip's own program](third_party/7zip/README.md) and
 [RARLAB's](third_party/rar/README.md), and the video by
 [x264](third_party/x264/README.md).
+
+`//refold:shared_names_test` (`tools/type_names.bzl`) fails if two C++ types of
+what is linked together have one name. The linker takes the code of one for the
+other and says nothing, and the program corrupts its memory. The test compiles
+everything once more with debug information, borrowed libraries too, and compares the
+file, line and size of each type. It does not see functions, nor types in a target
+that is defined in another package and that nothing in `refold/BUILD.bazel` links.

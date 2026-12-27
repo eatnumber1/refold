@@ -64,15 +64,16 @@ class RecompressZipTest : public testing::Test {
                          Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
-  absl::StatusOr<StoredZip> Recompress(std::string_view bytes,
-                                       bool dry_run = false) {
+  absl::StatusOr<StoredContainer> Recompress(std::string_view bytes,
+                                             bool dry_run = false) {
     std::string path = root_ + "/a.zip";
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
-    return RecompressZip(*store_, path, {.scratch = root_, .dry_run = dry_run});
+    return RecompressContainer(*store_, path,
+                               {.scratch = root_, .dry_run = dry_run});
   }
 
   // Stores an archive and reads it back.
-  void StoreAndRead(std::string_view bytes, StoredZip &stored) {
+  void StoreAndRead(std::string_view bytes, StoredContainer &stored) {
     ASSERT_OK_AND_ASSIGN(stored, Recompress(bytes));
     EXPECT_EQ(stored.size, bytes.size());
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
@@ -100,7 +101,7 @@ TEST_F(RecompressZipTest, AZipOfEachProgramComesBackFromFewerBytes) {
   for (std::string_view name : {"torrentzip.zip", "info_zip.zip"}) {
     SCOPED_TRACE(name);
     ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
-    StoredZip stored;
+    StoredContainer stored;
     ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
     EXPECT_LT(stored.stored_bytes, stored.size);
     EXPECT_EQ(stored.facts.zips.archives, 1);
@@ -116,7 +117,7 @@ TEST_F(RecompressZipTest, AZipThatWouldNotBeSmallerIsStoredAsItIs) {
                                 "bzip2.zip", "lzma.zip", "encrypted.zip"}) {
     SCOPED_TRACE(name);
     ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
-    StoredZip stored;
+    StoredContainer stored;
     ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
     EXPECT_EQ(stored.stored_bytes, stored.size);
     EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(true));
@@ -128,7 +129,7 @@ TEST_F(RecompressZipTest, ADiscInAZipInAZipIsStoredAsALooseOneIs) {
                        RecompressDisc(*store_, TestFilePath("discs/clone.ccd"),
                                       {.scratch = root_, .dry_run = true}));
   ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("disc.zip"));
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
   EXPECT_EQ(stored.facts.zips.rebuilt_members, 3);
   // The record, the headers and the recipes.
@@ -146,9 +147,9 @@ TEST_F(RecompressZipTest, ADiscInAZipInAZipIsStoredAsALooseOneIs) {
 
 TEST_F(RecompressZipTest, ADryRunSaysTheSameAndStoresNothing) {
   ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("disc_twice.zip"));
-  ASSERT_OK_AND_ASSIGN(StoredZip dry, Recompress(zip, /*dry_run=*/true));
+  ASSERT_OK_AND_ASSIGN(StoredContainer dry, Recompress(zip, /*dry_run=*/true));
   EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
-  ASSERT_OK_AND_ASSIGN(StoredZip stored, Recompress(zip));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(zip));
   EXPECT_EQ(dry.id, stored.id);
   EXPECT_EQ(dry.stored_bytes, stored.stored_bytes);
 }
@@ -158,7 +159,7 @@ TEST_F(RecompressZipTest, OfACutZipWhatIsThereIsUnpacked) {
   // The text comes first, and is cut in its middle, or the directory is.
   for (size_t size : {size_t{150'000}, zip.size() - 30}) {
     SCOPED_TRACE(size);
-    StoredZip stored;
+    StoredContainer stored;
     ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.substr(0, size), stored));
     EXPECT_LT(stored.stored_bytes, stored.size);
     EXPECT_EQ(stored.facts.zips.without_directory, 1);
@@ -171,7 +172,7 @@ TEST_F(RecompressZipTest, AfterADamagedMemberTheNextIsUnpackedAllTheSame) {
   std::mt19937 random(1);
   std::generate_n(zip.begin() + 100'000, 50'000,
                   [&] { return static_cast<char>(random()); });
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
   EXPECT_EQ(stored.facts.zips.without_directory, 0);
   EXPECT_EQ(stored.facts.zips.cut_members, 1);
@@ -230,7 +231,7 @@ TEST_F(RecompressZipTest, AStrangeZipComesBack) {
                  ZippedFile{.name = "b.txt", .contents = text},
                  ZippedFile{.name = "c.stored", .contents = text}},
       {"-n", ".stored"});
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, stored));
   EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
   EXPECT_EQ(stored.facts.zips.damaged_members, 0);
@@ -292,7 +293,7 @@ TEST_F(RecompressZipTest, AMemberThatCannotBeForeseenStaysPacked) {
                               .level = {},
                               .method = 8},
                              {.name = "b.txt", .contents = text + "b"}}};
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.Bytes(), stored));
   EXPECT_EQ(stored.facts.zips.unpredictable_members, 2);
   EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
@@ -315,7 +316,7 @@ TEST_F(RecompressZipTest, ManyZipsInsideTakeFewOpenFiles) {
       bedrock::syscalls::setrlimit(
           kOpenFiles, {.rlim_cur = 170, .rlim_max = old_limit.rlim_max}),
       IsOk());
-  StoredZip stored;
+  StoredContainer stored;
   StoreAndRead(zip, stored);
   ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, old_limit), IsOk());
   // Those inside are taken as zips, and not packed with the others.
@@ -333,7 +334,7 @@ TEST_F(RecompressZipTest, TheHeadersArePackedApart) {
     files.push_back({.name = absl::StrCat("a file ", i), .contents = "short"});
   }
   files.push_back({.name = "a.txt", .contents = text});
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), stored));
   // What the zip is gathered from, and what its contents are.
   ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
@@ -361,9 +362,9 @@ TEST_F(RecompressZipTest, WhatUnpacksToTooMuchStaysPacked) {
   std::string path = root_ + "/a.zip";
   ASSERT_THAT(bedrock::WriteStringToFile(path, zip), IsOk());
   ASSERT_OK_AND_ASSIGN(
-      StoredZip stored,
-      RecompressZip(*store_, path,
-                    {.scratch = root_, .most_unpacked = 6 << 20}));
+      StoredContainer stored,
+      RecompressContainer(*store_, path,
+                          {.scratch = root_, .most_unpacked = 6 << 20}));
   EXPECT_EQ(stored.facts.zips.rebuilt_members, 1);
   EXPECT_EQ(stored.facts.zips.too_long_members, 2);
   EXPECT_THAT(store_->Verify(stored.id), IsOk());
@@ -372,7 +373,7 @@ TEST_F(RecompressZipTest, WhatUnpacksToTooMuchStaysPacked) {
 TEST_F(RecompressZipTest, ZipsInZipsArePlannedToADepth) {
   std::string zip = "the innermost";
   for (int i = 0; i < 12; ++i) zip = ZipOf("a.zip", zip);
-  StoredZip stored;
+  StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
   EXPECT_EQ(stored.facts.zips.archives, 9);
 }
@@ -387,11 +388,11 @@ TEST_F(RecompressZipTest, OfTwoSheetsOfOneDiscOnlyOneMakesACHD) {
                                                 "TRACK 01 AUDIO\n"
                                                 "INDEX 01 00:00:00\n"},
                                    {.name = "clone.img", .contents = image}};
-  StoredZip one;
+  StoredContainer one;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), one));
   files.push_back({.name = "clone.ccd", .contents = sheet});
   files.push_back({.name = "clone.sub", .contents = subchannel});
-  StoredZip two;
+  StoredContainer two;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), two));
   EXPECT_LT(two.stored_bytes, one.stored_bytes + 10'000);
 }

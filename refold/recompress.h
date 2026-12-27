@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -50,8 +51,8 @@ struct RecompressOptions {
   // compared all the same, from what is in `scratch`.
   bool dry_run = false;
   // How many bytes an archive and those inside it may unpack to, for
-  // RecompressZip and RecompressRar. What would be more stays packed. nullopt
-  // is 1 GiB and 100 times the size of the archive.
+  // RecompressContainer and RecompressRar. What would be more stays packed.
+  // nullopt is MostUnpacked (scratch.h).
   std::optional<uint64_t> most_unpacked = {};
 };
 
@@ -72,26 +73,35 @@ absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
                                           const std::string &sheet_path,
                                           const RecompressOptions &options);
 
-struct StoredZip {
+struct StoredContainer {
   ObjectId id;
   uint64_t size = 0;
-  // How many bytes the objects have that the archive is made from, with their
-  // recipes. It is `size` if that would be no less: the archive is stored as it
-  // is then.
+  // How many bytes the objects have that the file is made from, with their
+  // recipes. It is `size` if that would be no less: the file is stored as it is
+  // then.
   uint64_t stored_bytes = 0;
+  // Those that no recipe makes, and their sizes: files may share some.
+  std::vector<std::pair<ObjectId, uint64_t>> kept;
   ContainerFacts facts;
 };
 
-// Stores the zip archive at `path`: what its members unpack to, each in the
-// best form for what it is, and what it takes to make the same archive of that.
-// CD images and archives inside it are stored as they are outside of one.
-// Of a damaged archive, what cannot be unpacked is kept as it is. The store
-// proves that the archive comes back byte for byte before it takes any recipe,
-// and a dry run compares the same; the archive itself stays where it is.
+// Stores the zip archive or the GameCube disc at `path`.
 //
-// kInvalidArgument for what is no zip archive.
-absl::StatusOr<StoredZip> RecompressZip(Store &store, const std::string &path,
-                                        const RecompressOptions &options);
+// Of an archive: what its members unpack to, each in the
+// best form for what it is, and what it takes to make the same archive of that.
+// CD images, GameCube discs and archives inside it are stored as they are
+// outside of one.
+// Of a damaged archive, what cannot be unpacked is kept as it is.
+//
+// Of a disc, as an image or as a GCZ: see gamecube_plan.h. One that no plan can
+// be made for is stored as it is.
+//
+// The store proves that the file comes back byte for byte before it takes any
+// recipe, and a dry run compares the same; the file itself stays where it is.
+//
+// kInvalidArgument for what is neither.
+absl::StatusOr<StoredContainer> RecompressContainer(
+    Store &store, const std::string &path, const RecompressOptions &options);
 
 // Whether the file at `path` begins as a rar archive does.
 absl::StatusOr<bool> IsRar(const std::string &path);
@@ -99,9 +109,10 @@ absl::StatusOr<bool> IsRar(const std::string &path);
 struct StoredRar {
   // Its volumes in their order, or the one file.
   std::vector<StoredFile> volumes;
-  // Of all of them, and otherwise as in StoredZip.
+  // Of all of them, and otherwise as in StoredContainer.
   uint64_t size = 0;
   uint64_t stored_bytes = 0;
+  std::vector<std::pair<ObjectId, uint64_t>> kept;
   ContainerFacts facts;
 };
 

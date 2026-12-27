@@ -1010,6 +1010,30 @@ cc_library(
 )
 
 cc_library(
+    name = "disc_forms",
+    srcs = ["disc_forms.cc"],
+    hdrs = ["disc_forms.h"],
+    deps = [
+        ":byte_source",
+        ":disc_functions",
+        ":disc_set",
+        ":planner",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "recompress",
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
@@ -1017,8 +1041,7 @@ cc_library(
         ":byte_source",
         ":cd_sheet",
         ":directory",
-        ":disc_functions",
-        ":disc_set",
+        ":disc_forms",
         ":file_bytes",
         ":planner",
         ":store",

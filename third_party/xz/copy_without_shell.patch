@@ -1,0 +1,12 @@
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -112,7 +112,9 @@
+         "@platforms//os:windows": "config.lzma-windows.h",
+         "//conditions:default": "config.lzma-linux-x86_64.h",
+     }),
+     out = "src/liblzma/api/config.h",  # minimize the number of exported include paths
++    # Without this it runs cp in the shell.
++    allow_symlink = True,
+     target_compatible_with = selects.with_or({
+         ("@platforms//os:android", "@platforms//os:linux", "@platforms//os:osx", "@platforms//os:ios", "@platforms//os:watchos", "@platforms//os:tvos", "@platforms//os:windows"): [],
+         ":wasm32": [],

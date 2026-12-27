@@ -29,7 +29,8 @@ def _types_impl(target, ctx):
         args.add_all(objects)
         ctx.actions.run(
             outputs = [out],
-            inputs = objects + [ctx.file._dwarfdump],
+            inputs = objects,
+            tools = ctx.files._dwarfdump_files,
             executable = ctx.executable._type_names,
             arguments = [args],
             mnemonic = "TypeNames",
@@ -49,6 +50,11 @@ _types = aspect(
         "_dwarfdump": attr.label(
             default = "@llvm_release//:bin/llvm-dwarfdump",
             allow_single_file = True,
+            cfg = "exec",
+        ),
+        # The program, what starts it and the libraries that it loads.
+        "_dwarfdump_files": attr.label(
+            default = "@llvm_release//:llvm-dwarfdump",
             cfg = "exec",
         ),
         "_type_names": attr.label(

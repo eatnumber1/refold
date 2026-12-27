@@ -188,9 +188,16 @@ TEST(ReadZipArchiveTest, RefusesWhatItCannotRead) {
 TEST(ReadZipArchiveTest, KeepsAFewExtraFieldsOfAMember) {
   std::string extra;
   for (uint64_t id = 100; id < 200; ++id) extra += Extra(id, "");
-  FakeZip zip = {.members = {{.name = "a", .extra = extra}}};
-  EXPECT_THAT(Read(zip.Bytes())->members[0].extra_fields,
-              ::testing::AllOf(SizeIs(16), ::testing::Contains(115)));
+  FakeZip zip = {
+      .members = {{.name = "a", .extra = extra, .local_extra = extra}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(zip.Bytes(), ::testing::TempDir()));
+  ASSERT_OK_AND_ASSIGN(ZipArchive archive, ReadZipArchive(file));
+  auto first_ones = ::testing::AllOf(SizeIs(16), ::testing::Contains(115));
+  EXPECT_THAT(archive.members[0].extra_fields, first_ones);
+  ASSERT_OK_AND_ASSIGN(ZipLocalHeader header,
+                       ReadLocalHeader(file, archive.members[0]));
+  EXPECT_THAT(header.extra_fields, first_ones);
 }
 
 TEST(ReadZipArchiveTest, RefusesMoreThanAMillionMembers) {

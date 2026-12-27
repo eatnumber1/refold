@@ -114,6 +114,9 @@ TEST_F(JournalTest, AFormatThatAnOlderVersionDidNotKnowIsTriedAgain) {
   EXPECT_FALSE(journal->IsFinished(Version()));
   ASSERT_THAT(journal->AddArchive(Version(), {{"reason", "damaged"}}), IsOk());
   EXPECT_TRUE(journal->IsFinished(Version()));
+  // What no version writes is no reason to end.
+  ASSERT_THAT(journal->AddArchive(Version(), 5), IsOk());
+  ASSERT_THAT(journal->AddArchive(Version(), {{"reason", 5}}), IsOk());
 }
 
 TEST_F(JournalTest, ALineThatWasCutShortIsWrittenAgain) {

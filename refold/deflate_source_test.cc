@@ -145,6 +145,18 @@ TEST(DeflateSourceReadTest, AReadMayEndInTheLastMatch) {
   }
 }
 
+// Longer than what may always be read before any output.
+TEST(DeflateSourceReadTest, ALongStreamThatHardlyShrinksIsTaken) {
+  std::mt19937 random(20261227);
+  std::string data(size_t{20} << 20, '\0');
+  std::ranges::generate(data, [&] { return static_cast<char>(random()); });
+  std::string packed = ZlibDeflate(data, 1);
+  ASSERT_OK_AND_ASSIGN(std::string made, WithZlib(packed));
+  EXPECT_TRUE(made == data);
+  ASSERT_OK_AND_ASSIGN(made, WithOwn(packed, data.size()));
+  EXPECT_TRUE(made == data);
+}
+
 TEST(DeflateSourceErrorTest, AStreamOfEmptyBlocksIsRefused) {
   std::string packed;
   for (int i = 0; i < 4'000'000; ++i)

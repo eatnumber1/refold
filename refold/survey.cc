@@ -48,6 +48,9 @@ constexpr int kDeepest = 8;
 // little is lost with it, and enough that the file is not made of tiny records.
 constexpr size_t kMostGrouped = 1000;
 constexpr uint64_t kMostGroupedBytes = uint64_t{256} << 20;
+// What an empty member of an archive inside takes from the allowance: about as
+// much as can be decoded while its headers are read.
+constexpr uint64_t kEmptyMemberCost = uint64_t{64} << 10;
 
 constexpr std::string_view kUnknownFormat = "not a 7z or zip archive";
 
@@ -476,10 +479,19 @@ absl::StatusOr<Json> SurveyZipGroup(const bedrock::FileDescriptor &file,
     if (options.stop->IsSet()) {
       return absl::CancelledError("Stopped by a signal");
     }
-    if (depth > 0 && !IsEmpty(member) &&
-        !TakeBlock(*options.allowance, member.unpacked_size)) {
-      ++unmeasured;
-      continue;
+    if (depth > 0) {
+      bool taken = false;
+      if (IsEmpty(member)) {
+        // It leaves no record, but takes time.
+        taken = options.allowance->bytes >= kEmptyMemberCost;
+        if (taken) options.allowance->bytes -= kEmptyMemberCost;
+      } else {
+        taken = TakeBlock(*options.allowance, member.unpacked_size);
+      }
+      if (!taken) {
+        ++unmeasured;
+        continue;
+      }
     }
     ASSIGN_OR_RETURN(Json one,
                      SurveyZipMember(file, member, depth, options, hash));
@@ -487,6 +499,11 @@ absl::StatusOr<Json> SurveyZipGroup(const bedrock::FileDescriptor &file,
     // Only the archive's record counts those.
     if (Has(one, "empty")) {
       ++empty;
+      continue;
+    }
+    // One that only seemed empty has a record after all.
+    if (depth > 0 && IsEmpty(member) && !TakeBlock(*options.allowance, 0)) {
+      ++unmeasured;
       continue;
     }
     json["streams"].push_back(std::move(one));

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -227,7 +228,7 @@ TEST(SurveyZipTest, GoesIntoZipArchivesInsideArchives) {
 TEST(SurveyZipTest, CountsEachMemberInsideThatItPassesOver) {
   FakeZip inner;
   for (int i = 0; i < 3000; ++i) {
-    // Each second one is empty, which takes nothing from the allowance.
+    // Each second one is empty, which takes no block but 64 KiB.
     inner.members.push_back({.name = absl::StrCat(i),
                              .contents = i % 2 == 0 ? "" : "a",
                              .level = {}});
@@ -248,7 +249,69 @@ TEST(SurveyZipTest, CountsEachMemberInsideThatItPassesOver) {
     return counts;
   };
   EXPECT_THAT(count({.blocks = 10}), IsOkAndHolds(Pair(10, 1490)));
-  EXPECT_THAT(count({.bytes = 20}), IsOkAndHolds(Pair(20, 1480)));
+  EXPECT_THAT(count({.bytes = 20}), IsOkAndHolds(Pair(20, 2980)));
+}
+
+// Each leaves the record of a failure, which has to be kept.
+TEST(SurveyZipTest, MembersThatOnlySeemEmptyTakeBlocks) {
+  FakeZip inner;
+  for (int i = 0; i < 100; ++i) {
+    inner.members.push_back(
+        {.name = absl::StrCat(i), .level = {}, .offset = 0});
+  }
+  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey(file, {}, uint64_t{1} << 30, {.blocks = 10}));
+  const Json &group =
+      surveyed
+          .blocks[0]["streams"][0]["members"][0]["archive"]["block_records"][0];
+  EXPECT_THAT(group["streams"], SizeIs(10));
+  // The last of the members has the room of all.
+  EXPECT_EQ(group["empty_streams"], 1);
+  EXPECT_EQ(group["unmeasured_blocks"], 89);
+}
+
+TEST(SurveyZipTest, TheBlocksOfA7zInsideTakeTheirBytes) {
+  ASSERT_OK_AND_ASSIGN(std::string separate, TestFile("separate.7z"));
+  FakeZip outer = {.members = {{.name = "b", .contents = separate}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  // Its blocks are of 100,000 and 600,000 bytes.
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey(file, {}, uint64_t{1} << 30, {.bytes = 100'000}));
+  const Json &inside =
+      surveyed.blocks[0]["streams"][0]["members"][0]["archive"];
+  EXPECT_THAT(inside["block_records"], SizeIs(1));
+  EXPECT_EQ(inside["unmeasured_blocks"], 1);
+  EXPECT_FALSE(inside.contains("content_id"));
+}
+
+TEST(SurveyZipTest, StopsWhileAMemberIsOnlyHashed) {
+  FakeZip zip = {.members = {{.name = "a",
+                              .contents = std::string(size_t{200} << 20, 'a'),
+                              .level = {},
+                              .method = 99}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(zip.Bytes(), ::testing::TempDir()));
+  MemoryBudget memory(uint64_t{1} << 30);
+  bedrock::TerminationFlag stop;
+  MeasureOptions options = {.spacings = {100'000},
+                            .spool = {.directory = "/", .limit = 0},
+                            .memory = &memory,
+                            .stop = &stop};
+  // Hashing takes far longer than to start this.
+  std::thread stopper([&] { stop.Set(); });
+  EXPECT_THAT(
+      SurveyArchive(file, options,
+                    {.find_block = [](size_t) { return Json(); },
+                     .on_block =
+                         [](size_t, const Json &) {
+                           return absl::InternalError("The group was finished");
+                         }}),
+      StatusIs(absl::StatusCode::kCancelled));
+  stopper.join();
 }
 
 TEST(SurveyZipTest, AMemberThatSaysItIsEmptyIsChecked) {

@@ -14,6 +14,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
+#include "refold/deflate_pack.h"
 #include "refold/disc_functions.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
@@ -42,11 +43,11 @@ std::shared_ptr<const Function> JoinFunction() {
 }
 
 Functions AllFunctions(const std::string &scratch) {
-  return {JoinFunction(),          ChdImageFunction(),
-          SubchannelFunction(),    SliceFunction(),
-          UnpackFunction(scratch), GatherFunction(),
-          UnrarFunction(scratch),  Unrar4Function(scratch),
-          ShortGatherFunction(),   UnxzFunction()};
+  return {
+      JoinFunction(),         ChdImageFunction(),      SubchannelFunction(),
+      SliceFunction(),        UnpackFunction(scratch), GatherFunction(),
+      UnrarFunction(scratch), Unrar4Function(scratch), ShortGatherFunction(),
+      UnxzFunction(),         DeflatePackFunction()};
 }
 
 }  // namespace refold

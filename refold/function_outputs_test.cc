@@ -30,7 +30,9 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -169,6 +171,34 @@ absl::StatusOr<std::vector<Use>> UsesOfUnxz() {
   return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
 }
 
+// The records are what refold wrote on 2026-12-27, for streams of zlib.
+absl::StatusOr<std::vector<Use>> UsesOfDeflatePack() {
+  // Of level 6 and 9.
+  std::string two;
+  // Of several runs, and an empty stream, which is there as it is.
+  std::string several;
+  if (!absl::HexStringToBytes(
+          "98957d988ff65fb0001207108c48108e03040c07108c48108e03040000000000"
+          "000000001e151bcab9a1b20711000000000000003389bba755d4cdbe0eaf7756"
+          "6abcb6f10533dfe0526842fbfdfed4ea7309422e",
+          &two) ||
+      !absl::HexStringToBytes(
+          "9756dbcf08aad73700d2c2420408303c029885f0124c92d52a808002b48f4205"
+          "0c0b303c025f6dd83dd496a6b980800285ec400408303c025351287af502c5da"
+          "808002aca80d0410303c040003000300000000000000000000d2c242e7b41b11"
+          "81879c980500b48f42d8fa1914e49e93980a0085ec4090ee191397afecea0e00"
+          "aca80deeaf0518d9a698f90c3c000000000000002a5746fb1ee232cb6f8f46f4"
+          "1375b29cc1e7fef80a626d41d17bd6ae6b0d4906",
+          &several)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  std::string numbers;
+  for (uint64_t i = 0; i < 300'000; ++i) absl::StrAppend(&numbers, i * i, " ");
+  return std::vector<Use>{
+      {.parameters = "", .inputs = {"abcabcabcabcabcabca second one", two}},
+      {.parameters = "", .inputs = {numbers, several}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -182,6 +212,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   uses["gather 2"] = {{.parameters = ShortGatherParameters(kParts),
                        .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
+  ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -206,6 +237,9 @@ constexpr Pin kPins[] = {
     {"chd-image 1",
      "706edb8674f372ca3fe76e6f52131225477a6d35b5619624e4dfb964b623bf64",
      "68503abf1b3f7fb04f79e30cd96690db64e91c2d25355e2581f0d2798b248813"},
+    {"deflate-pack 1",
+     "1c6c47bc3d819dccf4d265a89cebd3bc2f0c59e1e8cad2b9e29d5f52af161964",
+     "668685ff3156162def1eaabdafc07643c831b770af7f596d61d99fef7d9717fa"},
     {"gather 1",
      "80cf64c9e96dad25d991acac670cae528e65d4b78367bed9e29cbdd7ca0aae91",
      "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},

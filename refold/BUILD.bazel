@@ -159,6 +159,47 @@ cc_library(
 )
 
 cc_library(
+    name = "chunk_table",
+    srcs = ["chunk_table.cc"],
+    hdrs = ["chunk_table.h"],
+    deps = [
+        ":shared_blocks",
+        ":sdk",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "deflate_pack",
+    srcs = ["deflate_pack.cc"],
+    hdrs = ["deflate_pack.h"],
+    deps = [
+        ":shared_blocks",
+        ":chunk_table",
+        ":deflate_run",
+        ":hash",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "shared_blocks",
     srcs = ["shared_blocks.cc"],
     hdrs = ["shared_blocks.h"],
@@ -703,6 +744,7 @@ cc_library(
     hdrs = ["functions.h"],
     deps = [
         ":archive_functions",
+        ":deflate_pack",
         ":disc_functions",
         ":store",
         ":xz_blocks",
@@ -1488,6 +1530,54 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "chunk_table_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["chunk_table_test.cc"],
+    deps = [
+        ":shared_blocks",
+        ":chunk_table",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "deflate_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["deflate_pack_test.cc"],
+    deps = [
+        ":chunk_table",
+        ":deflate_pack",
+        ":deflate_run",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

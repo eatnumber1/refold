@@ -100,6 +100,7 @@ absl::Status Recompress(Store &store, std::string_view path) {
   }
   line["size"] = size;
   line["stored_size"] = disc->stored_bytes;
+  line["rebuilt_size"] = disc->rebuilt_bytes;
   line["missing"] = Json::array();
   for (const std::string &name : disc->missing) {
     line["missing"].push_back(bedrock::EscapeBytes(name));

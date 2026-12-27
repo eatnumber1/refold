@@ -173,6 +173,30 @@ TEST_F(PlannerTest, AFileThatCannotBeReadLeavesThePlanAsItWas) {
   EXPECT_THAT(store_->List(), IsOkAndHolds(ElementsAre(chd_)));
 }
 
+TEST(TryPiecesTest, ComparesWhatIsMade) {
+  ObjectId id = {.hash = {1}};
+  Making making = {
+      .function = JoinFunction(), .parameters = "", .inputs = {id}};
+  const std::vector<PlannedPiece> kPieces = {{.size = 3, .making = {}},
+                                             {.size = 4, .making = making}};
+  std::shared_ptr<const Bytes> file = InMemory("rawmade");
+  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("made")}}),
+              IsOkAndHolds(4));
+  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("mode")}}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("made!")}}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(TryPieces(file, kPieces, {}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(
+      TryPieces(InMemory("rawmade+"), kPieces, {{id, InMemory("made")}}),
+      StatusIs(absl::StatusCode::kInvalidArgument));
+  // The file itself cannot be read.
+  EXPECT_THAT(TryPieces(std::make_shared<MemoryBytes>("rawmade", /*bad=*/5),
+                        kPieces, {{id, InMemory("made")}}),
+              StatusIs(absl::StatusCode::kUnavailable));
+}
+
 TEST_F(PlannerTest, TakesNoneOfAPlanWithAWrongPiece) {
   Planner planner(*store_);
   ASSERT_THAT(planner.Add(InMemory(image_.substr(0, 1000)),

@@ -73,7 +73,7 @@ class DiscRecompressor {
       absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
   // Counts an object that has to be stored.
   void Count(const ObjectId &id, uint64_t size);
-  absl::StatusOr<ObjectId> Keep(const Bytes &bytes);
+  absl::StatusOr<ObjectId> Keep(std::shared_ptr<const Bytes> bytes);
   absl::Status Add(const NamedFile &file, std::span<const PlannedPiece> pieces);
 
   Store &store_;
@@ -85,6 +85,8 @@ class DiscRecompressor {
   // In the order in which they were opened: the sheet is first.
   std::deque<NamedFile> files_;
   absl::flat_hash_set<ObjectId> counted_;
+  // What a dry run would have stored for the files to be made from.
+  absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> made_;
   StoredDisc stored_;
 };
 
@@ -127,10 +129,12 @@ void DiscRecompressor::Count(const ObjectId &id, uint64_t size) {
   if (counted_.insert(id).second) stored_.stored_bytes += size;
 }
 
-absl::StatusOr<ObjectId> DiscRecompressor::Keep(const Bytes &bytes) {
+absl::StatusOr<ObjectId> DiscRecompressor::Keep(
+    std::shared_ptr<const Bytes> bytes) {
   ASSIGN_OR_RETURN(ObjectId id,
-                   options_.dry_run ? IdOf(bytes) : store_.Put(bytes));
-  Count(id, bytes.size());
+                   options_.dry_run ? IdOf(*bytes) : store_.Put(*bytes));
+  Count(id, bytes->size());
+  if (options_.dry_run) made_[id] = std::move(bytes);
   return id;
 }
 
@@ -143,11 +147,17 @@ absl::Status DiscRecompressor::Add(const NamedFile &file,
                        Slice(file.bytes, offset, piece.size));
       ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
       Count(id, piece.size);
+    } else if (!options_.dry_run) {
+      stored_.rebuilt_bytes += piece.size;
     }
     offset += piece.size;
   }
   ObjectId id = file.id;
-  if (!options_.dry_run) {
+  if (options_.dry_run) {
+    ASSIGN_OR_RETURN(uint64_t rebuilt, TryPieces(file.bytes, pieces, made_));
+    stored_.rebuilt_bytes += rebuilt;
+    ASSIGN_OR_RETURN(id, IdOf(*file.bytes));
+  } else {
     ASSIGN_OR_RETURN(id, planner_.Add(file.bytes, pieces));
   }
   if (id != file.id) {
@@ -213,7 +223,7 @@ absl::StatusOr<StoredDisc> DiscRecompressor::Run(std::string_view path) {
     }
   }
   if (chd->size() < replaced_bytes) {
-    ASSIGN_OR_RETURN(ObjectId chd_id, Keep(*chd));
+    ASSIGN_OR_RETURN(ObjectId chd_id, Keep(chd));
     for (size_t i = 0; i < found.size(); ++i) {
       if (found[i] == nullptr || found[i] == sheet) continue;
       std::vector<PlannedPiece> planned;
@@ -231,7 +241,7 @@ absl::StatusOr<StoredDisc> DiscRecompressor::Run(std::string_view path) {
   }
   if (packed != nullptr && packed->size() < subchannel->bytes->size() &&
       !pieces.contains(subchannel) && subchannel != sheet) {
-    ASSIGN_OR_RETURN(ObjectId packed_id, Keep(*packed));
+    ASSIGN_OR_RETURN(ObjectId packed_id, Keep(packed));
     pieces[subchannel] = {{.size = subchannel->bytes->size(),
                            .making = Making{.function = SubchannelFunction(),
                                             .parameters = "",

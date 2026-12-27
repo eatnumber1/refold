@@ -1227,6 +1227,42 @@ TEST(SurveyStreamTest, TakesArchivesInsideFromTheAllowance) {
   EXPECT_THAT(second["block_records"], SizeIs(0));
 }
 
+TEST(SurveyStreamTest, PassesOverEachFormatWithoutAnAllowance) {
+  ASSERT_OK_AND_ASSIGN(std::string packed, TestFile("ppmd.7z"));
+  std::vector<RarredFile> rarred = {{.name = "a", .contents = "text"}};
+  std::vector<ZippedFile> zipped = {{.name = "a", .contents = "text"}};
+  std::vector<TarMember> tarred = {{.name = "a", .contents = "text"}};
+  std::string tar = Tar(tarred);
+  std::vector<TarMember> outer = {
+      {.name = "a.7z", .contents = std::move(packed)},
+      {.name = "a.rar", .contents = Rar(rarred, 5)},
+      {.name = "a.zip", .contents = Zip(zipped, ZipProgram::kInfoZip)},
+      {.name = "a.tar", .contents = tar},
+      {.name = "a.tar.gz", .contents = Compressed(tar, "gzip")}};
+  // Either of the two can be used up.
+  for (const MemberAllowance &none :
+       {MemberAllowance{.blocks = 0}, MemberAllowance{.bytes = 0}}) {
+    ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                         Survey({Tar(outer)}, {.members = none}));
+    ASSERT_THAT(surveyed.blocks, SizeIs(1));
+    const Json &members = surveyed.blocks[0]["members"];
+    ASSERT_THAT(members, SizeIs(5));
+    for (const Json &member : members) {
+      const Json &archive = member["archive"];
+      SCOPED_TRACE(archive.dump());
+      EXPECT_FALSE(archive.contains("content_id"));
+      if (archive["format"] == "zip") {
+        EXPECT_EQ(archive["block_records"][0]["unmeasured_blocks"], 1);
+        continue;
+      }
+      EXPECT_EQ(archive["unmeasured_blocks"], archive["blocks"]);
+      EXPECT_THAT(archive["block_records"], SizeIs(0));
+      // What it holds is not known, and so not taken for headers.
+      if (archive["format"] == "tar") EXPECT_EQ(archive["header_bytes"], 0);
+    }
+  }
+}
+
 TEST(SurveyStreamTest, TellsOtherFilesFromArchives) {
   ASSERT_OK_AND_ASSIGN(Surveyed text, Survey({"no archive at all"}));
   EXPECT_EQ(text.archive["reason"], "not a 7z, zip, rar or tar archive");

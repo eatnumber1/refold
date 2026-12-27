@@ -28,6 +28,7 @@
 #include "refold/functions.h"
 #include "refold/planner.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_zip.h"
 
 namespace refold {
 namespace {
@@ -66,7 +67,7 @@ class RefoldTest : public testing::Test {
   // "abcdef", as "abc" and "def", which are stored.
   void CommitAJoin() {
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                         Store::Open(root_ + "/store", AllFunctions()));
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
     Planner planner(*store);
     const std::vector<PlannedPiece> kPieces(2, {.size = 3, .making = {}});
     ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(InMemory("abcdef"), kPieces));
@@ -129,7 +130,7 @@ TEST_F(RefoldTest, IngestsATree) {
   ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "some bytes"), IsOk());
   {
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                         Store::Open(root_ + "/store", AllFunctions()));
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
   }
   ASSERT_OK_AND_ASSIGN(Result dry, Refold({"--dry_run", "ingest", tree}));
   EXPECT_EQ(dry.status, 0);
@@ -147,7 +148,7 @@ TEST_F(RefoldTest, IngestsATree) {
       ObjectId::FromHex(ingest.output.substr(start.size(), kHexSize));
   ASSERT_TRUE(id.has_value());
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                       Store::Open(root_ + "/store", AllFunctions()));
+                       Store::Open(root_ + "/store", AllFunctions(root_)));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store->Get(*id));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
                        Manifest::Open(bytes));
@@ -160,6 +161,27 @@ TEST_F(RefoldTest, IngestsATree) {
   ASSERT_TRUE(found.inode.content.has_value());
   ASSERT_OK_AND_ASSIGN(bytes, store->Get(*found.inode.content));
   EXPECT_THAT(ReadAll(*bytes), absl_testing::IsOkAndHolds("some bytes"));
+}
+
+TEST_F(RefoldTest, IngestsATreeFromItsArchives) {
+  std::string tree = absl::StrCat(root_, "/tree");
+  std::string archive = absl::StrCat(root_, "/a.zip");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/a", "some bytes"), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/b", "others"), IsOk());
+  FakeZip zip = {.members = {{.name = "x", .contents = "some bytes"}}};
+  ASSERT_THAT(bedrock::WriteStringToFile(archive, zip.Bytes()), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      Result ingest,
+      Refold({absl::StrCat("--archives=", archive), "ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+  EXPECT_THAT(ingest.output,
+              AllOf(testing::StartsWith(absl::StrCat("{\"archive\":\"", archive,
+                                                     "\",\"object\":")),
+                    HasSubstr("\"files\":1,\"stored\":true,\"problems\":[]}\n"
+                              "{\"path\":\"./b\",\"size\":6,"
+                              "\"loose\":\"no archive has it\"}\n{\"tree\":"),
+                    HasSubstr("\"size_from_archives\":10}")));
 }
 
 TEST_F(RefoldTest, MaterializesATree) {
@@ -252,6 +274,12 @@ TEST_F(RefoldTest, VerifyFindsTheDamagedOnesAndGoesOn) {
                     HasSubstr("\"ok\":true")));
   ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", part_}));
   EXPECT_EQ(cat.status, 1);
+
+  ASSERT_OK_AND_ASSIGN(verify, Refold({"verify", "no id", part_}));
+  EXPECT_EQ(verify.status, 1);
+  EXPECT_THAT(verify.output,
+              AllOf(HasSubstr("{\"object\":\"no id\",\"ok\":false"),
+                    HasSubstr(absl::StrCat("{\"object\":\"", part_, "\""))));
 }
 
 TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {

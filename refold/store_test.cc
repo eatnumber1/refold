@@ -102,6 +102,24 @@ class MakeUnread : public Function {
   }
 };
 
+// The one input. It keeps its work, and counts how often it is opened.
+class Keeping : public Function {
+ public:
+  explicit Keeping(int &opened) : opened_(opened) {}
+  std::string_view name() const override { return "keeping"; }
+  uint32_t version() const override { return 1; }
+  bool keeps_work() const override { return true; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    ++opened_;
+    return Join(std::move(inputs));
+  }
+
+ private:
+  int &opened_;
+};
+
 // Outside of a macro: it is a macro that expands to its own name.
 constexpr int kOpenFiles = RLIMIT_NOFILE;
 
@@ -137,7 +155,8 @@ class StoreTest : public testing::Test {
     return absl::OkStatus();
   }
   Functions OurFunctions() {
-    return {std::make_shared<Append>(broken_, reads_),
+    return {std::make_shared<Keeping>(opened_),
+            std::make_shared<Append>(broken_, reads_),
             std::make_shared<MakeUnread>()};
   }
 
@@ -176,6 +195,7 @@ class StoreTest : public testing::Test {
 
   bool broken_ = false;
   int reads_ = 0;
+  int opened_ = 0;
   std::string path_;
   std::unique_ptr<Store> store_;
 };
@@ -302,6 +322,110 @@ TEST_F(StoreTest, AnObjectMayBeMadeOfMoreFilesThanCanBeOpen) {
   ASSERT_THAT(store_->RemoveStored(IdOf(whole)), IsOk());
   EXPECT_THAT(Read(whole), IsOkAndHolds(whole));
   EXPECT_THAT(store_->Verify(IdOf(whole)), IsOk());
+}
+
+TEST_F(StoreTest, SharesWhatAFunctionKeepsItsWorkIn) {
+  ASSERT_OK_AND_ASSIGN(ObjectId packed, store_->Put(*InMemory("ab")));
+  Recipe block = {.object = IdOf("abab"),
+                  .size = 4,
+                  .function = "keeping",
+                  .version = 1,
+                  .parameters = "",
+                  .inputs = {packed, packed}};
+  std::vector<Conversion> plan = {{.recipe = block, .original = nullptr}};
+  for (std::string_view end : {"1", "2", "3"}) {
+    plan.push_back(
+        {.recipe = Appended(absl::StrCat("abab", end), {block.object}, end),
+         .original = nullptr});
+  }
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  EXPECT_EQ(opened_, 1);
+  for (std::string_view whole : {"abab1", "abab2", "abab3"}) {
+    EXPECT_THAT(Read(whole), IsOkAndHolds(whole));
+  }
+  EXPECT_EQ(opened_, 2);
+
+  // Not what was made before, but what the disk has now.
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab"), "xy"),
+              IsOk());
+  EXPECT_THAT(store_->Verify(IdOf("abab1")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  ASSERT_THAT(Reopen(), IsOk());
+  // A read alone does not find damage, and what it left is not used again.
+  EXPECT_THAT(Read("abab1"), IsOkAndHolds("xyxy1"));
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  EXPECT_THAT(Read("abab1"), IsOkAndHolds("abab1"));
+}
+
+TEST_F(StoreTest, VerifiesWhatManyShareOnce) {
+  ASSERT_OK_AND_ASSIGN(ObjectId packed, store_->Put(*InMemory("ab")));
+  Recipe block = {.object = IdOf("abab"),
+                  .size = 4,
+                  .function = "keeping",
+                  .version = 1,
+                  .parameters = "",
+                  .inputs = {packed, packed}};
+  std::vector<Conversion> plan = {{.recipe = block, .original = nullptr}};
+  for (int i = 0; i < 20; ++i) {
+    std::string end = absl::StrCat(i);
+    plan.push_back(
+        {.recipe = Appended(absl::StrCat("abab", end), {block.object}, end),
+         .original = nullptr});
+  }
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId other, store_->Put(*InMemory("other")));
+  ASSERT_OK_AND_ASSIGN(std::vector<ObjectId> all, store_->List());
+
+  opened_ = 0;
+  std::vector<ObjectId> good;
+  std::vector<ObjectId> bad;
+  auto report = [&](const ObjectId &id, const absl::Status &status) {
+    (status.ok() ? good : bad).push_back(id);
+    return absl::OkStatus();
+  };
+  ASSERT_THAT(store_->VerifyEach(all, report), IsOk());
+  EXPECT_THAT(good, testing::UnorderedElementsAreArray(all));
+  EXPECT_THAT(bad, testing::IsEmpty());
+  EXPECT_EQ(opened_, 1);
+
+  // The damage is found once, and is that of all above it.
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab"), "xy"),
+              IsOk());
+  opened_ = 0;
+  good.clear();
+  ASSERT_THAT(store_->VerifyEach(all, report), IsOk());
+  EXPECT_THAT(good, ElementsAre(other));
+  EXPECT_THAT(bad, testing::SizeIs(all.size() - 1));
+  EXPECT_EQ(opened_, 0);
+  // Some alone, without what they are made from.
+  bad.clear();
+  std::vector<ObjectId> some = {IdOf("abab3"), IdOf("abab3"), IdOf("none")};
+  ASSERT_THAT(store_->VerifyEach(some, report), IsOk());
+  EXPECT_THAT(bad, ElementsAre(IdOf("abab3"), IdOf("none")));
+  EXPECT_THAT(store_->VerifyEach(all,
+                                 [](const ObjectId &, const absl::Status &) {
+                                   return absl::AbortedError("stop");
+                                 }),
+              StatusIs(absl::StatusCode::kAborted));
+}
+
+TEST_F(StoreTest, ForgetsWhatWasMadeOfRemovedBytes) {
+  ASSERT_OK_AND_ASSIGN(ObjectId a, store_->Put(*InMemory("a")));
+  ASSERT_OK_AND_ASSIGN(ObjectId ab, store_->Put(*InMemory("ab")));
+  Recipe kept = {.object = IdOf("abab"),
+                 .size = 4,
+                 .function = "keeping",
+                 .version = 1,
+                 .parameters = "",
+                 .inputs = {ab, ab}};
+  std::vector<Conversion> plan = {
+      {.recipe = Appended("ab", {a}, "b"), .original = nullptr},
+      {.recipe = kept, .original = nullptr}};
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  EXPECT_THAT(Read("abab"), IsOkAndHolds("abab"));
+  ASSERT_THAT(store_->RemoveStored(ab), IsOk());
+  EXPECT_THAT(Read("abab"), IsOkAndHolds("abab"));
+  EXPECT_EQ(opened_, 3);
 }
 
 TEST_F(StoreTest, IsNotMadeAmongOtherFiles) {
@@ -469,6 +593,15 @@ TEST_F(StoreTest, ACircleThatWasPutThereIsAnError) {
   WriteRecipe("b", Appended("b", {IdOf("a")}, ""));
   EXPECT_THAT(Read("a"),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
+  std::vector<ObjectId> both = {IdOf("a"), IdOf("b")};
+  size_t failed = 0;
+  ASSERT_THAT(store_->VerifyEach(both,
+                                 [&](const ObjectId &, const absl::Status &s) {
+                                   if (!s.ok()) ++failed;
+                                   return absl::OkStatus();
+                                 }),
+              IsOk());
+  EXPECT_EQ(failed, 2);
   ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
   EXPECT_THAT(store_->RemoveStored(IdOf("a")),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));

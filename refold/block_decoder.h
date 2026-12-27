@@ -16,6 +16,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 #include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 
@@ -54,6 +55,8 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(const Block &block,
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Block &block,
                                                       PackedOpener open_packed);
 // The same, straight from the archive's file, which must outlive the source.
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Bytes &file,
+                                                      const Block &block);
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
     const bedrock::FileDescriptor &file, const Block &block);
 

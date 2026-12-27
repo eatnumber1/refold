@@ -308,6 +308,33 @@ core_proof(
 )
 
 core_proof(
+    name = "gcz_table",
+    src = "//refold:gcz_table.cc",
+    lib = "//refold:gcz_table",
+    plants = [
+        (
+            "a_bit_lost_in_the_rest",
+            "pointer",
+            "return HasStoredBit(kind) ? GczBlockKind::kOtherStored : GczBlockKind::kOther;",
+            "return HasStoredBit(kind) ? GczBlockKind::kOther : GczBlockKind::kOther;",
+        ),
+        (
+            "a_gap_before_a_block",
+            "pointer",
+            "(pointer & ~kGczStoredBit) != begin || ",
+            "",
+        ),
+        (
+            "a_long_block_cut_short",
+            "step",
+            "end - begin > kMaxGczPackedBytes",
+            "false",
+        ),
+    ],
+    source = "gcz_table_proof.cc",
+)
+
+core_proof(
     name = "join",
     src = "//refold/core:join.cc",
     lib = "//refold/core:join",

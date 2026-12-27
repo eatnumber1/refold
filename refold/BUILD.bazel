@@ -689,7 +689,15 @@ cc_library(
 exports_files(
     [
         "gamecube_map.cc",
+        "gcz_table.cc",
     ],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "gcz_table",
+    srcs = ["gcz_table.cc"],
+    hdrs = ["gcz_table.h"],
     visibility = ["//refold/core/proof:__pkg__"],
 )
 
@@ -699,6 +707,28 @@ cc_library(
     hdrs = ["gamecube_map.h"],
     visibility = ["//refold/core/proof:__pkg__"],
     deps = ["//refold/core:encoding"],
+)
+
+cc_library(
+    name = "gcz",
+    srcs = ["gcz.cc"],
+    hdrs = ["gcz.h"],
+    deps = [
+        ":gcz_table",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@zlib",
+    ],
 )
 
 cc_library(
@@ -2348,6 +2378,31 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "gcz_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["gcz_test.cc"],
+    data = ["//refold/testonly:gamecube_discs"],
+    deps = [
+        ":gcz",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+        "@zlib",
     ],
 )
 

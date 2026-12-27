@@ -1225,8 +1225,8 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    are not there and refuses what is cut (`number_proof.cc`,
    `short_number_proof.cc`, `any_short_number_proof.cc` and
    `any_bytes_proof.cc`).
-   So is the map of a GameCube disc (`gamecube_map_proof.cc`,
-   `gap_run_proof.cc`).
+   So are the map of a GameCube disc and the table of blocks in a GCZ
+   (`gamecube_map_proof.cc`, `gap_run_proof.cc`, `gcz_table_proof.cc`).
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

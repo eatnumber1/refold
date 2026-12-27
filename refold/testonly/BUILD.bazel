@@ -522,3 +522,64 @@ cc_library(
         "@bedrock//bedrock:span_of",
     ],
 )
+
+cc_binary(
+    name = "make_gamecube",
+    srcs = ["make_gamecube_main.cc"],
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = ["-static"],
+    deps = [
+        ":fake_gamecube",
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+GAMECUBE_DISCS = [
+    "moved",
+    "padded",
+    "wiped",
+]
+
+[
+    run_binary(
+        name = name + "_iso",
+        outs = ["gamecube/" + name + ".iso"],
+        args = [
+            name,
+            "$(execpath gamecube/" + name + ".iso)",
+        ],
+        tool = ":make_gamecube",
+    )
+    for name in GAMECUBE_DISCS
+]
+
+# Each as a GCZ, made by nod's own program.
+[
+    run_binary(
+        name = name + "_gcz",
+        srcs = ["gamecube/" + name + ".iso"],
+        outs = ["gamecube/" + name + ".gcz"],
+        args = [
+            "convert",
+            "$(execpath gamecube/" + name + ".iso)",
+            "$(execpath gamecube/" + name + ".gcz)",
+        ],
+        tool = "@nodtool//file",
+    )
+    for name in GAMECUBE_DISCS
+]
+
+filegroup(
+    name = "gamecube_discs",
+    srcs = [
+        "gamecube/" + name + suffix
+        for name in GAMECUBE_DISCS
+        for suffix in [
+            ".gcz",
+            ".iso",
+        ]
+    ],
+)

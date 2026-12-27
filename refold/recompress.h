@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "refold/container_plan.h"
 #include "refold/core/recipe.h"
+#include "refold/packed_objects.h"
 #include "refold/store.h"
 
 namespace refold {
@@ -54,7 +55,14 @@ struct RecompressOptions {
   // RecompressContainer and RecompressRar. What would be more stays packed.
   // nullopt is MostUnpacked (scratch.h).
   std::optional<uint64_t> most_unpacked = {};
+  // Knows what the file before this one was packed to, for a dry run: a store
+  // knows it of all of its files, and what is known here takes room in
+  // `scratch`. From NewPackedObjects, for RecompressContainer and
+  // RecompressRar.
+  std::shared_ptr<PackedObjects> packed = nullptr;
 };
+
+std::shared_ptr<PackedObjects> NewPackedObjects();
 
 // Stores the CD image that the sheet at `sheet_path` (.cue, .gdi or .ccd)
 // describes: its sectors as a CHD, and the subchannel data of a CloneCD image
@@ -82,6 +90,8 @@ struct StoredContainer {
   uint64_t stored_bytes = 0;
   // Those that no recipe makes, and their sizes: files may share some.
   std::vector<std::pair<ObjectId, uint64_t>> kept;
+  // How many bytes had to be packed: not what the store has packed already.
+  uint64_t packed_bytes = 0;
   ContainerFacts facts;
 };
 
@@ -113,6 +123,7 @@ struct StoredRar {
   uint64_t size = 0;
   uint64_t stored_bytes = 0;
   std::vector<std::pair<ObjectId, uint64_t>> kept;
+  uint64_t packed_bytes = 0;
   ContainerFacts facts;
 };
 

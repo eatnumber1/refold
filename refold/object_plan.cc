@@ -19,8 +19,11 @@
 #include "refold/core/gate.h"
 #include "refold/core/hash_tree.h"
 #include "refold/core/recipe.h"
+#include "refold/packed_objects.h"
 #include "refold/planner.h"
+#include "refold/scratch.h"
 #include "refold/store.h"
+#include "refold/xz_blocks.h"
 
 namespace refold {
 
@@ -44,6 +47,27 @@ absl::StatusOr<ObjectId> ObjectPlan::Make(
                    .original = std::move(original),
                    .conversion = std::move(conversion)});
   return id;
+}
+
+absl::StatusOr<ObjectId> ObjectPlan::Pack(std::shared_ptr<const Bytes> bytes,
+                                          std::span<const uint64_t> groups) {
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
+  if (Has(id)) return id;
+  PackedObjects *before = scratch_->packed();
+  std::shared_ptr<const Bytes> packed;
+  if (before != nullptr) packed = before->Find(id);
+  if (packed == nullptr) {
+    ASSIGN_OR_RETURN(
+        packed, scratch_->MakeFile([&](const bedrock::FileDescriptor &out) {
+          return WriteXzBlocks(*bytes, groups, out).status();
+        }));
+    if (before != nullptr) before->Note(id, bytes->size(), packed);
+  }
+  if (packed->size() >= bytes->size()) return Keep(std::move(bytes));
+  ASSIGN_OR_RETURN(ObjectId packed_id, Keep(std::move(packed)));
+  return Make(
+      {.function = UnxzFunction(), .parameters = "", .inputs = {packed_id}},
+      std::move(bytes));
 }
 
 void ObjectPlan::Add(ObjectPlan other) {

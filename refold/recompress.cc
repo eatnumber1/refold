@@ -35,10 +35,12 @@
 #include "refold/file_bytes.h"
 #include "refold/member_name.h"
 #include "refold/object_plan.h"
+#include "refold/packed_objects.h"
 #include "refold/planner.h"
 #include "refold/rar_archive.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
+#include "refold/xz_blocks.h"
 
 namespace refold {
 namespace {
@@ -207,12 +209,59 @@ absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
 
 bool NamesDisc(std::string_view path) { return IsSheet(path); }
 
+std::shared_ptr<PackedObjects> NewPackedObjects() {
+  return std::make_shared<PackedObjects>();
+}
+
 namespace {
 
+// The .xz file that the store makes the object from, or nullptr.
+absl::StatusOr<std::shared_ptr<const Bytes>> FindPacked(const Store &store,
+                                                        const ObjectId &id) {
+  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store.FindRecipe(id));
+  if (!recipe.has_value() || recipe->function != UnxzFunction()->name() ||
+      recipe->inputs.size() != 1) {
+    return nullptr;
+  }
+  return store.Get(recipe->inputs[0]);
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> CopyInto(Scratch &scratch,
+                                                      const Bytes &bytes) {
+  return scratch.MakeFile([&](const bedrock::FileDescriptor &out) {
+    return ForEachBlock(
+        bytes,
+        [&](uint64_t offset, std::span<const uint8_t> data) -> absl::Status {
+          while (!data.empty()) {
+            ASSIGN_OR_RETURN(size_t count, bedrock::syscalls::pwrite(
+                                               out, data.data(), data.size(),
+                                               static_cast<off_t>(offset)));
+            offset += count;
+            data = data.subspan(count);
+          }
+          return absl::OkStatus();
+        });
+  });
+}
+
+std::shared_ptr<PackedObjects> PackedOf(const RecompressOptions &options) {
+  return options.packed == nullptr ? NewPackedObjects() : options.packed;
+}
+
+// For one file.
 absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
-    const RecompressOptions &options, uint64_t size) {
-  return Scratch::Make(options.scratch,
-                       options.most_unpacked.value_or(MostUnpacked(size)));
+    const Store &store, const RecompressOptions &options, uint64_t size,
+    PackedObjects &packed) {
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<Scratch> scratch,
+      Scratch::Make(options.scratch,
+                    options.most_unpacked.value_or(MostUnpacked(size)),
+                    &packed));
+  // Only plans that have the scratch ask it.
+  packed.BeginFile(
+      [&store](const ObjectId &id) { return FindPacked(store, id); },
+      [&made = *scratch](const Bytes &bytes) { return CopyInto(made, bytes); });
+  return scratch;
 }
 
 struct Archive {
@@ -298,10 +347,14 @@ absl::StatusOr<std::vector<std::string>> VolumesBeside(
 absl::StatusOr<StoredContainer> RecompressContainer(
     Store &store, const std::string &path, const RecompressOptions &options) {
   ASSIGN_OR_RETURN(Archive file, OpenArchive(path));
-  StoredContainer stored = {
-      .id = file.id, .size = file.bytes->size(), .kept = {}, .facts = {}};
+  StoredContainer stored = {.id = file.id,
+                            .size = file.bytes->size(),
+                            .kept = {},
+                            .packed_bytes = 0,
+                            .facts = {}};
+  std::shared_ptr<PackedObjects> packed = PackedOf(options);
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
-                   MakeScratch(options, stored.size));
+                   MakeScratch(store, options, stored.size, *packed));
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
                    PlanContainer({.name = path, .bytes = file.bytes}, scratch,
                                  stored.facts));
@@ -315,6 +368,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
                                scratch, options));
   stored.stored_bytes = objects.bytes;
   stored.kept = std::move(objects.kept);
+  stored.packed_bytes = packed->packed_bytes();
   return stored;
 }
 
@@ -371,8 +425,9 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
                               .named_as = {}});
     bytes.push_back(volumes[i].bytes);
   }
+  std::shared_ptr<PackedObjects> packed = PackedOf(options);
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
-                   MakeScratch(options, stored.size));
+                   MakeScratch(store, options, stored.size, *packed));
   std::optional<ObjectPlan> plan;
   if (can_read) {
     ASSIGN_OR_RETURN(plan, PlanRarVolumes(bytes, scratch, stored.facts));
@@ -385,6 +440,7 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
       StoreByPlan(store, volumes, std::move(plan), scratch, options));
   stored.stored_bytes = objects.bytes;
   stored.kept = std::move(objects.kept);
+  stored.packed_bytes = packed->packed_bytes();
   return stored;
 }
 

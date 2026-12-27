@@ -14,32 +14,21 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
-#include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/gamecube_disc.h"
 #include "refold/gcz.h"
 #include "refold/object_plan.h"
-#include "refold/planner.h"
 #include "refold/scratch.h"
-#include "refold/xz_blocks.h"
 
 namespace refold {
 namespace {
 
-// Plans an object of its own, packed if that makes it smaller.
+// Packs all of it as one group.
 absl::StatusOr<ObjectId> Pack(ObjectPlan &plan,
                               std::shared_ptr<const Bytes> bytes) {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> packed,
-      plan.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
-        return WriteXzBlocks(*bytes, std::array{bytes->size()}, out).status();
-      }));
-  if (packed->size() >= bytes->size()) return plan.Keep(std::move(bytes));
-  ASSIGN_OR_RETURN(ObjectId packed_id, plan.Keep(std::move(packed)));
-  return plan.Make(
-      {.function = UnxzFunction(), .parameters = "", .inputs = {packed_id}},
-      std::move(bytes));
+  std::array groups = {bytes->size()};
+  return plan.Pack(std::move(bytes), groups);
 }
 
 class Text : public Bytes {

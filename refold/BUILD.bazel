@@ -446,6 +446,7 @@ cc_library(
         ":file_lock",
         ":file_pool",
         ":hash",
+        ":text_bytes",
         "//refold/core:bytes",
         "//refold/core:gate",
         "//refold/core:pieces",
@@ -511,6 +512,98 @@ cc_library(
 )
 
 cc_library(
+    name = "shared_extents",
+    srcs = ["shared_extents.cc"],
+    hdrs = ["shared_extents.h"],
+    deps = ["@absl//absl/algorithm:container"],
+)
+
+cc_library(
+    name = "mounts",
+    srcs = ["mounts.cc"],
+    hdrs = ["mounts.h"],
+    deps = [
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "file_metadata",
+    srcs = ["file_metadata.cc"],
+    hdrs = ["file_metadata.h"],
+    deps = [
+        "//refold/core:manifest",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "record",
+    srcs = ["record.cc"],
+    hdrs = ["record.h"],
+    deps = [
+        ":directory",
+        ":file_bytes",
+        ":file_metadata",
+        ":mounts",
+        ":shared_extents",
+        "//refold/core:bytes",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:proc_status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "text_bytes",
+    srcs = ["text_bytes.cc"],
+    hdrs = ["text_bytes.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "ingest",
+    srcs = ["ingest.cc"],
+    hdrs = ["ingest.h"],
+    deps = [
+        ":record",
+        ":store",
+        ":text_bytes",
+        "//refold/core:bytes",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "recompress",
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
@@ -548,6 +641,7 @@ cc_binary(
     deps = [
         ":file_bytes",
         ":functions",
+        ":ingest",
         ":recompress",
         ":store",
         "//refold/core:bytes",
@@ -855,6 +949,7 @@ cc_test(
         ":planner",
         ":store",
         "//refold/core:bytes",
+        "//refold/core:manifest",
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/status:status_matchers",
@@ -1557,6 +1652,58 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "shared_extents_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["shared_extents_test.cc"],
+    deps = [
+        ":shared_extents",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "mounts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["mounts_test.cc"],
+    deps = [
+        ":mounts",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "record_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["record_test.cc"],
+    deps = [
+        ":directory",
+        ":record",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

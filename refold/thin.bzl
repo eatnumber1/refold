@@ -11,6 +11,7 @@ _CORE = [
     "//refold/core:recipe",
     "//refold:file_bytes",
     "//refold:functions",
+    "//refold:ingest",
     "//refold:recompress",
     "//refold:store",
     "@nlohmann_json//:json",

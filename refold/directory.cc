@@ -20,10 +20,15 @@ namespace refold {
 
 absl::StatusOr<std::vector<std::string>> NamesIn(bedrock::DirFd parent,
                                                  std::string_view path) {
-  constexpr size_t kBlock = size_t{1} << 16;
   ASSIGN_OR_RETURN(bedrock::FileDescriptor directory,
                    bedrock::syscalls::openat(
                        parent, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  return NamesIn(directory);
+}
+
+absl::StatusOr<std::vector<std::string>> NamesIn(
+    const bedrock::FileDescriptor &directory) {
+  constexpr size_t kBlock = size_t{1} << 16;
   std::vector<std::string> names;
   std::vector<char> records(kBlock);
   while (true) {

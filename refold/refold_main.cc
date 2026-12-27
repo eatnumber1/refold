@@ -33,6 +33,7 @@
 #include "refold/core/recipe.h"
 #include "refold/file_bytes.h"
 #include "refold/functions.h"
+#include "refold/ingest.h"
 #include "refold/recompress.h"
 #include "refold/store.h"
 
@@ -40,9 +41,10 @@ ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
           "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
           "not checked: only a whole object can be");
-ABSL_FLAG(bool, dry_run, false,
-          "for put, recompress and restore: say what would be stored, and "
-          "store nothing");
+ABSL_FLAG(
+    bool, dry_run, false,
+    "for put, ingest, recompress and restore: say what would be stored, and "
+    "store nothing");
 
 namespace refold {
 namespace {
@@ -78,6 +80,17 @@ absl::Status Put(Store &store, std::string_view path) {
   return WriteLine({{"object", id.Hex()},
                     {"path", bedrock::EscapeBytes(path)},
                     {"size", file->size()}});
+}
+
+absl::Status Ingest(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(IngestedTree tree,
+                   IngestTree(store, absl::GetFlag(FLAGS_store),
+                              std::string(path), absl::GetFlag(FLAGS_dry_run)));
+  return WriteLine({{"tree", bedrock::EscapeBytes(path)},
+                    {"manifest", tree.manifest.Hex()},
+                    {"inodes", tree.inodes},
+                    {"size", tree.bytes},
+                    {"not_looked_for", tree.not_looked_for}});
 }
 
 absl::Status Recompress(Store &store, std::string_view path) {
@@ -187,9 +200,10 @@ struct Command {
   std::string_view name;
   absl::Status (*run)(Store &store, std::string_view argument);
 };
-constexpr Command kCommands[] = {{"put", Put},       {"recompress", Recompress},
-                                 {"cat", Cat},       {"explain", Explain},
-                                 {"verify", Verify}, {"restore", Restore}};
+constexpr Command kCommands[] = {
+    {"put", Put},        {"ingest", Ingest},   {"recompress", Recompress},
+    {"cat", Cat},        {"explain", Explain}, {"verify", Verify},
+    {"restore", Restore}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
@@ -210,7 +224,8 @@ int Main(Arguments arguments) {
   if (command == std::ranges::end(kCommands)) {
     return Fail(absl::InvalidArgumentError("no such command"), kBadUsage);
   }
-  bool makes_store = (command->run == Put || command->run == Recompress) &&
+  bool makes_store = (command->run == Put || command->run == Ingest ||
+                      command->run == Recompress) &&
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
       path, AllFunctions(),
@@ -245,6 +260,7 @@ int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
+      "       refold --store=DIR ingest TREE...\n"
       "       refold --store=DIR recompress SHEET...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"

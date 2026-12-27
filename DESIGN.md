@@ -1232,7 +1232,9 @@ Building views:
   per directory, nested archives, a common top directory dropped),
   matches files to members, writes a manifest and a report: files
   mapped, files no archive reproduces with the reason for each, sources
-  failing their own test. Never modifies the tree.
+  failing their own test. Never modifies the tree. Until archives can be
+  read this way and views have names, it is `ingest TREE`, which stores the
+  contents and the manifest and prints the manifest's id.
 - `ingest --from-source SOURCE... --view NAME`: a manifest from what the
   sources themselves record (section 6.1).
 - `index VIEW`: build or rebuild indexes; resumable; idle priority.

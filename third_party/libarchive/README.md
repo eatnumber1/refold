@@ -27,6 +27,8 @@ to 5 bytes, and a volume may end anywhere. The faults were:
   half a dictionary.
 - It never came to an end when a damaged filter needs more data than it holds,
   which is half of the dictionary and a little more.
+- It refused a filter for less than 4 bytes. rar makes one for the last bytes of
+  a file, at least when `-mc8D+` has it filter all of it.
 - In a solid archive it counted what rar adds at the end of a volume as part of
   a stored file.
 

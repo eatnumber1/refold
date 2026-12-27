@@ -19,10 +19,6 @@ HostPrograms = provider(
 _BEDROCK_MACRO = "core_proof"
 _BEDROCK_STEPS = ("_crux", "_module")
 
-# What the macro of groundrules makes, which runs a shell and diff. Delete this
-# once groundrules does not.
-_GROUNDRULES_MACRO = "agents_page"
-
 # What files are called that a program of the host would have to run. A script
 # with another name is not seen: a rule can't read a file.
 _SCRIPTS = ("bash", "pl", "py", "sh")
@@ -33,11 +29,8 @@ def _is_bedrocks(target, ctx):
             target.label.name.endswith(_BEDROCK_STEPS))
 
 def _found(target, ctx):
-    macro = getattr(ctx.rule.attr, "generator_function", None)
-
     # What another module does in its own repository is not ours to change.
-    if (target.label.repo_name or macro == _GROUNDRULES_MACRO or
-        _is_bedrocks(target, ctx)):
+    if target.label.repo_name or _is_bedrocks(target, ctx):
         return []
     kind = ctx.rule.kind
     if kind == "genrule":

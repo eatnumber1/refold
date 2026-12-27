@@ -50,6 +50,7 @@ it has, these stand in place of the dcfs rules that need them:
 <!-- rule: style/never-lower-coverage -->
 <!-- rule: style/warnings-are-errors -->
 <!-- rule: style/everything-through-bazel -->
+<!-- rule: process/no-host-programs -->
 <!-- rule: process/bazel-kvm -->
 <!-- rule: process/build-on-buildbuddy -->
 <!-- rule: style/no-timers -->

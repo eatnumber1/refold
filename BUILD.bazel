@@ -6,7 +6,7 @@ load("@groundrules//groundrules:defs.bzl", "agents_page")
 # AGENTS.md, and the tests that keep it right (docs/rules/README.md).
 agents_page(
     name = "agents",
-    commit = "4ab9b2855118390157ab1d01fbf292caec22e10c",
+    commit = "9f91c967e4b7070491e181df1954623ac6e2951f",
     page = "AGENTS.md",
     rules = glob(["docs/rules/*/*.md"]),
     template = "docs/rules/_agents.md",

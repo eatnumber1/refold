@@ -419,6 +419,24 @@ cc_library(
 )
 
 cc_library(
+    name = "file_pool",
+    srcs = ["file_pool.cc"],
+    hdrs = ["file_pool.h"],
+    deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "store",
     srcs = ["store.cc"],
     hdrs = ["store.h"],
@@ -426,6 +444,7 @@ cc_library(
         ":directory",
         ":file_bytes",
         ":file_lock",
+        ":file_pool",
         ":hash",
         "//refold/core:bytes",
         "//refold/core:gate",
@@ -843,6 +862,26 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "file_pool_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["file_pool_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":file_pool",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",

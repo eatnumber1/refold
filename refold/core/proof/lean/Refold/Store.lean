@@ -17,8 +17,11 @@ checks before it writes, and takes for granted that
 - the disk keeps what was synced, and a file is written whole or not at all: so
   there is no damage here, and no repair of it by Put or Restore;
 - two contents of one id are the same, where only ids are compared;
-- there are files and memory enough for all that lies under an object, which
-  store.cc does not limit yet.
+- there is memory enough for all that lies under an object, which store.cc does
+  not limit yet. How many files are open it does limit (refold/file_pool.h).
+
+It says what Get answers after a step, not that an object which Get gave before
+RemoveStored can still be read.
 -/
 namespace Refold
 

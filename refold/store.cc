@@ -33,6 +33,7 @@
 #include "refold/directory.h"
 #include "refold/file_bytes.h"
 #include "refold/file_lock.h"
+#include "refold/file_pool.h"
 #include "refold/hash.h"
 
 namespace refold {
@@ -41,9 +42,16 @@ namespace {
 constexpr std::string_view kObjects = "objects";
 constexpr std::string_view kRecipes = "recipes";
 constexpr std::string_view kNew = "new";
+constexpr std::string_view kMarker = "refold-store";
+// The number is that of the form of the whole store.
+constexpr std::string_view kMarkerText = "refold store 1\n";
 constexpr size_t kBlock = size_t{1} << 20;
+// Far below 1024, what a process may usually have.
+constexpr size_t kOpenFiles = 128;
 constexpr mode_t kDirectoryMode = 0777;
 constexpr mode_t kFileMode = 0444;
+// Written again after a crash.
+constexpr mode_t kMarkerMode = 0644;
 
 std::string DirectoryOf(std::string_view kind, const ObjectId &id) {
   return absl::StrCat(kind, "/", id.Hex().substr(0, 2));
@@ -109,6 +117,57 @@ class TextBytes : public Bytes {
   std::string text_;
 };
 
+enum class Marker : uint8_t { kNone, kBegun, kWhole };
+
+// What the directory has of the marker, synced if it is whole. kBegun is what a
+// crash can leave. kFailedPrecondition for a file of that name that is no
+// marker, or one of another form.
+absl::StatusOr<Marker> FindMarker(const bedrock::FileDescriptor &directory) {
+  absl::StatusOr<bedrock::FileDescriptor> file = bedrock::syscalls::openat(
+      directory, kMarker, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (bedrock::CarriedErrno(file.status()) == ENOENT) return Marker::kNone;
+  RETURN_IF_ERROR(file.status());
+  // One byte more than it may have, to find a longer one.
+  std::string text(kMarkerText.size() + 1, '\0');
+  ASSIGN_OR_RETURN(size_t size, bedrock::syscalls::pread(*file, text.data(),
+                                                         text.size(), 0));
+  text.resize(size);
+  if (text == kMarkerText) {
+    // A process that was stopped right after it wrote it did not sync it.
+    RETURN_IF_ERROR(bedrock::syscalls::fsync(*file));
+    return Marker::kWhole;
+  }
+  if (size <= kMarkerText.size() &&
+      (kMarkerText.starts_with(text) ||
+       absl::c_all_of(text, [](char c) { return c == '\0'; }))) {
+    return Marker::kBegun;
+  }
+  return absl::FailedPreconditionError(
+      absl::StrCat("The file ", kMarker,
+                   " in the directory is not one that this version knows"));
+}
+
+// Before anything else is made in it, so that nobody's own file is ever taken
+// for one of the store's, and removed.
+absl::Status MarkEmptyDirectory(const bedrock::FileDescriptor &directory) {
+  ASSIGN_OR_RETURN(std::vector<std::string> names, NamesIn(directory, "."));
+  for (const std::string &name : names) {
+    // An empty ext4 has a lost+found.
+    if (name != kMarker && name != "lost+found") {
+      return absl::FailedPreconditionError(
+          "The directory is no store, and holds other files");
+    }
+  }
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor marker,
+      bedrock::syscalls::openat(directory, kMarker,
+                                O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC,
+                                kMarkerMode));
+  RETURN_IF_ERROR(WriteAll(marker, 0, bedrock::BlobOf(kMarkerText)));
+  RETURN_IF_ERROR(bedrock::syscalls::fsync(marker));
+  return SyncDirectory(directory, ".");
+}
+
 }  // namespace
 
 absl::Status ForEachBlock(const Bytes &bytes, BlockVisitor visit) {
@@ -160,16 +219,21 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
                                 O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   RETURN_IF_ERROR(LockWhole(directory));
-  if (if_missing == IfMissing::kFail) {
-    for (std::string_view part : {kObjects, kRecipes}) {
-      RETURN_IF_ERROR(bedrock::syscalls::fstatat(directory, part, 0).status());
+  ASSIGN_OR_RETURN(Marker marker, FindMarker(directory));
+  if (marker != Marker::kWhole) {
+    if (if_missing == IfMissing::kFail) {
+      return absl::NotFoundError("The directory is no store");
     }
+    RETURN_IF_ERROR(MarkEmptyDirectory(directory));
   }
   RETURN_IF_ERROR(MakeDirectory(directory, kObjects, "."));
   RETURN_IF_ERROR(MakeDirectory(directory, kRecipes, "."));
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
-  return std::unique_ptr<Store>(
-      new Store(std::move(directory), std::move(functions)));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor of_files,
+                   bedrock::syscalls::dup(directory));
+  return std::unique_ptr<Store>(new Store(
+      std::move(directory), FilePool::Create(std::move(of_files), kOpenFiles),
+      std::move(functions)));
 }
 
 absl::StatusOr<ObjectId> Store::WriteNew(const Bytes &bytes) {
@@ -247,10 +311,10 @@ absl::StatusOr<bool> Store::IsStored(const ObjectId &id) const {
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenNamed(
     std::string_view kind, const ObjectId &id, Care care) const {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> file,
-      OpenFile(directory_, PathOf(kind, id),
-               care == Care::kProve ? ReadFrom::kDisk : ReadFrom::kAnywhere));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+                   files_->Open(PathOf(kind, id), care == Care::kProve
+                                                      ? ReadFrom::kDisk
+                                                      : ReadFrom::kAnywhere));
   // A process that was stopped right after it gave the name did not sync it.
   if (care == Care::kProve) {
     RETURN_IF_ERROR(SyncDirectory(directory_, DirectoryOf(kind, id)));
@@ -457,7 +521,7 @@ absl::Status Store::RemoveStored(const ObjectId &id) {
                    MakeAgain(id, Care::kProve));
   std::string path = PathOf(kObjects, id);
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
-                   OpenFile(directory_, path, ReadFrom::kDisk));
+                   files_->Open(path, ReadFrom::kDisk));
   RETURN_IF_ERROR(CheckSame(*stored, *rebuilt));
   RETURN_IF_ERROR(bedrock::syscalls::unlinkat(directory_, path, 0));
   return SyncDirectory(directory_, DirectoryOf(kObjects, id));

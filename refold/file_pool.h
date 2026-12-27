@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Files that are open only while there is room for them, so that an object may
+// be made of more files than a process may have open.
+#ifndef REFOLD_FILE_POOL_H_
+#define REFOLD_FILE_POOL_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <list>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "absl/base/thread_annotations.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/status/statusor.h"
+#include "absl/synchronization/mutex.h"
+#include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
+#include "refold/file_bytes.h"
+
+namespace refold {
+
+// Any number of threads may use one at once.
+class FilePool : public std::enable_shared_from_this<FilePool> {
+ public:
+  // At most `open_files` of its files are open, and one more for each read that
+  // is going on. The paths are relative to `directory`.
+  static std::shared_ptr<FilePool> Create(bedrock::FileDescriptor directory,
+                                          size_t open_files);
+
+  // The regular file at `path`, as OpenFile gives it. It is opened now, and
+  // again for a read after others took its place. kDataLoss from a read if it
+  // has another size by then.
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(const std::string &path,
+                                                    ReadFrom from);
+
+ private:
+  class PooledFile;
+  struct Place {
+    uint64_t number = 0;
+    std::shared_ptr<const Bytes> file;
+  };
+
+  FilePool(bedrock::FileDescriptor directory, size_t open_files)
+      : directory_(std::move(directory)), open_files_(open_files) {}
+
+  // The open file `number`; null if it is not open any more.
+  std::shared_ptr<const Bytes> Find(uint64_t number);
+  // Closes the one that was used least lately if there is no room.
+  void Keep(uint64_t number, std::shared_ptr<const Bytes> file);
+  void Forget(uint64_t number);
+
+  bedrock::FileDescriptor directory_;
+  size_t open_files_;
+  absl::Mutex mutex_;
+  uint64_t next_number_ ABSL_GUARDED_BY(mutex_) = 0;
+  // The one that was used last is the first.
+  std::list<Place> places_ ABSL_GUARDED_BY(mutex_);
+  absl::flat_hash_map<uint64_t, std::list<Place>::iterator> by_number_
+      ABSL_GUARDED_BY(mutex_);
+};
+
+}  // namespace refold
+
+#endif  // REFOLD_FILE_POOL_H_

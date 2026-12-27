@@ -22,14 +22,21 @@ single_version_override(
     patches = ["//third_party/libarchive:rar5_reader.patch"],
 )
 
+# Copies a header without the shell (third_party/xz/README.md).
+single_version_override(
+    module_name = "xz",
+    patch_strip = 1,
+    patches = ["//third_party/xz:copy_without_shell.patch"],
+)
+
 # bedrock: system calls, Status helpers and escaping, and the compiler
 # (README.md, "The bedrock pin").
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "358125aaa257bb8719439530422c00cacf3f2c2da907d7891eb578b91270e355",
-    strip_prefix = "bedrock-8d02e5a4d37e67599426ae946e64f183ab83c6e2",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/8d02e5a4d37e67599426ae946e64f183ab83c6e2.tar.gz"],
+    sha256 = "63c394d5127abc59d45d2c02bd041b46e0304ddf25784a7260bbed42007da801",
+    strip_prefix = "bedrock-96c53326fc337e5db6017d716b00cc194e4cb38c",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/96c53326fc337e5db6017d716b00cc194e4cb38c.tar.gz"],
 )
 
 # The rules in AGENTS.md (docs/rules/README.md). BUILD.bazel has the commit too.

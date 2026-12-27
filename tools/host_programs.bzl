@@ -13,24 +13,13 @@ HostPrograms = provider(
     fields = {"found": "a list of sentences, empty if nothing does"},
 )
 
-# The steps of bedrock's macros for proofs (bedrock/proof/crux.bzl and
-# bitcode.bzl there), which use the shell and timeout. They are
-# bedrock's to change; delete this once they are.
-_BEDROCK_MACRO = "core_proof"
-_BEDROCK_STEPS = ("_crux", "_module")
-
 # What files are called that a program of the host would have to run. A script
 # with another name is not seen: a rule can't read a file.
 _SCRIPTS = ("bash", "pl", "py", "sh")
 
-def _is_bedrocks(target, ctx):
-    return (target.label.package == "refold/core/proof" and
-            getattr(ctx.rule.attr, "generator_function", None) == _BEDROCK_MACRO and
-            target.label.name.endswith(_BEDROCK_STEPS))
-
 def _found(target, ctx):
     # What another module does in its own repository is not ours to change.
-    if target.label.repo_name or _is_bedrocks(target, ctx):
+    if target.label.repo_name:
         return []
     kind = ctx.rule.kind
     if kind == "genrule":

@@ -85,6 +85,30 @@ TEST(GatherFunctionTest, IsStretchesOfItsInputs) {
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
+TEST(ShortGatherFunctionTest, IsStretchesOfItsInputs) {
+  std::shared_ptr<const Function> gather = ShortGatherFunction();
+  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory("abcdefg"),
+                                                      InMemory("1234")};
+  const std::array kParts = {GatheredPart{0, 5, 2}, GatheredPart{1, 0, 3},
+                             GatheredPart{0, 0, 3}, GatheredPart{1, 3, 1},
+                             GatheredPart{0, 3, 0}, GatheredPart{0, 6, 1}};
+  std::string parameters = ShortGatherParameters(kParts);
+  EXPECT_EQ(parameters.size(), 3 * kParts.size());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       gather->Open(parameters, inputs));
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("fg123abc4g"));
+  EXPECT_THAT(gather->Open(parameters, {inputs[0]}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(gather->Open(absl::StrCat(parameters, "a"), inputs),
+              StatusIs(absl::StatusCode::kDataLoss));
+  const std::array kBeyond = {GatheredPart{1, 3, 2}};
+  EXPECT_THAT(gather->Open(ShortGatherParameters(kBeyond), inputs),
+              StatusIs(absl::StatusCode::kOutOfRange));
+  // It begins one before the first byte.
+  EXPECT_THAT(gather->Open(std::string("\0\1\1", 3), inputs),
+              StatusIs(absl::StatusCode::kOutOfRange));
+}
+
 TEST(UnrarFunctionTest, BeginsAtAMember) {
   // The second member, stored: the function takes any.
   FakeRar rar = {.members = {{.name = "a", .contents = "first"},

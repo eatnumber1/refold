@@ -64,6 +64,48 @@ cc_library(
 )
 
 core_proof(
+    name = "any_bytes",
+    src = "//refold/core:encoding.cc",
+    lib = "//refold/core:encoding",
+    plants = [
+        (
+            "an_end_that_is_forgiven",
+            "bytes-refused",
+            "if (count > left.size()) {\n    ok = false;",
+            "if (count > left.size()) {",
+        ),
+        (
+            "one_byte_too_many",
+            "bytes-refused",
+            "count > left.size()",
+            "count > left.size() + 1",
+        ),
+    ],
+    source = "any_bytes_proof.cc",
+)
+
+core_proof(
+    name = "any_short_number",
+    src = "//refold/core:encoding.cc",
+    lib = "//refold/core:encoding",
+    plants = [
+        (
+            "a_cut_number_taken",
+            "refused",
+            "if (byte.empty()) return 0;",
+            "if (byte.empty()) {\n      ok = true;\n      return 0;\n    }",
+        ),
+        (
+            "bits_that_are_lost",
+            "refused",
+            "if (low << shift >> shift != low) break;",
+            "",
+        ),
+    ],
+    source = "any_short_number_proof.cc",
+)
+
+core_proof(
     name = "cd_sector",
     src = "//refold:cd_sector.cc",
     lib = "//refold:cd_sector",
@@ -251,6 +293,27 @@ core_proof(
 )
 
 core_proof(
+    name = "number",
+    src = "//refold/core:encoding.cc",
+    lib = "//refold/core:encoding",
+    plants = [
+        (
+            "a_byte_too_low",
+            "number",
+            "number = (number << kByteBits) |",
+            "number = (number << kShortBits) |",
+        ),
+        (
+            "a_place_before_that_is_one_off",
+            "place",
+            "from - distance / 2 - 1",
+            "from - distance / 2",
+        ),
+    ],
+    source = "number_proof.cc",
+)
+
+core_proof(
     name = "range",
     src = "//refold/core:bytes.cc",
     lib = "//refold/core:bytes",
@@ -296,6 +359,27 @@ core_proof(
         ),
     ],
     source = "reach_proof.cc",
+)
+
+core_proof(
+    name = "short_number",
+    src = "//refold/core:encoding.cc",
+    lib = "//refold/core:encoding",
+    plants = [
+        (
+            "a_last_bit_lost",
+            "short",
+            "shift < 64;",
+            "shift < 63;",
+        ),
+        (
+            "a_number_that_goes_on",
+            "short",
+            "number >= kFollowed;",
+            "number > kFollowed;",
+        ),
+    ],
+    source = "short_number_proof.cc",
 )
 
 core_proof(

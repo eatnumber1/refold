@@ -10,6 +10,7 @@ package(default_visibility = ["//refold:__subpackages__"])
 exports_files(
     [
         "bytes.cc",
+        "encoding.cc",
         "gate.cc",
         "hash_tree.cc",
         "join.cc",
@@ -140,6 +141,17 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_test(
+    name = "encoding_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["encoding_test.cc"],
+    deps = [
+        ":encoding",
+        "@googletest//:gtest_main",
     ],
 )
 

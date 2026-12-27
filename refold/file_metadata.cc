@@ -147,13 +147,13 @@ bool IsUnchanged(const Inode &recorded, const struct statx &now) {
 }
 
 absl::StatusOr<bedrock::FileDescriptor> OpenToRead(
-    const bedrock::FileDescriptor &file) {
+    const bedrock::FileDescriptor &file, int flags) {
   std::string path = bedrock::ProcFdPath(file);
   absl::StatusOr<bedrock::FileDescriptor> opened = bedrock::syscalls::openat(
-      bedrock::DirFd::kCwd, path, O_RDONLY | O_NOATIME | O_CLOEXEC);
+      bedrock::DirFd::kCwd, path, O_RDONLY | O_NOATIME | O_CLOEXEC | flags);
   if (bedrock::CarriedErrno(opened.status()) != EPERM) return opened;
   return bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
-                                   O_RDONLY | O_CLOEXEC);
+                                   O_RDONLY | O_CLOEXEC | flags);
 }
 
 absl::Status ReadAttributes(const bedrock::FileDescriptor &file, Inode &inode) {

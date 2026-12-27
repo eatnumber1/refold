@@ -31,9 +31,9 @@ bool IsUnchanged(const Inode &recorded, const struct statx &now);
 
 // The regular file or directory that `file`, open with O_PATH, refers to, open
 // for reading. Reading it does not change when it was accessed, unless it is
-// somebody else's and we are not root.
+// somebody else's and we are not root. `flags` are more of those of open(2).
 absl::StatusOr<bedrock::FileDescriptor> OpenToRead(
-    const bedrock::FileDescriptor &file);
+    const bedrock::FileDescriptor &file, int flags = 0);
 
 // Adds to InodeOf what takes other calls. `file` is open with O_PATH.
 absl::Status ReadAttributes(const bedrock::FileDescriptor &file, Inode &inode);

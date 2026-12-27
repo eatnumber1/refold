@@ -416,7 +416,8 @@ No build step or test may use a program of the machine it runs on: no shell, no
 coreutils, no python, no compiler, and no shared library
 ([the rule](/AGENTS.md#what-protects-the-product)). `bazel test //...` fails for a
 target that names one (`tools/host_programs.bzl`). In place of a `genrule`, run a
-pinned program with `run_in_directory` (`tools/run_in_directory.bzl`).
+pinned program with `run_in_directory` (`tools/run_in_directory.bzl`). A script
+that bedrock packs for a guest is allowed: the guest's shell runs it.
 
 This is what is still taken, and why:
 

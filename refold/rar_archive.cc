@@ -415,6 +415,11 @@ class Borrowed {
 
 }  // namespace
 
+bool IsOfUnreadableRar(const absl::Status &status) {
+  return absl::IsInvalidArgument(status) || absl::IsDataLoss(status) ||
+         absl::IsPermissionDenied(status) || absl::IsUnimplemented(status);
+}
+
 absl::StatusOr<RarArchive> ReadRarVolume(const Bytes &file) {
   return Reader(file).Read();
 }

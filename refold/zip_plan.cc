@@ -68,7 +68,8 @@ class ZipPlanner {
                                         const bedrock::FileDescriptor &contents,
                                         DeflatePackWriter &writer);
   void AddPart(Part::Source source, uint64_t offset, uint64_t size);
-  absl::StatusOr<std::optional<ObjectPlan>> PlanInner(const Content &content);
+  absl::StatusOr<std::optional<ObjectPlan>> PlanInner(
+      std::span<const Content> inner);
 
   const std::shared_ptr<const Bytes> &zip_;
   ContainerPlanner plan_inner_;
@@ -199,10 +200,10 @@ absl::Status ZipPlanner::Unpack(const bedrock::FileDescriptor &contents,
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::PlanInner(
-    const Content &content) {
+    std::span<const Content> inner) {
   // The headers begin as an archive does, and are none.
-  if (content.bytes == headers_) return std::nullopt;
-  return plan_inner_(content);
+  if (inner[0].bytes == headers_) return std::nullopt;
+  return plan_inner_(inner);
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
@@ -264,10 +265,11 @@ absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
     contents.push_back(
         {.name = "", .bytes = headers_, .is_read_throughout = true});
   }
-  ASSIGN_OR_RETURN(ObjectId contents_id,
-                   PlanContents(plan_, contents, [&](const Content &content) {
-                     return PlanInner(content);
-                   }));
+  ASSIGN_OR_RETURN(
+      ObjectId contents_id,
+      PlanContents(plan_, contents, [&](std::span<const Content> inner) {
+        return PlanInner(inner);
+      }));
 
   std::vector<ObjectId> inputs = {contents_id};
   if (!packed_parts.empty()) {

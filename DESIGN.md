@@ -1242,7 +1242,8 @@ Changing what is stored:
 - `recompress OBJECT|VIEW [--to ENCODING]`: plan and carry out section
   6.5 for the named objects: store the better encoding, prove the round
   trip, report the saving. Does not remove the original; prints what
-  became removable.
+  became removable. Until there are manifests, it takes the path of a
+  disc's `.cue`, `.gdi` or `.ccd` file.
 - `restore OBJECT|VIEW`: make derived objects stored again.
 - `list-loose VIEW` / `list-removable`: print the loose files, or stored
   objects, that a passed `verify` proved redundant, for the operator's

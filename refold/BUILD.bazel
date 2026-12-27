@@ -423,6 +423,7 @@ cc_library(
     srcs = ["store.cc"],
     hdrs = ["store.h"],
     deps = [
+        ":directory",
         ":file_bytes",
         ":file_lock",
         ":hash",
@@ -438,7 +439,6 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@bedrock//bedrock:dirents",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
@@ -468,12 +468,56 @@ cc_library(
         ":functions",
         ":store",
         "//refold/core:bytes",
+        "//refold/core:gate",
         "//refold/core:pieces",
         "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "directory",
+    srcs = ["directory.cc"],
+    hdrs = ["directory.h"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:dirents",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "recompress",
+    srcs = ["recompress.cc"],
+    hdrs = ["recompress.h"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":directory",
+        ":disc_functions",
+        ":disc_set",
+        ":file_bytes",
+        ":planner",
+        ":store",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -485,6 +529,7 @@ cc_binary(
     deps = [
         ":file_bytes",
         ":functions",
+        ":recompress",
         ":store",
         "//refold/core:bytes",
         "//refold/core:recipe",
@@ -753,11 +798,39 @@ cc_test(
 )
 
 cc_test(
+    name = "recompress_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["recompress_test.cc"],
+    data = ["//refold/testonly:discs"],
+    deps = [
+        ":functions",
+        ":recompress",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "refold_main_test",
     size = "small",
     timeout = "short",
     srcs = ["refold_main_test.cc"],
-    data = [":refold"],
+    data = [
+        ":refold",
+        "//refold/testonly:discs",
+    ],
     deps = [
         ":functions",
         ":planner",

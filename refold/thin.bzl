@@ -11,6 +11,7 @@ _CORE = [
     "//refold/core:recipe",
     "//refold:file_bytes",
     "//refold:functions",
+    "//refold:recompress",
     "//refold:store",
     "@nlohmann_json//:json",
     # rules_cc adds it to every program.

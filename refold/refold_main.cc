@@ -33,6 +33,7 @@
 #include "refold/core/recipe.h"
 #include "refold/file_bytes.h"
 #include "refold/functions.h"
+#include "refold/recompress.h"
 #include "refold/store.h"
 
 ABSL_FLAG(std::string, store, "", "the directory of the store");
@@ -40,7 +41,8 @@ ABSL_FLAG(std::string, range, "",
           "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
           "not checked: only a whole object can be");
 ABSL_FLAG(bool, dry_run, false,
-          "for put and restore: say what would be stored, and store nothing");
+          "for put, recompress and restore: say what would be stored, and "
+          "store nothing");
 
 namespace refold {
 namespace {
@@ -76,6 +78,34 @@ absl::Status Put(Store &store, std::string_view path) {
   return WriteLine({{"object", id.Hex()},
                     {"path", bedrock::EscapeBytes(path)},
                     {"size", file->size()}});
+}
+
+absl::Status Recompress(Store &store, std::string_view path) {
+  absl::StatusOr<StoredDisc> disc =
+      RecompressDisc(store, std::string(path),
+                     {.scratch = absl::GetFlag(FLAGS_store),
+                      .dry_run = absl::GetFlag(FLAGS_dry_run)});
+  Json line = {{"disc", bedrock::EscapeBytes(path)}, {"ok", disc.ok()}};
+  if (!disc.ok()) {
+    line["error"] = bedrock::EscapeBytes(disc.status().ToString());
+    RETURN_IF_ERROR(WriteLine(line));
+    return disc.status();
+  }
+  uint64_t size = 0;
+  for (const StoredFile &file : disc->files) {
+    size += file.size;
+    RETURN_IF_ERROR(WriteLine({{"object", file.id.Hex()},
+                               {"name", bedrock::EscapeBytes(file.name)},
+                               {"size", file.size}}));
+  }
+  line["size"] = size;
+  line["stored_size"] = disc->stored_bytes;
+  line["rebuilt_size"] = disc->rebuilt_bytes;
+  line["missing"] = Json::array();
+  for (const std::string &name : disc->missing) {
+    line["missing"].push_back(bedrock::EscapeBytes(name));
+  }
+  return WriteLine(line);
 }
 
 absl::Status Cat(Store &store, std::string_view text) {
@@ -157,11 +187,9 @@ struct Command {
   std::string_view name;
   absl::Status (*run)(Store &store, std::string_view argument);
 };
-constexpr Command kCommands[] = {{"put", Put},
-                                 {"cat", Cat},
-                                 {"explain", Explain},
-                                 {"verify", Verify},
-                                 {"restore", Restore}};
+constexpr Command kCommands[] = {{"put", Put},       {"recompress", Recompress},
+                                 {"cat", Cat},       {"explain", Explain},
+                                 {"verify", Verify}, {"restore", Restore}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
@@ -182,7 +210,8 @@ int Main(Arguments arguments) {
   if (command == std::ranges::end(kCommands)) {
     return Fail(absl::InvalidArgumentError("no such command"), kBadUsage);
   }
-  bool makes_store = command->run == Put && !absl::GetFlag(FLAGS_dry_run);
+  bool makes_store = (command->run == Put || command->run == Recompress) &&
+                     !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
       path, AllFunctions(),
       makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail);
@@ -216,6 +245,7 @@ int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
+      "       refold --store=DIR recompress SHEET...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"
       "       refold --store=DIR verify [OBJECT...]\n"

@@ -166,6 +166,35 @@ TEST_F(RefoldTest, VerifyFindsTheDamagedOnesAndGoesOn) {
   EXPECT_EQ(cat.status, 1);
 }
 
+TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {
+  const std::string kDiscs = "refold/testonly/discs/";
+  ASSERT_OK_AND_ASSIGN(std::string image,
+                       bedrock::ReadFileToString(kDiscs + "full.bin"));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(image)));
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kDiscs + "none.cue",
+                                              kDiscs + "full.cue"}));
+  EXPECT_EQ(result.status, 1);
+  EXPECT_THAT(
+      result.output,
+      AllOf(HasSubstr(absl::StrCat("{\"disc\":\"", kDiscs,
+                                   "none.cue\",\"ok\":false,\"error\":")),
+            HasSubstr(absl::StrCat(
+                "{\"object\":\"", id.Hex(),
+                "\",\"name\":\"full.bin\",\"size\":", image.size(), "}\n")),
+            HasSubstr(absl::StrCat("{\"disc\":\"", kDiscs,
+                                   "full.cue\",\"ok\":true,\"size\":")),
+            testing::EndsWith(absl::StrCat(",\"rebuilt_size\":", image.size(),
+                                           ",\"missing\":[]}\n"))));
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_TRUE(cat.output == image);
+  ASSERT_OK_AND_ASSIGN(cat, Refold({"--range=100000-100010", "cat", id.Hex()}));
+  EXPECT_EQ(cat.output, image.substr(100'000, 10));
+  ASSERT_OK_AND_ASSIGN(Result restore, Refold({"restore", id.Hex()}));
+  EXPECT_EQ(restore.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result verify, Refold({"verify"}));
+  EXPECT_EQ(verify.status, 0);
+}
+
 TEST_F(RefoldTest, SaysWhenItIsNotUnderstood) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   for (const std::vector<std::string> &arguments :

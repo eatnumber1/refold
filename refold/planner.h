@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -34,9 +35,19 @@ struct PlannedPiece {
   std::optional<Making> making;
 };
 
+// For a trial: makes each piece of `file` that has a making, from `objects`
+// instead of a store, and compares it byte for byte. Returns how many bytes
+// that was. kDataLoss, or the error of the making, for a piece that comes out
+// wrong. kInvalidArgument if the pieces do not cover the file exactly, or an
+// input is not in `objects`. A commit does more: it reads what the disk has.
+absl::StatusOr<uint64_t> TryPieces(
+    const std::shared_ptr<const Bytes> &file,
+    std::span<const PlannedPiece> pieces,
+    const absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> &objects);
+
 // One plan, of any number of files that may share what they are made from.
-// It holds each file until Commit, so files that are open on the disk are limited
-// by how many a process may have open.
+// It holds each file until Commit, so files that are open on the disk are
+// limited by how many a process may have open.
 class Planner {
  public:
   // `store` must outlive it.

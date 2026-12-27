@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -102,14 +103,21 @@ absl::StatusOr<WaveSamples> SectorsOf(const CdSheet &sheet, size_t number,
   return sectors;
 }
 
-// Takes the files without `sectors` out of the sheet, with each track that
-// starts in one. What another file has of such a track, its gap, is then the
-// end of the track before.
+// Takes out of the sheet the files without `sectors`, and what it says of
+// places past the end of the others. A track of which something is left, if
+// only its gap, stays.
 void KeepSectors(std::span<const WaveSamples> sectors, CdSheet &sheet) {
   std::vector<uint32_t> numbers;
+  // How many sectors each file has. If they are of two sizes that is not known
+  // here: ChdTracksOf refuses a place past the end.
+  std::vector<uint64_t> counts;
   std::vector<CdSheet::File> kept;
   for (size_t i = 0; i < sectors.size(); ++i) {
     numbers.push_back(static_cast<uint32_t>(kept.size()));
+    uint32_t sector_bytes = SectorBytesOf(sheet, i);
+    counts.push_back(sectors[i].size == 0 ? 0
+                     : sector_bytes == 0  ? std::numeric_limits<uint64_t>::max()
+                                          : sectors[i].size / sector_bytes);
     if (sectors[i].size == 0) continue;
     kept.push_back(sheet.files[i]);
     if (kept.back().kind == CdSheet::FileKind::kAudioFile) {
@@ -119,17 +127,22 @@ void KeepSectors(std::span<const WaveSamples> sectors, CdSheet &sheet) {
   }
   for (CdSheet::Track &track : sheet.tracks) {
     std::erase_if(track.indexes, [&](const CdSheet::Index &index) {
-      return sectors[index.file].size == 0;
+      return index.sector >= counts[index.file];
     });
     for (CdSheet::Index &index : track.indexes) {
       index.file = numbers[index.file];
     }
   }
   std::erase_if(sheet.tracks, [](const CdSheet::Track &track) {
-    return absl::c_none_of(track.indexes, [](const CdSheet::Index &index) {
-      return index.number == 1;
-    });
+    return track.indexes.empty();
   });
+  for (CdSheet::Track &track : sheet.tracks) {
+    if (absl::c_none_of(track.indexes, [](const CdSheet::Index &index) {
+          return index.number == 1;
+        })) {
+      track.indexes.back().number = 1;
+    }
+  }
   sheet.files = std::move(kept);
 }
 

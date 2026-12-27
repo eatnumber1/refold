@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Stores files in a better form than their own (DESIGN.md, "Recompression").
+#ifndef REFOLD_RECOMPRESS_H_
+#define REFOLD_RECOMPRESS_H_
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "refold/core/recipe.h"
+#include "refold/store.h"
+
+namespace refold {
+
+struct StoredFile {
+  // In the directory of the sheet.
+  std::string name;
+  ObjectId id;
+  uint64_t size = 0;
+};
+
+struct StoredDisc {
+  // The sheet, the files that it names, and that of its subchannel data. Each
+  // is an object of the store.
+  std::vector<StoredFile> files;
+  // Those that it names and that are not there, as it writes them, each once.
+  std::vector<std::string> missing;
+  // How many bytes the stored objects have that the files are made from. Those
+  // that the store had before are counted too.
+  uint64_t stored_bytes = 0;
+  // How many bytes of the files were made again from those objects and found to
+  // be the same. The others are stored as they are.
+  uint64_t rebuilt_bytes = 0;
+};
+
+struct RecompressOptions {
+  // A directory with room for the disc's CHD, in a file without a name.
+  std::string scratch;
+  // Whether to only say what would be stored. The files are made again and
+  // compared all the same, from what is in `scratch`.
+  bool dry_run = false;
+};
+
+// Stores the CD image that the sheet at `sheet_path` (.cue, .gdi or .ccd)
+// describes: its sectors as a CHD, and the subchannel data of a CloneCD image
+// in a form of its own. The sheet is kept as it is, and so is each part of a
+// file that a CHD cannot have. A form that is not smaller than what it is of is
+// not used. The store proves that each file comes back byte for byte before it
+// takes any of their recipes; the files themselves stay where they are.
+//
+// A disc that is refused leaves nothing in the store. If the store itself
+// fails, or a file changes meanwhile, what was stored of the disc until then is
+// left over.
+//
+// kInvalidArgument for what is no such sheet, and the errors of PlanDisc for a
+// disc that no CHD can have.
+absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
+                                          const std::string &sheet_path,
+                                          const RecompressOptions &options);
+
+}  // namespace refold
+
+#endif  // REFOLD_RECOMPRESS_H_

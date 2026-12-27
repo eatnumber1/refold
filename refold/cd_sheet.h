@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Reads the text file that says which files make up the image of a CD and where
-// its tracks are: a cue sheet, a GDI or a CloneCD control file. It keeps only
-// that. The rest (titles, catalogue numbers, flags) is in the text file, which
-// is part of the image and has to be stored as it is.
+// its tracks are: a cue sheet, a GDI or a CloneCD control file. The text file
+// is part of the image and has to be stored as it is: nothing here can give it
+// back.
 #ifndef REFOLD_CD_SHEET_H_
 #define REFOLD_CD_SHEET_H_
 
@@ -88,6 +88,25 @@ absl::StatusOr<CdSheet> ParseGdi(std::string_view text);
 // several sessions.
 absl::StatusOr<CdSheet> ParseCcd(std::string_view text,
                                  std::string_view image_name);
+
+// What a cue sheet says about the disc or a track: its title, say.
+struct CueField {
+  // The number of the track, or 0 for the disc.
+  uint32_t track = 0;
+  // The command, in upper case, or the first word of a remark that programs use
+  // as one (REM GENRE).
+  std::string name;
+  // Without the quotes around it. In the encoding of the sheet, which it does
+  // not give.
+  std::string value;
+
+  bool operator==(const CueField &) const = default;
+};
+
+// The fields of a cue sheet in their order, for a list or a search of discs. It
+// passes over what it does not know, so it says nothing about whether the sheet
+// is good: ParseCue does.
+std::vector<CueField> ReadCueFields(std::string_view text);
 
 }  // namespace refold
 

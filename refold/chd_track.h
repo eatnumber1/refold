@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// A track of a CD in a CHD (MAME's compressed disc image), and the line of
+// text that describes it there.
+#ifndef REFOLD_CHD_TRACK_H_
+#define REFOLD_CHD_TRACK_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "refold/cd_sheet.h"
+
+namespace refold {
+
+// A CHD of a CD has frames of a sector and its subchannel data, 8 to a hunk,
+// which is what is compressed together. A shorter sector has zeros after it.
+inline constexpr size_t kChdSectorBytes = 2352;
+inline constexpr size_t kChdFrameBytes = kChdSectorBytes + 96;
+inline constexpr size_t kChdHunkFrames = 8;
+inline constexpr size_t kChdHunkBytes = kChdFrameBytes * kChdHunkFrames;
+// Each track is filled up to a multiple of this many frames.
+inline constexpr uint64_t kChdTrackPadding = 4;
+inline constexpr size_t kChdMaxTracks = 99;
+// Far more than the 450,000 sectors that a CD's addresses reach. It bounds the
+// memory that the map of a damaged file can ask for.
+inline constexpr uint64_t kChdMaxFrames = uint64_t{1} << 24;
+
+struct ChdTrack {
+  CdSheet::TrackType type = CdSheet::TrackType::kAudio;
+  uint32_t sector_bytes = 0;
+  // The sectors that the image has of the track.
+  uint64_t sectors = 0;
+  // The gap before the track, and whether `sectors` begins with it.
+  uint64_t pregap = 0;
+  bool pregap_in_image = false;
+  uint64_t postgap = 0;
+
+  uint64_t image_bytes() const { return sectors * sector_bytes; }
+  uint64_t padded_frames() const {
+    return (sectors + kChdTrackPadding - 1) / kChdTrackPadding *
+           kChdTrackPadding;
+  }
+
+  bool operator==(const ChdTrack &) const = default;
+};
+
+// The text for the track with the number `number`. kInvalidArgument for a
+// track that a CHD cannot describe.
+absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
+                                           const ChdTrack &track);
+
+// The track of such a text. kDataLoss if it is not one, or not for `number`;
+// kUnimplemented for a track with subchannel data.
+absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text);
+
+// The tracks of a sheet whose files have the lengths `file_bytes`. Their image
+// is the bytes of those files, one after the other: a gap at the end of the
+// file before its track is in the image too. kUnimplemented for files that are
+// not of little-endian sectors, tracks with subchannel data or of a mode that
+// the sheet does not give, bytes that belong to no track, and a track with one
+// gap in a file and another that is not.
+absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
+    const CdSheet &sheet, std::span<const uint64_t> file_bytes);
+
+}  // namespace refold
+
+#endif  // REFOLD_CHD_TRACK_H_

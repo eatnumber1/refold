@@ -7,6 +7,7 @@ bazel_dep(name = "flac", version = "1.5.0.bcr.1")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.3")
 bazel_dep(name = "rules_cc", version = "0.2.25")
+bazel_dep(name = "zlib", version = "1.3.2")
 bazel_dep(name = "zstd", version = "1.5.7.bcr.3")
 
 # bedrock: system calls, Status helpers and escaping, and the compiler
@@ -54,4 +55,23 @@ http_archive(
     build_file = "//third_party/7zip:BUILD.7zip",
     sha256 = "dc99eff5008f1ab79bd7084c68513701547a808a89502bf4133683535ab3c695",
     urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-linux-x64.tar.xz"],
+)
+
+# Reads CHD, a compressed format of disc images (third_party/libchdr/README.md).
+http_archive(
+    name = "libchdr",
+    build_file = "//third_party/libchdr:BUILD.libchdr",
+    sha256 = "f38fb1b3e907c8927271a57ad6e3c02347eaa2d5803f910880b4b3c3021b3657",
+    strip_prefix = "libchdr-93d8c239ff0d4e8d7722985992649fce12d2463b",
+    urls = ["https://github.com/rtissera/libchdr/archive/93d8c239ff0d4e8d7722985992649fce12d2463b.tar.gz"],
+)
+
+# chdman, MAME's tool for CHD, which tests compare with
+# (third_party/mame/README.md).
+http_archive(
+    name = "mame",
+    build_file = "//third_party/mame:BUILD.mame",
+    sha256 = "cffd615ec2e7a1c708a75ef52593f84b501ff792ebfa553bde0e20ccd5f30d07",
+    strip_prefix = "mame-mame0283",
+    urls = ["https://github.com/mamedev/mame/archive/refs/tags/mame0283.tar.gz"],
 )

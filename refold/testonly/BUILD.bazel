@@ -6,6 +6,68 @@ package(
     default_visibility = ["//refold:__pkg__"],
 )
 
+# The files of each cue sheet in discs/, in its order, and how many sectors
+# each has.
+DISCS = {
+    "full": {"full.bin": 230},
+    "gapless": {
+        "gapless_1.bin": 101,
+        "gapless_2.bin": 90,
+    },
+    "gaps": {
+        "gaps_1.bin": 90,
+        "gaps_2.bin": 119,
+    },
+    "hidden_track": {"hidden_track.bin": 310},
+    "mixed": {"mixed.bin": 156},
+}
+
+[
+    genrule(
+        name = name + "_disc",
+        srcs = ["discs/" + name + ".cue"],
+        outs = ["discs/" + file for file in files],
+        cmd = "$(execpath :make_disc) $< " + " ".join([
+            "{} $(execpath discs/{})".format(sectors, file)
+            for file, sectors in files.items()
+        ]),
+        tools = [":make_disc"],
+    )
+    for name, files in DISCS.items()
+]
+
+cc_binary(
+    name = "make_disc",
+    srcs = ["make_disc_main.cc"],
+    deps = [
+        "//refold:cd_sector",
+        "//refold:cd_sheet",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+cc_library(
+    name = "fake_disc",
+    srcs = ["fake_disc.cc"],
+    hdrs = ["fake_disc.h"],
+    data = glob(["discs/*.cue"]) + [name + "_disc" for name in DISCS],
+    deps = [
+        "//refold:cd_sheet",
+        "//refold:chd_track",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
 cc_binary(
     name = "make_members",
     srcs = ["make_members_main.cc"],

@@ -1,7 +1,8 @@
 # LZMA SDK
 
 The C decoders (LZMA, LZMA2, PPMd, BCJ2, Delta and the branch filters) and the
-7z header parser that `//refold` uses, unmodified.
+7z header parser that `//refold` uses, with the LZMA encoder, SHA-1 and
+SHA-256 for CHD, unmodified.
 
 ## Pin
 

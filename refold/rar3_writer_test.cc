@@ -18,6 +18,7 @@
 #include "bedrock/span_of.h"
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
+#include "refold/rar3_code_lengths.h"
 #include "refold/rar3_decoder.h"
 #include "refold/rar3_format.h"
 #include "refold/rar3_ppmd_writer.h"
@@ -287,6 +288,108 @@ TEST(Rar3WriterTest, RefusesHeadersThatNoFileCanHave) {
   EXPECT_THAT(
       writer.PutPpmdBlock({.flags = kRar3PpmdNewModel | 7, .mebibytes = 256}),
       StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// Keeps the steps that a decoder tells of.
+class StepKeeper : public Rar3Listener {
+ public:
+  void OnLzBlock(const Rar3LzHeader & /*header*/) override {}
+  void OnPpmdBlock(const Rar3PpmdHeader & /*header*/) override {}
+  void OnStep(const Rar3Step &step) override { steps.push_back(step); }
+  void OnFilter(std::span<const uint8_t> /*call*/) override {}
+
+  std::vector<Rar3Step> steps;
+};
+
+// Writes a file of `steps`, and expects that a decoder reads the same.
+void ExpectReadBack(std::vector<Rar3Step> steps) {
+  steps.push_back({.kind = Rar3Step::Kind::kLzEnd});
+  Rar3LzHeader header = PlainHeader();
+  // Each length in 5 bits, or 4.
+  Rar3RunCode code;
+  for (size_t i = 0; i < code.size(); ++i) code[i] = i < 12 ? 4 : 5;
+  ASSERT_TRUE(SpellRar3Lengths(
+      /*keep=*/false, code,
+      Rar3LengthRuns(header.lengths, {}, /*keep=*/false), header.spelling));
+  Rar3Writer writer;
+  writer.Begin(/*solid=*/false);
+  ASSERT_THAT(writer.PutLzBlock(header), IsOk());
+  size_t size = 0;
+  for (const Rar3Step &step : steps) {
+    ASSERT_THAT(writer.PutStep(step), IsOk());
+    size += step.length;
+  }
+  writer.End(0);
+  std::string packed(writer.out().begin(), writer.out().end());
+  StringSource source(packed);
+  Rar3Decoder decoder;
+  StepKeeper keeper;
+  decoder.set_listener(&keeper);
+  decoder.Begin(source, size, /*solid=*/false);
+  std::vector<uint8_t> buffer(size_t{1} << 20);
+  while (true) {
+    absl::StatusOr<size_t> count = decoder.Read(buffer);
+    ASSERT_THAT(count, IsOk());
+    if (*count == 0) break;
+  }
+  ASSERT_EQ(keeper.steps.size(), steps.size());
+  for (size_t i = 0; i < steps.size(); ++i) {
+    const Rar3Step &read = keeper.steps[i];
+    ASSERT_TRUE(read.kind == steps[i].kind && read.value == steps[i].value &&
+                read.same_low == steps[i].same_low &&
+                read.length == steps[i].length &&
+                read.distance == steps[i].distance)
+        << "step " << i << ": length " << read.length << " and distance "
+        << read.distance << ", not " << steps[i].length << " and "
+        << steps[i].distance;
+  }
+}
+
+TEST(Rar3WriterTest, EveryDistanceIsReadBack) {
+  std::vector<Rar3Step> steps;
+  steps.reserve(kRar3Window);
+  for (uint32_t distance = 1; distance <= kRar3Window; ++distance) {
+    steps.push_back({.kind = Rar3Step::Kind::kMatch,
+                     .length = kRar3MatchLength + Rar3FarLength(distance),
+                     .distance = distance});
+  }
+  ExpectReadBack(std::move(steps));
+}
+
+TEST(Rar3WriterTest, EveryOtherStepIsReadBack) {
+  using Kind = Rar3Step::Kind;
+  std::vector<Rar3Step> steps;
+  for (uint32_t byte = 0; byte < 256; ++byte) {
+    steps.push_back({.value = static_cast<uint8_t>(byte), .length = 1});
+  }
+  for (uint32_t distance = 1; distance <= kRar3ShortDistances; ++distance) {
+    steps.push_back({.kind = Kind::kShort,
+                     .length = kRar3ShortLength,
+                     .distance = distance});
+  }
+  // The last four distances are 4, 3, 2 and 1 before each match again.
+  for (uint32_t more = 0; more < kRar3LengthValues; ++more) {
+    for (uint32_t distance : {1U, 0x2000U, 0x40000U}) {
+      steps.push_back(
+          {.kind = Kind::kMatch,
+           .length = kRar3MatchLength + Rar3FarLength(distance) + more,
+           .distance = distance});
+      steps.push_back({.kind = Kind::kRepeat,
+                       .length = steps.back().length,
+                       .distance = distance});
+    }
+    for (uint8_t old = 0; old < 4; ++old) {
+      for (uint32_t distance = 1; distance <= 4; ++distance) {
+        steps.push_back(
+            {.kind = Kind::kMatch, .length = 3, .distance = distance});
+      }
+      steps.push_back({.kind = Kind::kOldDistance,
+                       .value = old,
+                       .length = kRar3OldLength + more,
+                       .distance = 4U - old});
+    }
+  }
+  ExpectReadBack(std::move(steps));
 }
 
 // Two matches that say their low bits, and then as many as say them no more and

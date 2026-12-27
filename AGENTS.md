@@ -102,6 +102,10 @@ These rules are refold's own.
 - [Tests use fake data](docs/rules/data/fake-test-data.md): A test must use fake
   data. A test must not use private data. A Bazel target should generate the
   fake data.
+- [Real programs make the test archives](docs/rules/data/real-programs.md): A
+  Bazel target must make each test archive with the real program of the archive
+  format. The build must pin the real program by hash. When a test uses a
+  stand-in, the test must state the reason.
 - [No binary files](docs/rules/data/no-binary-files.md): A commit must not add a
   binary file without the approval of russ.
 

@@ -61,6 +61,7 @@ These rules are refold's own.
 
 <!-- rule: data/private-data -->
 <!-- rule: data/fake-test-data -->
+<!-- rule: data/real-programs -->
 <!-- rule: data/no-binary-files -->
 
 ## What protects the machine

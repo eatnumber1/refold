@@ -2,16 +2,20 @@
 #include "refold/member_scanner.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -20,6 +24,8 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
+#include "refold/cd_image_scanner.h"
+#include "refold/cd_sector.h"
 #include "refold/hash.h"
 #include "refold/testonly/test_archives.h"
 
@@ -50,9 +56,9 @@ TEST(MemberScannerTest, TakesTheMembersApartHoweverTheyArrive) {
   ASSERT_OK_AND_ASSIGN(std::string archive,
                        bedrock::ReadFileToString(TestFilePath("ppmd.7z")));
   std::vector<Member> members = {
-      {.size = 5, .crc32 = 0x3610A686},
-      {.size = archive.size(), .crc32 = std::nullopt},
-      {.size = 1, .crc32 = std::nullopt}};
+      {.size = 5, .crc32 = 0x3610A686, .name_end = {}},
+      {.size = archive.size(), .crc32 = {}, .name_end = {}},
+      {.size = 1, .crc32 = {}, .name_end = {}}};
   std::string data = "hello" + archive + "!";
   Blake3 hash;
   hash.Update(bedrock::BlobOf(archive));
@@ -80,19 +86,77 @@ TEST(MemberScannerTest, TakesTheMembersApartHoweverTheyArrive) {
 }
 
 TEST(MemberScannerTest, AWrongCrc32IsAnError) {
-  EXPECT_THAT(Scan("hello", {{.size = 5, .crc32 = 1}}, 5),
+  EXPECT_THAT(Scan("hello", {{.size = 5, .crc32 = 1, .name_end = {}}}, 5),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(MemberScannerTest, TheCopiesTogetherAreNoLongerThanTheLimit) {
   std::string archive = "7z\xBC\xAF\x27\x1C";
-  Member member = {.size = archive.size(), .crc32 = std::nullopt};
+  Member member = {.size = archive.size(), .crc32 = {}, .name_end = {}};
   ASSERT_OK_AND_ASSIGN(
       std::vector<MemberReport> reports,
       Scan(archive + archive, {member, member}, 100, 2 * archive.size() - 1));
   ASSERT_THAT(reports, SizeIs(2));
   EXPECT_THAT(*reports[0].archive, IsOk());
   EXPECT_THAT(*reports[1].archive, StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
+  // A data sector, and a track of audio that only its name shows.
+  std::vector<uint8_t> payload(CdPayloadBytes(CdSectorKind::kMode1), 7);
+  std::string image(2 * kCdSectorBytes, '\0');
+  std::array<uint8_t, kCdSectorBytes> sector{};
+  ASSERT_THAT(RebuildCdSector(CdSectorKind::kMode1, {0, 2, 0}, payload, sector),
+              IsOk());
+  absl::c_copy(sector, image.begin());
+  std::string audio(kCdSectorBytes, '\0');
+  std::vector<Member> members = {
+      {.size = 1, .crc32 = {}, .name_end = ".bin"},
+      {.size = image.size(), .crc32 = {}, .name_end = ".xyz"},
+      {.size = audio.size(), .crc32 = {}, .name_end = ".BIN"},
+      {.size = audio.size(), .crc32 = {}, .name_end = ".xyz"},
+      {.size = 2448, .crc32 = {}, .name_end = ".img"}};
+  std::string data = absl::StrCat(
+      "x", image, audio, audio, std::string_view(audio), std::string(96, '\0'));
+  for (size_t piece : std::vector<size_t>{1, 5, 1000, data.size()}) {
+    ASSERT_OK_AND_ASSIGN(std::vector<MemberReport> reports,
+                         Scan(data, members, piece));
+    ASSERT_THAT(reports, SizeIs(5));
+    EXPECT_FALSE(reports[0].cd_image.has_value());
+    ASSERT_TRUE(reports[1].cd_image.has_value());
+    ASSERT_THAT(*reports[1].cd_image, IsOk());
+    EXPECT_EQ((*reports[1].cd_image)->mode1.exact, 1) << piece;
+    EXPECT_EQ((*reports[1].cd_image)->silent_sectors, 1);
+    ASSERT_TRUE(reports[2].cd_image.has_value());
+    ASSERT_THAT(*reports[2].cd_image, IsOk());
+    EXPECT_EQ((*reports[2].cd_image)->silent_sectors, 1);
+    EXPECT_FALSE(reports[2].may_have_subchannels);
+    EXPECT_FALSE(reports[3].cd_image.has_value());
+    EXPECT_FALSE(reports[4].cd_image.has_value());
+    EXPECT_TRUE(reports[4].may_have_subchannels);
+  }
+}
+
+TEST(MemberScannerTest, CountsMembersPastThoseItLists) {
+  std::vector<Member> members(kMostListedMembers + 2,
+                              {.size = 1, .crc32 = {}, .name_end = {}});
+  std::string data(members.size(), 'x');
+  std::string archive = "7z\xBC\xAF\x27\x1C";
+  members.push_back({.size = archive.size(), .crc32 = {}, .name_end = {}});
+  data += archive;
+  Spool spool = {.directory = ::testing::TempDir(), .limit = 100};
+  MemberScanner scanner(members, spool);
+  ASSERT_THAT(scanner.Update(bedrock::BlobOf(data)), IsOk());
+  std::vector<MemberReport> reports = scanner.TakeReports();
+  // The archive is listed all the same.
+  ASSERT_THAT(reports, SizeIs(kMostListedMembers + 1));
+  EXPECT_TRUE(reports.back().archive.has_value());
+  std::vector<MemberCount> more = scanner.TakeMoreMembers();
+  ASSERT_THAT(more, SizeIs(1));
+  EXPECT_EQ(more[0].type.name, "text");
+  EXPECT_EQ(more[0].members, 2);
+  EXPECT_EQ(more[0].bytes, 2);
+  EXPECT_EQ(more[0].size_bits, 1);
 }
 
 }  // namespace

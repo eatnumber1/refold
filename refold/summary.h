@@ -71,6 +71,22 @@ class Summary {
     Count short_blocks;
     absl::btree_map<std::string, IndexTotals> by_method;
   };
+  struct CdTotals {
+    uint64_t images = 0;
+    uint64_t audio_images = 0;
+    uint64_t with_subchannels = 0;
+    uint64_t with_trailing_bytes = 0;
+    uint64_t failed = 0;
+    // Named and sized like an image with subchannel data, but not scanned.
+    uint64_t maybe = 0;
+    uint64_t silent = 0;
+    uint64_t big_endian = 0;
+    uint64_t flac_bytes = 0;
+    uint64_t in_place = 0;
+    uint64_t address_jumps = 0;
+    // By kind: all, and those that can be rebuilt.
+    absl::btree_map<std::string_view, std::pair<uint64_t, uint64_t>> sectors;
+  };
   // The archives that were given, or those inside others.
   struct Totals {
     uint64_t archives = 0;
@@ -100,6 +116,7 @@ class Summary {
     std::array<Count, 33> member_sizes;
     // By kind and type.
     absl::btree_map<std::pair<std::string, std::string>, Count> types;
+    CdTotals cd;
   };
 
   static void AddArchiveTo(Totals &totals, const Json &archive);
@@ -108,6 +125,10 @@ class Summary {
   static void AddSpacing(Totals &totals, const std::string &method,
                          uint64_t unpacked, const Json &spacing);
   void AddMember(Totals &totals, const Json &member);
+  static void CountMembers(Totals &totals, const Json &type, uint64_t size_bits,
+                           Count members);
+  static void AddCdImage(Totals &totals, const Json &image);
+  static std::string CdMarkdown(const CdTotals &cd);
   static std::string MarkdownOf(const Totals &totals);
 
   Totals given_;

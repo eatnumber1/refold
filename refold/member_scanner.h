@@ -6,16 +6,20 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/container/btree_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
+#include "refold/cd_image_scanner.h"
 #include "refold/content_type.h"
 #include "refold/hash.h"
 #include "refold/sdk.h"
@@ -30,6 +34,19 @@ struct MemberReport {
   ContentType type;
   // A copy of a member that is a 7z archive, or why there is none.
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> archive;
+  // Of a member that MayBeRawCdImage.
+  std::optional<absl::StatusOr<CdImageCounts>> cd_image;
+  // Whether it is not one of those, but is named like one and as long as whole
+  // sectors with their subchannel data.
+  bool may_have_subchannels = false;
+};
+
+// Members of one type whose sizes have the same number of bits.
+struct MemberCount {
+  ContentType type;
+  int size_bits = 0;
+  uint64_t members = 0;
+  uint64_t bytes = 0;
 };
 
 // Where the copies go: files without a name in `directory`, of at most
@@ -38,6 +55,10 @@ struct Spool {
   std::string directory;
   uint64_t limit = 0;
 };
+
+// The members of a block that are reported one by one. The others are only
+// counted, but for archives and CD images.
+inline constexpr size_t kMostListedMembers = 100'000;
 
 class MemberScanner {
  public:
@@ -48,23 +69,33 @@ class MemberScanner {
   // The next bytes of the block. kDataLoss if a member does not match.
   absl::Status Update(std::span<const uint8_t> data);
 
+  // The bytes of the complete members that have a CRC-32.
+  uint64_t checked_bytes() const { return checked_bytes_; }
+  std::vector<MemberCount> TakeMoreMembers();
   // Of the members that are complete.
   std::vector<MemberReport> TakeReports() { return std::move(reports_); }
 
  private:
   void Copy(std::span<const uint8_t> data);
+  void ScanCdImage(std::span<const uint8_t> data);
   absl::Status Complete();
 
   std::span<const Member> members_;
   const Spool &spool_;
   uint64_t spool_left_;
   std::vector<MemberReport> reports_;
+  // By the type's name and the size's bits.
+  absl::btree_map<std::pair<std::string_view, int>, MemberCount> more_;
+  uint64_t checked_bytes_ = 0;
   // Of the member that is not complete.
   uint64_t done_ = 0;
   Crc32 crc32_;
   Blake3 blake3_;
   std::vector<uint8_t> front_;
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> copy_;
+  // Set, null if it is none, once the member is known to be one or not.
+  std::optional<std::unique_ptr<CdImageScanner>> cd_scanner_;
+  absl::Status cd_status_;
 };
 
 }  // namespace refold

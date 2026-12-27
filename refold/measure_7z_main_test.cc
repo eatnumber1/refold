@@ -7,11 +7,13 @@
 #include <limits.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstddef>
+#include <cstdio>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -133,14 +135,15 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
   // Names with a new line, and with a byte that is not UTF-8.
   std::string line_break = absl::StrCat(directory, "/a\nb.7z");
   std::string not_text = absl::StrCat(directory, "/\xFF.7z");
+  std::string not_text_either = absl::StrCat(directory, "/\xFE.7z");
   std::string gone = absl::StrCat(directory, "/gone\xFF.7z");
-  for (const std::string &path : {line_break, not_text}) {
+  for (const std::string &path : {line_break, not_text, not_text_either}) {
     ASSERT_THAT(bedrock::WriteStringToFile(path, bytes), IsOk());
   }
   std::string list = absl::StrCat(directory, "/list");
   ASSERT_THAT(bedrock::WriteStringToFile(
-                  list, absl::StrJoin({line_break, not_text, gone,
-                                       TestFilePath("lzma.7z")},
+                  list, absl::StrJoin({line_break, not_text, not_text_either,
+                                       gone, TestFilePath("lzma.7z")},
                                       std::string_view("\0", 1))),
               IsOk());
   ASSERT_OK_AND_ASSIGN(
@@ -148,7 +151,7 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
       Measure7z({absl::StrCat("--paths_from=", list), "--jobs=3",
                  "--memory=40MiB", TestFilePath("ppmd.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output, AllOf(HasSubstr("5 archives, 4 blocks measured"),
+  EXPECT_THAT(run.output, AllOf(HasSubstr("6 archives, 5 blocks measured"),
                                 HasSubstr("| input or output | 1 | 0 |"),
                                 Not(HasSubstr("gone"))));
 }
@@ -234,6 +237,48 @@ TEST(Measure7zTest, ResultsThatCannotBeWrittenEndTheRunWithItsSummary) {
   EXPECT_THAT(run->output,
               AllOf(HasSubstr("1 archives, 1 blocks measured"),
                     HasSubstr("The run was stopped before the end.")));
+}
+
+TEST(Measure7zTest, AFileThatIsNoRegularOneDoesNotStopIt) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string fifo = absl::StrCat(directory, "/fifo");
+  ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
+                       Measure7z({fifo, TestFilePath("copy.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  EXPECT_THAT(run.output, AllOf(HasSubstr("2 archives, 1 blocks measured"),
+                                HasSubstr("| not 7z | 1 | 0 |")));
+}
+
+TEST(Measure7zTest, AnArchiveThatWasAwayIsNotMeasuredAgain) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  std::string path = absl::StrCat(directory, "/a.7z");
+  std::string away = absl::StrCat(directory, "/away");
+  ASSERT_OK_AND_ASSIGN(std::string bytes,
+                       bedrock::ReadFileToString(TestFilePath("copy.7z")));
+  ASSERT_THAT(bedrock::WriteStringToFile(path, bytes), IsOk());
+  std::string list = absl::StrCat(directory, "/list");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, path), IsOk());
+  std::string from = absl::StrCat("--paths_from=", list);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first, Measure7z({json, from}));
+  ASSERT_EQ(std::rename(path.c_str(), away.c_str()), 0);
+  ASSERT_THAT(Measure7z({json, from}), IsOk());
+  ASSERT_EQ(std::rename(away.c_str(), path.c_str()), 0);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun last, Measure7z({json, from}));
+  EXPECT_EQ(WEXITSTATUS(last.wait_status), 0);
+  EXPECT_EQ(last.output, first.output);
+  ASSERT_OK_AND_ASSIGN(
+      std::string records,
+      bedrock::ReadFileToString(absl::StrCat(directory, "/out.json")));
+  std::vector<std::string> blocks = absl::StrSplit(records, "\"block\":");
+  EXPECT_EQ(blocks.size(), 2);
 }
 
 TEST(Measure7zTest, ADirectoryThatCannotBeSearchedIsCounted) {

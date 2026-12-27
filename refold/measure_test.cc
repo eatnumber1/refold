@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -80,6 +81,9 @@ TEST(MeasureBlockTest, MeasuresOnlySpacingsShorterThanTheBlock) {
                               Field(&IndexSize::full_window_bytes, 6 * 65'536),
                               Field(&IndexSize::needed_bytes, Gt(0)),
                               Field(&IndexSize::state_bytes, 6 * 16'304))))));
+  const IndexSize &index = report.spacings[0].index;
+  EXPECT_GT(index.largest_bytes, index.TotalBytes() / 6);
+  EXPECT_LT(index.largest_bytes, index.TotalBytes() / 2);
 }
 
 TEST(MeasureBlockTest, StoredChunksNeedNoProbabilities) {
@@ -150,7 +154,7 @@ absl::StatusOr<uint64_t> BytesRead() {
 
 TEST(MeasureBlockTest, ReadsEachPackedByteOnce) {
   // BCJ2 has four streams, two of them through LZMA decoders of their own.
-  for (std::string_view name : {"lzma2.7z", "bcj2.7z", "ppmd.7z"}) {
+  for (std::string_view name : {"lzma2.7z", "bcj2.7z", "ppmd.7z", "long.7z"}) {
     ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile(name));
     ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
     ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
@@ -161,6 +165,15 @@ TEST(MeasureBlockTest, ReadsEachPackedByteOnce) {
     // The file of the count is itself read, in less than this.
     EXPECT_LT(after - before, block.packed_size + 1000) << name;
   }
+}
+
+TEST(MeasureBlockTest, StopsInTheMiddleOfABlock) {
+  bedrock::TerminationFlag stop;
+  // It takes seconds to measure, and no longer to start this than that.
+  std::thread stopper([&] { stop.Set(); });
+  EXPECT_THAT(Measure("long.7z", {8 * 1024 * kKibi}, stop),
+              StatusIs(absl::StatusCode::kCancelled));
+  stopper.join();
 }
 
 TEST(MeasureBlockTest, HashesThePackedStreams) {

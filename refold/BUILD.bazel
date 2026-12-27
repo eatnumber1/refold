@@ -8,6 +8,7 @@ cc_library(
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
     deps = [
+        "@absl//absl/hash",
         ":sdk",
         "@absl//absl/algorithm:container",
         "@absl//absl/cleanup",
@@ -257,6 +258,9 @@ cc_library(
     srcs = ["member_scanner.cc"],
     hdrs = ["member_scanner.h"],
     deps = [
+        ":cd_image_scanner",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
         ":archive_7z",
         ":content_type",
         ":hash",
@@ -273,6 +277,7 @@ cc_library(
     srcs = ["survey.cc"],
     hdrs = ["survey.h"],
     deps = [
+        ":cd_image_scanner",
         ":archive_7z",
         ":block_decoder",
         ":byte_source",
@@ -298,6 +303,7 @@ cc_library(
     srcs = ["journal.cc"],
     hdrs = ["journal.h"],
     deps = [
+        "@bedrock//bedrock:fd_raw",
         ":byte_source",
         ":survey",
         "@absl//absl/base:core_headers",
@@ -320,6 +326,7 @@ cc_library(
     srcs = ["summary.cc"],
     hdrs = ["summary.h"],
     deps = [
+        ":cd_sector",
         ":survey",
         "@absl//absl/container:btree",
         "@absl//absl/strings",
@@ -576,6 +583,10 @@ cc_test(
     timeout = "short",
     srcs = ["member_scanner_test.cc"],
     deps = [
+        ":cd_image_scanner",
+        ":cd_sector",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/strings",
         ":archive_7z",
         ":hash",
         ":member_scanner",
@@ -598,6 +609,8 @@ cc_test(
     timeout = "short",
     srcs = ["survey_test.cc"],
     deps = [
+        ":archive_7z",
+        ":checkpoint_meter",
         ":measure",
         ":memory_budget",
         ":survey",
@@ -643,6 +656,28 @@ cc_test(
     deps = [
         ":summary",
         ":survey",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "measure_memory_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["measure_memory_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":measure",
+        ":memory_budget",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
         "@googletest//:gtest_main",
     ],
 )

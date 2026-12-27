@@ -17,6 +17,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/hash/hash.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/span_of.h"
@@ -90,6 +91,25 @@ bool AllCodersReached(const Block &block) {
   return reached.size() == block.coders.size();
 }
 
+// The name of file `index`.
+std::u16string NameOf(const CSzArEx &archive, size_t index) {
+  // With the 0 at its end.
+  std::vector<UInt16> units(SzArEx_GetFileNameUtf16(&archive, index, nullptr));
+  SzArEx_GetFileNameUtf16(&archive, index, units.data());
+  units.pop_back();
+  return std::u16string(units.begin(), units.end());
+}
+
+std::string NameEnd(std::u16string_view name) {
+  constexpr size_t kLength = 4;
+  name.remove_prefix(name.size() - std::min(name.size(), kLength));
+  std::string end;
+  for (char16_t unit : name) {
+    end.push_back(unit < 0x80 ? static_cast<char>(unit) : '?');
+  }
+  return end;
+}
+
 std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
   // The SDK makes none of the tables below for a header that lists no files.
   if (archive.NumFiles == 0) return {};
@@ -109,11 +129,13 @@ std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
   for (size_t i = first_file[folder]; i < first_file[folder + 1]; ++i) {
     // An empty file or a directory stands between the files of a block.
     if (folder_of[i] != folder) continue;
-    Member member = {.size = positions[i + 1] - positions[i], .crc32 = {}};
+    Member member = {.size = positions[i + 1] - positions[i],
+                     .crc32 = {},
+                     .name_end = NameEnd(NameOf(archive, i))};
     if (!has_crc.empty() && (has_crc[i / 8] & (0x80U >> (i % 8))) != 0) {
       member.crc32 = crcs[i];
     }
-    members.push_back(member);
+    members.push_back(std::move(member));
   }
   return members;
 }
@@ -218,16 +240,13 @@ ArchiveFacts FactsOf(const CSzArEx &archive) {
   facts.empty_files =
       static_cast<uint64_t>(absl::c_count(folder_of, kNoFolder)) -
       facts.directories;
-  absl::flat_hash_set<std::u16string> names;
+  // Hashes, as there may be millions of names. Two different names with the
+  // same 64 bits are too rare to matter to a count.
+  absl::flat_hash_set<size_t> names;
   for (size_t i = 0; i < archive.NumFiles; ++i) {
-    // With the 0 at its end.
-    size_t length = SzArEx_GetFileNameUtf16(&archive, i, nullptr);
-    std::vector<UInt16> units(length);
-    SzArEx_GetFileNameUtf16(&archive, i, units.data());
-    units.pop_back();
-    std::u16string name(units.begin(), units.end());
+    std::u16string name = NameOf(archive, i);
     if (IsUnsafeName(name)) ++facts.unsafe_names;
-    if (!names.insert(std::move(name)).second) ++facts.duplicate_names;
+    if (!names.insert(absl::HashOf(name)).second) ++facts.duplicate_names;
   }
   return facts;
 }

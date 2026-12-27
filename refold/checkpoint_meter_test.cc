@@ -285,5 +285,26 @@ TEST(CheckpointMeterTest, ACheckpointThatTheStoreCannotHoldIsNotCompressed) {
   EXPECT_LT(meter->index_size().compressed_from_bytes, 600);
 }
 
+TEST(CheckpointMeterTest, TheMetersOfAStreamShareTheStore) {
+  absl::StatusOr<std::unique_ptr<NeededByteStore>> store =
+      NeededByteStore::Create(8'000);
+  ASSERT_THAT(store, IsOk());
+  uint64_t compressed = 0;
+  std::vector<CheckpointMeter> meters;
+  for (int i = 0; i < 2; ++i) {
+    absl::StatusOr<CheckpointMeter> meter =
+        CheckpointMeter::Create(10'000, 10'000, 20'000, store->get());
+    ASSERT_THAT(meter, IsOk());
+    meters.push_back(*std::move(meter));
+  }
+  for (CheckpointMeter &meter : meters) Read(meter, 10'000, 9'000, 5'000);
+  for (CheckpointMeter &meter : meters) {
+    meter.Finish();
+    compressed += meter.index_size().compressed_checkpoints;
+  }
+  // One of the two fits.
+  EXPECT_EQ(compressed, 1);
+}
+
 }  // namespace
 }  // namespace refold

@@ -48,6 +48,9 @@ struct BlockReport {
   // LZMA2 stream; the others need no checkpoint or cannot have a small one.
   std::vector<SpacingReport> spacings;
   std::vector<MemberReport> members;
+  // Of the members that are not in `members`, as a list of them all would take
+  // too much memory.
+  std::vector<MemberCount> more_members;
   // The BLAKE3 of each packed stream, in the order of Block::inputs.
   std::vector<std::string> packed_hashes;
 };

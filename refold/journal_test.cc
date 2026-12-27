@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/journal.h"
 
+// NOLINTNEXTLINE(modernize-deprecated-headers): the SIG* names' header.
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include <cstdint>
@@ -67,6 +70,7 @@ TEST_F(JournalTest, AnotherRunGoesOnFromWhatIsFinished) {
   EXPECT_FALSE(journal->IsFinished(Version()));
   ASSERT_THAT(journal->AddArchive(Version(), {{"files", 2}}), IsOk());
   EXPECT_TRUE(journal->IsFinished(Version()));
+  journal.reset();
   ASSERT_OK_AND_ASSIGN(journal, Open());
   EXPECT_TRUE(journal->IsFinished(Version()));
   // Its names are for the owner alone.
@@ -121,6 +125,78 @@ TEST_F(JournalTest, ALineThatWasCutShortIsWrittenAgain) {
   }
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
   EXPECT_THAT(journal->FindBlock(Version(), 1), IsOkAndHolds(Json{{"n", 3}}));
+}
+
+TEST_F(JournalTest, AFailureToOpenAFileLosesNothingOfIt) {
+  std::vector<Json> archives;
+  auto collect = [&](const Journal &journal) {
+    archives.clear();
+    return journal.ForEachArchive(
+        [&](const Json &archive) { archives.push_back(archive); },
+        [](const Json &) {});
+  };
+  Json failure = {{"reason", "input or output"}};
+  {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+    ASSERT_THAT(journal->AddBlock(Version(), 0, {{"n", 1}}), IsOk());
+    ASSERT_THAT(journal->AddFailure(Version().path, failure), IsOk());
+  }
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+  EXPECT_THAT(journal->FindBlock(Version(), 0), IsOkAndHolds(Json{{"n", 1}}));
+  ASSERT_THAT(collect(*journal), IsOk());
+  EXPECT_THAT(archives, UnorderedElementsAre(failure));
+  ASSERT_THAT(journal->AddArchive(Version(), {{"files", 1}}), IsOk());
+  // Nor does it hide what was finished.
+  ASSERT_THAT(journal->AddFailure(Version().path, failure), IsOk());
+  EXPECT_TRUE(journal->IsFinished(Version()));
+  ASSERT_THAT(collect(*journal), IsOk());
+  EXPECT_THAT(archives, UnorderedElementsAre(Json{{"files", 1}}));
+}
+
+TEST_F(JournalTest, ADirectoryThatCanBeSearchedAgainIsForgotten) {
+  {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+    ASSERT_THAT(journal->AddFailure("d", {{"reason", "x"}}), IsOk());
+    ASSERT_THAT(journal->ClearFailure("d"), IsOk());
+    ASSERT_THAT(journal->ClearFailure("never failed"), IsOk());
+  }
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+  int records = 0;
+  ASSERT_THAT(journal->ForEachArchive([&](const Json &) { ++records; },
+                                      [&](const Json &) { ++records; }),
+              IsOk());
+  EXPECT_EQ(records, 0);
+}
+
+TEST_F(JournalTest, OnlyOneRunAtATimeWritesAFile) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+  EXPECT_THAT(Open(), StatusIs(absl::StatusCode::kFailedPrecondition));
+  journal.reset();
+  EXPECT_THAT(Open(), IsOk());
+}
+
+TEST_F(JournalTest, AfterARecordThatWasCutNoOtherIsWritten) {
+  constexpr int kFileSize = RLIMIT_FSIZE;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
+  ASSERT_THAT(journal->AddBlock(Version(), 0, {{"n", 1}}), IsOk());
+  ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
+                       bedrock::syscalls::getrlimit(kFileSize));
+  ASSERT_THAT(bedrock::syscalls::sigaction(SIGXFSZ, SIG_IGN), IsOk());
+  ASSERT_THAT(bedrock::syscalls::setrlimit(
+                  kFileSize, {.rlim_cur = 200, .rlim_max = old_limit.rlim_max}),
+              IsOk());
+  absl::Status cut =
+      journal->AddBlock(Version(), 1, {{"text", std::string(200, 'x')}});
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kFileSize, old_limit), IsOk());
+  ASSERT_THAT(bedrock::syscalls::sigaction(SIGXFSZ, SIG_DFL), IsOk());
+  EXPECT_FALSE(cut.ok());
+  // There is room again, but the line has no end.
+  EXPECT_EQ(journal->AddBlock(Version(), 2, {{"n", 3}}), cut);
+  EXPECT_THAT(journal->FindBlock(Version(), 0), IsOkAndHolds(Json{{"n", 1}}));
+  journal.reset();
+  ASSERT_OK_AND_ASSIGN(journal, Open());
+  EXPECT_THAT(journal->FindBlock(Version(), 0), IsOkAndHolds(Json{{"n", 1}}));
+  EXPECT_THAT(journal->FindBlock(Version(), 1), IsOkAndHolds(Json()));
 }
 
 TEST_F(JournalTest, RefusesAFileThatItWouldSpoil) {

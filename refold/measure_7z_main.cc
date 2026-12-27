@@ -5,6 +5,7 @@
 // it.
 
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -133,8 +134,11 @@ class Run {
       ArchivePaths found = FindArchives(path, stop_);
       absl::c_move(found.paths, std::back_inserter(archives));
       for (const absl::Status &error : found.errors) {
-        RETURN_IF_ERROR(journal_.AddArchive(
-            {.path = bedrock::EscapeBytes(path)}, FailureRecord(error)));
+        RETURN_IF_ERROR(journal_.AddFailure(bedrock::EscapeBytes(path),
+                                            FailureRecord(error)));
+      }
+      if (found.errors.empty()) {
+        RETURN_IF_ERROR(journal_.ClearFailure(bedrock::EscapeBytes(path)));
       }
     }
     std::atomic<size_t> next = 0;
@@ -167,11 +171,18 @@ class Run {
   absl::Status MeasureOne(const std::string &path) {
     FileVersion version = {.path = bedrock::EscapeBytes(path)};
     absl::StatusOr<bedrock::FileDescriptor> file =
-        bedrock::syscalls::openat(bedrock::DirFd::kCwd, path, O_RDONLY);
+        // Without O_NONBLOCK, a FIFO would keep it waiting for a writer.
+        bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
+                                  O_RDONLY | O_NONBLOCK);
     if (!file.ok()) {
-      return journal_.AddArchive(version, FailureRecord(file.status()));
+      return journal_.AddFailure(version.path, FailureRecord(file.status()));
     }
     ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(*file));
+    if (!S_ISREG(stat.st_mode)) {
+      return journal_.AddFailure(
+          version.path,
+          FailureRecord(absl::InvalidArgumentError("Not a regular file")));
+    }
     version.size = static_cast<uint64_t>(stat.st_size);
     version.modified_ns =
         absl::ToInt64Nanoseconds(absl::DurationFromTimespec(stat.st_mtim));
@@ -199,6 +210,18 @@ class Run {
   absl::Status status_ ABSL_GUARDED_BY(mutex_);
 };
 
+// A block may hold thousands of archives, whose copies are all open until the
+// block is finished. If this fails, the copies past the limit do, and are
+// counted as not measured.
+void AllowManyFiles() {
+  constexpr int kOpenFiles = RLIMIT_NOFILE;
+  absl::StatusOr<struct rlimit> limit =
+      bedrock::syscalls::getrlimit(kOpenFiles);
+  if (!limit.ok()) return;
+  limit->rlim_cur = limit->rlim_max;
+  bedrock::syscalls::setrlimit(kOpenFiles, *limit).IgnoreError();
+}
+
 bool Print(std::string_view text) {
   return absl::PrintF("%s", text) >= 0 && std::fflush(stdout) == 0;
 }
@@ -217,6 +240,8 @@ int Main(std::span<char *const> arguments) {
                   journal.status().ToString());
     return kBadUsage;
   }
+
+  AllowManyFiles();
 
   // Ctrl-C ends the run early with a summary of what was measured.
   bedrock::TerminationFlag stop;

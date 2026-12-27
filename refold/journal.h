@@ -34,13 +34,13 @@ struct FileVersion {
   int64_t modified_ns = 0;
 };
 
-// Thread-safe, but for its making and moving.
+// Thread-safe, but for its making.
 class Journal {
  public:
   // Goes on with the file at `path`, or makes it. A line that a crash cut
   // short at the end is removed. kFailedPrecondition if the file is not a
-  // journal, or is one of other spacings. An empty `path` stands for a file
-  // without a name in `directory`.
+  // journal, is one of other spacings, or is open in another run. An empty
+  // `path` stands for a file without a name in `directory`.
   static absl::StatusOr<std::unique_ptr<Journal>> Open(
       const std::string &path, const std::string &directory,
       std::span<const uint64_t> spacings);
@@ -54,9 +54,15 @@ class Journal {
                         const Json &record);
   // The archive's record ends it.
   absl::Status AddArchive(const FileVersion &file, const Json &record);
+  // The file or directory at `path`, escaped, could not be opened. What is
+  // known of the file from before stays.
+  absl::Status AddFailure(const std::string &path, const Json &record);
+  // It could be, after all. For a file, AddArchive says that too.
+  absl::Status ClearFailure(const std::string &path);
 
-  // Gives each file's records of its last version: the archive's, null if it
-  // is not finished, and then its blocks'.
+  // Gives each file's records of its last version: the archive's, and then its
+  // blocks'. For the archive that is not finished it is the failure, if there
+  // was one after its blocks, or null.
   absl::Status ForEachArchive(
       absl::FunctionRef<void(const Json &archive)> on_archive,
       absl::FunctionRef<void(const Json &block)> on_block) const;
@@ -72,6 +78,8 @@ class Journal {
     // Of the archive's record; no length if there is none.
     Line archive;
     bool retry = false;
+    // Of the failure to open it since then; no length if there is none.
+    Line failure;
     absl::btree_map<size_t, Line> blocks;
   };
 
@@ -80,6 +88,8 @@ class Journal {
   absl::Status Load(std::span<const uint64_t> spacings);
   void Learn(const Json &line, Line place)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  // After an error it only returns that error, as other lines than the last
+  // must be whole.
   absl::Status Append(const Json &line);
   absl::StatusOr<Json> Read(Line place) const;
   // Null if the file is not known in this version.
@@ -89,6 +99,7 @@ class Journal {
   bedrock::FileDescriptor file_;
   mutable absl::Mutex mutex_;
   uint64_t end_ ABSL_GUARDED_BY(mutex_) = 0;
+  absl::Status append_status_ ABSL_GUARDED_BY(mutex_);
   absl::flat_hash_map<std::string, Entry> entries_ ABSL_GUARDED_BY(mutex_);
 };
 

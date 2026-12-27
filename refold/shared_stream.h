@@ -35,6 +35,8 @@ class SharedStream {
   // How many bytes reader `index`, counted from 0 in the order they were
   // made, can still get without a read of the file.
   uint64_t Waiting(size_t index) const { return end_ - positions_[index]; }
+  // Whether all of the stretch has been read from the file.
+  bool IsAllRead() const { return end_ == size_; }
 
   // Hashes what has been read. It is apart from Read so that a caller that
   // times its decoders does not time this. To be called often.

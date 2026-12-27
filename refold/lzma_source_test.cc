@@ -444,6 +444,49 @@ TEST(LzmaSourceResetTest, AnLzmaStreamIsOneRun) {
   EXPECT_EQ(source->resets().longest_run, stream.size);
 }
 
+// The bytes that the meters are given are those of the output, by the size
+// that zstd makes of them.
+TEST_P(LzmaSourceTest, TheMetersGetTheBytesThatAreRead) {
+  constexpr uint64_t kSpacing = 50'000;
+  ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream(GetParam()));
+  auto create = [&](NeededByteStore &store,
+                    CheckpointMeter::CheckpointCallback on_checkpoint) {
+    return CheckpointMeter::Create(kSpacing, 65'536, stream.size, &store,
+                                   std::move(on_checkpoint));
+  };
+  std::vector<std::pair<uint64_t, std::vector<ByteRange>>> needed;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<NeededByteStore> store,
+                       NeededByteStore::Create(1 << 20));
+  ASSERT_OK_AND_ASSIGN(
+      CheckpointMeter meter,
+      create(*store, [&](uint64_t position, std::span<const ByteRange> ranges) {
+        needed.emplace_back(position,
+                            std::vector(ranges.begin(), ranges.end()));
+      }));
+  std::vector<CheckpointMeter> meters;
+  meters.push_back(std::move(meter));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source,
+                       Decode(stream, absl::MakeSpan(meters)));
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> truth,
+                       ReadWhole(*source, stream.size));
+  meters[0].Finish();
+
+  ASSERT_OK_AND_ASSIGN(
+      CheckpointMeter expected,
+      create(*store, [](uint64_t, std::span<const ByteRange>) {}));
+  for (const auto &[position, ranges] : needed) {
+    for (const ByteRange &range : ranges) {
+      expected.OnRead(
+          position, position - range.begin,
+          std::span(truth).subspan(range.begin, range.end - range.begin));
+    }
+  }
+  expected.Finish();
+  EXPECT_GT(expected.index_size().compressed_checkpoints, 0);
+  EXPECT_EQ(meters[0].index_size().compressed_bytes,
+            expected.index_size().compressed_bytes);
+}
+
 TEST_P(LzmaSourceTest, AStreamThatIsCutIsAnError) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream(GetParam()));
   stream.packed.resize(stream.packed.size() / 2);

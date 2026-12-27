@@ -26,6 +26,7 @@
 #include "refold/archive_7z.h"
 #include "refold/block_decoder.h"
 #include "refold/byte_source.h"
+#include "refold/cd_image_scanner.h"
 #include "refold/hash.h"
 #include "refold/lzma_source.h"
 #include "refold/measure.h"
@@ -115,6 +116,40 @@ Json SpacingJson(const SpacingReport &report) {
           {"worst_segment_cpu_seconds", Seconds(report.worst_segment)}};
 }
 
+Json CdCodedJson(const CdCodedCounts &counts) {
+  return {{"sectors", counts.sectors},
+          {"exact", counts.exact},
+          {"wrong_edc", counts.wrong_edc},
+          {"wrong_ecc", counts.wrong_ecc},
+          {"wrong_edc_and_ecc", counts.wrong_edc_and_ecc},
+          {"wrong_zeros", counts.wrong_zeros}};
+}
+
+Json CdImageJson(const CdImageCounts &counts) {
+  return {{"stride", counts.stride},
+          {"sectors", counts.sectors},
+          {"trailing_bytes", counts.trailing_bytes},
+          {"audio_sectors", counts.audio_sectors},
+          {"silent_sectors", counts.silent_sectors},
+          {"big_endian_sectors", counts.big_endian_sectors},
+          {"flac_bytes", counts.flac_bytes},
+          {"mode0_sectors", counts.mode0_sectors},
+          {"mode0_not_zero", counts.mode0_not_zero},
+          {"mode1", CdCodedJson(counts.mode1)},
+          {"form1", CdCodedJson(counts.form1)},
+          {"form2_sectors", counts.form2_sectors},
+          {"form2_exact", counts.form2_exact},
+          {"form2_zero_edc", counts.form2_zero_edc},
+          {"form2_wrong_edc", counts.form2_wrong_edc},
+          {"formless_sectors", counts.formless_sectors},
+          {"unknown_mode_sectors", counts.unknown_mode_sectors},
+          {"addresses_in_place", counts.addresses_in_place},
+          {"addresses_elsewhere", counts.addresses_elsewhere},
+          {"addresses_not_bcd", counts.addresses_not_bcd},
+          {"address_jumps", counts.address_jumps},
+          {"empty_subchannels", counts.empty_subchannels}};
+}
+
 absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
                             const MeasureOptions &options,
                             SurveyCallbacks callbacks);
@@ -153,6 +188,13 @@ absl::StatusOr<Json> MemberJson(const MemberReport &member, int depth,
     ASSIGN_OR_RETURN(json["archive"],
                      SurveyNested(*member.archive, depth + 1, options));
   }
+  if (member.cd_image.has_value()) {
+    json["cd_image"] = member.cd_image->ok()
+                           ? CdImageJson(**member.cd_image)
+                           : Failure(ReasonOf(member.cd_image->status()),
+                                     member.cd_image->status());
+  }
+  if (member.may_have_subchannels) json["may_have_subchannels"] = true;
   return json;
 }
 
@@ -192,7 +234,20 @@ absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
   json["members"] = Json::array();
   for (const MemberReport &member : report->members) {
     ASSIGN_OR_RETURN(Json one, MemberJson(member, depth, options));
+    // Whatever was inside has to be read out of this block again.
+    if (one.contains("archive") && Has(one["archive"], "retry")) {
+      json["retry"] = true;
+    }
     json["members"].push_back(std::move(one));
+  }
+  if (report->more_members.empty()) return json;
+  json["more_members"] = Json::array();
+  for (const MemberCount &count : report->more_members) {
+    json["more_members"].push_back({{"type", count.type.name},
+                                    {"kind", count.type.kind},
+                                    {"size_bits", count.size_bits},
+                                    {"members", count.members},
+                                    {"bytes", count.bytes}});
   }
   return json;
 }

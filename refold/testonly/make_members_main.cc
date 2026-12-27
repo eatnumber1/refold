@@ -31,6 +31,7 @@ constexpr size_t kTextBytes = 600'000;
 constexpr size_t kCodeBytes = 200'000;
 constexpr size_t kNoiseBytes = 100'000;
 constexpr size_t kMixedBytes = 1'500'000;
+constexpr size_t kLongNoiseBytes = size_t{24} << 20;
 
 // Words of a small vocabulary, so that matches reach back all over the file.
 std::string Text(Random &random) {
@@ -113,8 +114,8 @@ std::string Code(Random &random) {
   return code;
 }
 
-std::string Noise(Random &random) {
-  std::string noise(kNoiseBytes, '\0');
+std::string Noise(Random &random, size_t size = kNoiseBytes) {
+  std::string noise(size, '\0');
   std::ranges::generate(noise, [&] { return static_cast<char>(random()); });
   return noise;
 }
@@ -153,7 +154,8 @@ absl::Status WriteAll(std::span<char *const> paths) {
   RETURN_IF_ERROR(Write(paths[0], Text(random)));
   RETURN_IF_ERROR(Write(paths[1], Code(random)));
   RETURN_IF_ERROR(Write(paths[2], Noise(random)));
-  return Write(paths[3], Mixed(random));
+  RETURN_IF_ERROR(Write(paths[3], Mixed(random)));
+  return Write(paths[4], Noise(random, kLongNoiseBytes));
 }
 
 }  // namespace
@@ -162,8 +164,9 @@ absl::Status WriteAll(std::span<char *const> paths) {
 int main(int argc, char *argv[]) {
   std::span<char *const> arguments =
       bedrock::SpanOf(argv, static_cast<size_t>(argc));
-  if (arguments.size() != 5) {
-    absl::FPrintF(stderr, "usage: make_members TEXT CODE NOISE MIXED\n");
+  if (arguments.size() != 6) {
+    absl::FPrintF(stderr,
+                  "usage: make_members TEXT CODE NOISE MIXED LONG_NOISE\n");
     return 2;
   }
   absl::Status status = refold::WriteAll(arguments.subspan(1));

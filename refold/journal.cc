@@ -2,7 +2,9 @@
 #include "refold/journal.h"
 
 #include <fcntl.h>
+#include <sys/file.h>
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -18,6 +20,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/fd_raw.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
@@ -35,6 +38,17 @@ constexpr uint64_t kVersion = 1;
 Json Parse(std::string_view text) {
   Json json = Json::parse(text, nullptr, /*allow_exceptions=*/false);
   return json.is_object() ? json : Json();
+}
+
+// Until the file is closed, by a crash too. bedrock has no flock(2).
+absl::Status LockWhole(const bedrock::FileDescriptor &file) {
+  if (flock(bedrock::FdAccess::Get(file), LOCK_EX | LOCK_NB) == 0) {
+    return absl::OkStatus();
+  }
+  if (errno == EWOULDBLOCK) {
+    return absl::FailedPreconditionError("Another run is writing the file");
+  }
+  return bedrock::ErrnoToStatus(errno, "flock");
 }
 
 Json LineOf(const FileVersion &file) {
@@ -56,6 +70,7 @@ absl::StatusOr<std::unique_ptr<Journal>> Journal::Open(
                                       O_TMPFILE | O_RDWR | O_APPEND, 0600)
           : bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
                                       O_RDWR | O_CREAT | O_APPEND, 0600));
+  RETURN_IF_ERROR(LockWhole(file));
   std::unique_ptr<Journal> journal(new Journal(std::move(file)));
   RETURN_IF_ERROR(journal->Load(spacings));
   return journal;
@@ -115,6 +130,18 @@ absl::Status Journal::Load(std::span<const uint64_t> spacings) {
 
 void Journal::Learn(const Json &line, Line place) {
   auto path = line.find("path");
+  if (auto failure = line.find("failure");
+      failure != line.end() && path != line.end() && path->is_string()) {
+    std::string name = path->get<std::string>();
+    Entry &entry = entries_[name];
+    entry.failure = failure->is_null() ? Line() : place;
+    // A directory has nothing else.
+    if (failure->is_null() && entry.archive.length == 0 &&
+        entry.blocks.empty()) {
+      entries_.erase(name);
+    }
+    return;
+  }
   auto modified = line.find("modified_ns");
   if (path == line.end() || !path->is_string() || modified == line.end() ||
       !modified->is_number_integer()) {
@@ -131,6 +158,7 @@ void Journal::Learn(const Json &line, Line place) {
   if (auto archive = line.find("archive"); archive != line.end()) {
     entry.archive = place;
     entry.retry = Has(*archive, "retry");
+    entry.failure = Line();
   } else {
     entry.blocks[NumberIn(line, "block")] = place;
   }
@@ -182,16 +210,36 @@ absl::Status Journal::AddArchive(const FileVersion &file, const Json &record) {
   return Append(line);
 }
 
+absl::Status Journal::AddFailure(const std::string &path, const Json &record) {
+  return Append({{"path", path}, {"failure", record}});
+}
+
+absl::Status Journal::ClearFailure(const std::string &path) {
+  {
+    absl::MutexLock lock(mutex_);
+    auto found = entries_.find(path);
+    if (found == entries_.end() || found->second.failure.length == 0) {
+      return absl::OkStatus();
+    }
+  }
+  return AddFailure(path, Json());
+}
+
 absl::Status Journal::Append(const Json &line) {
   // A failure's text may hold a name that is not UTF-8.
   std::string text = absl::StrCat(
       line.dump(-1, ' ', false, Json::error_handler_t::replace), "\n");
   absl::MutexLock lock(mutex_);
+  RETURN_IF_ERROR(append_status_);
   std::string_view rest = text;
   while (!rest.empty()) {
-    ASSIGN_OR_RETURN(size_t count,
-                     bedrock::syscalls::write(file_, rest.data(), rest.size()));
-    rest.remove_prefix(count);
+    absl::StatusOr<size_t> count =
+        bedrock::syscalls::write(file_, rest.data(), rest.size());
+    if (!count.ok()) {
+      append_status_ = count.status();
+      return append_status_;
+    }
+    rest.remove_prefix(*count);
   }
   Learn(line, {.offset = end_, .length = text.size() - 1});
   end_ += text.size();
@@ -202,7 +250,11 @@ absl::StatusOr<Json> Journal::Read(Line place) const {
   std::vector<uint8_t> bytes(place.length);
   FileSource source(file_, place.offset, place.length);
   RETURN_IF_ERROR(ReadUpTo(source, bytes).status());
-  return Parse(std::string(bytes.begin(), bytes.end()));
+  Json line = Parse(std::string(bytes.begin(), bytes.end()));
+  if (line.is_null()) {
+    return absl::DataLossError("A record was changed by something else");
+  }
+  return line;
 }
 
 absl::Status Journal::ForEachArchive(
@@ -214,6 +266,9 @@ absl::Status Journal::ForEachArchive(
     if (entry.archive.length > 0) {
       ASSIGN_OR_RETURN(Json line, Read(entry.archive));
       archive = std::move(line["archive"]);
+    } else if (entry.failure.length > 0) {
+      ASSIGN_OR_RETURN(Json line, Read(entry.failure));
+      archive = std::move(line["failure"]);
     }
     on_archive(archive);
     for (const auto &[block, place] : entry.blocks) {

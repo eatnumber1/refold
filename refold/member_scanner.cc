@@ -4,17 +4,23 @@
 #include <fcntl.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
+#include "refold/cd_image_scanner.h"
 #include "refold/content_type.h"
 #include "refold/hash.h"
 #include "refold/sdk.h"
@@ -24,6 +30,14 @@ namespace {
 
 // The length of the signature that a 7z archive begins with.
 constexpr size_t kSignature = 6;
+// Enough of a file's front for MayBeRawCdImage: a sync pattern.
+constexpr size_t kCdFront = 12;
+constexpr uint64_t kSectorWithSubchannels = 2448;
+
+bool IsNamedLikeAnImage(std::string_view name) {
+  return absl::EndsWithIgnoreCase(name, ".bin") ||
+         absl::EndsWithIgnoreCase(name, ".img");
+}
 
 absl::Status WriteAll(const bedrock::FileDescriptor &file,
                       std::span<const uint8_t> data) {
@@ -50,6 +64,7 @@ absl::Status MemberScanner::Update(std::span<const uint8_t> data) {
         part.first(std::min(count, kContentTypeBytes - front_.size()));
     front_.insert(front_.end(), front.begin(), front.end());
     Copy(part);
+    ScanCdImage(part);
     done_ += count;
     if (done_ == member.size) RETURN_IF_ERROR(Complete());
   }
@@ -84,22 +99,69 @@ void MemberScanner::Copy(std::span<const uint8_t> data) {
   }
 }
 
+void MemberScanner::ScanCdImage(std::span<const uint8_t> data) {
+  const Member &member = members_.front();
+  if (!cd_scanner_.has_value()) {
+    // As in Copy, all that came before `data` is in front_.
+    if (front_.size() < std::min<uint64_t>(member.size, kCdFront)) return;
+    if (!MayBeRawCdImage(front_, member.size, member.name_end)) {
+      cd_scanner_ = nullptr;
+      return;
+    }
+    cd_scanner_ = std::make_unique<CdImageScanner>();
+    cd_status_ = (*cd_scanner_)->Update(std::span(front_).first(done_));
+  }
+  if (*cd_scanner_ == nullptr || !cd_status_.ok()) return;
+  cd_status_ = (*cd_scanner_)->Update(data);
+}
+
+std::vector<MemberCount> MemberScanner::TakeMoreMembers() {
+  std::vector<MemberCount> counts;
+  for (const auto &[key, count] : more_) counts.push_back(count);
+  more_.clear();
+  return counts;
+}
+
 absl::Status MemberScanner::Complete() {
   const Member &member = members_.front();
   if (member.crc32.has_value() && crc32_.value() != *member.crc32) {
     return absl::DataLossError("Wrong CRC-32 of a file in the block");
   }
-  reports_.push_back({.size = member.size,
-                      .crc32 = member.crc32,
-                      .blake3 = blake3_.Hex(),
-                      .type = ContentTypeOf(front_),
-                      .archive = std::move(copy_)});
+  if (member.crc32.has_value()) checked_bytes_ += member.size;
+  ContentType type = ContentTypeOf(front_);
+  std::optional<absl::StatusOr<CdImageCounts>> cd_image;
+  if (cd_scanner_.has_value() && *cd_scanner_ != nullptr) {
+    cd_image = cd_status_.ok() ? (*cd_scanner_)->Finish()
+                               : absl::StatusOr<CdImageCounts>(cd_status_);
+  }
+  bool may_have_subchannels = !cd_image.has_value() && member.size > 0 &&
+                              member.size % kSectorWithSubchannels == 0 &&
+                              IsNamedLikeAnImage(member.name_end);
+  if (reports_.size() < kMostListedMembers || copy_.has_value() ||
+      cd_image.has_value() || may_have_subchannels) {
+    reports_.push_back({.size = member.size,
+                        .crc32 = member.crc32,
+                        .blake3 = blake3_.Hex(),
+                        .type = type,
+                        .archive = std::move(copy_),
+                        .cd_image = std::move(cd_image),
+                        .may_have_subchannels = may_have_subchannels});
+  } else {
+    int bits = std::bit_width(member.size);
+    MemberCount &count = more_[{type.name, bits}];
+    count.type = type;
+    count.size_bits = bits;
+    ++count.members;
+    count.bytes += member.size;
+  }
   members_ = members_.subspan(1);
   done_ = 0;
   crc32_ = Crc32();
   blake3_ = Blake3();
   front_.clear();
   copy_.reset();
+  cd_scanner_.reset();
+  cd_status_ = absl::OkStatus();
   return absl::OkStatus();
 }
 

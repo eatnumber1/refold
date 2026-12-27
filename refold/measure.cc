@@ -42,6 +42,12 @@ namespace {
 constexpr size_t kStep = size_t{1} << 20;
 // One read of the file: long, as other programs use the disk at the same time.
 constexpr size_t kReadChunk = size_t{1} << 20;
+// The output that a metered decoder makes at a time, and the packed bytes that
+// must wait for it before it does. They are enough for that output, so it is
+// the decoder of the block that reads the file and whose clock runs meanwhile,
+// and it is never left behind: what one has read is kept until all have.
+constexpr size_t kMeteredStep = size_t{1} << 16;
+constexpr uint64_t kEnoughWaiting = uint64_t{1} << 20;
 // The most that a stream's meters keep of the bytes that they compress.
 constexpr uint64_t kMostKept = uint64_t{1} << 30;
 // Buffers, and the bookkeeping of a short stream.
@@ -143,8 +149,9 @@ class MeteredCoder {
 
   // Whether it can go on with what the decoder of the block has read.
   bool IsBehind() const {
-    return !done_ && absl::c_any_of(reads_, [](const auto &read) {
-      return read.first->Waiting(read.second) > 0;
+    return !done_ && absl::c_all_of(reads_, [](const auto &read) {
+      return read.first->IsAllRead() ||
+             read.first->Waiting(read.second) >= kEnoughWaiting;
     });
   }
   bool done() const { return done_; }
@@ -237,8 +244,11 @@ std::vector<absl::Duration> SegmentTimes(
 absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
                                          const Block &block,
                                          const MeasureOptions &options) {
-  BlockReport report = {
-      .resets = {}, .spacings = {}, .members = {}, .packed_hashes = {}};
+  BlockReport report = {.resets = {},
+                        .spacings = {},
+                        .members = {},
+                        .more_members = {},
+                        .packed_hashes = {}};
   ASSIGN_OR_RETURN(report.decoder_memory, DecoderMemory(block));
   uint64_t size = block.unpacked_size();
   if (absl::c_any_of(block.coders, [](const Coder &coder) {
@@ -294,7 +304,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
       return decoded ? !coder->done() : coder->IsBehind();
     });
     if (next != metered.end()) {
-      RETURN_IF_ERROR((*next)->Read(buffer));
+      RETURN_IF_ERROR((*next)->Read(std::span(buffer).first(kMeteredStep)));
     } else if (!decoded) {
       ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
       ASSIGN_OR_RETURN(size_t count, ReadUpTo(*decoder, buffer));
@@ -323,9 +333,8 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
     spacing.worst_segment = times.back();
   }
   report.members = scanner.TakeReports();
-  for (const MemberReport &member : report.members) {
-    if (member.crc32.has_value()) report.checked_bytes += member.size;
-  }
+  report.more_members = scanner.TakeMoreMembers();
+  report.checked_bytes = scanner.checked_bytes();
   // The readers go first: what they left unread is then not kept.
   metered.clear();
   decoder.reset();

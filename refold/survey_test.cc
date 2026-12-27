@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
@@ -21,6 +22,8 @@
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/archive_7z.h"
+#include "refold/checkpoint_meter.h"
 #include "refold/measure.h"
 #include "refold/memory_budget.h"
 #include "refold/testonly/test_archives.h"
@@ -38,12 +41,13 @@ struct Surveyed {
 
 absl::StatusOr<Surveyed> Survey(const bedrock::FileDescriptor &file,
                                 uint64_t memory_limit = uint64_t{1} << 30,
-                                uint64_t spool_limit = uint64_t{1} << 30) {
+                                uint64_t spool_limit = uint64_t{1} << 30,
+                                std::string spool = ::testing::TempDir()) {
   MemoryBudget memory(memory_limit);
   bedrock::TerminationFlag stop;
   MeasureOptions options = {
       .spacings = {100'000},
-      .spool = {.directory = ::testing::TempDir(), .limit = spool_limit},
+      .spool = {.directory = std::move(spool), .limit = spool_limit},
       .memory = &memory,
       .stop = &stop};
   Surveyed surveyed;
@@ -119,6 +123,63 @@ TEST(SurveyArchiveTest, GoesIntoArchivesInsideArchives) {
   EXPECT_EQ(members[0]["archive"]["content_id"], copy.archive["content_id"]);
 }
 
+TEST(SurveyArchiveTest, HasTheFiguresOfTheReport) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("lzma2.7z"));
+  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
+  ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
+  MemoryBudget memory(uint64_t{1} << 30);
+  bedrock::TerminationFlag stop;
+  ASSERT_OK_AND_ASSIGN(BlockReport report,
+                       MeasureBlock(file, block,
+                                    {.spacings = {100'000},
+                                     .spool = {.directory = "/", .limit = 0},
+                                     .memory = &memory,
+                                     .stop = &stop}));
+  const IndexSize &index = report.spacings[0].index;
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey(file));
+  const Json &json = surveyed.blocks[0]["spacings"][0];
+  EXPECT_EQ(json["spacing"], 100'000);
+  EXPECT_EQ(json["checkpoints"], index.checkpoints);
+  EXPECT_EQ(json["full_window_bytes"], index.full_window_bytes);
+  EXPECT_EQ(json["needed_bytes"], index.needed_bytes);
+  EXPECT_EQ(json["ranges"], index.ranges);
+  EXPECT_EQ(json["range_table_bytes"], index.range_table_bytes);
+  EXPECT_EQ(json["state_bytes"], index.state_bytes);
+  EXPECT_EQ(json["index_bytes"], index.TotalBytes());
+  EXPECT_EQ(json["largest_checkpoint_bytes"], index.largest_bytes);
+  EXPECT_EQ(json["zstd_checkpoints"], index.compressed_checkpoints);
+  EXPECT_EQ(json["zstd_from_bytes"], index.compressed_from_bytes);
+  EXPECT_EQ(json["zstd_bytes"], index.compressed_bytes);
+  EXPECT_EQ(json["movable_checkpoints"], index.movable_checkpoints);
+  EXPECT_EQ(json["moved_index_bytes"], index.moved_total_bytes);
+  // None of them stands for another by chance.
+  EXPECT_GT(index.movable_checkpoints, 0);
+  EXPECT_LT(index.moved_total_bytes, index.TotalBytes());
+  EXPECT_LT(index.compressed_bytes, index.compressed_from_bytes);
+}
+
+TEST(SurveyArchiveTest, CountsTheSectorsOfAnImageOfACd) {
+  ASSERT_OK_AND_ASSIGN(Surveyed silence, Survey("silence.7z"));
+  const Json &image = silence.blocks[0]["members"][0]["cd_image"];
+  EXPECT_EQ(image["stride"], 2352);
+  EXPECT_EQ(image["sectors"], 3);
+  EXPECT_EQ(image["silent_sectors"], 3);
+  EXPECT_EQ(image["mode1"]["sectors"], 0);
+}
+
+TEST(SurveyArchiveTest, GoesNoDeeperThanEightArchives) {
+  ASSERT_OK_AND_ASSIGN(Surveyed deep, Survey("deep.7z"));
+  Json archive = {{"block_records", deep.blocks}};
+  int depth = 0;
+  while (archive.contains("block_records")) {
+    Json inner = archive["block_records"][0]["members"][0]["archive"];
+    archive = std::move(inner);
+    ++depth;
+  }
+  EXPECT_EQ(depth, 9);
+  EXPECT_EQ(archive["reason"], "too deep");
+}
+
 TEST(SurveyArchiveTest, SaysWhyABlockWasNotMeasured) {
   ASSERT_OK_AND_ASSIGN(Surveyed encrypted, Survey("encrypted.7z"));
   EXPECT_EQ(encrypted.archive["encrypted"], true);
@@ -177,6 +238,14 @@ TEST(SurveyArchiveTest, WhatAnotherRunMayManageIsMarked) {
                                         /*spool_limit=*/1));
   EXPECT_EQ(surveyed.blocks[0]["members"][0]["archive"]["reason"],
             "too large to copy");
+  EXPECT_FALSE(surveyed.blocks[0].contains("retry"));
+  // One that could not be copied for another reason may be the next time.
+  ASSERT_OK_AND_ASSIGN(surveyed, Survey(file, uint64_t{1} << 30,
+                                        uint64_t{1} << 30, "/nonexistent"));
+  EXPECT_EQ(surveyed.blocks[0]["members"][0]["archive"]["reason"],
+            "input or output");
+  EXPECT_EQ(surveyed.blocks[0]["retry"], true);
+  EXPECT_EQ(surveyed.archive["retry"], true);
 }
 
 TEST(SurveyArchiveTest, UsesTheRecordsOfAnEarlierRun) {

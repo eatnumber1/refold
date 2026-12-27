@@ -114,6 +114,44 @@ TEST(SummaryTest, CountsMembersAndTheArchivesAmongThem) {
   EXPECT_TRUE(summary.is_complete());
 }
 
+TEST(SummaryTest, CountsTheMembersThatHaveNoRecordOfTheirOwn) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  Json block = Block("Copy", 2 * kMebi);
+  block["more_members"] = {{{"type", "zip"},
+                            {"kind", "archive"},
+                            {"size_bits", 11},
+                            {"members", 5},
+                            {"bytes", 2 * kMebi}}};
+  summary.AddBlock(block);
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("| archive | zip | 5 | 2.0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| 4 KiB | 5 | 2.0 |\n"));
+}
+
+TEST(SummaryTest, AddsUpTheImagesOfCds) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  Json block = Block("Copy", 2 * kMebi);
+  Json image = {{"stride", 2448},     {"sectors", 10},
+                {"audio_sectors", 4}, {"silent_sectors", 1},
+                {"flac_bytes", 2352}, {"mode1", {{"sectors", 5}, {"exact", 4}}},
+                {"form2_sectors", 1}, {"form2_zero_edc", 1}};
+  block["members"] = {{{"size", 1}, {"cd_image", image}},
+                      {{"size", 1}, {"cd_image", {{"reason", "memory"}}}},
+                      {{"size", 1}, {"may_have_subchannels", true}}};
+  summary.AddBlock(block);
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("| raw images | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| of audio alone | 0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| with subchannel data | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| not scanned for a failure | 1 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| maybe with subchannel data, not scanned | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| silent audio sectors | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| audio as FLAC, of before | 25.00% |\n"));
+  EXPECT_THAT(text, HasSubstr("| mode 1 | 5 | 4 | 80.00% |\n"));
+  EXPECT_THAT(text, HasSubstr("| mode 2 form 2 | 1 | 1 | 100.00% |\n"));
+}
+
 TEST(SizeTextTest, UsesTheLargestUnitThatFits) {
   EXPECT_EQ(SizeText(0), "0 B");
   EXPECT_EQ(SizeText(1000), "1000 B");

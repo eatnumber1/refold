@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -57,6 +58,9 @@ struct CoderInput {
 struct Member {
   uint64_t size = 0;
   std::optional<uint32_t> crc32;
+  // The last characters of its name, such as ".bin"; "?" for one that is not
+  // ASCII.
+  std::string name_end;
 };
 
 // One compressed stream, which holds many files in a solid archive. Each coder

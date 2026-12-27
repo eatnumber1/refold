@@ -12,6 +12,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
+#include "refold/cd_sector.h"
 #include "refold/survey.h"
 
 namespace refold {
@@ -141,6 +142,11 @@ void Summary::AddBlockTo(Totals &totals, const Json &block) {
   for (const Json &member : block.value("members", Json::array())) {
     AddMember(totals, member);
   }
+  for (const Json &count : block.value("more_members", Json::array())) {
+    CountMembers(totals, count, NumberIn(count, "size_bits"),
+                 {.number = NumberIn(count, "members"),
+                  .bytes = NumberIn(count, "bytes")});
+  }
 }
 
 void Summary::AddSettings(Totals &totals, const Json &block) {
@@ -185,15 +191,63 @@ void Summary::AddSpacing(Totals &totals, const std::string &method,
                                  RealIn(spacing, "worst_segment_cpu_seconds"));
 }
 
-void Summary::AddMember(Totals &totals, const Json &member) {
-  uint64_t size = NumberIn(member, "size");
-  size_t bucket = (static_cast<size_t>(std::bit_width(size)) + 1) / 2;
+void Summary::CountMembers(Totals &totals, const Json &type, uint64_t size_bits,
+                           Count members) {
+  size_t bucket =
+      std::min<size_t>((size_bits + 1) / 2, totals.member_sizes.size() - 1);
   for (Count *count :
        {&std::span(totals.member_sizes)[bucket],
-        &totals.types[{TextIn(member, "kind"), TextIn(member, "type")}]}) {
-    ++count->number;
-    count->bytes += size;
+        &totals.types[{TextIn(type, "kind"), TextIn(type, "type")}]}) {
+    count->number += members.number;
+    count->bytes += members.bytes;
   }
+}
+
+void Summary::AddCdImage(Totals &totals, const Json &image) {
+  CdTotals &cd = totals.cd;
+  if (Has(image, "reason")) {
+    ++cd.failed;
+    return;
+  }
+  ++cd.images;
+  uint64_t audio = NumberIn(image, "audio_sectors");
+  uint64_t sectors = NumberIn(image, "sectors");
+  if (audio == sectors) ++cd.audio_images;
+  if (NumberIn(image, "stride") > kCdSectorBytes) ++cd.with_subchannels;
+  if (NumberIn(image, "trailing_bytes") > 0) ++cd.with_trailing_bytes;
+  cd.sectors["audio"].first += audio;
+  cd.silent += NumberIn(image, "silent_sectors");
+  cd.big_endian += NumberIn(image, "big_endian_sectors");
+  cd.flac_bytes += NumberIn(image, "flac_bytes");
+  auto add = [&](std::string_view kind, uint64_t all, uint64_t exact) {
+    std::pair<uint64_t, uint64_t> &count = cd.sectors[kind];
+    count.first += all;
+    count.second += exact;
+  };
+  uint64_t mode0 = NumberIn(image, "mode0_sectors");
+  add("mode 0", mode0, mode0 - NumberIn(image, "mode0_not_zero"));
+  for (auto [field, kind] :
+       {std::pair("mode1", "mode 1"), std::pair("form1", "mode 2 form 1")}) {
+    Json coded = image.value(field, Json::object());
+    add(kind, NumberIn(coded, "sectors"), NumberIn(coded, "exact"));
+  }
+  // An EDC of zero is as good as a right one: it is one bit to remember.
+  add("mode 2 form 2", NumberIn(image, "form2_sectors"),
+      NumberIn(image, "form2_exact") + NumberIn(image, "form2_zero_edc"));
+  add("mode 2 without a form", NumberIn(image, "formless_sectors"), 0);
+  add("unknown mode", NumberIn(image, "unknown_mode_sectors"), 0);
+  cd.in_place += NumberIn(image, "addresses_in_place");
+  cd.address_jumps += NumberIn(image, "address_jumps");
+}
+
+void Summary::AddMember(Totals &totals, const Json &member) {
+  uint64_t size = NumberIn(member, "size");
+  CountMembers(totals, member, static_cast<uint64_t>(std::bit_width(size)),
+               {.number = 1, .bytes = size});
+  if (auto image = member.find("cd_image"); image != member.end()) {
+    AddCdImage(totals, *image);
+  }
+  if (Has(member, "may_have_subchannels")) ++totals.cd.maybe;
   auto archive = member.find("archive");
   if (archive == member.end()) return;
   AddArchiveTo(nested_, *archive);
@@ -358,6 +412,37 @@ std::string Summary::MarkdownOf(const Totals &totals) {
   for (const auto &[type, count] : totals.types) {
     absl::StrAppend(&out, Row(type.first, type.second, count.number,
                               Mebibytes(count.bytes)));
+  }
+  absl::StrAppend(&out, CdMarkdown(totals.cd));
+  return out;
+}
+
+std::string Summary::CdMarkdown(const CdTotals &cd) {
+  if (cd.images + cd.failed + cd.maybe == 0) return "";
+  std::string out = absl::StrCat(
+      "\n## CD images\n\n", Head("what", "number"),
+      Row("raw images", cd.images), Row("of audio alone", cd.audio_images),
+      Row("with subchannel data", cd.with_subchannels),
+      Row("with bytes after the last sector", cd.with_trailing_bytes),
+      Row("not scanned for a failure", cd.failed),
+      Row("maybe with subchannel data, not scanned", cd.maybe),
+      Row("sectors with the address of their place", cd.in_place),
+      Row("jumps of the address", cd.address_jumps),
+      Row("silent audio sectors", cd.silent),
+      Row("audio sectors that look big-endian", cd.big_endian));
+  auto audio = cd.sectors.find("audio");
+  uint64_t audio_bytes =
+      audio == cd.sectors.end() ? 0 : audio->second.first * kCdSectorBytes;
+  absl::StrAppend(
+      &out, Row("audio MiB", Mebibytes(audio_bytes)),
+      Row("audio as FLAC, of before", Percent(cd.flac_bytes, audio_bytes)),
+      "\nFor data sectors, whether what surrounds their user data can be made\n"
+      "again from it.\n\n",
+      Head("sectors", "number", "can be", "share"));
+  for (const auto &[kind, count] : cd.sectors) {
+    if (kind == "audio" || count.first == 0) continue;
+    absl::StrAppend(&out, Row(kind, count.first, count.second,
+                              Percent(count.second, count.first)));
   }
   return out;
 }

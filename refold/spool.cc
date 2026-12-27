@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -69,6 +70,7 @@ class SpooledBytes : public Bytes {
 
   absl::Status Decode(uint64_t end) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
+    if (end >= damaged_) return damage_;
     std::vector<uint8_t> buffer(std::min(kBuffer, static_cast<size_t>(size_)));
     while (written_.load(std::memory_order_relaxed) < end) {
       absl::Status status = DecodeSome(end, buffer);
@@ -76,6 +78,11 @@ class SpooledBytes : public Bytes {
         // A decoder that failed is of no more use.
         source_ = nullptr;
         decoded_ = 0;
+        // The stream does not get better, as a disk may.
+        if (!reads_ahead_ && absl::IsDataLoss(status)) {
+          damaged_ = end;
+          damage_ = status;
+        }
         return status;
       }
     }
@@ -119,6 +126,11 @@ class SpooledBytes : public Bytes {
   mutable uint64_t decoded_ ABSL_GUARDED_BY(mutex_) = 0;
   // Whether to decode more than is asked for.
   mutable bool reads_ahead_ ABSL_GUARDED_BY(mutex_) = true;
+  // The least number of bytes that the stream was found too damaged to give,
+  // and why.
+  mutable uint64_t damaged_ ABSL_GUARDED_BY(mutex_) =
+      std::numeric_limits<uint64_t>::max();
+  mutable absl::Status damage_ ABSL_GUARDED_BY(mutex_);
 };
 
 }  // namespace

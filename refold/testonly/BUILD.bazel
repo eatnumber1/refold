@@ -319,6 +319,22 @@ mv deep.10.7z $$out
     tools = ["@7zip//:7zzs_bin"],
 )
 
+# A block of the two halves of an archive.
+genrule(
+    name = "halves_archive",
+    srcs = ["copy.7z"],
+    outs = ["halves.7z"],
+    cmd = """
+zip=$$PWD/$(execpath @7zip//:7zzs_bin)
+out=$$PWD/$@
+in=$$PWD/$<
+cd $$(mktemp -d)
+split -b 60000 $$in half.
+$$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=LZMA2 $$out half.*
+""",
+    tools = ["@7zip//:7zzs_bin"],
+)
+
 # A block of 40 archives.
 genrule(
     name = "forty_archive",
@@ -343,6 +359,7 @@ filegroup(
     ] + [
         "deep.7z",
         "forty.7z",
+        "halves.7z",
         "names.7z",
     ] + RAR_SAMPLES + RAR4_VOLUMES + RAR5_VOLUMES,
 )

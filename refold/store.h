@@ -10,7 +10,10 @@
 //                       it is
 //   hashes/ab/cdef...   the hashes that prove a part of an object that has more
 //                       than one (refold/core/hash_tree.h), by its id
-//   new, new-hashes     what is being written, until it is whole and synced
+//   roots/ab/cdef...    that the store was asked to keep this object
+//   former/ab/cdef...   what it had of an object before the present recipe
+//                       (refold/core/note.h)
+//   new, new-note       what is being written, until it is whole and synced
 //
 // An object may have all of them. What a crash leaves is whole: a file gets its
 // name only when it is on the disk, and the hashes of an object get theirs
@@ -24,6 +27,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,6 +48,7 @@
 #include "refold/checked_bytes.h"
 #include "refold/core/bytes.h"
 #include "refold/core/hash_tree.h"
+#include "refold/core/note.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
@@ -90,6 +95,7 @@ class Store {
       std::string_view version = "unknown");
 
   // Stores the bytes, reads them back from the disk, and returns their id.
+  // Removes a recipe of theirs that cannot be read.
   absl::StatusOr<ObjectId> Put(const Bytes &bytes);
 
   // Remembers the file at `path` as an object, without copying it, and returns
@@ -132,8 +138,49 @@ class Store {
   // the store or made by one before it. Takes none of them unless every object
   // was made by its recipe, from what the disk has, and is byte for byte the
   // original and what the store has of it. kInvalidArgument for a recipe that
-  // needs the object that it makes. Removes nothing.
+  // needs the object that it makes. Removes nothing. An object that the store
+  // can make without a file outside it keeps the recipe or the bytes that it
+  // has, if the new recipe needs one.
   absl::Status Commit(std::span<const Conversion> plan);
+
+  // Notes that the store was asked to keep the object. It keeps the objects of
+  // the files of a manifest too. kNotFound for one that the store has nothing
+  // of.
+  absl::Status AddRoot(const ObjectId &id, bool is_manifest = false);
+  // That it was asked to keep it no longer. Removes nothing else. kNotFound if
+  // it is no root.
+  absl::Status RemoveRoot(const ObjectId &id);
+  absl::StatusOr<std::vector<Root>> Roots() const;
+  // The roots, the files of their manifests, and all that these are made from
+  // by their recipes, also what the store has nothing of.
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> Needed() const;
+  // What the store had of an object before its recipe.
+  absl::StatusOr<std::optional<Former>> FindFormer(const ObjectId &id) const;
+
+  struct Spare {
+    ObjectId id;
+    // Of its own bytes in the store.
+    uint64_t size = 0;
+    // Whether it can be made by its recipe, so that only those bytes are to go.
+    bool is_needed = false;
+  };
+  // What Free would remove if all goes well: what is not needed, and the bytes
+  // that a recipe took the place of. Reads no object but the manifests.
+  absl::StatusOr<std::vector<Spare>> FindSpare() const;
+  // Removes them for good. But first each needed object that had a former form
+  // is made by its recipe, from what the disk has, and is compared with its id
+  // and with its former bytes. For one that comes out wrong, `report` gets the
+  // error, and its former form stays with all that it needs. For the others
+  // `report` gets OK once they are removed. Stops at the first error of
+  // `report`, and removes nothing if it is not known what is needed.
+  absl::Status Free(absl::FunctionRef<absl::Status(const Spare &spare,
+                                                   const absl::Status &status)>
+                        report);
+
+  // How many recipes of needed objects name each function, by name and version.
+  absl::StatusOr<std::map<std::pair<std::string, uint32_t>, uint64_t>>
+  FunctionsInUse() const;
+  bool Knows(std::string_view function, uint32_t version) const;
 
   // Reads the object, and all that it is made from, from the disk to its end.
   // kDataLoss if one of them is not what its id says. If they are, their hashes
@@ -150,9 +197,10 @@ class Store {
   // stored, which may be damaged. kFailedPrecondition if there is no recipe.
   absl::Status Restore(const ObjectId &id);
 
-  // Removes the bytes of an object that has a recipe, after it was made by that
-  // recipe once more and compared with them, and each object that it is made
-  // from was found whole. kFailedPrecondition if there is no recipe.
+  // Removes the bytes of an object that has a recipe, also one that needs a
+  // file outside the store, after it was made by that recipe once more and
+  // compared with them, and each object that it is made from was found whole.
+  // kFailedPrecondition if there is no recipe.
   absl::Status RemoveStored(const ObjectId &id);
 
  private:
@@ -167,6 +215,13 @@ class Store {
     // that fits only the damaged one is worth nothing.
     kProve,
   };
+  // When the file of an object is read that was located.
+  enum class Places : uint8_t {
+    kFirst,
+    // Only if there is no recipe, so that every recipe is proved.
+    kLast,
+    kNever,
+  };
   struct Opened {
     // The objects that were opened for one other. Null while it is being
     // opened.
@@ -178,8 +233,8 @@ class Store {
     // Where kProve puts the hashes of those whose own are missing or damaged,
     // unless it is null.
     Hashes *absl_nullable lost_hashes = nullptr;
-    // Whether located files are read. `proved` is then of those reads alone.
-    bool with_places = true;
+    // `proved` is of reads with the same one alone.
+    Places places = Places::kFirst;
   };
 
   // As many as are read at one time, by some threads and in some depth.
@@ -202,7 +257,7 @@ class Store {
   absl::StatusOr<std::optional<std::string>> ReadNamed(std::string_view kind,
                                                        const ObjectId &id,
                                                        Care care) const;
-  absl::Status VerifyEach(std::span<const ObjectId> ids, bool with_places,
+  absl::Status VerifyEach(std::span<const ObjectId> ids, Places places,
                           Hashes *absl_nullable lost_hashes,
                           absl::FunctionRef<absl::Status(
                               const ObjectId &id, const absl::Status &status)>
@@ -233,8 +288,9 @@ class Store {
                                                     const Recipes &before,
                                                     Opened &opened) const;
   // By its recipe, whether or not it is stored.
-  absl::StatusOr<std::shared_ptr<const Bytes>> MakeAgain(const ObjectId &id,
-                                                         Care care) const;
+  absl::StatusOr<std::shared_ptr<const Bytes>> MakeAgain(
+      const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
+      Places places) const;
   // Returns the hashes of the object, as TreeHasher::Tree has them.
   absl::StatusOr<std::string> Check(
       const Conversion &conversion, const Recipes &before,
@@ -246,6 +302,46 @@ class Store {
   absl::Status NameNew(std::string_view name, std::string_view directory,
                        const ObjectId &id);
   absl::Status WriteLostHashes(Hashes &lost);
+  absl::Status WriteNote(std::string_view kind, const ObjectId &id,
+                         std::string_view text);
+  // Removes the note if there is nothing in it.
+  absl::Status WriteFormer(const Former &former);
+  // OK if there is none.
+  absl::Status Remove(std::string_view kind, const ObjectId &id);
+  absl::Status ListKind(std::string_view kind,
+                        std::vector<ObjectId> &ids) const;
+  absl::StatusOr<std::optional<Root>> FindRoot(const ObjectId &id) const;
+  // Before the object's bytes are stored: that its recipe does without them, if
+  // it has one that needs no file outside the store. If that cannot be read,
+  // nothing says so and the bytes stay.
+  absl::Status NoteNeedless(const ObjectId &id);
+  // Before `recipe` is written: what the store has of its object now.
+  absl::Status NoteFormer(const Recipe &recipe);
+  // Whether its object would then need a file outside the store, and needs none
+  // now.
+  absl::StatusOr<bool> WouldNeedFiles(const Recipe &recipe) const;
+  // Adds the objects and all that they are made from by their recipes.
+  absl::Status AddNeeded(std::vector<ObjectId> next,
+                         absl::flat_hash_set<ObjectId> &needed) const;
+  // The roots, and the files of their manifests.
+  absl::StatusOr<std::vector<ObjectId>> AskedFor() const;
+  // Checks what the proof that nothing needed is removed begins with
+  // (refold/core/proof/lean/Refold/Sweep.lean).
+  absl::Status CheckClosed(const absl::flat_hash_set<ObjectId> &needed) const;
+  absl::StatusOr<std::vector<Spare>> FindSpare(
+      const absl::flat_hash_set<ObjectId> &needed) const;
+  // Of all that lies under `inputs`, the objects that are only files outside.
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> OutsideFilesOf(
+      const std::vector<ObjectId> &inputs) const;
+  // That the object's recipe makes it, and the same as its bytes if it has any.
+  // Without a recipe, that its bytes are right: a crash may have come between
+  // the note and the recipe.
+  absl::Status ProveWithoutFormer(const ObjectId &id,
+                                  absl::flat_hash_set<ObjectId> &proved) const;
+  // That the recipe makes the stored bytes.
+  absl::Status CompareStored(const ObjectId &id,
+                             absl::flat_hash_set<ObjectId> &proved,
+                             Places places) const;
   // Leaves `new` as it is. Writes nothing for an object that has none.
   absl::Status WriteHashes(const ObjectId &id, std::string_view hashes);
   // Names what WriteNew wrote as the bytes of the object that it is.

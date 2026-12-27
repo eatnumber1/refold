@@ -64,6 +64,11 @@ class IngestTest : public testing::Test {
                          Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
+  absl::StatusOr<std::unique_ptr<Store>> Fresh() {
+    store_ = nullptr;
+    bedrock::RemoveAll(root_ + "/store");
+    return Store::Open(root_ + "/store", AllFunctions(root_));
+  }
   static std::string Text(std::string_view name) {
     absl::StatusOr<std::string> text =
         bedrock::ReadFileToString(TestFilePath(name));
@@ -274,6 +279,31 @@ TEST_F(IngestTest, KeepsTheArchiveThatItLocatedFirst) {
                                       EndsWith("/archives/a/first.7z")))));
   ASSERT_THAT(bedrock::syscalls::unlink(root_ + "/second.7z"), IsOk());
   EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+// Whether the first is gone before the second is found, or after it.
+TEST_F(IngestTest, NeedsOnlyTheArchiveThatItNamed) {
+  for (bool is_gone : {true, false}) {
+    std::string first = absl::StrCat("archives/a/first", is_gone, ".7z");
+    std::string noise = Text("noise.bin");
+    Write(first, Text("copy.7z"));
+    Write("tree/noise", noise);
+    ASSERT_THAT(Ingest(), IsOk());
+    std::string second = absl::StrCat(root_, "/second", is_gone, ".7z");
+    ASSERT_THAT(bedrock::WriteStringToFile(second, Text("lzma.7z")), IsOk());
+    first = absl::StrCat(root_, "/", first);
+    if (is_gone) ASSERT_THAT(bedrock::syscalls::unlink(first), IsOk());
+    ASSERT_OK_AND_ASSIGN(
+        IngestedTree tree,
+        IngestTree(*store_, root_ + "/tree",
+                   {.store_path = root_ + "/store", .archives = {second}}));
+    EXPECT_THAT(tree.archives,
+                ElementsAre(Field(&SearchedArchive::is_needed, true)));
+    if (!is_gone) ASSERT_THAT(bedrock::syscalls::unlink(first), IsOk());
+    EXPECT_EQ(IsStored(noise), false);
+    ASSERT_THAT(bedrock::syscalls::unlink(second), IsOk());
+    ASSERT_OK_AND_ASSIGN(store_, Fresh());
+  }
 }
 
 TEST_F(IngestTest, CopiesAnArchiveThatTheTreeHasToo) {

@@ -34,6 +34,15 @@ lean_proof(
 )
 
 lean_proof(
+    name = "Sweep",
+    deps = [
+        ":Gate",
+        ":Reach",
+        ":Store",
+    ],
+)
+
+lean_proof(
     name = "Tied",
     data = [
         "//refold:store.cc",
@@ -58,5 +67,6 @@ lean_proof(
         ":Pieces",
         ":Reach",
         ":Store",
+        ":Sweep",
     ],
 )

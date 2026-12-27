@@ -31,6 +31,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/hash_tree.h"
 #include "refold/core/join.h"
+#include "refold/core/note.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
@@ -43,8 +44,13 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::_;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::Optional;
+using ::testing::Pair;
+using ::testing::SizeIs;
 using ::testing::UnorderedElementsAre;
 
 // Counts the reads that begin at the first byte.
@@ -590,11 +596,12 @@ TEST_F(StoreTest, IsMadeOnAnEmptyFileSystemAndAfterACrash) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, left), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
     EXPECT_THAT(bedrock::ReadFileToString(marker),
-                IsOkAndHolds("refold store 2\n"));
-    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/objects"), IsOk());
-    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/recipes"), IsOk());
-    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/places"), IsOk());
-    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/hashes"), IsOk());
+                IsOkAndHolds("refold store 3\n"));
+    for (std::string_view kind :
+         {"objects", "recipes", "places", "hashes", "roots", "former"}) {
+      ASSERT_THAT(bedrock::syscalls::rmdir(absl::StrCat(other, "/", kind)),
+                  IsOk());
+    }
   }
   EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
   // Only the marker was, or a copy left out what was empty.
@@ -609,8 +616,8 @@ TEST_F(StoreTest, AMarkerThatIsNotItsOwnIsLeftAlone) {
   std::string marker = other + "/refold-store";
   ASSERT_THAT(bedrock::syscalls::mkdir(other, 0777), IsOk());
   for (std::string_view text :
-       {"refold store 1\n", "refold store 20\n", "somebody's",
-        "refold store 2\nand a line that somebody added\n"}) {
+       {"refold store 2\n", "refold store 30\n", "somebody's",
+        "refold store 3\nand a line that somebody added\n"}) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, text), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()),
                 StatusIs(absl::StatusCode::kFailedPrecondition,
@@ -987,6 +994,294 @@ TEST_F(StoreTest, VerifyMakesLostHashesAgain) {
               StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(bedrock::ReadFileToString(FileOf("hashes", content)),
               StatusIs(absl::StatusCode::kNotFound));
+}
+
+// What Free reports, by the id and whether it went well.
+MATCHER_P2(IsFreed, object, ok, "") {
+  return arg.first == IdOf(object) && arg.second.ok() == ok;
+}
+
+class FreeTest : public StoreTest {
+ protected:
+  // "ab" with the end of `whole` after it.
+  absl::Status MakeFrom(std::string_view input, std::string_view whole) {
+    return CommitOne(
+        Appended(whole, {IdOf(input)}, whole.substr(input.size())));
+  }
+  absl::Status Put(std::string_view object) {
+    return store_->Put(*InMemory(object)).status();
+  }
+  using Freed = std::vector<std::pair<ObjectId, absl::Status>>;
+  absl::StatusOr<Freed> Free() {
+    Freed freed;
+    RETURN_IF_ERROR(store_->Free(
+        [&](const Store::Spare &spare, const absl::Status &status) {
+          freed.emplace_back(spare.id, status);
+          return absl::OkStatus();
+        }));
+    return freed;
+  }
+  std::vector<ObjectId> SpareIds() {
+    absl::StatusOr<std::vector<Store::Spare>> spares = store_->FindSpare();
+    EXPECT_THAT(spares, IsOk());
+    std::vector<ObjectId> ids;
+    if (!spares.ok()) return ids;
+    for (const Store::Spare &spare : *spares) ids.push_back(spare.id);
+    return ids;
+  }
+};
+
+TEST_F(FreeTest, WhatNoRootNeedsGoes) {
+  for (std::string_view object : {"ab", "cd", "other"}) {
+    ASSERT_THAT(Put(object), IsOk());
+  }
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("cd", "cde"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  EXPECT_THAT(store_->Roots(),
+              IsOkAndHolds(ElementsAre(Root{.object = IdOf("abc")})));
+  EXPECT_THAT(SpareIds(),
+              UnorderedElementsAre(IdOf("cd"), IdOf("cde"), IdOf("other")));
+  EXPECT_THAT(Read("cde"), IsOkAndHolds("cde"));
+  EXPECT_THAT(Free(), IsOkAndHolds(UnorderedElementsAre(
+                          IsFreed("cd", true), IsFreed("cde", true),
+                          IsFreed("other", true))));
+  EXPECT_THAT(store_->List(),
+              IsOkAndHolds(UnorderedElementsAre(IdOf("ab"), IdOf("abc"))));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+
+  EXPECT_THAT(store_->RemoveRoot(IdOf("ab")),
+              StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(store_->RemoveRoot(IdOf("abc")), IsOk());
+  EXPECT_THAT(Free(), IsOkAndHolds(SizeIs(2)));
+  EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(store_->AddRoot(IdOf("abc")),
+              StatusIs(absl::StatusCode::kNotFound));
+}
+
+TEST_F(FreeTest, FormerFormsGoOnceTheNewOneIsProved) {
+  for (std::string_view object : {"abc", "ab", "a"}) {
+    ASSERT_THAT(Put(object), IsOk());
+  }
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  // The same once more is no other form.
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  EXPECT_THAT(store_->FindFormer(IdOf("abc")),
+              IsOkAndHolds(Optional(Former{
+                  .object = IdOf("abc"), .has_bytes = true, .recipe = {}})));
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(SpareIds(), UnorderedElementsAre(IdOf("abc"), IdOf("ab")));
+
+  broken_ = true;
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("abc", false))));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+  EXPECT_THAT(store_->IsStored(IdOf("ab")), IsOkAndHolds(true));
+
+  broken_ = false;
+  EXPECT_THAT(Free(), IsOkAndHolds(UnorderedElementsAre(IsFreed("abc", true),
+                                                        IsFreed("ab", true))));
+  EXPECT_THAT(store_->List(),
+              IsOkAndHolds(UnorderedElementsAre(IdOf("a"), IdOf("abc"))));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+  EXPECT_THAT(store_->FindFormer(IdOf("abc")), IsOkAndHolds(std::nullopt));
+  EXPECT_THAT(Free(), IsOkAndHolds(IsEmpty()));
+}
+
+TEST_F(FreeTest, BytesThatDoNotMatchTheirIdStay) {
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  Damage(FileOf("objects", "ab"));
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("abc", false))));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(FreeTest, BytesThatWereAskedForStay) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(store_->Restore(IdOf("abc")), IsOk());
+  EXPECT_THAT(SpareIds(), IsEmpty());
+  EXPECT_THAT(Free(), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+
+  // Those that a file happens to have were not.
+  ASSERT_THAT(store_->RemoveStored(IdOf("abc")), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  EXPECT_THAT(SpareIds(), ElementsAre(IdOf("abc")));
+  ASSERT_THAT(store_->Restore(IdOf("abc")), IsOk());
+  EXPECT_THAT(SpareIds(), IsEmpty());
+}
+
+// A crash came before the recipe.
+TEST_F(FreeTest, ANoteWithoutARecipeRemovesNothing) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("ab", true))));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(FreeTest, AFormerRecipeStaysIfThePresentOneIsGone) {
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  EXPECT_THAT(Free(), IsOkAndHolds(testing::Contains(IsFreed("abc", false))));
+  ASSERT_OK_AND_ASSIGN(std::optional<Former> former,
+                       store_->FindFormer(IdOf("abc")));
+  ASSERT_TRUE(former.has_value() && former->recipe.has_value());
+  EXPECT_THAT(former->recipe->inputs, ElementsAre(IdOf("a")));
+  EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
+}
+
+TEST_F(FreeTest, AFormerRecipeStaysIfTheBytesAreDamaged) {
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  Damage(FileOf("objects", "abc"));
+  EXPECT_THAT(Free(), IsOkAndHolds(testing::Contains(IsFreed("abc", false))));
+  ASSERT_OK_AND_ASSIGN(std::optional<Former> former,
+                       store_->FindFormer(IdOf("abc")));
+  ASSERT_TRUE(former.has_value() && former->recipe.has_value());
+  EXPECT_THAT(former->recipe->inputs, ElementsAre(IdOf("a")));
+  EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
+}
+
+TEST_F(FreeTest, NothingIsMadeToNeedAFileOutside) {
+  std::string file = path_ + "-file";
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "ab"), IsOk());
+  ASSERT_THAT(store_->Locate(file), IsOkAndHolds(IdOf("ab")));
+  // Its own bytes do without the file.
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  // So does what it is made from, whatever comes and however often.
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abd"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abd"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abdx"), IsOk());
+  ASSERT_THAT(MakeFrom("abdx", "abdxy"), IsOk());
+  ASSERT_THAT(MakeFrom("abd", "abdxy"), IsOk());
+  ASSERT_THAT(MakeFrom("abdx", "abdxy"), IsOk());
+  // This one never did, before it had its own bytes.
+  ASSERT_THAT(MakeFrom("ab", "abe"), IsOk());
+  ASSERT_THAT(Put("abe"), IsOk());
+  for (std::string_view object : {"abc", "abd", "abdxy", "abe"}) {
+    ASSERT_THAT(store_->AddRoot(IdOf(object)), IsOk());
+  }
+  EXPECT_THAT(Free(), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+  for (std::string_view object : {"abc", "abd", "abdxy", "abe"}) {
+    EXPECT_THAT(Read(object), IsOkAndHolds(object));
+  }
+}
+
+TEST_F(FreeTest, WhatAFailedOneNeedsIsProvedToo) {
+  for (std::string_view object : {"a", "ab", "abx"}) {
+    ASSERT_THAT(Put(object), IsOk());
+  }
+  ASSERT_THAT(MakeFrom("a", "ab"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abxy"), IsOk());
+  ASSERT_THAT(MakeFrom("abx", "abxy"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abxy")), IsOk());
+  Damage(FileOf("objects", "abx"));
+  Damage(FileOf("objects", "a"));
+  EXPECT_THAT(Free(), IsOkAndHolds(UnorderedElementsAre(IsFreed("abxy", false),
+                                                        IsFreed("ab", false))));
+  EXPECT_THAT(Read("ab"), IsOkAndHolds("ab"));
+  EXPECT_THAT(store_->FindFormer(IdOf("abxy")), IsOkAndHolds(Optional(_)));
+}
+
+// The file of an object is not read for its recipe.
+TEST_F(FreeTest, EachRecipeOnTheWayIsProved) {
+  for (std::string_view object : {"a", "abc"}) {
+    ASSERT_THAT(Put(object), IsOk());
+  }
+  std::string file = path_ + "-file";
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "ab"), IsOk());
+  ASSERT_THAT(store_->Locate(file), IsOk());
+  ASSERT_THAT(MakeFrom("a", "ab"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  Damage(FileOf("objects", "a"));
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("abc", false))));
+}
+
+TEST_F(StoreTest, PutRepairsWhatHasADamagedRecipe) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  Damage(FileOf("recipes", "abc"));
+  EXPECT_THAT(Read("abc"), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(std::nullopt));
+
+  // Or a damaged note.
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  Damage(FileOf("former", "abc"));
+  Damage(FileOf("recipes", "abc"));
+  EXPECT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+}
+
+TEST_F(FreeTest, NothingGoesIfItIsNotKnownWhatIsNeeded) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(Put("other"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  for (std::string_view kind : {"recipes", "roots"}) {
+    std::string file = FileOf(kind, "abc");
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(file));
+    Damage(file);
+    EXPECT_THAT(Free(), StatusIs(absl::StatusCode::kDataLoss));
+    EXPECT_THAT(store_->FindSpare(), StatusIs(absl::StatusCode::kDataLoss));
+    ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+    ASSERT_THAT(bedrock::WriteStringToFile(file, bytes), IsOk());
+  }
+  // Not a manifest, though it is said to be one.
+  ASSERT_THAT(store_->AddRoot(IdOf("abc"), /*is_manifest=*/true), IsOk());
+  EXPECT_THAT(Free(), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->IsStored(IdOf("other")), IsOkAndHolds(true));
+}
+
+TEST_F(FreeTest, SaysWhichFunctionsAreNeeded) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("abc", "abcd"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abx"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abcd")), IsOk());
+  EXPECT_THAT(store_->FunctionsInUse(),
+              IsOkAndHolds(ElementsAre(Pair(Pair("append", 1), 2))));
+  EXPECT_TRUE(store_->Knows("append", 1));
+  EXPECT_FALSE(store_->Knows("append", 2));
+
+  Recipe later = Appended("abc", {IdOf("ab")}, "c");
+  later.version = 2;
+  later.proved_by = "a later one";
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(FileOf("recipes", "abc"), EncodeRecipe(later)),
+      IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(Read("abcd"),
+              StatusIs(absl::StatusCode::kUnimplemented,
+                       testing::AllOf(HasSubstr(IdOf("abc").Hex()),
+                                      HasSubstr("this refold (first)"),
+                                      HasSubstr("version 2 of append"),
+                                      HasSubstr("a later one"))));
+  EXPECT_THAT(Read("abx"), IsOkAndHolds("abx"));
 }
 
 }  // namespace

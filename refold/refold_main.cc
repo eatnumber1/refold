@@ -47,8 +47,10 @@ ABSL_FLAG(std::vector<std::string>, archives, {},
           "for ingest: archives, or directories that have some, separated by "
           "commas; a file of the tree that one of them has is made from it");
 ABSL_FLAG(bool, dry_run, false,
-          "for put, ingest, recompress, materialize and restore: say what "
-          "would be written, and write nothing");
+          "for put, ingest, recompress, materialize, restore, forget and gc: "
+          "say what would be done, and do nothing");
+ABSL_FLAG(bool, delete, false,
+          "for gc: remove for good what nothing needs, instead of listing it");
 
 namespace refold {
 namespace {
@@ -78,9 +80,13 @@ absl::StatusOr<ObjectId> ParseId(std::string_view text) {
 absl::Status Put(Store &store, std::string_view path) {
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
                    OpenFile(bedrock::DirFd::kCwd, path));
-  ASSIGN_OR_RETURN(ObjectId id, absl::GetFlag(FLAGS_dry_run)
-                                    ? IdOf(*file)
-                                    : store.Put(*file));
+  ObjectId id;
+  if (absl::GetFlag(FLAGS_dry_run)) {
+    ASSIGN_OR_RETURN(id, IdOf(*file));
+  } else {
+    ASSIGN_OR_RETURN(id, store.Put(*file));
+    RETURN_IF_ERROR(store.AddRoot(id));
+  }
   return WriteLine({{"object", id.Hex()},
                     {"path", bedrock::EscapeBytes(path)},
                     {"size", file->size()}});
@@ -94,6 +100,7 @@ absl::Status Locate(Store &store, std::string_view path) {
     id = IdOf(*file);
   } else {
     id = store.Locate(std::string(path));
+    if (id.ok()) RETURN_IF_ERROR(store.AddRoot(*id));
   }
   RETURN_IF_ERROR(id.status());
   return WriteLine(
@@ -330,10 +337,60 @@ absl::Status Restore(Store &store, std::string_view text) {
   return WriteLine({{"object", id.Hex()}, {"size", recipe->size}});
 }
 
+absl::Status Forget(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  if (!absl::GetFlag(FLAGS_dry_run)) RETURN_IF_ERROR(store.RemoveRoot(id));
+  return WriteLine({{"object", id.Hex()}});
+}
+
+absl::Status CollectGarbage(Store &store) {
+  uint64_t failed = 0;
+  uint64_t size = 0;
+  auto report = [&](const Store::Spare &spare, const absl::Status &status) {
+    Json line = {{"object", spare.id.Hex()},
+                 {"needed", spare.is_needed},
+                 {"size", spare.size}};
+    if (status.ok()) {
+      size += spare.size;
+    } else {
+      ++failed;
+      line["error"] = bedrock::EscapeBytes(status.ToString());
+    }
+    return WriteLine(line);
+  };
+  bool deletes = absl::GetFlag(FLAGS_delete) && !absl::GetFlag(FLAGS_dry_run);
+  if (deletes) {
+    RETURN_IF_ERROR(store.Free(report));
+  } else {
+    ASSIGN_OR_RETURN(std::vector<Store::Spare> spares, store.FindSpare());
+    for (const Store::Spare &spare : spares) {
+      RETURN_IF_ERROR(report(spare, absl::OkStatus()));
+    }
+  }
+  RETURN_IF_ERROR(WriteLine({{"deleted", deletes}, {"size", size}}));
+  if (failed == 0) return absl::OkStatus();
+  return absl::DataLossError(absl::StrCat(
+      failed, " objects keep their former forms, as the new ones failed"));
+}
+
+absl::Status ListFunctions(Store &store) {
+  ASSIGN_OR_RETURN(auto uses, store.FunctionsInUse());
+  for (const auto &[function, count] : uses) {
+    const auto &[name, version] = function;
+    RETURN_IF_ERROR(WriteLine({{"function", bedrock::EscapeBytes(name)},
+                               {"version", version},
+                               {"objects", count},
+                               {"known", store.Knows(name, version)}}));
+  }
+  return absl::OkStatus();
+}
+
 struct Command {
   std::string_view name;
   // For each argument. Null for those that take them together.
   absl::Status (*run)(Store &store, std::string_view argument);
+  // For those that take none.
+  absl::Status (*run_whole)(Store &store) = nullptr;
 };
 constexpr Command kCommands[] = {{"put", Put},
                                  {"locate", Locate},
@@ -343,11 +400,20 @@ constexpr Command kCommands[] = {{"put", Put},
                                  {"explain", Explain},
                                  {"verify", nullptr},
                                  {"restore", Restore},
-                                 {"materialize", nullptr}};
+                                 {"materialize", nullptr},
+                                 {"forget", Forget},
+                                 {"gc", nullptr, CollectGarbage},
+                                 {"functions", nullptr, ListFunctions}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
   return exit_status;
+}
+
+int Finish(int result) {
+  if (std::fflush(stdout) == 0) return result;
+  return Fail(absl::UnavailableError("The output cannot be written"),
+              kSomeFailed);
 }
 
 int Main(Arguments arguments) {
@@ -374,6 +440,14 @@ int Main(Arguments arguments) {
   if (!store.ok()) return Fail(store.status(), kBadUsage);
 
   std::vector<std::string> objects(arguments.begin() + 1, arguments.end());
+  if (command->run_whole != nullptr) {
+    if (!objects.empty()) {
+      return Fail(absl::InvalidArgumentError("it takes no arguments"),
+                  kBadUsage);
+    }
+    absl::Status status = command->run_whole(**store);
+    return status.ok() ? Finish(kAllDone) : Fail(status, kSomeFailed);
+  }
   bool is_verify = command->name == "verify";
   if (objects.empty() && !is_verify) {
     return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
@@ -396,11 +470,7 @@ int Main(Arguments arguments) {
     absl::Status status = command->run(**store, object);
     if (!status.ok()) result = Fail(status, kSomeFailed);
   }
-  if (std::fflush(stdout) != 0) {
-    return Fail(absl::UnavailableError("The output cannot be written"),
-                kSomeFailed);
-  }
-  return result;
+  return Finish(result);
 }
 
 }  // namespace
@@ -417,7 +487,10 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"
       "       refold --store=DIR verify [OBJECT...]\n"
-      "       refold --store=DIR restore OBJECT...");
+      "       refold --store=DIR restore OBJECT...\n"
+      "       refold --store=DIR forget OBJECT...\n"
+      "       refold --store=DIR gc [--delete]\n"
+      "       refold --store=DIR functions");
   std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
   return refold::Main(std::span<char *const>(arguments).subspan(1));
 }

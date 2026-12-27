@@ -450,6 +450,19 @@ cc_library(
     ],
 )
 
+# The proof plants breaks in it.
+exports_files(
+    ["h264_nal.cc"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "h264_nal",
+    srcs = ["h264_nal.cc"],
+    hdrs = ["h264_nal.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
 cc_library(
     name = "cd_sheet",
     srcs = ["cd_sheet.cc"],
@@ -2218,6 +2231,17 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_nal_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_nal_test.cc"],
+    deps = [
+        ":h264_nal",
         "@googletest//:gtest_main",
     ],
 )

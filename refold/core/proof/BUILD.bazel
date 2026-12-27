@@ -24,7 +24,10 @@ exports_files(
 
 cc_library(
     name = "harness",
-    hdrs = ["harness.h"],
+    hdrs = [
+        "harness.h",
+        "reached_part.h",
+    ],
     deps = ["@bedrock//bedrock/proof:crucible"],
 )
 
@@ -633,4 +636,32 @@ core_proof(
     ],
     source = "subchannel_sector_proof.cc",
     stand_ins = [":any_subchannel_predictor"],
+)
+
+core_proof(
+    name = "nal",
+    src = "//refold:h264_nal.cc",
+    lib = "//refold:h264_nal",
+    parts = ["reached_payload"],
+    plants = [
+        (
+            "a_three_of_the_payload_taken_out",
+            "payload",
+            "zeros_ == 2 && byte <= 3",
+            "zeros_ == 2 && byte < 3",
+        ),
+        (
+            "a_three_not_put_before_a_three",
+            "same",
+            "zeros_ == 2 && byte <= 3",
+            "zeros_ == 2 && byte < 3",
+        ),
+        (
+            "a_three_taken_out_before_any_byte",
+            "same",
+            "after_escape_ && byte > 3",
+            "after_escape_ && byte > 4",
+        ),
+    ],
+    source = "nal_proof.cc",
 )

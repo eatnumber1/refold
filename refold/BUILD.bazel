@@ -203,6 +203,7 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":cd_sheet",
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -338,6 +339,27 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/strings",
         "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "disc_set",
+    srcs = ["disc_set.cc"],
+    hdrs = ["disc_set.h"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":chd_reader",
+        ":chd_track",
+        ":chd_writer",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -613,6 +635,7 @@ cc_test(
         ":chd_reader",
         ":chd_track",
         ":chd_writer",
+        ":sdk",
         "//refold/testonly:fake_disc",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -856,6 +879,29 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "disc_set_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["disc_set_test.cc"],
+    data = ["//refold/testonly:discs"],
+    deps = [
+        ":cd_sheet",
+        ":chd_reader",
+        ":chd_track",
+        ":disc_set",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

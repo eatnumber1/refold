@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The CDs that make_disc made for the tests, from the cue sheets in discs/
+// The CDs that make_disc made for the tests, from the sheets in discs/
 // (BUILD.bazel).
 #ifndef REFOLD_TESTONLY_FAKE_DISC_H_
 #define REFOLD_TESTONLY_FAKE_DISC_H_
@@ -23,9 +23,17 @@ struct FakeDisc {
   std::vector<ChdTrack> tracks;
   // The bytes of the sheet's files, one after the other.
   std::vector<uint8_t> image;
+  // Empty but for a CloneCD image.
+  std::vector<uint8_t> subchannel;
 };
 
 absl::StatusOr<FakeDisc> LoadDisc(std::string_view name);
+
+// The one GD-ROM, with a GDI.
+absl::StatusOr<FakeDisc> LoadGdDisc();
+
+// The one CloneCD image.
+absl::StatusOr<FakeDisc> LoadCloneCdDisc();
 
 }  // namespace refold
 

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <span>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -55,6 +57,17 @@ constexpr TypeName kTypeNames[] = {
     {"AUDIO", TrackType::kAudio, 2352},
 };
 
+struct SubchannelName {
+  std::string_view name;
+  ChdTrack::Subchannel subchannel;
+};
+
+constexpr SubchannelName kSubchannelNames[] = {
+    {"NONE", ChdTrack::Subchannel::kNone},
+    {"RW", ChdTrack::Subchannel::kRw},
+    {"RW_RAW", ChdTrack::Subchannel::kRwRaw},
+};
+
 std::optional<uint64_t> CountOf(
     const absl::flat_hash_map<std::string_view, std::string_view> &values,
     std::string_view key, std::string_view otherwise) {
@@ -72,11 +85,20 @@ std::optional<uint64_t> CountOf(
 
 absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
                                            const ChdTrack &track) {
+  uint64_t padding = track.gd_padding.value_or(0);
   if (track.sectors == 0 || track.sectors > kMaxSectors ||
-      track.pregap > kMaxSectors || track.postgap > kMaxSectors ||
+      padding > kMaxSectors - track.sectors || track.pregap > kMaxSectors ||
+      track.postgap > kMaxSectors ||
       (track.pregap_in_image && track.pregap > track.sectors)) {
     return absl::InvalidArgumentError(
         absl::StrCat("track ", number, " has an impossible length"));
+  }
+  const SubchannelName *subchannel =
+      absl::c_find_if(kSubchannelNames, [&](const SubchannelName &known) {
+        return known.subchannel == track.subchannel;
+      });
+  if (subchannel == std::end(kSubchannelNames)) {
+    return absl::InvalidArgumentError("unknown subchannel data");
   }
   for (const TypeName &type : kTypeNames) {
     if (type.type != track.type || type.sector_bytes != track.sector_bytes) {
@@ -86,10 +108,12 @@ absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
     // for any other.
     std::string gap_type =
         track.pregap_in_image ? absl::StrCat("V", type.name) : "MODE1";
-    return absl::StrCat("TRACK:", number, " TYPE:", type.name,
-                        " SUBTYPE:NONE FRAMES:", track.sectors,
-                        " PREGAP:", track.pregap, " PGTYPE:", gap_type,
-                        " PGSUB:NONE POSTGAP:", track.postgap);
+    return absl::StrCat(
+        "TRACK:", number, " TYPE:", type.name, " SUBTYPE:", subchannel->name,
+        " FRAMES:", track.sectors + padding,
+        track.gd_padding.has_value() ? absl::StrCat(" PAD:", padding) : "",
+        " PREGAP:", track.pregap, " PGTYPE:", gap_type,
+        " PGSUB:NONE POSTGAP:", track.postgap);
   }
   return absl::InvalidArgumentError(
       absl::StrCat("a CHD has no type for track ", number));
@@ -102,28 +126,35 @@ absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text) {
         absl::StrSplit(word, absl::MaxSplits(':', 1))));
   }
   std::optional<uint64_t> named = CountOf(values, "TRACK", "");
-  std::optional<uint64_t> sectors = CountOf(values, "FRAMES", "");
+  std::optional<uint64_t> frames = CountOf(values, "FRAMES", "");
+  std::optional<uint64_t> padding = CountOf(values, "PAD", "0");
   // Old files have no gaps.
   std::optional<uint64_t> pregap = CountOf(values, "PREGAP", "0");
   std::optional<uint64_t> postgap = CountOf(values, "POSTGAP", "0");
-  if (named != number || !sectors.has_value() || !pregap.has_value() ||
-      !postgap.has_value()) {
+  if (named != number || !frames.has_value() || !padding.has_value() ||
+      *padding > *frames || !pregap.has_value() || !postgap.has_value()) {
     return absl::DataLossError(
         absl::StrCat("the CHD's text for track ", number, " is damaged"));
   }
-  if (values["SUBTYPE"] != "NONE") {
-    return absl::UnimplementedError(
-        absl::StrCat("track ", number, " of the CHD has subchannel data"));
+  const SubchannelName *subchannel =
+      absl::c_find_if(kSubchannelNames, [&](const SubchannelName &known) {
+        return known.name == values["SUBTYPE"];
+      });
+  if (subchannel == std::end(kSubchannelNames)) {
+    return absl::DataLossError(absl::StrCat(
+        "track ", number, " of the CHD has unknown subchannel data"));
   }
   for (const TypeName &type : kTypeNames) {
     if (type.name != values["TYPE"]) continue;
     return ChdTrack{
         .type = type.type,
         .sector_bytes = type.sector_bytes,
-        .sectors = *sectors,
+        .sectors = *frames - *padding,
         .pregap = *pregap,
         .pregap_in_image = *pregap != 0 && values["PGTYPE"].starts_with('V'),
-        .postgap = *postgap};
+        .postgap = *postgap,
+        .subchannel = subchannel->subchannel,
+        .gd_padding = values.contains("PAD") ? padding : std::nullopt};
   }
   return absl::DataLossError(
       absl::StrCat("track ", number, " of the CHD has an unknown type"));
@@ -156,12 +187,17 @@ absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
       return absl::InvalidArgumentError(
           absl::StrCat("track ", from.number, " ends before an index of it"));
     };
-    if (from.type == TrackType::kCdg || from.type == TrackType::kData) {
+    // Only a GDI has addresses.
+    bool is_gd = from.address.has_value();
+    if (from.type == TrackType::kCdg ||
+        (from.type == TrackType::kData && !is_gd)) {
       return error("its subchannel data or its mode is not known");
     }
     ChdTrack track = {
         // A CHD has no name for CD-i, whose sectors are of mode 2.
-        .type = from.type == TrackType::kCdi ? TrackType::kMode2 : from.type,
+        .type = from.type == TrackType::kCdi    ? TrackType::kMode2
+                : from.type == TrackType::kData ? TrackType::kMode1
+                                                : from.type,
         .sector_bytes = from.sector_bytes,
         .pregap = from.pregap,
         .postgap = from.postgap};
@@ -211,6 +247,15 @@ absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
     }
     // Two tracks at one place, or an index past the end of the file.
     if (last_index >= track.sectors) return too_short();
+    if (is_gd) {
+      track.gd_padding = 0;
+      if (i + 1 < sheet.tracks.size()) {
+        uint64_t end = *from.address + track.sectors;
+        uint64_t next = sheet.tracks[i + 1].address.value_or(0);
+        if (next < end) return error("it goes on past the start of the next");
+        track.gd_padding = next - end;
+      }
+    }
     tracks.push_back(track);
   }
   if (file != sheet.files.size()) {

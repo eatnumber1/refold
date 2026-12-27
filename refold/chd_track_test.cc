@@ -2,6 +2,7 @@
 #include "refold/chd_track.h"
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,6 +72,67 @@ TEST(ChdTrackTest, ReadsWhatItWrites) {
   }
 }
 
+TEST(ChdTrackTest, NamesTheSubchannelData) {
+  ChdTrack track = {.type = TrackType::kAudio,
+                    .sector_bytes = 2352,
+                    .sectors = 9,
+                    .subchannel = ChdTrack::Subchannel::kRwRaw};
+  constexpr std::string_view kText =
+      "TRACK:1 TYPE:AUDIO SUBTYPE:RW_RAW FRAMES:9 PREGAP:0 PGTYPE:MODE1 "
+      "PGSUB:NONE POSTGAP:0";
+  EXPECT_THAT(FormatChdTrack(1, track), IsOkAndHolds(kText));
+  EXPECT_THAT(ParseChdTrack(1, kText), IsOkAndHolds(track));
+  track.subchannel = ChdTrack::Subchannel::kRw;
+  EXPECT_THAT(ParseChdTrack(1, "TRACK:1 TYPE:AUDIO SUBTYPE:RW FRAMES:9"),
+              IsOkAndHolds(track));
+}
+
+TEST(ChdTrackTest, ATrackOfAGdRomHasPadding) {
+  constexpr ChdTrack kTrack = {.type = TrackType::kMode1,
+                               .sector_bytes = 2352,
+                               .sectors = 40,
+                               .gd_padding = 150};
+  constexpr std::string_view kText =
+      "TRACK:1 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:190 PAD:150 PREGAP:0 "
+      "PGTYPE:MODE1 PGSUB:NONE POSTGAP:0";
+  EXPECT_THAT(FormatChdTrack(1, kTrack), IsOkAndHolds(kText));
+  EXPECT_THAT(ParseChdTrack(1, kText), IsOkAndHolds(kTrack));
+  EXPECT_EQ(kTrack.padded_frames(), 192);
+  EXPECT_EQ(kTrack.image_bytes(), 40 * 2352);
+  ChdTrack longest = kTrack;
+  longest.gd_padding = std::numeric_limits<int32_t>::max() - 39;
+  EXPECT_THAT(FormatChdTrack(1, longest),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  // More padding than there are frames.
+  EXPECT_THAT(
+      ParseChdTrack(1, "TRACK:1 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PAD:10"),
+      StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(ChdTrackTest, TheTracksOfAGdiArePaddedToTheNext) {
+  ASSERT_OK_AND_ASSIGN(CdSheet sheet,
+                       ParseGdi("3\n1 0 4 2048 a 0\n2 40 0 2352 b 0\n"
+                                "3 45000 4 2352 c 0\n"));
+  EXPECT_THAT(
+      ChdTracksOf(sheet, std::vector<uint64_t>{40 * 2048, 9 * 2352, 7 * 2352}),
+      IsOkAndHolds(ElementsAre(ChdTrack{.type = TrackType::kMode1,
+                                        .sector_bytes = 2048,
+                                        .sectors = 40,
+                                        .gd_padding = 0},
+                               ChdTrack{.type = TrackType::kAudio,
+                                        .sector_bytes = 2352,
+                                        .sectors = 9,
+                                        .gd_padding = 45'000 - 49},
+                               ChdTrack{.type = TrackType::kMode1,
+                                        .sector_bytes = 2352,
+                                        .sectors = 7,
+                                        .gd_padding = 0})));
+  // The first is a sector too long, which chdman cuts off.
+  EXPECT_THAT(
+      ChdTracksOf(sheet, std::vector<uint64_t>{41 * 2048, 9 * 2352, 7 * 2352}),
+      StatusIs(absl::StatusCode::kUnimplemented));
+}
+
 TEST(ChdTrackTest, ReadsTheOldFormWithoutGaps) {
   ASSERT_OK_AND_ASSIGN(
       ChdTrack track,
@@ -89,12 +151,12 @@ TEST(ChdTrackTest, RefusesATextThatItCannotServe) {
            "TRACK:1 TYPE:AUDIO SUBTYPE:NONE FRAMES:4294967296",
            "TRACK:1 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PREGAP:x",
            "TRACK:1 TYPE:VINYL SUBTYPE:NONE FRAMES:9",
+           "TRACK:1 TYPE:AUDIO SUBTYPE:XY FRAMES:9",
+           "TRACK:1 TYPE:AUDIO FRAMES:9",
        }) {
     EXPECT_THAT(ParseChdTrack(1, text), StatusIs(absl::StatusCode::kDataLoss))
         << text;
   }
-  EXPECT_THAT(ParseChdTrack(1, "TRACK:1 TYPE:AUDIO SUBTYPE:RW FRAMES:9"),
-              StatusIs(absl::StatusCode::kUnimplemented));
 }
 
 TEST(ChdTrackTest, RefusesATrackThatACHDCannotDescribe) {
@@ -279,7 +341,7 @@ TEST(ChdTracksOfTest, RefusesALayoutThatWouldNotGiveAllBytesBack) {
                 StatusIs(absl::StatusCode::kUnimplemented))
         << refused.cue;
   }
-  // CloneCD and GDI files need not say which mode a track has.
+  // A CloneCD file need not say which mode a track has.
   CdSheet sheet;
   sheet.files.push_back({.name = "a"});
   sheet.tracks.push_back({.number = 1,

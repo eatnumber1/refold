@@ -6,26 +6,33 @@ package(
     default_visibility = ["//refold:__pkg__"],
 )
 
-# The files of each cue sheet in discs/, in its order, and how many sectors
-# each has.
+# The files of each cue sheet and GDI in discs/, in its order, and how many
+# sectors each has.
 DISCS = {
-    "full": {"full.bin": 230},
-    "gapless": {
+    "full.cue": {"full.bin": 230},
+    "gapless.cue": {
         "gapless_1.bin": 101,
         "gapless_2.bin": 90,
     },
-    "gaps": {
+    "gaps.cue": {
         "gaps_1.bin": 90,
         "gaps_2.bin": 119,
     },
-    "hidden_track": {"hidden_track.bin": 310},
-    "mixed": {"mixed.bin": 156},
+    "gd.gdi": {
+        "gd_1.bin": 40,
+        "gd_2.raw": 61,
+        "gd_3.bin": 100,
+        "gd_4.raw": 25,
+        "gd_5.bin": 90,
+    },
+    "hidden_track.cue": {"hidden_track.bin": 310},
+    "mixed.cue": {"mixed.bin": 156},
 }
 
 [
     genrule(
         name = name + "_disc",
-        srcs = ["discs/" + name + ".cue"],
+        srcs = ["discs/" + name],
         outs = ["discs/" + file for file in files],
         cmd = "$(execpath :make_disc) $< " + " ".join([
             "{} $(execpath discs/{})".format(sectors, file)
@@ -35,6 +42,29 @@ DISCS = {
     )
     for name, files in DISCS.items()
 ]
+
+# A CloneCD image, with its subchannel data.
+genrule(
+    name = "clone_disc",
+    srcs = ["discs/clone.ccd"],
+    outs = [
+        "discs/clone.img",
+        "discs/clone.sub",
+    ],
+    cmd = "$(execpath :make_disc) $< 221 $(execpath discs/clone.img) " +
+          "$(execpath discs/clone.sub)",
+    tools = [":make_disc"],
+)
+
+# The sheets and all their files.
+filegroup(
+    name = "discs",
+    srcs = glob([
+        "discs/*.ccd",
+        "discs/*.cue",
+        "discs/*.gdi",
+    ]) + [name + "_disc" for name in DISCS] + [":clone_disc"],
+)
 
 cc_binary(
     name = "make_disc",
@@ -56,10 +86,11 @@ cc_library(
     name = "fake_disc",
     srcs = ["fake_disc.cc"],
     hdrs = ["fake_disc.h"],
-    data = glob(["discs/*.cue"]) + [name + "_disc" for name in DISCS],
+    data = [":discs"],
     deps = [
         "//refold:cd_sheet",
         "//refold:chd_track",
+        "@absl//absl/base:nullability",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",

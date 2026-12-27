@@ -937,6 +937,145 @@ The same path serves formats that refold knows only in part: an unknown
 method inside a known container is a raw piece, and a later version can
 convert it.
 
+### 6.8 Better compression in later versions
+
+"We do need to come up with a scheme that allows us to apply better
+compression algorithms in newer versions of Refold" (russ, 2026-12-27).
+What is stored today must stay readable for ever, and yet get smaller
+with every better codec. Not built yet but for the versions of functions
+and `proved_by`.
+
+**What is frozen** is what turns stored bytes back into the original:
+decoders, predictors, and the writers that pack a zip or rar again
+exactly. A recipe names it by function and version, and that pair makes
+the same bytes in every release (section 7.0 says how a change is
+noticed). What would make other bytes, or needs another stored form, is a
+new version beside the old one.
+
+**What is free** is everything that looks for a small form: match
+finders, parameters, models of cost, the choice between forms. It may
+change in any release without a new version, as long as the old function
+reads what it writes. The proof of each conversion, not trust in the
+encoder, makes that safe.
+
+**Candidates.** An encoder is offered to the store as a candidate, with a
+name and a number that goes up when it may find something smaller than
+before. There are two kinds:
+
+- one that finds a better form *of an object*, from its own bytes: a file
+  that is stored whole becomes a recipe;
+- one that packs *an input* again, for every recipe that uses it: a CHD
+  that a hundred tracks are made from becomes a better one, or another
+  format, and the hundred recipes change with it.
+
+Either gives new objects to store and new recipes of objects that the
+store has. It never decides that they are right.
+
+**The command** is `upgrade`:
+
+1. Without anything else it lists which objects a candidate of this
+   refold has not been tried on, and their sizes. That is cheap.
+2. With `--dry-run` it also encodes them, in a scratch directory, makes
+   the originals from that, compares, and says what would be saved. That
+   takes as long as the upgrade, since nobody knows how small a thing gets
+   before it was packed.
+3. With `--apply` it does so one object, or one input with all that is
+   made of it, after the other. A form is taken only if the store gets
+   smaller, with the recipes and hashes counted.
+
+A step commits as every conversion does: the new objects are written,
+synced and read back from the disk, every object that gets a new recipe
+is made by it and compared with its id and with what the store had of it,
+and only then does the recipe take the place of the old one, by a rename.
+A crash leaves the old recipe or the new one, and both work.
+
+**Stopping.** The store remembers for each object the candidates that it
+was tried with, whether or not they helped. So `upgrade` may be stopped at
+any time, and goes on where it was. What was packed for the object in
+hand is lost, and its leftovers are unreachable (below).
+
+**The old form stays** until the owner frees it. When a recipe takes the
+place of another, or of an object's own bytes, the store keeps a note of
+the *former* form beside it. `upgrade --undo` puts that back. Until it is
+freed the store is larger than before, by the new form.
+
+**Freeing** is a command of its own, `gc`, and the only one that deletes
+an object. Alone it lists what it would delete, and `--delete` does it:
+
+- **Roots.** The store marks what it was asked to keep: what `put`,
+  `locate` and `recompress` were given, and each manifest. An object is
+  *needed* if a root is, is named by a needed manifest, or is an input of
+  the recipe of a needed object. All others may go.
+- **Proof first.** Every object that has a former form is read from the
+  disk, made by its present recipe, and compared with its id. One that
+  fails keeps its former form and everything which that needs, and is
+  reported. Only when it passed is the note removed, and then the bytes
+  that nothing needs.
+- An object that was given back its bytes by `restore` has no former form,
+  and keeps them.
+- That deleting what is not needed leaves every root as it was is an
+  argument about graphs, which Lean checks (section 7.1).
+
+**An older refold** that opens a store may meet a function or a version
+that it does not have. Then the read of that object fails, and the error
+names the object, the function, the version, and the refold that wrote the
+recipe. Everything else can still be read. The form of the store itself
+has a number too, and a store of a later form is refused as a whole.
+
+**Which functions a store needs** is listed by the command `functions`:
+each function and version, how many needed objects are made by it, and
+whether this refold has it. A function is not taken out of refold unless
+the owner says so, and then only once no store lists it. `upgrade` can
+make that so: a new version of a function comes with a candidate that
+turns the forms of the old one into its own.
+
+**Two modes** (russ, 2026-12-27: "Agreed to the two modes"):
+
+| | normal | deep archive |
+|---|---|---|
+| for | everything, unless said otherwise | roots that the owner picks |
+| packing | as slow as it takes | as slow as it takes |
+| reading | of constant cost (section 6.0), usable through the mount | without any bound |
+| indexes, checkpoints, small blocks | kept, and counted as stored bytes | left out where the form is smaller without |
+| what decides | the size, among forms of constant cost | the size alone |
+
+"In the deep archival level, there is no bound on time to compress or
+decompress. Size is the only thing that matters" (russ, 2026-12-27). Exact
+rebuilds, the checks of section 7.0 and the proofs are the same in both.
+The memory that reading takes must still be there: a form says how much it
+needs.
+
+The mode is a mark on a root. An object that a normal root needs is
+normal, whatever else needs it. To change the mode of a root is an
+upgrade like any other: `upgrade --mode=deep` takes the candidates that
+only a deep root may use, and `--mode=normal` goes back, by the same
+proof, former form and `gc`. A check of a deep object that reads a part
+makes all of what comes before it, so `verify` reads such an object once
+and whole.
+
+**Models that use floating point,** such as neural predictors, are
+allowed as functions under these rules (russ, 2026-12-27: "I like your
+float idea too"):
+
+1. The format fixes the exact order of its basic operations: add,
+   subtract, multiply, divide, square root and fused multiply-add of
+   IEEE 754, with the width and the rounding of each. These have one right
+   answer on every chip. Nothing may reorder, fuse or widen them, neither
+   the compiler nor a library nor the number of threads; the order of each
+   sum is part of the format. Subnormal numbers are kept, and the bits of
+   a NaN never matter.
+2. `exp`, `tanh` and the like are written by us from those operations, and
+   the math library is never called.
+3. It runs on the floating point of the machine, which is fast.
+4. A version that computes the same with integers alone (softfloat) is the
+   reference. The tests compare the two, operation by operation and over
+   whole objects, on each kind of machine.
+5. If what the fast one makes fails its check, or refold does not know the
+   chip, the reference makes it again. The check of section 7.0 only finds
+   a wrong rebuild; the reference recovers the file.
+6. The weights of a model are an input of the recipe: a stored object, with
+   its size counted among all that use it.
+
 ## 7. Integrity
 
 The archive formats give per-member checksums (CRC-32), the manifest
@@ -961,7 +1100,8 @@ both:
   nonzero `status`. Never zeros, never short reads, never stale data.
 - An archive that fails its own test is used for the members that are
   sound, and for nothing else (section 6.7).
-- refold never deletes anything. Removing the loose files is a
+- refold never deletes a file outside its store, and an object of the
+  store only by `gc --delete` (section 6.8). Removing the loose files is a
   separate step the operator takes after `verify` passed on the mounted
   view (`list-loose`, section 10). Until then loose tree and view
   coexist, with the view mounted elsewhere for comparison.
@@ -1305,8 +1445,10 @@ Changing what is stored:
 - `list-loose VIEW` / `list-removable`: print the loose files, or stored
   objects, that a passed `verify` proved redundant, for the operator's
   deletion step to consume. Print only.
-- `gc`: remove cache entries and store objects no manifest refers to
-  (the latter only with an explicit flag and a listing first).
+- `upgrade [OBJECT...]`: find better forms for what is stored; lists, and
+  with `--apply` changes (section 6.8).
+- `gc`: list the cache entries, former forms and objects that nothing needs,
+  and with `--delete` remove them (section 6.8).
 
 Reading without a mount:
 
@@ -1319,6 +1461,8 @@ Reading without a mount:
   whole tree again and reports every difference. Until views have names, it
   takes the id of a manifest. It does not share extents between files yet.
 - `ls`, `stat`: names and recorded metadata from a manifest.
+- `functions`: each function and version that the store's recipes need, how
+  often, and whether this refold has it.
 - `explain OBJECT|VIEW:PATH`: the chain of recipes and stored objects a
   file depends on, and which of them are cached.
 
@@ -1502,6 +1646,11 @@ command-line tool only; the daemon follows.
 16. *Settled 2026-12-26:* Lean 4 is added beside crux-llvm, for the
    argument that the proven steps add up to whole files, after the first
    steps are proven (section 7.1).
+
+17. **May an upgrade free space as it goes?** Until `gc` the old and the new
+   form are both there, so to upgrade a whole store needs room for the new
+   forms of all of it. Proposed: no, and a store that is nearly full is
+   upgraded in rounds, some objects and then `gc`.
 
 ## 14. Related work
 

@@ -161,6 +161,45 @@ core_proof(
 )
 
 core_proof(
+    name = "coder_range",
+    src = "//refold:coder_range.h",
+    lib = "//refold:coder_range",
+    plants = [
+        (
+            "a_split_that_can_be_the_end",
+            "split",
+            "std::min(part, high - low - 1)",
+            "std::min(part, high - low)",
+        ),
+        (
+            "a_number_of_both",
+            "bit",
+            "low = split + 1;",
+            "low = split;",
+        ),
+        (
+            "a_byte_that_differs",
+            "byte-before",
+            "(low ^ high) >> 24 == 0",
+            "(low ^ high) >> 25 == 0",
+        ),
+        (
+            "zeros_behind_the_highest",
+            "wider",
+            "high = high << 8 | 0xFF;",
+            "high <<= 8;",
+        ),
+        (
+            "the_lowest_as_the_last",
+            "end",
+            "(low >> 24) + 1",
+            "(low >> 24)",
+        ),
+    ],
+    source = "coder_range_proof.cc",
+)
+
+core_proof(
     name = "coverage",
     src = "//refold/core:pieces.cc",
     lib = "//refold/core:pieces",

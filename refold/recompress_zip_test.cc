@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include <sys/resource.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "refold/container_plan.h"
+#include "refold/core/bytes.h"
+#include "refold/core/recipe.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/functions.h"
+#include "refold/object_plan.h"
+#include "refold/recompress.h"
+#include "refold/scratch.h"
+#include "refold/store.h"
+#include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_zip.h"
+#include "refold/testonly/test_archives.h"
+#include "refold/zip_plan.h"
+
+namespace refold {
+namespace {
+
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+using ::testing::IsEmpty;
+
+std::string InfoZip(std::span<const ZippedFile> files,
+                    std::vector<std::string> switches = {}) {
+  return Zip(files, ZipProgram::kInfoZip, switches);
+}
+
+std::string ZipOf(std::string_view name, std::string_view contents) {
+  return InfoZip(std::array{ZippedFile{.name = std::string(name),
+                                       .contents = std::string(contents)}},
+                 {"-X"});
+}
+
+class RecompressZipTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(root_,
+                         bedrock::MakeTempDirectory(testing::TempDir(), "zip"));
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
+  }
+
+  absl::StatusOr<StoredZip> Recompress(std::string_view bytes,
+                                       bool dry_run = false) {
+    std::string path = root_ + "/a.zip";
+    RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
+    return RecompressZip(*store_, path, {.scratch = root_, .dry_run = dry_run});
+  }
+
+  // Stores an archive and reads it back.
+  void StoreAndRead(std::string_view bytes, StoredZip &stored) {
+    ASSERT_OK_AND_ASSIGN(stored, Recompress(bytes));
+    EXPECT_EQ(stored.size, bytes.size());
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                         store_->Get(stored.id));
+    ASSERT_OK_AND_ASSIGN(std::string whole, ReadAll(*read));
+    EXPECT_TRUE(whole == bytes);
+    EXPECT_THAT(store_->Verify(stored.id), IsOk());
+    // From the middle, of a new reader, which has nothing at hand.
+    ASSERT_OK_AND_ASSIGN(read, store_->Get(stored.id));
+    ASSERT_OK_AND_ASSIGN(std::string middle,
+                         ReadText(*read, bytes.size() / 2, bytes.size() / 4));
+    EXPECT_TRUE(middle == bytes.substr(bytes.size() / 2, bytes.size() / 4));
+  }
+
+  std::string root_;
+  std::unique_ptr<Store> store_;
+};
+
+absl::StatusOr<std::string> TestFile(std::string_view name) {
+  return bedrock::ReadFileToString(TestFilePath(name));
+}
+
+TEST_F(RecompressZipTest, AZipOfEachProgramComesBackFromFewerBytes) {
+  // 7-Zip's own Deflate takes a larger record, and the members are small.
+  for (std::string_view name : {"torrentzip.zip", "info_zip.zip"}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
+    StoredZip stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+    EXPECT_LT(stored.stored_bytes, stored.size);
+    EXPECT_EQ(stored.facts.archives, 1);
+    EXPECT_EQ(stored.facts.members, 2);
+    EXPECT_EQ(stored.facts.rebuilt_members, 2);
+    EXPECT_LT(stored.facts.record_bytes, 1000);
+    EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(false));
+  }
+}
+
+TEST_F(RecompressZipTest, AZipThatWouldNotBeSmallerIsStoredAsItIs) {
+  for (std::string_view name : {"7zip_deflate.zip", "deflate64.zip",
+                                "bzip2.zip", "lzma.zip", "encrypted.zip"}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
+    StoredZip stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+    EXPECT_EQ(stored.stored_bytes, stored.size);
+    EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(true));
+  }
+}
+
+TEST_F(RecompressZipTest, ADiscInAZipInAZipIsStoredAsALooseOneIs) {
+  ASSERT_OK_AND_ASSIGN(StoredDisc disc,
+                       RecompressDisc(*store_, TestFilePath("discs/clone.ccd"),
+                                      {.scratch = root_, .dry_run = true}));
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("disc.zip"));
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_EQ(stored.facts.rebuilt_members, 3);
+  // The record, the headers and the recipes.
+  constexpr uint64_t kMore = 4096;
+  EXPECT_LT(stored.stored_bytes, disc.stored_bytes + kMore);
+
+  ASSERT_OK_AND_ASSIGN(std::string outer, TestFile("disc_twice.zip"));
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(outer, stored));
+  EXPECT_EQ(stored.facts.archives, 2);
+  // Info-ZIP stores the inner archive.
+  EXPECT_EQ(stored.facts.rebuilt_members, 4);
+  // The text takes less than 200,000 bytes.
+  EXPECT_LT(stored.stored_bytes, disc.stored_bytes + kMore + 200'000);
+}
+
+TEST_F(RecompressZipTest, ADryRunSaysTheSameAndStoresNothing) {
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("disc_twice.zip"));
+  ASSERT_OK_AND_ASSIGN(StoredZip dry, Recompress(zip, /*dry_run=*/true));
+  EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
+  ASSERT_OK_AND_ASSIGN(StoredZip stored, Recompress(zip));
+  EXPECT_EQ(dry.id, stored.id);
+  EXPECT_EQ(dry.stored_bytes, stored.stored_bytes);
+}
+
+TEST_F(RecompressZipTest, OfACutZipWhatIsThereIsUnpacked) {
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("info_zip.zip"));
+  // The text comes first, and is cut in its middle, or the directory is.
+  for (size_t size : {size_t{150'000}, zip.size() - 30}) {
+    SCOPED_TRACE(size);
+    StoredZip stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.substr(0, size), stored));
+    EXPECT_LT(stored.stored_bytes, stored.size);
+    EXPECT_EQ(stored.facts.without_directory, 1);
+    EXPECT_EQ(stored.facts.cut_members, size == 150'000 ? 1 : 0);
+  }
+}
+
+TEST_F(RecompressZipTest, AfterADamagedMemberTheNextIsUnpackedAllTheSame) {
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("info_zip.zip"));
+  std::mt19937 random(1);
+  std::generate_n(zip.begin() + 100'000, 50'000,
+                  [&] { return static_cast<char>(random()); });
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_EQ(stored.facts.without_directory, 0);
+  EXPECT_EQ(stored.facts.cut_members, 1);
+  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+}
+
+// With each bit of its bytes wrong, one at a time, and cut at each place.
+TEST_F(RecompressZipTest, WhateverIsDamagedItComesBack) {
+  // With sizes behind the members. Info-ZIP stores the zip and what is short.
+  const std::string kZip = InfoZip(
+      std::array{
+          ZippedFile{.name = "a", .contents = "some text, some text, a text"},
+          ZippedFile{.name = "b.zip",
+                     .contents = ZipOf("c", "text and text and text and a")},
+          ZippedFile{.name = "d", .contents = "stored"}},
+      {"-X", "-fd"});
+  // What it takes is not looked at: it is so small that it is stored as it is.
+  // PlanContainer's plan is tried all the same.
+  size_t plans = 0;
+  auto comes_back = [&](const std::string &bytes) {
+    ZipFacts facts;
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                         Scratch::Make(root_, 1 << 20));
+    std::shared_ptr<const Bytes> whole = InMemory(bytes);
+    ASSERT_OK_AND_ASSIGN(
+        std::optional<ObjectPlan> plan,
+        PlanContainer({.name = "a.zip", .bytes = whole}, scratch, facts));
+    if (!plan.has_value()) return;
+    ++plans;
+    ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*whole));
+    EXPECT_TRUE(plan->Has(id));
+    EXPECT_THAT(plan->Try(), IsOk());
+  };
+  for (size_t i = 0; i < kZip.size() * 8; ++i) {
+    SCOPED_TRACE(i);
+    std::string bad = kZip;
+    bad[i / 8] = static_cast<char>(bad[i / 8] ^ 1 << i % 8);
+    ASSERT_NO_FATAL_FAILURE(comes_back(bad));
+  }
+  // With a wrong signature it may not be taken for a zip.
+  EXPECT_GE(plans, kZip.size() * 8 - 8);
+  for (size_t size = 0; size <= kZip.size(); ++size) {
+    SCOPED_TRACE(size);
+    ASSERT_NO_FATAL_FAILURE(comes_back(kZip.substr(0, size)));
+  }
+}
+
+// Members without a byte, bytes in front of the archive, and none of its
+// directory.
+TEST_F(RecompressZipTest, AStrangeZipComesBack) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i, " ");
+  std::string bytes = InfoZip(
+      std::array{ZippedFile{.name = "directory/"}, ZippedFile{.name = "empty"},
+                 ZippedFile{.name = "a.txt", .contents = text},
+                 ZippedFile{.name = "b.txt", .contents = text},
+                 ZippedFile{.name = "c.stored", .contents = text}},
+      {"-n", ".stored"});
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, stored));
+  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.damaged_members, 0);
+  uint64_t alone = stored.stored_bytes;
+  EXPECT_LT(alone, stored.size);
+  ASSERT_NO_FATAL_FAILURE(
+      StoreAndRead(absl::StrCat("in front", bytes), stored));
+  EXPECT_LT(stored.stored_bytes, alone + 100);
+  // Without its directory, from the headers alone.
+  bytes.resize(bytes.find("PK\x01\x02"));
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, stored));
+  EXPECT_EQ(stored.facts.without_directory, 1);
+  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.stored_members, 3);
+}
+
+// A Deflate stream of the letter a, whose packer took any length and any
+// distance: no program does, and nothing can foresee it.
+std::string StrangeStream(size_t matches) {
+  std::mt19937 random(1);
+  std::string stream;
+  unsigned bits = 0;
+  unsigned count = 0;
+  auto put = [&](unsigned value, unsigned size) {
+    bits |= value << count;
+    for (count += size; count >= 8; count -= 8, bits >>= 8) {
+      stream += static_cast<char>(bits & 0xFF);
+    }
+  };
+  // The codes of a block have their highest bit first.
+  auto put_code = [&](unsigned code, unsigned size) {
+    for (unsigned i = size; i > 0; --i) put(code >> (i - 1) & 1, 1);
+  };
+  // The last block, with the fixed codes.
+  put(1, 1);
+  put(1, 2);
+  for (int i = 0; i < 300; ++i) put_code(0x30 + 'a', 8);
+  for (size_t i = 0; i < matches; ++i) {
+    // Lengths of 3 to 10 and distances of 1 to 4, which have no more bits.
+    put_code(1 + random() % 8, 7);
+    put_code(random() % 4, 5);
+  }
+  put_code(0, 7);
+  put(0, 7);
+  return stream;
+}
+
+TEST_F(RecompressZipTest, AMemberThatCannotBeForeseenStaysPacked) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i, " ");
+  // The second is given up before its end. No program makes such streams.
+  FakeZip zip = {.members = {{.name = "a.txt", .contents = text},
+                             {.name = "short",
+                              .contents = StrangeStream(100'000),
+                              .level = {},
+                              .method = 8},
+                             {.name = "long",
+                              .contents = StrangeStream(6'000'000),
+                              .level = {},
+                              .method = 8},
+                             {.name = "b.txt", .contents = text + "b"}}};
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.Bytes(), stored));
+  EXPECT_EQ(stored.facts.unpredictable_members, 2);
+  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+}
+
+// The store itself opens no more than 128.
+TEST_F(RecompressZipTest, ManyZipsInsideTakeFewOpenFiles) {
+  std::vector<ZippedFile> files;
+  for (int i = 0; i < 100; ++i) {
+    std::string text;
+    for (int j = 0; j < 3000; ++j) absl::StrAppend(&text, i * j * j, " ");
+    files.push_back(
+        {.name = absl::StrCat(i, ".zip"), .contents = ZipOf("a.txt", text)});
+  }
+  std::string zip = InfoZip(files);
+  constexpr int kOpenFiles = RLIMIT_NOFILE;
+  ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
+                       bedrock::syscalls::getrlimit(kOpenFiles));
+  ASSERT_THAT(
+      bedrock::syscalls::setrlimit(
+          kOpenFiles, {.rlim_cur = 170, .rlim_max = old_limit.rlim_max}),
+      IsOk());
+  StoredZip stored;
+  StoreAndRead(zip, stored);
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, old_limit), IsOk());
+  // Those inside are taken as zips, and not packed with the others.
+  EXPECT_EQ(stored.facts.archives, 101);
+  EXPECT_EQ(stored.facts.rebuilt_members, 100);
+}
+
+// They are read between all the members: together with those, their block would
+// be decoded again and again.
+TEST_F(RecompressZipTest, TheHeadersArePackedApart) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i, " ");
+  std::vector<ZippedFile> files;
+  for (int i = 0; i < 100; ++i) {
+    files.push_back({.name = absl::StrCat("a file ", i), .contents = "short"});
+  }
+  files.push_back({.name = "a.txt", .contents = text});
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), stored));
+  // What the zip is gathered from, and what its contents are.
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                       store_->FindRecipe(stored.id));
+  ASSERT_TRUE(recipe.has_value());
+  ASSERT_OK_AND_ASSIGN(recipe, store_->FindRecipe(recipe->inputs.at(0)));
+  ASSERT_TRUE(recipe.has_value());
+  EXPECT_EQ(recipe->function, "gather");
+  int unpacked = 0;
+  for (const ObjectId &input : recipe->inputs) {
+    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> of_input,
+                         store_->FindRecipe(input));
+    if (of_input.has_value() && of_input->function == "unxz") ++unpacked;
+  }
+  EXPECT_EQ(unpacked, 2);
+}
+
+TEST_F(RecompressZipTest, WhatUnpacksToTooMuchStaysPacked) {
+  std::string zeros(4 << 20, '\0');
+  std::string zip = InfoZip(std::array{
+      ZippedFile{.name = "a", .contents = zeros},
+      ZippedFile{.name = "b", .contents = zeros},
+      ZippedFile{.name = "c", .contents = zeros},
+  });
+  std::string path = root_ + "/a.zip";
+  ASSERT_THAT(bedrock::WriteStringToFile(path, zip), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      StoredZip stored,
+      RecompressZip(*store_, path,
+                    {.scratch = root_, .most_unpacked = 6 << 20}));
+  EXPECT_EQ(stored.facts.rebuilt_members, 1);
+  EXPECT_EQ(stored.facts.too_long_members, 2);
+  EXPECT_THAT(store_->Verify(stored.id), IsOk());
+}
+
+TEST_F(RecompressZipTest, ZipsInZipsArePlannedToADepth) {
+  std::string zip = "the innermost";
+  for (int i = 0; i < 12; ++i) zip = ZipOf("a.zip", zip);
+  StoredZip stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_EQ(stored.facts.archives, 9);
+}
+
+TEST_F(RecompressZipTest, OfTwoSheetsOfOneDiscOnlyOneMakesACHD) {
+  ASSERT_OK_AND_ASSIGN(std::string image, TestFile("discs/clone.img"));
+  ASSERT_OK_AND_ASSIGN(std::string sheet, TestFile("discs/clone.ccd"));
+  ASSERT_OK_AND_ASSIGN(std::string subchannel, TestFile("discs/clone.sub"));
+  // It says other tracks than the .ccd.
+  std::vector<ZippedFile> files = {{.name = "clone.cue",
+                                    .contents = "FILE \"clone.img\" BINARY\n"
+                                                "TRACK 01 AUDIO\n"
+                                                "INDEX 01 00:00:00\n"},
+                                   {.name = "clone.img", .contents = image}};
+  StoredZip one;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), one));
+  files.push_back({.name = "clone.ccd", .contents = sheet});
+  files.push_back({.name = "clone.sub", .contents = subchannel});
+  StoredZip two;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), two));
+  EXPECT_LT(two.stored_bytes, one.stored_bytes + 10'000);
+}
+
+TEST_F(RecompressZipTest, WhatIsNoZipIsRefused) {
+  for (std::string_view bytes : {"", "PK", "no zip at all"}) {
+    EXPECT_THAT(Recompress(bytes),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+}
+
+}  // namespace
+}  // namespace refold

@@ -338,6 +338,26 @@ TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {
   EXPECT_EQ(verify.status, 0);
 }
 
+TEST_F(RefoldTest, RecompressesAZipAndGivesItBack) {
+  const std::string kZip = "refold/testonly/torrentzip.zip";
+  ASSERT_OK_AND_ASSIGN(std::string zip, bedrock::ReadFileToString(kZip));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(zip)));
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kZip}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr(absl::StrCat("{\"zip\":\"", kZip,
+                                           "\",\"ok\":true,\"object\":\"",
+                                           id.Hex(), "\"")),
+                    HasSubstr("\"rebuilt_members\":2,")));
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_TRUE(cat.output == zip);
+  // A zip is known by its bytes, and not by its name.
+  ASSERT_OK_AND_ASSIGN(result,
+                       Refold({"recompress", "refold/testonly/text.txt"}));
+  EXPECT_EQ(result.status, 1);
+  EXPECT_THAT(result.output, HasSubstr("\"ok\":false,\"error\":"));
+}
+
 TEST_F(RefoldTest, SaysWhatTheSheetCallsATrack) {
   const std::string kDisc = root_ + "/disc";
   ASSERT_THAT(bedrock::syscalls::mkdir(kDisc, 0700), IsOk());

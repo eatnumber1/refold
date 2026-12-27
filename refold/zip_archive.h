@@ -74,6 +74,8 @@ absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file);
 
 // What only the header in front of a member says.
 struct ZipLocalHeader {
+  // The whole name, as it stands there.
+  std::string name;
   // The one coder that makes the member.
   Block block;
   std::vector<uint16_t> extra_fields;

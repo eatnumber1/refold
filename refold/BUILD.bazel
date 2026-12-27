@@ -113,6 +113,44 @@ cc_library(
 )
 
 cc_library(
+    name = "zip_members",
+    srcs = ["zip_members.cc"],
+    hdrs = ["zip_members.h"],
+    deps = [
+        ":fields",
+        ":zip_archive",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "zip_plan",
+    srcs = ["zip_plan.cc"],
+    hdrs = ["zip_plan.h"],
+    deps = [
+        ":scratch",
+        ":archive_functions",
+        ":contents",
+        ":deflate_pack",
+        ":deflate_run",
+        ":file_bytes",
+        ":object_plan",
+        ":planner",
+        ":zip_members",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "deflate_source",
     srcs = ["deflate_source.cc"],
     hdrs = ["deflate_source.h"],
@@ -194,6 +232,45 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "container_plan",
+    srcs = ["container_plan.cc"],
+    hdrs = ["container_plan.h"],
+    deps = [
+        ":scratch",
+        ":contents",
+        ":object_plan",
+        ":zip_plan",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_library(
+    name = "contents",
+    srcs = ["contents.cc"],
+    hdrs = ["contents.h"],
+    deps = [
+        ":scratch",
+        "@absl//absl/algorithm:container",
+        ":archive_functions",
+        ":disc_forms",
+        ":object_plan",
+        ":planner",
+        ":store",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -1073,19 +1150,20 @@ cc_library(
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
     deps = [
-        ":byte_source",
-        ":cd_sheet",
+        ":scratch",
+        ":container_plan",
+        ":contents",
         ":directory",
         ":disc_forms",
         ":file_bytes",
+        ":object_plan",
+        ":zip_plan",
         ":planner",
         ":store",
-        ":subchannel_codec",
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core:recipe",
         "@absl//absl/algorithm:container",
-        "@absl//absl/base:nullability",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/functional:function_ref",
@@ -1617,6 +1695,39 @@ cc_test(
 )
 
 cc_test(
+    name = "recompress_zip_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["recompress_zip_test.cc"],
+    data = ["//refold/testonly:discs"],
+    deps = [
+        "@bedrock//bedrock:syscalls",
+        ":xz_blocks",
+        ":functions",
+        ":container_plan",
+        ":object_plan",
+        ":recompress",
+        ":scratch",
+        ":zip_plan",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:real_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "deflate_pack_test",
     size = "small",
     timeout = "short",
@@ -1664,6 +1775,17 @@ cc_test(
 )
 
 cc_test(
+    name = "contents_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["contents_test.cc"],
+    deps = [
+        ":contents",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "shared_blocks_test",
     size = "small",
     timeout = "short",
@@ -1681,7 +1803,9 @@ cc_test(
     srcs = ["refold_main_test.cc"],
     data = [
         ":refold_for_tests",
+        "//refold/testonly:archives",
         "//refold/testonly:discs",
+        "//refold/testonly:members",
     ],
     deps = [
         "//refold/testonly:real_zip",
@@ -2914,6 +3038,9 @@ cc_test(
     timeout = "short",
     srcs = ["function_outputs_test.cc"],
     deps = [
+        ":chunk_table",
+        ":deflate_pack",
+        ":xz_blocks",
         ":archive_7z",
         ":archive_functions",
         ":byte_source",

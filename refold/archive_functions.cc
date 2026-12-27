@@ -176,12 +176,6 @@ class Gatherer : public Function {
   }
 };
 
-// How far a part begins from where the last one of its input ended: twice that,
-// and less one if it is before.
-uint64_t DistanceOf(uint64_t end, uint64_t begin) {
-  return begin >= end ? 2 * (begin - end) : 2 * (end - begin) - 1;
-}
-
 class ShortGatherer : public Function {
  public:
   std::string_view name() const override { return "gather"; }
@@ -195,13 +189,10 @@ class ShortGatherer : public Function {
     std::vector<uint64_t> ends(inputs.size());
     while (!decoder.left.empty()) {
       uint64_t input = decoder.ShortNumber();
-      uint64_t distance = decoder.ShortNumber();
-      uint64_t size = decoder.ShortNumber();
       if (!decoder.ok || input >= inputs.size()) return Damaged();
       uint64_t &end = ends[input];
-      // One that is before the first byte becomes one far beyond the last.
-      uint64_t begin =
-          distance % 2 == 0 ? end + distance / 2 : end - distance / 2 - 1;
+      uint64_t begin = decoder.Place(end);
+      uint64_t size = decoder.ShortNumber();
       ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
                        Slice(inputs[input], begin, size));
       parts.push_back(std::move(part));
@@ -421,7 +412,7 @@ std::string ShortGatherParameters(std::span<const GatheredPart> parts) {
     ends.resize(std::max(ends.size(), part.input + 1));
     uint64_t &end = ends[part.input];
     AppendShortNumber(parameters, part.input);
-    AppendShortNumber(parameters, DistanceOf(end, part.offset));
+    AppendDistance(parameters, end, part.offset);
     AppendShortNumber(parameters, part.size);
     end = part.offset + part.size;
   }

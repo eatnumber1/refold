@@ -14,6 +14,8 @@ void AppendNumber(std::string &out, uint64_t number);
 // 7 bits in each byte, the lowest first, and in the highest bit whether another
 // byte follows: a small number is short.
 void AppendShortNumber(std::string &out, uint64_t number);
+// `place` as a short number, which is the smaller the nearer it is to `from`.
+void AppendDistance(std::string &out, uint64_t from, uint64_t place);
 // Its size as a number, and then it.
 void AppendText(std::string &out, std::string_view text);
 
@@ -29,6 +31,9 @@ struct Decoder {
   uint32_t Number32();
   // What AppendShortNumber wrote.
   uint64_t ShortNumber();
+  // What AppendDistance wrote with the same `from`. One that lies before 0 is
+  // far beyond any place that there is.
+  uint64_t Place(uint64_t from);
   std::string_view Text();
 };
 

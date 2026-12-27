@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/deflate_pack.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "refold/chunk_table.h"
+#include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
+#include "refold/core/pieces.h"
+#include "refold/deflate_run.h"
+#include "refold/hash.h"
+
+namespace refold {
+namespace {
+
+// Streams are put into one chunk up to so many bytes of contents.
+constexpr size_t kChunkBytes = size_t{1} << 20;
+
+// A chunk's record is this many bytes of a hash, then the size of the window,
+// and then of each run how much it unpacks to and its record. The hash is of
+// all that follows it and of the contents with the window: preflate gets no
+// bytes that were damaged.
+constexpr size_t kCheckBytes = 8;
+
+absl::Status Damaged() {
+  return absl::DataLossError("A damaged record of Deflate streams");
+}
+
+std::string CheckOf(std::string_view runs, std::span<const uint8_t> contents) {
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(runs));
+  hash.Update(contents);
+  auto digest = hash.Digest();
+  auto check = std::span(digest).first<kCheckBytes>();
+  return std::string(check.begin(), check.end());
+}
+
+absl::StatusOr<std::vector<uint8_t>> RebuildChunk(const Bytes &contents,
+                                                  const Chunk &chunk,
+                                                  std::string_view record) {
+  if (record.size() < kCheckBytes) return Damaged();
+  std::string_view check = record.substr(0, kCheckBytes);
+  record.remove_prefix(kCheckBytes);
+  Decoder decoder = {.left = record};
+  uint64_t window = decoder.ShortNumber();
+  if (!decoder.ok ||
+      window > std::min<uint64_t>(kDeflateWindow, chunk.contents_offset)) {
+    return Damaged();
+  }
+  std::vector<uint8_t> unpacked(window + chunk.contents_size);
+  RETURN_IF_ERROR(contents.ReadAt(chunk.contents_offset - window, unpacked));
+  if (CheckOf(record, unpacked) != check) return Damaged();
+
+  std::vector<uint8_t> packed;
+  std::span<const uint8_t> left = unpacked;
+  while (!decoder.left.empty()) {
+    uint64_t size = decoder.ShortNumber();
+    std::string_view run = decoder.Bytes(decoder.ShortNumber());
+    if (!decoder.ok || size > left.size() - window) return Damaged();
+    ASSIGN_OR_RETURN(std::vector<uint8_t> made,
+                     RebuildRun(left.first(window + size), window, run));
+    packed.insert(packed.end(), made.begin(), made.end());
+    left = left.subspan(window + size);
+    // The others begin their streams.
+    window = 0;
+  }
+  if (!decoder.ok) return Damaged();
+  return packed;
+}
+
+class DeflateRebuilder : public ChunkRebuilder {
+ public:
+  explicit DeflateRebuilder(std::shared_ptr<const ChunkTable> table)
+      : table_(std::move(table)) {}
+
+  absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    return RebuildChunk(table_->contents(), table_->chunks()[index], record);
+  }
+
+ private:
+  std::shared_ptr<const ChunkTable> table_;
+};
+
+class DeflatePacker : public Function {
+ public:
+  std::string_view name() const override { return "deflate-pack"; }
+  uint32_t version() const override { return 1; }
+  bool keeps_work() const override { return true; }
+
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    if (inputs.size() != 2 || !parameters.empty()) return Damaged();
+    ASSIGN_OR_RETURN(
+        std::shared_ptr<const ChunkTable> table,
+        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    if (!table->file_record().empty()) return Damaged();
+    return RebuiltChunks(table, std::make_unique<DeflateRebuilder>(table));
+  }
+};
+
+}  // namespace
+
+absl::Status DeflatePackWriter::Add(const Bytes &packed,
+                                    std::span<const DeflateRun> runs,
+                                    const Bytes &contents, uint64_t offset) {
+  uint64_t begin = offset;
+  uint64_t packed_offset = 0;
+  for (const DeflateRun &run : runs) {
+    size_t window = std::min<uint64_t>(offset - begin, kDeflateWindow);
+    if (window != 0 || offset != offset_ + contents_.size() - window_ ||
+        contents_.size() + run.unpacked_size > 2 * kChunkBytes) {
+      RETURN_IF_ERROR(EndChunk());
+    }
+    if (runs_.empty()) {
+      offset_ = offset;
+      window_ = window;
+      contents_.resize(window);
+      RETURN_IF_ERROR(contents.ReadAt(offset - window, contents_));
+      AppendShortNumber(runs_, window);
+    }
+    size_t had = contents_.size();
+    contents_.resize(had + run.unpacked_size);
+    RETURN_IF_ERROR(contents.ReadAt(offset, std::span(contents_).subspan(had)));
+    had = packed_.size();
+    packed_.resize(had + run.packed_size);
+    RETURN_IF_ERROR(
+        packed.ReadAt(packed_offset, std::span(packed_).subspan(had)));
+    AppendShortNumber(runs_, run.unpacked_size);
+    AppendShortNumber(runs_, run.record.size());
+    runs_ += run.record;
+    offset += run.unpacked_size;
+    packed_offset += run.packed_size;
+    if (contents_.size() - window_ >= kChunkBytes) RETURN_IF_ERROR(EndChunk());
+  }
+  return absl::OkStatus();
+}
+
+absl::Status DeflatePackWriter::EndChunk() {
+  if (!packed_.empty()) {
+    RETURN_IF_ERROR(table_.Add(offset_, contents_.size() - window_, packed_,
+                               absl::StrCat(CheckOf(runs_, contents_), runs_)));
+  }
+  contents_.clear();
+  packed_.clear();
+  runs_.clear();
+  window_ = 0;
+  return absl::OkStatus();
+}
+
+absl::StatusOr<uint64_t> DeflatePackWriter::Finish() {
+  RETURN_IF_ERROR(EndChunk());
+  return table_.Finish("");
+}
+
+std::shared_ptr<const Function> DeflatePackFunction() {
+  return std::make_shared<DeflatePacker>();
+}
+
+}  // namespace refold

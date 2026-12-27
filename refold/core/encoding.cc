@@ -29,6 +29,12 @@ void AppendShortNumber(std::string &out, uint64_t number) {
   out.push_back(static_cast<char>(number));
 }
 
+// Twice the distance, and less one if the place is before.
+void AppendDistance(std::string &out, uint64_t from, uint64_t place) {
+  AppendShortNumber(out,
+                    place >= from ? 2 * (place - from) : 2 * (from - place) - 1);
+}
+
 void AppendText(std::string &out, std::string_view text) {
   AppendNumber(out, text.size());
   out += text;
@@ -75,6 +81,11 @@ uint64_t Decoder::ShortNumber() {
   ok = false;
   left = {};
   return 0;
+}
+
+uint64_t Decoder::Place(uint64_t from) {
+  uint64_t distance = ShortNumber();
+  return distance % 2 == 0 ? from + distance / 2 : from - distance / 2 - 1;
 }
 
 std::string_view Decoder::Text() { return Bytes(Number()); }

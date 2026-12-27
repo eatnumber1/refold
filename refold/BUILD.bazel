@@ -158,6 +158,69 @@ cc_library(
 )
 
 cc_library(
+    name = "chunk_table",
+    srcs = ["chunk_table.cc"],
+    hdrs = ["chunk_table.h"],
+    deps = [
+        ":sdk",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "deflate_pack",
+    srcs = ["deflate_pack.cc"],
+    hdrs = ["deflate_pack.h"],
+    deps = [
+        ":chunk_table",
+        ":deflate_run",
+        ":hash",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "contents",
+    srcs = ["contents.cc"],
+    hdrs = ["contents.h"],
+    deps = [
+        ":archive_functions",
+        ":disc_forms",
+        ":object_plan",
+        ":planner",
+        ":store",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "xz_blocks",
     srcs = ["xz_blocks.cc"],
     hdrs = ["xz_blocks.h"],
@@ -689,6 +752,7 @@ cc_library(
     hdrs = ["functions.h"],
     deps = [
         ":archive_functions",
+        ":deflate_pack",
         ":disc_functions",
         ":store",
         ":xz_blocks",

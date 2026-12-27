@@ -65,7 +65,8 @@ struct RecompressOptions {
 std::shared_ptr<PackedObjects> NewPackedObjects();
 
 // Stores the CD image that the sheet at `sheet_path` (.cue, .gdi or .ccd)
-// describes: its sectors as a CHD, and the subchannel data of a CloneCD image
+// describes: its sectors as a CHD, or by what they hold (cd_image_split.h) if
+// that is smaller, and the subchannel data of a CloneCD image
 // in a form of its own. The sheet is kept as it is, and so is each part of a
 // file that a CHD cannot have. A form that is not smaller than what it is of is
 // not used. The store proves that each file comes back byte for byte before it

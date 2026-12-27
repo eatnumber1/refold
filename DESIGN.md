@@ -728,8 +728,8 @@ with the blocks or checkpoints that make its reads constant (section
 allows (goal 7). One whose cost is extreme, in time or in memory, is not
 taken or dropped on refold's or an implementer's own judgement: its
 numbers go to the owner, who decides. Which candidates to try is settled
-by measurement. Disc images with a sheet are an exception for now: they are
-stored as CHD, below.
+by measurement. The sound of disc images is an exception for now: it is
+stored as FLAC in a CHD, below.
 
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
@@ -766,9 +766,10 @@ sectors hold, taken apart by its kind: the data, which is what an .iso has,
 the sound, the rest, and a record of what each sector is. So the data is
 packed in blocks of up to 64 MiB, and not in hunks of 19 KB, and what lies
 in it can be planned in turn. In exchange a read in a new place unpacks more.
-A disc of 60 MB of data took 15.6 MB, and 21.7 MB as a CHD. Today the images
-that no sheet describes are stored so. For those with one, choosing between
-the two is still to be built.
+A disc of 60 MB of data took 15.6 MB, and 21.7 MB as a CHD. An image that no
+sheet describes is always stored so. Of one with a sheet both forms are made,
+and the smaller is kept. An image that begins with
+sound is not taken apart yet, and stays a CHD.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does

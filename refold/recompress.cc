@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/recompress.h"
 
-#include <fcntl.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -16,9 +14,6 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
-#include "absl/container/flat_hash_map.h"
-#include "absl/container/flat_hash_set.h"
-#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -33,186 +28,16 @@
 #include "refold/directory.h"
 #include "refold/disc_forms.h"
 #include "refold/file_bytes.h"
+#include "refold/functions.h"
 #include "refold/member_name.h"
 #include "refold/object_plan.h"
 #include "refold/packed_objects.h"
-#include "refold/planner.h"
 #include "refold/rar_archive.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
-namespace {
-
-struct NamedFile {
-  std::string name;
-  std::shared_ptr<const Bytes> bytes;
-  ObjectId id;
-};
-
-// One disc on its way into the store. All that it reads is read once, and what
-// it makes is made, before anything is stored.
-class DiscRecompressor {
- public:
-  DiscRecompressor(Store &store, const RecompressOptions &options)
-      : store_(store), options_(options), planner_(store) {}
-
-  absl::StatusOr<StoredDisc> Run(std::string_view path);
-
- private:
-  absl::StatusOr<DiscFile> Open(const std::string &name);
-  // What `write` makes in the empty file that it gets.
-  absl::StatusOr<std::shared_ptr<const Bytes>> Make(
-      absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
-  // Counts an object that has to be stored.
-  void Count(const ObjectId &id, uint64_t size);
-  absl::StatusOr<ObjectId> Keep(std::shared_ptr<const Bytes> bytes);
-  absl::Status Add(const NamedFile &file, std::span<const PlannedPiece> pieces,
-                   std::string named_as);
-
-  Store &store_;
-  const RecompressOptions &options_;
-  Planner planner_;
-  // With its slash, or empty.
-  std::string directory_;
-  // In the order in which they were opened: the sheet is first.
-  std::deque<NamedFile> files_;
-  absl::flat_hash_set<ObjectId> counted_;
-  // What a dry run would have stored for the files to be made from.
-  absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> made_;
-  StoredDisc stored_;
-};
-
-absl::StatusOr<DiscFile> DiscRecompressor::Open(const std::string &name) {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> bytes,
-      OpenFile(bedrock::DirFd::kCwd, absl::StrCat(directory_, name)));
-  ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
-  files_.push_back({.name = name, .bytes = bytes, .id = id});
-  return DiscFile{.bytes = std::move(bytes), .id = id};
-}
-
-absl::StatusOr<std::shared_ptr<const Bytes>> DiscRecompressor::Make(
-    absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write) {
-  ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor file,
-      bedrock::syscalls::openat(bedrock::DirFd::kCwd, options_.scratch,
-                                O_TMPFILE | O_RDWR | O_CLOEXEC, 0600));
-  RETURN_IF_ERROR(write(file));
-  return BytesOfFile(std::move(file));
-}
-
-void DiscRecompressor::Count(const ObjectId &id, uint64_t size) {
-  if (counted_.insert(id).second) stored_.stored_bytes += size;
-}
-
-absl::StatusOr<ObjectId> DiscRecompressor::Keep(
-    std::shared_ptr<const Bytes> bytes) {
-  ASSIGN_OR_RETURN(ObjectId id,
-                   options_.dry_run ? IdOf(*bytes) : store_.Put(*bytes));
-  Count(id, bytes->size());
-  if (options_.dry_run) made_[id] = std::move(bytes);
-  return id;
-}
-
-absl::Status DiscRecompressor::Add(const NamedFile &file,
-                                   std::span<const PlannedPiece> pieces,
-                                   std::string named_as) {
-  uint64_t offset = 0;
-  for (const PlannedPiece &piece : pieces) {
-    if (!piece.making.has_value()) {
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                       Slice(file.bytes, offset, piece.size));
-      ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
-      Count(id, piece.size);
-    } else if (!options_.dry_run) {
-      stored_.rebuilt_bytes += piece.size;
-    }
-    offset += piece.size;
-  }
-  ObjectId id = file.id;
-  if (options_.dry_run) {
-    ASSIGN_OR_RETURN(uint64_t rebuilt, TryPieces(file.bytes, pieces, made_));
-    stored_.rebuilt_bytes += rebuilt;
-    ASSIGN_OR_RETURN(id, IdOf(*file.bytes));
-  } else {
-    ASSIGN_OR_RETURN(id, planner_.Add(file.bytes, pieces));
-  }
-  if (id != file.id) {
-    return absl::AbortedError("a file of the disc changed as it was read");
-  }
-  stored_.files.push_back({.name = file.name,
-                           .id = id,
-                           .size = file.bytes->size(),
-                           .named_as = std::move(named_as)});
-  return absl::OkStatus();
-}
-
-absl::StatusOr<StoredDisc> DiscRecompressor::Run(std::string_view path) {
-  // npos + 1 is 0.
-  size_t name_at = path.rfind('/') + 1;
-  directory_ = path.substr(0, name_at);
-  std::string name(path.substr(name_at));
-  ASSIGN_OR_RETURN(
-      std::vector<std::string> names,
-      NamesIn(bedrock::DirFd::kCwd, directory_.empty() ? "." : directory_));
-  auto sheet = absl::c_find(names, name);
-  if (sheet == names.end()) {
-    return absl::NotFoundError("There is no such file");
-  }
-  ASSIGN_OR_RETURN(DiscForms forms,
-                   MakeDiscForms(
-                       static_cast<size_t>(sheet - names.begin()), names,
-                       [&](size_t file) { return Open(names[file]); },
-                       [&](auto write) { return Make(write); }));
-  stored_.missing = std::move(forms.missing);
-
-  std::optional<ObjectId> chd;
-  std::optional<ObjectId> subchannel;
-  if (forms.chd != nullptr) {
-    ASSIGN_OR_RETURN(chd, Keep(forms.chd));
-  }
-  if (forms.subchannel != nullptr) {
-    ASSIGN_OR_RETURN(subchannel, Keep(forms.subchannel));
-  }
-  for (const NamedFile &file : files_) {
-    auto place =
-        static_cast<size_t>(absl::c_find(names, file.name) - names.begin());
-    std::vector<PlannedPiece> pieces;
-    if (auto made = forms.files.find(place); made != forms.files.end()) {
-      for (const FormPiece &piece : made->second) {
-        pieces.push_back(
-            {.size = piece.size, .making = MakingOf(piece, chd, subchannel)});
-      }
-    } else if (file.bytes->size() != 0) {
-      pieces.push_back({.size = file.bytes->size(), .making = {}});
-    }
-    RETURN_IF_ERROR(Add(file, pieces, forms.named_as[place]));
-  }
-  if (!options_.dry_run) {
-    RETURN_IF_ERROR(planner_.Commit());
-    for (const StoredFile &file : stored_.files) {
-      RETURN_IF_ERROR(store_.AddRoot(file.id));
-    }
-  }
-  return std::move(stored_);
-}
-
-}  // namespace
-
-absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
-                                          const std::string &sheet_path,
-                                          const RecompressOptions &options) {
-  return DiscRecompressor(store, options).Run(sheet_path);
-}
-
-bool NamesDisc(std::string_view path) { return IsSheet(path); }
-
-std::shared_ptr<PackedObjects> NewPackedObjects() {
-  return std::make_shared<PackedObjects>();
-}
-
 namespace {
 
 // The .xz file that the store makes the object from, or nullptr.
@@ -263,6 +88,177 @@ absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
       [&made = *scratch](const Bytes &bytes) { return CopyInto(made, bytes); });
   return scratch;
 }
+
+struct NamedFile {
+  std::string name;
+  std::shared_ptr<const Bytes> bytes;
+  ObjectId id;
+};
+
+// One disc on its way into the store. All that it reads is read once, and what
+// it makes is made, before anything is stored.
+class DiscRecompressor {
+ public:
+  static absl::StatusOr<StoredDisc> Run(Store &store, std::string_view path,
+                                        const RecompressOptions &options) {
+    std::shared_ptr<PackedObjects> packed = PackedOf(options);
+    // Only archives unpack to more than what they are given.
+    ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
+                     MakeScratch(store, options, /*size=*/0, *packed));
+    return DiscRecompressor(store, options, scratch).RunOn(path);
+  }
+
+ private:
+  DiscRecompressor(Store &store, const RecompressOptions &options,
+                   std::shared_ptr<Scratch> scratch)
+      : store_(store), options_(options), plan_(std::move(scratch)) {}
+
+  absl::StatusOr<StoredDisc> RunOn(std::string_view path);
+  absl::StatusOr<DiscFile> Open(const std::string &name);
+  // Plans what the files with forms are made from.
+  absl::StatusOr<DiscObjects> PlanObjects(DiscForms &forms,
+                                          std::span<const std::string> names);
+  // Plans a file as these pieces, or as it is without any.
+  absl::StatusOr<ObjectId> PlanFile(const NamedFile &file,
+                                    std::span<const FormPiece> pieces,
+                                    const DiscObjects &objects);
+
+  Store &store_;
+  const RecompressOptions &options_;
+  ObjectPlan plan_;
+  // With its slash, or empty.
+  std::string directory_;
+  // In the order in which they were opened: the sheet is first.
+  std::deque<NamedFile> files_;
+  StoredDisc stored_;
+};
+
+absl::StatusOr<DiscFile> DiscRecompressor::Open(const std::string &name) {
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<const Bytes> bytes,
+      OpenFile(bedrock::DirFd::kCwd, absl::StrCat(directory_, name)));
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
+  files_.push_back({.name = name, .bytes = bytes, .id = id});
+  return DiscFile{.bytes = std::move(bytes), .id = id};
+}
+
+absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
+    DiscForms &forms, std::span<const std::string> names) {
+  auto bytes_of = [&](size_t place) {
+    return absl::c_find_if(
+               files_,
+               [&](const NamedFile &file) { return file.name == names[place]; })
+        ->bytes;
+  };
+  ContainerFacts facts;
+  ASSIGN_OR_RETURN(std::optional<DiscImage> image,
+                   PlanDiscImage(forms, bytes_of, plan_.scratch(),
+                                 [&](const Content &inner) {
+                                   return PlanContainer(inner, plan_.scratch(),
+                                                        facts);
+                                 }));
+  DiscObjects objects;
+  if (image.has_value()) {
+    objects.image = image->id;
+    plan_.Add(std::move(image->plan));
+  }
+  if (forms.chd != nullptr) {
+    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(forms.chd));
+  }
+  if (forms.subchannel != nullptr) {
+    ASSIGN_OR_RETURN(objects.subchannel, plan_.Keep(forms.subchannel));
+  }
+  return objects;
+}
+
+absl::StatusOr<ObjectId> DiscRecompressor::PlanFile(
+    const NamedFile &file, std::span<const FormPiece> pieces,
+    const DiscObjects &objects) {
+  if (pieces.empty()) return plan_.Keep(file.bytes);
+  std::vector<ObjectId> parts;
+  uint64_t offset = 0;
+  for (const FormPiece &piece : pieces) {
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                     Slice(file.bytes, offset, piece.size));
+    offset += piece.size;
+    std::optional<Making> making = MakingOf(piece, objects);
+    if (making.has_value()) {
+      stored_.rebuilt_bytes += piece.size;
+      ASSIGN_OR_RETURN(parts.emplace_back(),
+                       plan_.Make(*std::move(making), std::move(bytes)));
+    } else {
+      ASSIGN_OR_RETURN(parts.emplace_back(), plan_.Keep(std::move(bytes)));
+    }
+  }
+  if (parts.size() == 1) return parts.front();
+  return plan_.Make({.function = JoinFunction(),
+                     .parameters = "",
+                     .inputs = std::move(parts)},
+                    file.bytes);
+}
+
+absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
+  // npos + 1 is 0.
+  size_t name_at = path.rfind('/') + 1;
+  directory_ = path.substr(0, name_at);
+  std::string name(path.substr(name_at));
+  ASSIGN_OR_RETURN(
+      std::vector<std::string> names,
+      NamesIn(bedrock::DirFd::kCwd, directory_.empty() ? "." : directory_));
+  auto sheet = absl::c_find(names, name);
+  if (sheet == names.end()) {
+    return absl::NotFoundError("There is no such file");
+  }
+  ASSIGN_OR_RETURN(
+      DiscForms forms,
+      MakeDiscForms(
+          static_cast<size_t>(sheet - names.begin()), names,
+          [&](size_t file) { return Open(names[file]); },
+          [&](auto write) { return plan_.scratch()->MakeFile(write); }));
+  stored_.missing = std::move(forms.missing);
+
+  ASSIGN_OR_RETURN(DiscObjects objects, PlanObjects(forms, names));
+  for (const NamedFile &file : files_) {
+    auto place =
+        static_cast<size_t>(absl::c_find(names, file.name) - names.begin());
+    ASSIGN_OR_RETURN(ObjectId id, PlanFile(file, forms.files[place], objects));
+    if (id != file.id) {
+      return absl::AbortedError("a file of the disc changed as it was read");
+    }
+    stored_.files.push_back({.name = file.name,
+                             .id = id,
+                             .size = file.bytes->size(),
+                             .named_as = std::move(forms.named_as[place])});
+  }
+  for (const ObjectPlan::Part &part : plan_.Parts()) {
+    if (!part.is_made) stored_.stored_bytes += part.size;
+  }
+  if (options_.dry_run) {
+    RETURN_IF_ERROR(plan_.Try());
+  } else {
+    RETURN_IF_ERROR(plan_.Commit(store_));
+    for (const StoredFile &file : stored_.files) {
+      RETURN_IF_ERROR(store_.AddRoot(file.id));
+    }
+  }
+  return std::move(stored_);
+}
+
+}  // namespace
+
+absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
+                                          const std::string &sheet_path,
+                                          const RecompressOptions &options) {
+  return DiscRecompressor::Run(store, sheet_path, options);
+}
+
+bool NamesDisc(std::string_view path) { return IsSheet(path); }
+
+std::shared_ptr<PackedObjects> NewPackedObjects() {
+  return std::make_shared<PackedObjects>();
+}
+
+namespace {
 
 struct Archive {
   std::shared_ptr<const Bytes> bytes;

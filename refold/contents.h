@@ -17,7 +17,9 @@
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/disc_forms.h"
 #include "refold/object_plan.h"
+#include "refold/scratch.h"
 
 namespace refold {
 
@@ -55,11 +57,26 @@ using ContainerPlanner =
     absl::FunctionRef<absl::StatusOr<std::optional<ObjectPlan>>(
         const Content &content)>;
 
+// The image of a disc in another form than a CHD.
+struct DiscImage {
+  // Makes the object `id`.
+  ObjectPlan plan;
+  ObjectId id;
+};
+// Plans the image of `forms` as any other content, by what it is, and if that
+// is smaller than the CHD, makes the pieces of its files those of kImage.
+// nullopt if the CHD is no larger, or nothing is made from one. `bytes_of` gives
+// the files, by their index in the forms.
+absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
+    DiscForms &forms,
+    absl::FunctionRef<std::shared_ptr<const Bytes>(size_t)> bytes_of,
+    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_container);
+
 // Plans the object that has all the contents, one after another, and returns
-// its id. The CD images whose sheets are among them become CHDs, and so does
-// the sound of a CD unless it is smaller when packed. Containers are planned by
-// `plan_container` where that makes them smaller, and the rest is packed
-// together, like beside like.
+// its id. The CD images whose sheets are among them become CHDs, or what
+// PlanDiscImage makes of them. The sound of a CD becomes a CHD unless it is
+// smaller when packed. Containers are planned by `plan_container` where that
+// makes them smaller, and the rest is packed together, like beside like.
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container);

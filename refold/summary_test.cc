@@ -255,6 +255,96 @@ TEST(SummaryTest, AddsUpTheImagesOfCds) {
   EXPECT_FALSE(summary.is_complete());
 }
 
+TEST(SummaryTest, KeepsLooseCdImagesApart) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  summary.AddArchive(
+      {{"format", "loose CD image"},
+       {"sheets",
+        {{{"type", "cue"},
+          {"missing_files", 1},
+          {"sessions", 2},
+          {"tracks", {{"audio, 2352", 3}}}},
+         {{"type", "ccd"},
+          {"missing_files", 0},
+          {"subchannel_file", true},
+          {"tracks", {{"audio, 2352", 1}, {"mode 1, 2352", 1}}}}}}});
+  summary.AddBlock({{"loose_file", "secret.bin"},
+                    {"size", 2 * kMebi},
+                    {"type", "unknown"},
+                    {"kind", "other"},
+                    {"may_have_subchannels", true}});
+  summary.AddBlock({{"loose_file", "secret.wav"},
+                    {"size", kMebi},
+                    {"type", "wav"},
+                    {"kind", "audio"},
+                    {"samples", {{"offset", 44}, {"size", 4'704}}},
+                    {"cd_image", {{"sectors", 2}, {"audio_sectors", 2}}}});
+  summary.AddBlock({{"loose_file", "secret.sub"},
+                    {"size", kMebi},
+                    {"type", "unknown"},
+                    {"kind", "other"},
+                    {"subchannel", {{"packed", kMebi / 4}}}});
+  EXPECT_TRUE(summary.is_complete());
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("1 sets of files, 3 files, 4.0 MiB."));
+  EXPECT_THAT(text, HasSubstr("| .ccd | 1 |\n| .cue | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| sets without one | 0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| that name a file that was not given | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| of several sessions | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| with a subchannel file | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| audio, 2352 | 4 |\n| mode 1, 2352 | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| audio | wav | 1 | 1.0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| other | unknown | 2 | 3.0 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| audio files with the samples of a CD | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("of before | 25.00% |\n"));
+  EXPECT_THAT(text, HasSubstr("| raw images | 1 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| maybe with subchannel data, not scanned | 1 |\n"));
+  EXPECT_THAT(text, Not(HasSubstr("secret")));
+  EXPECT_THAT(text, Not(HasSubstr("# Survey of archives")));
+
+  summary.AddArchive(
+      {{"format", "loose CD image"},
+       {"sheets", {{{"type", "gdi"}, {"reason", "not understood"}}}}});
+  summary.AddArchive({{"format", "loose CD image"}, {"sheets", Json::array()}});
+  // One of whose files could not be opened.
+  summary.AddArchive(
+      {{"format", "loose CD image"}, {"reason", "input or output"}});
+  summary.AddBlock({{"loose_file", "a"}, {"reason", "input or output"}});
+  summary.AddBlock({{"loose_file", "a.sub"},
+                    {"subchannel", {{"reason", "too large to copy"}}}});
+  // Archives have their own part.
+  summary.AddBlock(Block("PPMD", kMebi));
+  summary.AddArchive({{"files", 7}});
+  EXPECT_FALSE(summary.is_complete());
+  text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("| not understood | 1 | 0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| input or output | 0 | 2 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| subchannel data: too large to copy | 0 | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| sets without one | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("1 archives, 1 blocks measured, 1.0 MiB"));
+}
+
+TEST(SummaryTest, KnowsAnUnfinishedLooseCdImageByItsFiles) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  summary.AddArchive(Json());
+  summary.AddBlock({{"loose_file", "a"}, {"size", 1}});
+  summary.AddBlock({{"loose_file", "b"}, {"size", 1}});
+  EXPECT_FALSE(summary.is_complete());
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("1 sets of files, 2 files"));
+  EXPECT_THAT(text, HasSubstr("1 of the sets are not finished"));
+  EXPECT_THAT(text, Not(HasSubstr("# Survey of archives")));
+  // An archive that is not finished stays one.
+  summary.AddArchive(Json());
+  summary.AddBlock(Block("PPMD", kMebi));
+  text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("1 archives, 1 blocks measured"));
+  EXPECT_THAT(text, HasSubstr("1 of the archives are not finished"));
+}
+
 TEST(SizeTextTest, UsesTheLargestUnitThatFits) {
   EXPECT_EQ(SizeText(0), "0 B");
   EXPECT_EQ(SizeText(1000), "1000 B");

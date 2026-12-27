@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -111,6 +112,46 @@ TEST_F(RecompressZipTest, AZipOfEachProgramComesBackFromFewerBytes) {
     EXPECT_LT(stored.facts.zips.record_bytes, 1000);
     EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(false));
   }
+}
+
+TEST_F(RecompressZipTest, AZipOfEachLevelOfPKZIPComesBackFromFewerBytes) {
+  // The text is deflated, and the noise only stored. The more PKZIP searches,
+  // the closer it is to zlib, by which each choice of its is foreseen, and the
+  // smaller is the record of the others.
+  uint64_t last_record = 0;
+  for (const auto &[name, record_limit] :
+       {std::pair{"pc/PKZIP_X.ZIP", 4'000}, std::pair{"pc/PKZIP_N.ZIP", 8'000},
+        std::pair{"pc/PKZIP_F.ZIP", 20'000},
+        std::pair{"pc/PKZIP_S.ZIP", 40'000}}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
+    StoredContainer stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+    EXPECT_LT(stored.stored_bytes, stored.size);
+    EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(false));
+    const auto &zips = stored.facts.zips;
+    EXPECT_EQ(zips.archives, 1);
+    EXPECT_EQ(zips.members, 2);
+    EXPECT_EQ(zips.rebuilt_members, 1);
+    EXPECT_EQ(zips.stored_members, 1);
+    EXPECT_EQ(zips.cut_members, 0);
+    EXPECT_EQ(zips.damaged_members, 0);
+    EXPECT_GT(zips.record_bytes, last_record);
+    EXPECT_LT(zips.record_bytes, record_limit);
+    last_record = zips.record_bytes;
+  }
+}
+
+TEST_F(RecompressZipTest, AZipThatPKZIPOnlyStoredComesBackFromFewerBytes) {
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("pc/PKZIP_0.ZIP"));
+  StoredContainer stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_LT(stored.stored_bytes, stored.size);
+  EXPECT_EQ(stored.facts.zips.members, 2);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 0);
+  EXPECT_EQ(stored.facts.zips.stored_members, 2);
+  EXPECT_EQ(stored.facts.zips.cut_members, 0);
+  EXPECT_EQ(stored.facts.zips.damaged_members, 0);
 }
 
 TEST_F(RecompressZipTest, AZipThatWouldNotBeSmallerIsStoredAsItIs) {

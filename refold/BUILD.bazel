@@ -1642,12 +1642,36 @@ cc_library(
 )
 
 cc_library(
+    name = "bit_coder",
+    srcs = ["bit_coder.cc"],
+    hdrs = ["bit_coder.h"],
+    deps = [":coder_range"],
+)
+
+cc_library(
+    name = "logits",
+    hdrs = ["logits.h"],
+)
+
+cc_library(
+    name = "mixing_coder",
+    srcs = ["mixing_coder.cc"],
+    hdrs = ["mixing_coder.h"],
+    deps = [
+        ":bit_coder",
+        ":choice_number",
+        ":logits",
+    ],
+)
+
+cc_library(
     name = "choice_coder",
     srcs = ["choice_coder.cc"],
     hdrs = ["choice_coder.h"],
     deps = [
+        ":bit_coder",
         ":choice_number",
-        ":coder_range",
+        ":logits",
     ],
 )
 
@@ -3008,6 +3032,29 @@ cc_test(
         "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
         "@zlib",
+    ],
+)
+
+cc_test(
+    name = "bit_coder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["bit_coder_test.cc"],
+    deps = [
+        ":bit_coder",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "mixing_coder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["mixing_coder_test.cc"],
+    deps = [
+        ":mixing_coder",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
     ],
 )
 

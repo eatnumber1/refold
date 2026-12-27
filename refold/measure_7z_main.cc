@@ -311,7 +311,7 @@ class Run {
     SurveyCallbacks callbacks = {.find_block = find_block,
                                  .on_block = on_block};
     if (is_disc) {
-      std::vector<LooseFile> loose;
+      std::vector<SurveyedDiscFile> loose;
       for (size_t i = 0; i < volumes.size(); ++i) {
         std::string_view name = BaseName(volumes[i]);
         loose.push_back(

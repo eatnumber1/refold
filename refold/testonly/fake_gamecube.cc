@@ -72,9 +72,6 @@ std::string MakeGameCube(const FakeGameCube &disc) {
   PutNumber(image, 0x420, kProgramAt);
   PutNumber(image, 0x424, kTableAt);
 
-  bool is_moved = disc.gaps == FakeGameCube::Gaps::kMoved;
-  if (is_moved) image.replace(0x200, 8, "NKIT v01");
-
   put(kLoaderAt, absl::StrCat(std::string(0x20, '\0'),
                               Words(kLoaderBytes + kTrailerBytes, 1)));
   PutNumber(image, kLoaderAt + 0x14, kLoaderBytes);
@@ -107,15 +104,16 @@ std::string MakeGameCube(const FakeGameCube &disc) {
   std::iota(order.begin(), order.end(), size_t{0});
   if (disc.is_backwards) std::ranges::reverse(order);
   size_t at = kTableAt + entries * 12 + names.size();
-  for (size_t file : order) {
-    if (is_moved) {
-      at = (at + 3) / 4 * 4;
-      put(at, std::string(4, '\0'));
-      PutNumber(image, at, disc.gap);
-      at += 4;
-    } else {
-      at = (at + disc.gap + 3) / 4 * 4;
+  // Up to a multiple of 4 and 28 more, as NKit expects them after each file.
+  auto put_zeros = [&](size_t end) {
+    size_t zeros_end = (end + 3) / 4 * 4 + 28;
+    if (disc.gap >= zeros_end - end && zeros_end <= disc.size) {
+      put(end, std::string(zeros_end - end, '\0'));
     }
+  };
+  for (size_t file : order) {
+    put_zeros(at);
+    at = (at + disc.gap + 3) / 4 * 4;
     if (disc.padding_file != file) put(at, disc.files[file]);
     size_t entry = kTableAt + 12 * (file + 2);
     PutNumber(image, entry, name_at[file]);
@@ -123,6 +121,8 @@ std::string MakeGameCube(const FakeGameCube &disc) {
     PutNumber(image, entry + 8, disc.files[file].size());
     at += disc.files[file].size();
   }
+
+  put_zeros(at);
 
   // The padding, which overwrites nothing.
   uint32_t seed =
@@ -133,7 +133,6 @@ std::string MakeGameCube(const FakeGameCube &disc) {
     bool is_free = true;
     for (size_t i = begin; i < end; ++i) is_free = is_free && !used[i];
     if (is_free && disc.gaps == FakeGameCube::Gaps::kWiped) continue;
-    if (is_moved) break;
     MakePadding(seed, static_cast<uint32_t>(begin / kPaddingStretch), padding);
     for (size_t i = begin; i < end; ++i) {
       if (!used[i]) image[i] = static_cast<char>(padding[i - begin]);

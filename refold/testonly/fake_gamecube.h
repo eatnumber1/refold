@@ -20,11 +20,6 @@ struct FakeGameCube {
     // Zeros from the first multiple of 32 KiB in the gap to the last one, as
     // programs do that wipe what is not used.
     kWiped,
-    // The files are moved together, each to the next multiple of 4, and 4 bytes
-    // in front of it say how long its gap was, as NKit does. It is a stand-in
-    // for NKit's own program, and has nothing else of its format but the name
-    // in the header.
-    kMoved,
   };
 
   std::string id = "GRFE";

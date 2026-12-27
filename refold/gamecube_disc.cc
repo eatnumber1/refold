@@ -51,8 +51,10 @@ constexpr size_t kEntryBytes = 12;
 // Far more than the table of any disc has.
 constexpr uint64_t kMaxTableBytes = uint64_t{64} << 20;
 
-// Shorter runs cost more in the map than they save.
+// Shorter runs cost more in the map than they save. Those of one byte may be
+// shorter, as 28 zeros lie after each file of most discs.
 constexpr uint64_t kLeastRun = 32;
+constexpr uint64_t kLeastFill = 16;
 
 struct Extent {
   uint64_t begin = 0;
@@ -354,7 +356,7 @@ class GapScanner {
                        .size = run.size,
                        .kind = DiscPieceKind::kPadding,
                        .value = 0};
-    if (run.size < kLeastRun) {
+    if (run.size < (run.is_padding ? kLeastRun : kLeastFill)) {
       piece.kind = DiscPieceKind::kData;
       if (pieces.size() > first && pieces.back().kind == DiscPieceKind::kData) {
         pieces.back().size += piece.size;

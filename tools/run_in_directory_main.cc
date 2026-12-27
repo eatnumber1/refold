@@ -51,6 +51,7 @@ class Runner {
     std::span<const std::string> rest = step.subspan(1);
     if (name == "run" && !rest.empty()) return Run(rest);
     if (name == "mkdir" && rest.size() == 1) return MakeDirectory(rest[0]);
+    if (name == "keep" && rest.size() == 1) return Keep(rest[0]);
     if (rest.size() == 2) {
       if (name == "env") {
         environment_.emplace_back(rest[0], Expanded(rest[1]));
@@ -89,6 +90,13 @@ class Runner {
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, contents));
     RETURN_IF_ERROR(bedrock::syscalls::chmod(path, 0644));
     return SetTime(path);
+  }
+
+  absl::Status Keep(std::string_view name) const {
+    ASSIGN_OR_RETURN(
+        std::string contents,
+        bedrock::ReadFileToString(absl::StrCat(directory_, "/", name)));
+    return bedrock::WriteStringToFile(out_, contents);
   }
 
   // PREFIX FILE BYTES

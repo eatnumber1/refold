@@ -209,6 +209,17 @@ TEST(ManifestTest, TakesMoreNamesThanLinks) {
   EXPECT_THAT(EncodeManifest(tree), IsOk());
 }
 
+TEST(ManifestTest, DoesNotWriteWhatItWouldNotRead) {
+  Tree tree = SomeTree();
+  tree.nodes[1].inode.attributes[1].value.resize(size_t{1} << 28);
+  EXPECT_THAT(EncodeManifest(tree), StatusIs(absl::StatusCode::kInvalidArgument,
+                                             testing::HasSubstr("too large")));
+  tree = SomeTree();
+  tree.info.written_by.resize(size_t{1} << 28);
+  EXPECT_THAT(EncodeManifest(tree), StatusIs(absl::StatusCode::kInvalidArgument,
+                                             testing::HasSubstr("too large")));
+}
+
 std::string HashOf(std::string_view bytes) {
   Blake3 hash;
   hash.Update(bedrock::BlobOf(bytes));
@@ -232,126 +243,151 @@ std::string Rehashed(std::string bytes) {
   return bytes;
 }
 
+struct Break {
+  std::string_view what;
+  // So that one check does not hide that another is gone.
+  std::string_view message;
+  std::function<void(Tree &)> change;
+};
+
 TEST(ManifestTest, DoesNotWriteATreeThatIsNone) {
-  const std::vector<std::pair<std::string_view, std::function<void(Tree &)>>>
-      kBreaks = {
-          {"no root", [](Tree &tree) { tree.nodes.clear(); }},
-          {"the root is a file",
-           [](Tree &tree) { tree.nodes = {{.inode = File(), .entries = {}}}; }},
-          {"names not in order",
-           [](Tree &tree) {
-             std::swap(tree.nodes[0].entries[0], tree.nodes[0].entries[1]);
-           }},
-          {"a name twice",
-           [](Tree &tree) { tree.nodes[0].entries[1].name = "a"; }},
-          {"a way out",
-           [](Tree &tree) { tree.nodes[0].entries[0].name = ".."; }},
-          {"a path", [](Tree &tree) { tree.nodes[0].entries[1].name = "b/c"; }},
-          {"a NUL",
-           [](Tree &tree) {
-             tree.nodes[0].entries[1].name = std::string("b\0c", 3);
-           }},
-          {"an entry of nothing",
-           [](Tree &tree) { tree.nodes[2].entries[0].inode = 10; }},
-          {"the root in itself",
-           [](Tree &tree) { tree.nodes[2].entries[0].inode = 1; }},
-          {"an inode without a name",
-           [](Tree &tree) { tree.nodes[2].entries.pop_back(); }},
-          {"a directory with two names",
-           [](Tree &tree) { tree.nodes[0].entries[0].inode = 3; }},
-          {"a directory in itself",
-           [](Tree &tree) {
-             tree.nodes[0].entries.pop_back();
-             tree.nodes[2].entries[0].inode = 3;
-           }},
-          {"inodes not in the order of their names",
-           [](Tree &tree) {
-             std::swap(tree.nodes[2].entries[2].inode,
-                       tree.nodes[2].entries[3].inode);
-           }},
-          {"a long name",
-           [](Tree &tree) {
-             tree.nodes[0].entries[1].name = std::string(4097, 'b');
-           }},
-          {"an empty name",
-           [](Tree &tree) { tree.nodes[0].entries[0].name = ""; }},
-          {"a mode of more bits",
-           [](Tree &tree) { tree.nodes[1].inode.mode |= 0x10000; }},
-          {"a map on what is no file",
-           [](Tree &tree) {
-             tree.nodes[5].inode.data = std::vector<Stretch>();
-             tree.nodes[5].inode.size = 1;
-           }},
-          {"a target of what is no link",
-           [](Tree &tree) { tree.nodes[1].inode.target = "a"; }},
-          {"the number of what is no device",
-           [](Tree &tree) { tree.nodes[1].inode.minor = 1; }},
-          {"a file that shares with none",
-           [](Tree &tree) { tree.nodes[6].inode.shares = 0; }},
-          {"a group that is not the next",
-           [](Tree &tree) {
-             tree.nodes[1].inode.shares = 2;
-             tree.nodes[6].inode.shares = 2;
-           }},
-          {"a file system of nothing",
-           [](Tree &tree) { tree.nodes[7].inode.file_system = 0; }},
-          {"file systems in another order",
-           [](Tree &tree) { tree.nodes[0].inode.file_system = 1; }},
-          {"a wrong time of birth",
-           [](Tree &tree) {
-             tree.nodes[1].inode.born->nanoseconds = 1'000'000'000;
-           }},
-          {"an attribute twice",
-           [](Tree &tree) {
-             tree.nodes[1].inode.attributes[1].name = "security.x";
-           }},
-          {"an attribute without a name",
-           [](Tree &tree) { tree.nodes[1].inode.attributes[0].name = ""; }},
-          {"a map without holes",
-           [](Tree &tree) {
-             tree.nodes[1].inode.data = {
-                 {.offset = 0, .size = tree.nodes[1].inode.size}};
-           }},
-          {"a map of an empty file",
-           [](Tree &tree) {
-             tree.nodes[6].inode.data = std::vector<Stretch>();
-           }},
-          {"entries of a file",
-           [](Tree &tree) {
-             tree.nodes[1].entries = {{.name = "x", .inode = 3}};
-           }},
-          {"no type", [](Tree &tree) { tree.nodes[1].inode.mode = 0644; }},
-          {"no content",
-           [](Tree &tree) { tree.nodes[1].inode.content = std::nullopt; }},
-          {"content of a directory",
-           [](Tree &tree) { tree.nodes[2].inode.content = ObjectId(); }},
-          {"a directory that is not kept",
-           [](Tree &tree) { tree.nodes[2].inode.not_kept = "x"; }},
-          {"a link to nowhere",
-           [](Tree &tree) { tree.nodes[8].inode.target = ""; }},
-          {"another file system",
-           [](Tree &tree) { tree.nodes[1].inode.file_system = 2; }},
-          {"data beyond the end",
-           [](Tree &tree) { tree.nodes[1].inode.size = 8192; }},
-          {"data twice",
-           [](Tree &tree) { (*tree.nodes[1].inode.data)[1].offset = 4095; }},
-          {"data without a hole between",
-           [](Tree &tree) { (*tree.nodes[1].inode.data)[1].offset = 4096; }},
-          {"a second of more than its nanoseconds",
-           [](Tree &tree) {
-             tree.nodes[1].inode.modified.nanoseconds = 1'000'000'000;
-           }},
-          {"attributes not in order",
-           [](Tree &tree) {
-             std::swap(tree.nodes[1].inode.attributes[0],
-                       tree.nodes[1].inode.attributes[1]);
-           }},
-      };
-  for (const auto &[what, change] : kBreaks) {
+  const std::vector<Break> kBreaks = {
+      {"no root", "no root", [](Tree &tree) { tree.nodes.clear(); }},
+      {"the root is a file", "no directory",
+       [](Tree &tree) { tree.nodes = {{.inode = File(), .entries = {}}}; }},
+      {"names not in order", "not in its place",
+       [](Tree &tree) {
+         std::swap(tree.nodes[0].entries[0].name,
+                   tree.nodes[0].entries[1].name);
+       }},
+      {"a name twice", "not in its place",
+       [](Tree &tree) { tree.nodes[0].entries[1].name = "a"; }},
+      {"a way out", "a name in it is wrong",
+       [](Tree &tree) { tree.nodes[0].entries[0].name = ".."; }},
+      {"a path", "a name in it is wrong",
+       [](Tree &tree) { tree.nodes[0].entries[1].name = "b/c"; }},
+      {"a NUL", "a name in it is wrong",
+       [](Tree &tree) {
+         tree.nodes[0].entries[1].name = std::string("b\0c", 3);
+       }},
+      {"an entry of nothing", "not of the next inode",
+       [](Tree &tree) { tree.nodes[2].entries[0].inode = 10; }},
+      {"the root in itself", "not of the next inode",
+       [](Tree &tree) { tree.nodes[2].entries[0].inode = 1; }},
+      {"an inode without a name", "it has no name before it",
+       [](Tree &tree) { tree.nodes.push_back(tree.nodes[8]); }},
+      {"a directory named twice before it comes", "a directory with two names",
+       [](Tree &tree) {
+         tree.nodes[0].entries.push_back({.name = "c", .inode = 3, .place = 2});
+       }},
+      {"a directory that names itself", "a directory in it has another name",
+       [](Tree &tree) { tree.nodes[2].entries[1].inode = 3; }},
+      {"a directory that names one above it",
+       "a directory in it has another name",
+       [](Tree &tree) {
+         tree.nodes[8].inode = Directory();
+         tree.nodes[8].entries = {{.name = "up", .inode = 3}};
+       }},
+      {"entries without an order", "have no order",
+       [](Tree &tree) { tree.nodes[0].entries[0].place = 0; }},
+      {"entries with a gap in their order", "have no order",
+       [](Tree &tree) { tree.nodes[2].entries[0].place = 7; }},
+      {"a NUL in a target", "contradicts itself",
+       [](Tree &tree) { tree.nodes[8].inode.target.push_back('\0'); }},
+      {"a NUL in an attribute's name", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[1].inode.attributes[0].name.push_back('\0');
+       }},
+      {"a directory that shares extents", "contradicts itself",
+       [](Tree &tree) { tree.nodes[2].inode.shares = 1; }},
+      {"a FIFO with fs-verity", "contradicts itself",
+       [](Tree &tree) { tree.nodes[5].inode.verity = "1:00"; }},
+      {"inodes not in the order of their names", "not of the next inode",
+       [](Tree &tree) {
+         std::swap(tree.nodes[2].entries[2].inode,
+                   tree.nodes[2].entries[3].inode);
+       }},
+      {"a long name", "a name in it is wrong",
+       [](Tree &tree) {
+         tree.nodes[0].entries[1].name = std::string(4097, 'b');
+       }},
+      {"an empty name", "a name in it is wrong",
+       [](Tree &tree) { tree.nodes[0].entries[0].name = ""; }},
+      {"a mode of more bits", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.mode |= 0x10000; }},
+      {"a map on what is no file", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[5].inode.data = std::vector<Stretch>();
+         tree.nodes[5].inode.size = 1;
+       }},
+      {"a target of what is no link", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.target = "a"; }},
+      {"the number of what is no device", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.minor = 1; }},
+      {"a file that shares with none", "shares extents with none",
+       [](Tree &tree) { tree.nodes[6].inode.shares = 0; }},
+      {"a group that is not the next", "is not the next one",
+       [](Tree &tree) {
+         tree.nodes[1].inode.shares = 2;
+         tree.nodes[6].inode.shares = 2;
+       }},
+      {"a file system of nothing", "has no inodes",
+       [](Tree &tree) { tree.nodes[7].inode.file_system = 0; }},
+      {"file systems in another order", "file system is not the next one",
+       [](Tree &tree) { tree.nodes[0].inode.file_system = 1; }},
+      {"a wrong time of birth", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[1].inode.born->nanoseconds = 1'000'000'000;
+       }},
+      {"an attribute twice", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[1].inode.attributes[1].name = "security.x";
+       }},
+      {"an attribute without a name", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.attributes[0].name = ""; }},
+      {"a map without holes", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[1].inode.data = {
+             {.offset = 0, .size = tree.nodes[1].inode.size}};
+       }},
+      {"a map of an empty file", "contradicts itself",
+       [](Tree &tree) { tree.nodes[6].inode.data = std::vector<Stretch>(); }},
+      {"entries of a file", "it has entries",
+       [](Tree &tree) { tree.nodes[1].entries = {{.name = "x", .inode = 3}}; }},
+      {"no type", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.mode = 0644; }},
+      {"no content", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.content = std::nullopt; }},
+      {"content of a directory", "contradicts itself",
+       [](Tree &tree) { tree.nodes[2].inode.content = ObjectId(); }},
+      {"a directory that is not kept", "contradicts itself",
+       [](Tree &tree) { tree.nodes[2].inode.not_kept = "x"; }},
+      {"a link to nowhere", "contradicts itself",
+       [](Tree &tree) { tree.nodes[8].inode.target = ""; }},
+      {"another file system", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.file_system = 2; }},
+      {"data beyond the end", "contradicts itself",
+       [](Tree &tree) { tree.nodes[1].inode.size = 8192; }},
+      {"data twice", "contradicts itself",
+       [](Tree &tree) { (*tree.nodes[1].inode.data)[1].offset = 4095; }},
+      {"data without a hole between", "contradicts itself",
+       [](Tree &tree) { (*tree.nodes[1].inode.data)[1].offset = 4096; }},
+      {"a second of more than its nanoseconds", "contradicts itself",
+       [](Tree &tree) {
+         tree.nodes[1].inode.modified.nanoseconds = 1'000'000'000;
+       }},
+      {"attributes not in order", "contradicts itself",
+       [](Tree &tree) {
+         std::swap(tree.nodes[1].inode.attributes[0],
+                   tree.nodes[1].inode.attributes[1]);
+       }},
+  };
+  for (const auto &[what, message, change] : kBreaks) {
     Tree tree = SomeTree();
     change(tree);
     EXPECT_THAT(EncodeManifest(tree),
-                StatusIs(absl::StatusCode::kInvalidArgument))
+                StatusIs(absl::StatusCode::kInvalidArgument,
+                         testing::HasSubstr(message)))
         << what;
   }
 }

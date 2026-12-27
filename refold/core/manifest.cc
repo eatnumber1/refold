@@ -296,6 +296,7 @@ class TreeCheck {
       : info_(info), inodes_(inodes) {}
 
   absl::Status Add(const Inode &inode) {
+    RETURN_IF_ERROR(CheckPlaces());
     ++number_;
     if (!IsSound(inode, info_)) return Wrong("it contradicts itself");
     if (number_ == Manifest::kRoot && !S_ISDIR(inode.mode)) {
@@ -327,6 +328,7 @@ class TreeCheck {
       return Wrong("a name in it is wrong or not in its place");
     }
     before_ = entry.name;
+    places_.push_back(entry.place);
     if (entry.inode <= Manifest::kRoot || entry.inode > inodes_ ||
         entry.inode > named_ + 1) {
       return Wrong("a name in it is not of the next inode, nor one before it");
@@ -344,9 +346,9 @@ class TreeCheck {
     }
     return absl::OkStatus();
   }
-  absl::Status Finish() const {
+  absl::Status Finish() {
+    RETURN_IF_ERROR(CheckPlaces());
     if (number_ == 0) return Damaged("it has no root");
-    if (named_ != inodes_) return Damaged("an inode has no name");
     if (file_systems_ != info_.file_systems.size()) {
       return Damaged("a file system has no inodes");
     }
@@ -357,6 +359,16 @@ class TreeCheck {
   }
 
  private:
+  // Of the entries of the inode before: from 0 on, each once.
+  absl::Status CheckPlaces() {
+    absl::c_sort(places_);
+    uint64_t next = 0;
+    for (uint64_t place : places_) {
+      if (place != next++) return Wrong("its entries have no order");
+    }
+    places_.clear();
+    return absl::OkStatus();
+  }
   absl::Status Wrong(std::string_view what) const {
     return Damaged(absl::StrCat("inode ", number_, ": ", what));
   }
@@ -370,6 +382,7 @@ class TreeCheck {
   absl::flat_hash_set<uint64_t> named_again_;
   std::vector<bool> is_directory_;
   std::string before_;
+  std::vector<uint64_t> places_;
   uint64_t file_systems_ = 0;
   // How many files are in each group.
   std::vector<uint64_t> sharing_;

@@ -129,14 +129,12 @@ INSTANTIATE_TEST_SUITE_P(Formats, SurveyRarTest, ::testing::Values(4, 5));
 
 TEST_P(SurveyRarTest, DescribesAnArchiveAndItsMembers) {
   std::string text(300'000, 'a');
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "directory", .directory = true},
-                             {.name = "directory/empty"},
-                             {.name = "text.txt", .contents = text},
-                             {.name = "silence.bin",
-                              .contents = std::string(3 * 2352, '\0')}},
-                 .recovery_record = true};
-  std::string bytes = rar.Bytes();
+  std::vector<RarredFile> members = {
+      {.name = "directory/"},
+      {.name = "directory/empty"},
+      {.name = "text.txt", .contents = text},
+      {.name = "silence.bin", .contents = std::string(3 * 2352, '\0')}};
+  std::string bytes = Rar(members, GetParam(), {"-rr"});
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
   const Json &archive = surveyed.archive;
   EXPECT_EQ(archive["format"], "rar");
@@ -173,10 +171,9 @@ TEST_P(SurveyRarTest, DescribesAnArchiveAndItsMembers) {
 
 TEST_P(SurveyRarTest, UnpacksVolumesGivenInAnyOrder) {
   std::string text(2'500, 'a');
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = text},
-                             {.name = "b", .contents = "bbb"}}};
-  std::vector<std::string> files = rar.Volumes(1'000);
+  std::vector<RarredFile> members = {{.name = "a", .contents = text},
+                                     {.name = "b", .contents = "bbb"}};
+  std::vector<std::string> files = RarVolumes(members, GetParam(), 1'000);
   ASSERT_THAT(files, SizeIs(3));
   ASSERT_OK_AND_ASSIGN(Surveyed whole, Survey(files));
   ASSERT_THAT(whole.blocks, SizeIs(Ge(1)));
@@ -199,6 +196,7 @@ TEST_P(SurveyRarTest, UnpacksVolumesGivenInAnyOrder) {
   EXPECT_EQ(gap.archive["reason"], "other volumes not given");
 }
 
+// rar ends no volume of RAR 5 exactly where a member ends.
 TEST_P(SurveyRarTest, GoesOnBehindAVolumeThatEndsWithAMember) {
   FakeRar rar = {.format = GetParam(),
                  .members = {{.name = "a", .contents = std::string(1'000, 'a')},
@@ -215,6 +213,7 @@ TEST_P(SurveyRarTest, GoesOnBehindAVolumeThatEndsWithAMember) {
   EXPECT_TRUE(surveyed.archive.contains("content_id"));
 }
 
+// rar adds nothing to volumes, so it encrypts all members of a set or none.
 TEST_P(SurveyRarTest, AnEncryptedMemberInTwoVolumesDoesNotHideTheNext) {
   FakeRar rar = {
       .format = GetParam(),
@@ -230,6 +229,7 @@ TEST_P(SurveyRarTest, AnEncryptedMemberInTwoVolumesDoesNotHideTheNext) {
   EXPECT_EQ(block["failed_members"], Json({{"encrypted", 1}}));
 }
 
+// rar gives no file such attributes.
 TEST_P(SurveyRarTest, MeasuresAMemberOfAnUnknownKindOfFile) {
   FakeRar rar = {
       .format = GetParam(),
@@ -242,7 +242,7 @@ TEST_P(SurveyRarTest, MeasuresAMemberOfAnUnknownKindOfFile) {
 }
 
 TEST(SurveyStreamTest, DoesNotTakeLibarchivesWordForTheEnd) {
-  // It passes over what goes on from nowhere.
+  // It passes over what goes on from nowhere, which rar does not write.
   FakeRar rar = {.members = {{.name = "a", .contents = "a"},
                              {.name = "b", .contents = "b", .continues = true},
                              {.name = "c", .contents = "c"}}};
@@ -257,6 +257,7 @@ TEST(SurveyStreamTest, DoesNotTakeLibarchivesWordForTheEnd) {
             Json({{"could not decode", 1}, {"not reached", 1}}));
 }
 
+// No program writes a wrong size.
 TEST_P(SurveyRarTest, OnlyWhatIsStoredShowsThatItIsDamaged) {
   FakeRar rar = {.format = GetParam(),
                  .members = {{.name = "a", .contents = "aaa", .size = 5}}};
@@ -268,7 +269,8 @@ TEST_P(SurveyRarTest, OnlyWhatIsStoredShowsThatItIsDamaged) {
             Json({{GetParam() == 4 ? "damaged" : "could not decode", 1}}));
 }
 
-// Members as RAR 4 packs them.
+// Members as RAR 4 packs them, with codes and filters at random that rar itself
+// writes seldom or never.
 std::vector<FakeRarMember> PackedMembers(uint32_t seed) {
   std::vector<FakeRarMember> members;
   for (Rar3File &file : RandomRar3Files(seed)) {
@@ -323,6 +325,7 @@ std::vector<FakeRarMember> SolidMembers() {
   return members;
 }
 
+// rar encrypts no member in the middle of a solid block alone.
 TEST(SurveyStreamTest, ASolidMemberOfRar4NeedsThoseBeforeIt) {
   FakeRar rar = {.format = 4, .members = SolidMembers(), .solid = true};
   // One that is stored is not in their way.
@@ -345,15 +348,17 @@ TEST(SurveyStreamTest, ASolidMemberOfRar4NeedsThoseBeforeIt) {
 }
 
 TEST(SurveyStreamTest, AWrongDecoderIsNotTakenForDamage) {
-  std::vector<FakeRarMember> members = SolidMembers();
-  members.resize(1);
-  members[0].crc32 = 1;
-  FakeRar rar = {.format = 4, .members = members};
-  ASSERT_OK_AND_ASSIGN(Surveyed packed, Survey({rar.Bytes()}));
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(1'000, 'a'), .switches = {"-m3"}}};
+  std::string bytes = Rar(members, 4);
+  InvertRarredFile(0, bytes);
+  ASSERT_OK_AND_ASSIGN(Surveyed packed, Survey({bytes}));
   EXPECT_EQ(packed.blocks[0]["failed_members"],
             Json({{"could not decode", 1}}));
-  rar.members = {{.name = "a", .contents = "a", .crc32 = 1}};
-  ASSERT_OK_AND_ASSIGN(Surveyed stored, Survey({rar.Bytes()}));
+  members[0].switches.clear();
+  bytes = Rar(members, 4);
+  InvertRarredFile(0, bytes);
+  ASSERT_OK_AND_ASSIGN(Surveyed stored, Survey({bytes}));
   EXPECT_EQ(stored.blocks[0]["failed_members"], Json({{"damaged", 1}}));
 }
 
@@ -533,6 +538,8 @@ TEST(SurveyStreamTest, UnpacksWhatWinRarCompressed) {
   EXPECT_EQ(solid.blocks[0]["checked"], solid.blocks[0]["unpacked"]);
 }
 
+// Rar 6.20 writes none of these, except that a file of over 64 MiB gets such a
+// dictionary, which is too large for a test.
 TEST(SurveyStreamTest, ReadsNothingOfWhatItCannotUnpack) {
   struct Case {
     FakeRar rar;
@@ -562,15 +569,12 @@ TEST(SurveyStreamTest, ReadsNothingOfWhatItCannotUnpack) {
 }
 
 TEST_P(SurveyRarTest, GoesOnAfterAMemberThatItCannotUnpack) {
-  FakeRarMember encrypted = {.name = "encrypted",
-                             .contents = std::string(5'000, 'x'),
-                             .method = 3,
-                             .encrypted = true};
-  FakeRarMember last = {.name = "last", .contents = "last"};
-  FakeRar rar = {
-      .format = GetParam(),
-      .members = {{.name = "first", .contents = "first"}, encrypted, last}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
+  std::vector<RarredFile> members = {{.name = "first", .contents = "first"},
+                                     {.name = "encrypted",
+                                      .contents = std::string(5'000, 'x'),
+                                      .switches = {"-m3", "-psecret"}},
+                                     {.name = "last", .contents = "last"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Rar(members, GetParam())}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   EXPECT_EQ(surveyed.archive["encrypted"], true);
   const Json &block = surveyed.blocks[0];
@@ -580,6 +584,7 @@ TEST_P(SurveyRarTest, GoesOnAfterAMemberThatItCannotUnpack) {
   EXPECT_TRUE(surveyed.archive.contains("content_id"));
 }
 
+// Rar 6.20 does not write the method of RAR 2.
 TEST(SurveyStreamTest, DoesNotTakeAnOldMethodForANewOne) {
   FakeRar rar = {.format = 4,
                  .members = {{.name = "old",
@@ -594,15 +599,15 @@ TEST(SurveyStreamTest, DoesNotTakeAnOldMethodForANewOne) {
 }
 
 TEST_P(SurveyRarTest, CountsWhatIsBehindTheDamage) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "first", .contents = "first"},
-                             // It is not compressed as its header says.
-                             {.name = "damaged",
-                              .contents = std::string(5'000, '\xFF'),
-                              .method = 3},
-                             {.name = "wrong", .contents = "x", .crc32 = 1},
-                             {.name = "last", .contents = "last"}}};
-  std::string bytes = rar.Bytes();
+  std::vector<RarredFile> members = {{.name = "first", .contents = "first"},
+                                     {.name = "packed",
+                                      .contents = std::string(5'000, 'x'),
+                                      .switches = {"-m3"}},
+                                     {.name = "stored", .contents = "x"},
+                                     {.name = "last", .contents = "last"}};
+  std::string bytes = Rar(members, GetParam());
+  InvertRarredFile(1, bytes);
+  InvertRarredFile(2, bytes);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   const Json &block = surveyed.blocks[0];
@@ -991,8 +996,8 @@ TEST(SurveyStreamTest, SaysThatMoreIsBehindTheEndOfATarArchive) {
 
 TEST(SurveyStreamTest, LooksIntoArchivesInsideOthers) {
   std::vector<TarMember> tar = {{.name = "text", .contents = "in a tar"}};
-  FakeRar rar = {.members = {{.name = "a.tar", .contents = Tar(tar)}}};
-  std::vector<ZippedFile> zip = {{.name = "a.rar", .contents = rar.Bytes()}};
+  std::vector<RarredFile> rar = {{.name = "a.tar", .contents = Tar(tar)}};
+  std::vector<ZippedFile> zip = {{.name = "a.rar", .contents = Rar(rar, 5)}};
   std::vector<TarMember> outer = {
       {.name = "a.zip", .contents = Zip(zip, ZipProgram::kInfoZip)}};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(outer)}));
@@ -1011,12 +1016,10 @@ TEST(SurveyStreamTest, LooksIntoArchivesInsideOthers) {
 // The volumes of two archives, one of them named in the old way.
 std::vector<ZippedFile> ZippedVolumes(int format) {
   std::string text(2'500, 'a');
-  FakeRar one = {.format = format,
-                 .members = {{.name = "a", .contents = text}}};
-  FakeRar two = {.format = format,
-                 .members = {{.name = "b", .contents = text + "b"}}};
-  std::vector<std::string> parts = one.Volumes(1'000);
-  std::vector<std::string> old_parts = two.Volumes(1'000);
+  std::vector<RarredFile> one = {{.name = "a", .contents = text}};
+  std::vector<RarredFile> two = {{.name = "b", .contents = text + "b"}};
+  std::vector<std::string> parts = RarVolumes(one, format, 1'000);
+  std::vector<std::string> old_parts = RarVolumes(two, format, 1'000);
   return {{.name = "one.part1.rar", .contents = parts[0]},
           {.name = "one.part2.rar", .contents = parts[1]},
           {.name = "one.part3.rar", .contents = parts[2]},
@@ -1098,9 +1101,9 @@ TEST(SurveyStreamTest, ASetIsUnpackedAsSoonAsItIsWhole) {
 
 TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
   ASSERT_OK_AND_ASSIGN(std::string packed, TestFile("ppmd.7z"));
-  FakeRar rar = {.members = {{.name = "a.7z", .contents = packed}}};
+  std::vector<RarredFile> rar = {{.name = "a.7z", .contents = packed}};
   std::vector<ZippedFile> zipped;
-  for (const std::string &volume : rar.Volumes(packed.size() / 2 + 1)) {
+  for (const std::string &volume : RarVolumes(rar, 5, packed.size() * 2 / 3)) {
     zipped.push_back({.name = absl::StrCat("a.part", zipped.size() + 1, ".rar"),
                       .contents = volume});
   }
@@ -1133,8 +1136,9 @@ TEST(SurveyStreamTest, KeepsNoMoreVolumesThanTheSpoolHolds) {
 }
 
 TEST(SurveyStreamTest, AGroupOfAZipArchiveHoldsAllVolumes) {
-  FakeRar rar = {.members = {{.name = "a", .contents = std::string(30, 'a')}}};
-  std::vector<std::string> volumes = rar.Volumes(10);
+  std::vector<RarredFile> rar = {
+      {.name = "a", .contents = std::string(2'500, 'a')}};
+  std::vector<std::string> volumes = RarVolumes(rar, 5, 1'000);
   std::vector<ZippedFile> zipped;
   for (int i = 0; i < 998; ++i) {
     zipped.push_back({.name = absl::StrCat(i), .contents = "x"});
@@ -1161,9 +1165,11 @@ TEST(SurveyStreamTest, AGroupOfAZipArchiveHoldsAllVolumes) {
 }
 
 TEST(SurveyStreamTest, TakesArchivesInsideFromTheAllowance) {
-  FakeRar rar = {.members = {{.name = "a", .contents = std::string(900, 'a')}}};
-  std::vector<ZippedFile> zipped = {{.name = "a.rar", .contents = rar.Bytes()},
-                                    {.name = "b.rar", .contents = rar.Bytes()}};
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(900, 'a')}};
+  std::string rar = Rar(members, 5);
+  std::vector<ZippedFile> zipped = {{.name = "a.rar", .contents = rar},
+                                    {.name = "b.rar", .contents = rar}};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
                        Survey({Zip(zipped, ZipProgram::kInfoZip)},
                               {.members = {.bytes = 1'000}}));
@@ -1180,8 +1186,9 @@ TEST(SurveyStreamTest, TellsOtherFilesFromArchives) {
   EXPECT_EQ(text.archive["reason"], "not a 7z, zip, rar or tar archive");
   ASSERT_OK_AND_ASSIGN(Surveyed split, Survey({"PK\x03\x04", "more"}));
   EXPECT_EQ(split.archive["reason"], "unsupported");
-  FakeRar locked = {.encrypted_headers = true};
-  ASSERT_OK_AND_ASSIGN(Surveyed encrypted, Survey({locked.Bytes()}));
+  std::vector<RarredFile> members = {{.name = "a", .contents = "a"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed encrypted,
+                       Survey({Rar(members, 5, {"-hpsecret"})}));
   EXPECT_EQ(encrypted.archive["reason"], "encrypted header");
 }
 

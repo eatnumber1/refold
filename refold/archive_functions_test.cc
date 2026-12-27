@@ -27,8 +27,8 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/rar_archive.h"
-#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/rar3_files.h"
+#include "refold/testonly/real_rar.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -111,10 +111,10 @@ TEST(ShortGatherFunctionTest, IsStretchesOfItsInputs) {
 
 TEST(UnrarFunctionTest, BeginsAtAMember) {
   // The second member, stored: the function takes any.
-  FakeRar rar = {.members = {{.name = "a", .contents = "first"},
-                             {.name = "b", .contents = "second"},
-                             {.name = "c", .contents = "third"}}};
-  std::shared_ptr<const Bytes> file = InMemory(rar.Bytes());
+  std::vector<RarredFile> members = {{.name = "a", .contents = "first"},
+                                     {.name = "b", .contents = "second"},
+                                     {.name = "c", .contents = "third"}};
+  std::shared_ptr<const Bytes> file = InMemory(Rar(members, 5));
   ASSERT_OK_AND_ASSIGN(RarArchive archive, ReadRarVolume(*file));
   uint64_t end = archive.header_ends.at(0);
   uint64_t member = archive.members.at(1).parts.at(0).header;

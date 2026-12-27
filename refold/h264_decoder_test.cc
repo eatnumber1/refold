@@ -22,6 +22,7 @@
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/testonly/h264_payloads.h"
+#include "refold/testonly/h264_random_elements.h"
 
 namespace refold {
 namespace {
@@ -32,85 +33,6 @@ using ::testing::SizeIs;
 
 constexpr uint32_t kWidth = 11;
 constexpr uint32_t kHeight = 9;
-
-// Gives a walk the elements of `macroblocks` macroblocks: any that a decoder
-// takes, wherever they stand.
-class RandomElements {
- public:
-  RandomElements(const H264ParameterSets::Slice &slice, size_t macroblocks,
-                 std::mt19937 &random)
-      : type_(slice.header.type),
-        references_(slice.header.references[0]),
-        left_(macroblocks),
-        random_(random) {}
-  bool ok() const { return true; }
-  const std::set<uint8_t> &quarter_types() const { return quarter_types_; }
-
-  bool Skipped(uint32_t, bool) { return Below(6) == 0; }
-  bool EndOfSlice(bool) { return --left_ == 0; }
-  bool Transform8x8(uint32_t, bool) { return Below(2) == 0; }
-  uint8_t Type(uint32_t, uint8_t) {
-    if (type_ == H264SliceType::kI || Below(12) == 0) {
-      uint32_t kind = Below(6);
-      if (kind == 0) return kH264Samples;
-      if (kind < 3) return kH264Intra;
-      // The mode that needs no neighbour, with any coefficients.
-      return static_cast<uint8_t>(kH264Intra + 1 + 4 * Below(6) + 2);
-    }
-    if (type_ == H264SliceType::kP) return static_cast<uint8_t>(Below(4));
-    return static_cast<uint8_t>(Below(3) == 0 ? 22 : Below(23));
-  }
-  uint8_t QuarterType(uint8_t) {
-    auto type =
-        static_cast<uint8_t>(Below(type_ == H264SliceType::kP ? 4 : 13));
-    quarter_types_.insert(type);
-    return type;
-  }
-  uint32_t Reference(uint32_t, uint32_t) { return Below(references_); }
-  int32_t Motion(uint32_t, uint32_t, int32_t) {
-    static constexpr std::array<uint32_t, 4> kMost = {0, 2, 20, 100};
-    return UpTo(kMost[Below(4)]);
-  }
-  int8_t IntraMode(int8_t) { return -1; }
-  uint8_t ChromaMode(uint32_t, uint8_t) { return 0; }
-  bool HasLuma(uint32_t, bool) { return Below(2) == 0; }
-  uint8_t HasChroma(uint32_t, uint32_t, uint8_t) {
-    return static_cast<uint8_t>(Below(3));
-  }
-  int32_t QuantizerChange(bool, int32_t) { return Below(2) == 0 ? 0 : UpTo(3); }
-  bool Coefficients(H264Block kind, uint32_t, uint32_t,
-                    std::span<int32_t> values) {
-    std::ranges::fill(values, 0);
-    // An 8x8 block without any has no way to say so.
-    if (kind != H264Block::kLuma8x8 && Below(3) == 0) return false;
-    uint32_t one_in = 1 + Below(8);
-    for (int32_t &value : values) {
-      if (Below(one_in) == 0) value = UpTo(Below(4) == 0 ? 60 : 2);
-    }
-    int32_t &one = values[Below(static_cast<uint32_t>(values.size()))];
-    if (one == 0) one = 1;
-    return true;
-  }
-  uint8_t Padding(uint8_t) { return 0; }
-  void Samples(std::span<uint8_t> samples) {
-    for (uint8_t &sample : samples) sample = static_cast<uint8_t>(Below(256));
-  }
-
- private:
-  uint32_t Below(uint32_t end) {
-    return static_cast<uint32_t>(random_() % end);
-  }
-  int32_t UpTo(uint32_t most) {
-    return static_cast<int32_t>(Below(2 * most + 1)) -
-           static_cast<int32_t>(most);
-  }
-
-  H264SliceType type_;
-  uint32_t references_;
-  size_t left_;
-  std::mt19937 &random_;
-  std::set<uint8_t> quarter_types_;
-};
 
 struct CloseDecoder {
   void operator()(ISVCDecoder *decoder) const {
@@ -189,9 +111,9 @@ TEST_P(H264DecoderTest, ReadsWhatTheWalkWrites) {
       header.quantizer = 20 + static_cast<int32_t>(random() % 12);
       std::vector<uint8_t> payload = SliceHeader(slice, place).Aligned();
       header.data_bit = payload.size() * 8;
-      RandomElements in(slice,
-                        part == 0 ? middle : size_t{kWidth} * kHeight - middle,
-                        random);
+      H264RandomElements in(
+          slice, part == 0 ? middle : size_t{kWidth} * kHeight - middle,
+          /*are_wild=*/false, random);
       H264BitsOut bits(payload);
       H264Syntax out(bits, header);
       ASSERT_TRUE(H264Walk(slice, in, out).Run());
@@ -233,7 +155,7 @@ TEST(H264SliceTest, WalksAFrameOfTwoFields) {
   slice.parameters.has_cabac = true;
   std::vector<uint8_t> payload = SliceHeader(slice, {}).Aligned();
   slice.header.data_bit = payload.size() * 8;
-  RandomElements in(slice, size_t{kWidth} * 10, random);
+  H264RandomElements in(slice, size_t{kWidth} * 10, /*are_wild=*/false, random);
   H264BitsOut bits(payload);
   H264Syntax out(bits, slice.header);
   ASSERT_TRUE(H264Walk(slice, in, out).Run());

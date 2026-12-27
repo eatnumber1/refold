@@ -488,6 +488,18 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_model",
+    srcs = ["h264_model.cc"],
+    hdrs = ["h264_model.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+        ":mixing_coder",
+    ],
+)
+
+cc_library(
     name = "h264_nal",
     srcs = ["h264_nal.cc"],
     hdrs = ["h264_nal.h"],
@@ -502,6 +514,7 @@ cc_library(
         ":h264_headers",
         ":h264_syntax",
     ],
+    visibility = ["//refold/testonly:__pkg__"],
 )
 
 cc_library(
@@ -512,6 +525,7 @@ cc_library(
         ":h264_contexts",
         ":h264_headers",
     ],
+    visibility = ["//refold/testonly:__pkg__"],
 )
 
 cc_library(
@@ -2447,6 +2461,28 @@ cc_test(
 )
 
 cc_test(
+    name = "h264_model_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_model_test.cc"],
+    deps = [
+        ":h264_headers",
+        ":h264_model",
+        ":h264_nal",
+        ":h264_slice",
+        ":h264_syntax",
+        ":mixing_coder",
+        "//refold/testonly:h264_payloads",
+        "//refold/testonly:h264_random_elements",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "h264_nal_test",
     size = "small",
     timeout = "short",
@@ -2468,6 +2504,7 @@ cc_test(
         ":h264_slice",
         ":h264_syntax",
         "//refold/testonly:h264_payloads",
+        "//refold/testonly:h264_random_elements",
         "@googletest//:gtest_main",
         "@openh264//:decoder",
     ],

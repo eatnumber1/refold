@@ -694,6 +694,16 @@ H264_STREAMS = {
 ]
 
 cc_library(
+    name = "h264_random_elements",
+    hdrs = ["h264_random_elements.h"],
+    deps = [
+        "//refold:h264_headers",
+        "//refold:h264_slice",
+        "//refold:h264_syntax",
+    ],
+)
+
+cc_library(
     name = "h264_payloads",
     srcs = ["h264_payloads.cc"],
     hdrs = ["h264_payloads.h"],

@@ -1272,6 +1272,13 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    bit (`cabac_step_proof.cc`, `cabac_ahead_proof.cc` and
    `cabac_byte_proof.cc`), and the bytes that keep a payload from looking like
    the start of a unit are taken out and put back (`nal_proof.cc`).
+   The model that stores the elements of a slice in less (`h264_model.cc`) is
+   not proven to undo itself, as it learns from all that came before and has
+   megabytes of memory. What speaks for it is how it is built: the same lines
+   write and read, the coder foresees a bit before it is given the bit, and
+   its step is proven for any chance. A poor guess costs space and no data. The
+   tests have slices with the largest numbers that there are, and the round
+   trip of each stream covers the rest.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

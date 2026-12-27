@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Room on a disk for what is made on the way to a plan.
+#ifndef REFOLD_SCRATCH_H_
+#define REFOLD_SCRATCH_H_
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "absl/functional/function_ref.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
+
+namespace refold {
+
+// All that is made lies in one file without a name, so that any number of
+// things take one descriptor. It is for one thread.
+class Scratch : public std::enable_shared_from_this<Scratch> {
+ public:
+  // The file is in `directory`. `most_unpacked` is for TakeUnpacked.
+  static absl::StatusOr<std::shared_ptr<Scratch>> Make(std::string directory,
+                                                       uint64_t most_unpacked);
+
+  // What `write` makes in the empty file that it gets. The bytes stay as long
+  // as something has them, or this.
+  absl::StatusOr<std::shared_ptr<const Bytes>> MakeFile(
+      absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
+
+  // Counts bytes that an archive unpacks to. False if there would be more than
+  // `most_unpacked` of them: an archive of a few bytes may unpack to more than
+  // any disk has, and archives inside it are unpacked too.
+  bool TakeUnpacked(uint64_t bytes);
+
+ private:
+  Scratch(std::string directory, uint64_t most_unpacked,
+          bedrock::FileDescriptor file)
+      : directory_(std::move(directory)),
+        unpacked_left_(most_unpacked),
+        file_(std::move(file)) {}
+
+  const std::string directory_;
+  uint64_t unpacked_left_;
+  bedrock::FileDescriptor file_;
+  uint64_t size_ = 0;
+};
+
+}  // namespace refold
+
+#endif  // REFOLD_SCRATCH_H_

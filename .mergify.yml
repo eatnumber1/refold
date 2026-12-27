@@ -33,6 +33,12 @@ queue_rules:
     # The most pull requests of a batch. It starts with fewer if no more come
     # within 30 seconds of the first (batch_max_wait_time's default).
     batch_size: 4
+    # How long a batch's check may take, the wait for a runner included. By
+    # default Mergify works it out from recent checks, which take 3 minutes here,
+    # and throws a pull request out that waits longer for a runner. The job has a
+    # limit of its own (presubmit.yml), so this only ends a check that never
+    # comes.
+    checks_timeout: 6 hours
     queue_conditions:
       - base = master
       - -draft

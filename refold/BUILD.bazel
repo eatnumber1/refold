@@ -526,6 +526,38 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_deblocking",
+    srcs = ["h264_deblocking.cc"],
+    hdrs = ["h264_deblocking.h"],
+    deps = [
+        ":h264_frame",
+        ":h264_transform",
+    ],
+)
+
+cc_library(
+    name = "h264_decoder",
+    srcs = ["h264_decoder.cc"],
+    hdrs = ["h264_decoder.h"],
+    deps = [
+        ":h264_deblocking",
+        ":h264_frame",
+        ":h264_headers",
+        ":h264_prediction",
+        ":h264_references",
+        ":h264_slice",
+        ":h264_syntax",
+        ":h264_transform",
+    ],
+)
+
+cc_library(
+    name = "h264_frame",
+    hdrs = ["h264_frame.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+)
+
+cc_library(
     name = "h264_headers",
     srcs = ["h264_headers.cc"],
     hdrs = ["h264_headers.h"],
@@ -564,7 +596,10 @@ cc_library(
     name = "h264_nal",
     srcs = ["h264_nal.cc"],
     hdrs = ["h264_nal.h"],
-    visibility = ["//refold/core/proof:__pkg__"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
 )
 
 cc_library(
@@ -593,6 +628,41 @@ cc_library(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
+)
+
+cc_library(
+    name = "h264_prediction",
+    srcs = ["h264_prediction.cc"],
+    hdrs = ["h264_prediction.h"],
+    deps = [":h264_frame"],
+)
+
+cc_library(
+    name = "h264_references",
+    srcs = ["h264_references.cc"],
+    hdrs = ["h264_references.h"],
+    deps = [
+        ":h264_frame",
+        ":h264_headers",
+    ],
+    visibility = ["//refold/testonly:__pkg__"],
+)
+
+cc_library(
+    name = "h264_transform",
+    srcs = ["h264_transform.cc"],
+    hdrs = ["h264_transform.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_prediction",
+        ":h264_transform_step",
+    ],
+)
+
+cc_library(
+    name = "h264_transform_step",
+    hdrs = ["h264_transform_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
 )
 
 cc_library(
@@ -1853,6 +1923,7 @@ exports_files(
     [
         "choice_number.h",
         "coder_range.h",
+        "h264_transform_step.h",
         "mixing_step.h",
         "rar3_filter_steps.h",
     ],
@@ -2873,6 +2944,8 @@ cc_test(
     timeout = "short",
     srcs = ["h264_decoder_test.cc"],
     deps = [
+        ":h264_decoder",
+        ":h264_frame",
         ":h264_headers",
         ":h264_nal",
         ":h264_slice",
@@ -2881,6 +2954,50 @@ cc_test(
         "//refold/testonly:h264_random_elements",
         "@googletest//:gtest_main",
         "@openh264//:decoder",
+    ],
+)
+
+cc_test(
+    name = "h264_pictures_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_pictures_test.cc"],
+    deps = [
+        ":h264_decoder",
+        ":h264_frame",
+        ":h264_headers",
+        ":h264_nal",
+        ":h264_slice",
+        ":h264_syntax",
+        "//refold/testonly:h264_random_elements",
+        "//refold/testonly:test_videos",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_deblocking_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_deblocking_test.cc"],
+    deps = [
+        ":h264_deblocking",
+        ":h264_frame",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_references_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_references_test.cc"],
+    deps = [
+        ":h264_frame",
+        ":h264_headers",
+        ":h264_references",
+        "@googletest//:gtest_main",
     ],
 )
 

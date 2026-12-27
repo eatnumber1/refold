@@ -527,7 +527,8 @@ done
  The archives that they read are made
 during the build by [7-Zip's own program](third_party/7zip/README.md) and
 [RARLAB's](third_party/rar/README.md), and the video by
-[x264](third_party/x264/README.md).
+[x264](third_party/x264/README.md). [FFmpeg](third_party/ffmpeg/README.md) makes the
+pictures of streams that no encoder writes, which refold's are compared with.
 
 `//refold:shared_names_test` (`tools/type_names.bzl`) fails if two C++ types of
 what is linked together have one name. The linker takes the code of one for the

@@ -33,8 +33,11 @@ class H264PayloadBits {
 };
 
 // Sets with number 0 that say what the struct does. That of the sequence is of
-// High profile 4:2:2 and has order type 0. Slice groups are of the first type.
-std::vector<uint8_t> SequencePayload(const H264Sequence &sequence);
+// High profile 4:2:2, and keeps four pictures if `sequence` does not say how
+// many. Slice groups are of the first type. A list of scaling weights that is
+// one of H264DefaultScaling() is said to be that.
+std::vector<uint8_t> SequencePayload(const H264Sequence &sequence,
+                                     bool may_leave_out_pictures = false);
 std::vector<uint8_t> ParametersPayload(const H264Parameters &parameters);
 
 // What a slice's header says beyond H264ParameterSets::Slice.
@@ -45,8 +48,7 @@ struct H264SlicePlace {
   uint32_t frame_number = 0;
   uint32_t order = 0;
 };
-// The header of a slice of the sets with number 0, up to its data. Its sets
-// must not have weights or deltas of the order.
+// The header of a slice of the sets with number 0, up to its data.
 H264PayloadBits SliceHeader(const H264ParameterSets::Slice &slice,
                             const H264SlicePlace &place);
 

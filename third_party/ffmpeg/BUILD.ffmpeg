@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# It is linked statically: it needs nothing of the host.
+filegroup(
+    name = "ffmpeg",
+    srcs = ["imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2"],
+    visibility = ["//visibility:public"],
+)

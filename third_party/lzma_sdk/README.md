@@ -2,10 +2,9 @@
 
 The C decoders (LZMA, LZMA2, PPMd, BCJ2, Delta and the branch filters) and the
 7z header parser that `//refold` uses, with the LZMA encoder, SHA-1 and
-SHA-256 for CHD. All that refold ships is unmodified.
-`ppmd7a_encoder.patch` changes `Ppmd7Enc.c` alone, which only tests build: the
-encoder of 7z's PPMd becomes that of RAR's, whose range coder differs, so that
-they can pack files as RAR 3 and 4 do.
+SHA-256 for CHD. `ppmd7a_encoder.patch` changes `Ppmd7Enc.c` alone: the encoder
+of 7z's PPMd becomes that of RAR's, whose range coder differs, so that refold
+can write what RAR 3 and 4 packed again. The rest is unmodified.
 
 ## Pin
 

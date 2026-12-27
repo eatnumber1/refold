@@ -17,9 +17,14 @@
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/byte_source.h"
+#include "refold/rar3_filter_calls.h"
+#include "refold/rar3_filters.h"
+#include "refold/rar3_format.h"
+#include "refold/rar3_steps.h"
 
 namespace refold {
 
@@ -41,6 +46,12 @@ class Rar3Decoder {
   // one behind it.
   absl::StatusOr<size_t> Read(std::span<uint8_t> out);
 
+  // Tells `listener`, which must outlive the decoder, or nobody if it is null,
+  // what the files say from now on.
+  void set_listener(Rar3Listener *absl_nullable listener) {
+    listener_ = listener;
+  }
+
  private:
   // Takes bits and bytes off the packed file.
   class Input;
@@ -61,28 +72,6 @@ class Rar3Decoder {
     std::vector<Entry> entries_;
   };
 
-  enum class FilterKind : uint8_t {
-    kE8,
-    kE8E9,
-    kItanium,
-    kDelta,
-    kRgb,
-    kAudio,
-  };
-  // One that the archive has defined.
-  struct FilterProgram {
-    FilterKind kind = FilterKind::kE8;
-    uint32_t last_length = 0;
-  };
-  // One use of it.
-  struct Filter {
-    FilterKind kind = FilterKind::kE8;
-    // In all that was unpacked.
-    uint64_t begin = 0;
-    uint64_t length = 0;
-    std::array<uint32_t, 7> registers = {};
-  };
-
   // Unpacked bytes, which stay until the next call; none at the end.
   absl::StatusOr<std::span<const uint8_t>> Next();
   // Unpacks until `goal` bytes were unpacked in all, or a filter comes, or the
@@ -91,19 +80,25 @@ class Rar3Decoder {
   absl::Status UnpackLz(uint64_t goal);
   absl::Status UnpackPpmd(uint64_t goal);
   absl::Status ReadBlockHeader();
-  absl::Status ReadCodes();
+  absl::Status ReadCodes(Rar3LzHeader &header);
   // The low bits of a long distance, which have a code of their own.
-  absl::StatusOr<uint32_t> LowDistance();
+  // `said_same` becomes true if that said that they are the last ones again.
+  absl::StatusOr<uint32_t> LowDistance(bool &said_same);
   absl::StatusOr<uint32_t> Length(size_t symbol);
-  // `bytes` are the filter's own, behind its flags.
-  absl::Status AddFilter(uint8_t flags, std::span<const uint8_t> bytes);
+  // Reads a filter's call from what `next` gives, a byte each time.
+  absl::Status ReadFilter(absl::FunctionRef<absl::StatusOr<uint32_t>()> next);
+  absl::Status AddFilter(std::span<const uint8_t> call);
   // Fills filtered_ with the output of the first filter, and of those after it
   // that are for the same bytes.
   absl::Status RunFilters();
 
+  void Tell(const Rar3Step &step) {
+    if (listener_ != nullptr) listener_->OnStep(step);
+  }
   void Put(uint8_t byte);
   void Copy(uint64_t distance, uint64_t length);
 
+  Rar3Listener *absl_nullable listener_ = nullptr;
   std::unique_ptr<Input> input_;
   std::unique_ptr<Ppmd> ppmd_;
 
@@ -127,7 +122,7 @@ class Rar3Decoder {
   // Whether the next bits belong to a block whose header was read.
   bool in_block_ = false;
   bool is_ppmd_ = false;
-  std::vector<uint8_t> lengths_;
+  Rar3Lengths lengths_ = {};
   Code main_code_;
   Code distance_code_;
   Code low_distance_code_;
@@ -137,9 +132,8 @@ class Rar3Decoder {
   uint32_t low_distance_ = 0;
   int low_distance_repeats_ = 0;
 
-  std::vector<FilterProgram> programs_;
-  size_t last_program_ = 0;
-  std::deque<Filter> filters_;
+  Rar3FilterCalls filter_calls_;
+  std::deque<Rar3FilterUse> filters_;
   std::vector<uint8_t> filtered_;
 };
 

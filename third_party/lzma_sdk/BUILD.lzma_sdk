@@ -66,7 +66,6 @@ cc_library(
 # PPMd's encoder with the range coder of RAR (ppmd7a_encoder.patch).
 cc_library(
     name = "ppmd7a_encoder",
-    testonly = True,
     srcs = ["C/Ppmd7Enc.c"],
     visibility = ["//visibility:public"],
     deps = [":lzma_sdk"],

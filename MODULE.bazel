@@ -40,6 +40,25 @@ git_override(
     remote = "https://github.com/eatnumber1/groundrules.git",
 )
 
+# The QEMU guests that the tests which need root run in, and what it needs
+# itself: Bazel reads the overrides of this file alone.
+bazel_dep(name = "fsgauntlet", version = "0.1.0", dev_dependency = True)
+git_override(
+    module_name = "fsgauntlet",
+    commit = "2afb1c78776b3890ce8669f033df4c6c3f1200a6",
+    remote = "https://github.com/eatnumber1/fsgauntlet.git",
+)
+git_override(
+    module_name = "fusewire",
+    commit = "4977adba1eb7b78121b7e0f59fce63f2c95bb2d9",
+    remote = "https://github.com/eatnumber1/fusewire.git",
+)
+git_override(
+    module_name = "ringwork",
+    commit = "126b71a0fec850f5729c3452aaa39fd6dcdfafab",
+    remote = "https://github.com/eatnumber1/ringwork.git",
+)
+
 # The pinned clang and libc++ that bedrock is built with.
 llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
 use_repo(llvm, "llvm_release", "llvm_toolchain")

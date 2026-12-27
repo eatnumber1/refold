@@ -19,6 +19,11 @@ HostPrograms = provider(
 _BEDROCK_MACRO = "core_proof"
 _BEDROCK_STEPS = ("_crux", "_module")
 
+# The genrules of fsgauntlet's qemu_cc_test (test/qemu/qemu_cc_test.bzl and
+# modules.bzl there), which make the first file system of a guest in the shell.
+# They are fsgauntlet's to change; delete this once they are.
+_GUEST_MACRO = "guest_test"
+
 # What files are called that a program of the host would have to run. A script
 # with another name is not seen: a rule can't read a file.
 _SCRIPTS = ("bash", "pl", "py", "sh")
@@ -28,9 +33,17 @@ def _is_bedrocks(target, ctx):
             getattr(ctx.rule.attr, "generator_function", None) == _BEDROCK_MACRO and
             target.label.name.endswith(_BEDROCK_STEPS))
 
+def _is_guests(target, ctx):
+    name = target.label.name
+    return (ctx.rule.kind == "genrule" and
+            getattr(ctx.rule.attr, "generator_function", None) == _GUEST_MACRO and
+            (name.endswith("_initramfs") or
+             (name.startswith("modules_") and name.endswith("_cpio"))))
+
 def _found(target, ctx):
     # What another module does in its own repository is not ours to change.
-    if target.label.repo_name or _is_bedrocks(target, ctx):
+    if (target.label.repo_name or _is_bedrocks(target, ctx) or
+        _is_guests(target, ctx)):
         return []
     kind = ctx.rule.kind
     if kind == "genrule":

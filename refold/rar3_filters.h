@@ -1,30 +1,50 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The filters that RAR 3 and 4 put over data before they pack it, undone. An
-// archive has each as a program for a virtual machine, but RAR makes only
-// these, so they are known by the program's checksum.
+// The filters that RAR 3 and 4 put over data before they pack it, done and
+// undone. An archive has each as a program for a virtual machine, but RAR makes
+// only these, so they are known by the program's checksum.
 #ifndef REFOLD_RAR3_FILTERS_H_
 #define REFOLD_RAR3_FILTERS_H_
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 namespace refold {
 
-// The distances of x86's calls, and of its jumps too if `jumps`. `offset` is
-// that of the data in its file.
-void UndoRarE8(std::span<uint8_t> data, bool jumps, uint32_t offset);
-// Those of Itanium's branches.
-void UndoRarItanium(std::span<uint8_t> data, uint32_t offset);
-// The next ones return as many bytes as they are given. They stand apart by
-// channel there, and side by side here.
-std::vector<uint8_t> UndoRarDelta(std::span<const uint8_t> data,
-                                  uint32_t channels);
-// Of an image whose lines have `stride` bytes, and its first red at `red`.
-std::vector<uint8_t> UndoRarRgb(std::span<const uint8_t> data, uint32_t stride,
-                                uint32_t red);
-std::vector<uint8_t> UndoRarAudio(std::span<const uint8_t> data,
-                                  uint32_t channels);
+enum class Rar3FilterKind : uint8_t {
+  // The distances of x86's calls.
+  kE8,
+  // And of its jumps.
+  kE8E9,
+  // Those of Itanium's branches.
+  kItanium,
+  // The bytes of each of registers[0] channels stand together, as differences.
+  kDelta,
+  // The same of an image whose lines have registers[0] bytes, at least 3, and
+  // whose first red is at registers[1].
+  kRgb,
+  // And of sound with registers[0] channels.
+  kAudio,
+};
+
+// One use of a filter.
+struct Rar3FilterUse {
+  Rar3FilterKind kind = Rar3FilterKind::kE8;
+  // In all that is unpacked.
+  uint64_t begin = 0;
+  uint64_t length = 0;
+  std::array<uint32_t, 7> registers = {};
+};
+
+// Undoes `filter` in the bytes that it is for, which begin at `offset` in their
+// file.
+void UndoRarFilter(const Rar3FilterUse &filter, uint32_t offset,
+                   std::vector<uint8_t> &data);
+// What RAR packs for `data`. Undone, it gives `data` again, but it need not be
+// the only one that does: a packer can write others.
+void ApplyRarFilter(const Rar3FilterUse &filter, uint32_t offset,
+                    std::vector<uint8_t> &data);
 
 }  // namespace refold
 

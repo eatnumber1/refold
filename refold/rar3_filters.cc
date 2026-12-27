@@ -12,6 +12,11 @@
 namespace refold {
 namespace {
 
+constexpr size_t kColours = 3;
+// How large RAR takes a program to be, for a distance that it has no place for.
+constexpr uint32_t kFileSize = 1U << 24;
+constexpr uint32_t kNegative = 1U << 31;
+
 uint32_t Load32(std::span<const uint8_t> bytes) {
   return uint32_t{bytes[0]} | uint32_t{bytes[1]} << 8 |
          uint32_t{bytes[2]} << 16 | uint32_t{bytes[3]} << 24;
@@ -25,11 +30,7 @@ void Store32(std::span<uint8_t> bytes, uint32_t value) {
 
 int Signed(uint8_t byte) { return static_cast<int8_t>(byte); }
 
-}  // namespace
-
-void UndoRarE8(std::span<uint8_t> data, bool jumps, uint32_t offset) {
-  constexpr uint32_t kFileSize = 1U << 24;
-  constexpr uint32_t kNegative = 1U << 31;
+void UndoE8(std::span<uint8_t> data, bool jumps, uint32_t offset) {
   size_t i = 0;
   while (data.size() - i >= 5) {
     uint8_t opcode = data[i++];
@@ -48,7 +49,8 @@ void UndoRarE8(std::span<uint8_t> data, bool jumps, uint32_t offset) {
   }
 }
 
-void UndoRarItanium(std::span<uint8_t> data, uint32_t offset) {
+// Makes the places in it relative, or absolute if not `undo`.
+void MoveItanium(std::span<uint8_t> data, uint32_t offset, bool undo) {
   // Which of the three instructions of a bundle can be branches, by its
   // template.
   constexpr std::array<uint8_t, 16> kSlots = {4, 4, 6, 6, 0, 0, 7, 7,
@@ -70,14 +72,15 @@ void UndoRarItanium(std::span<uint8_t> data, uint32_t offset) {
       std::span<uint8_t> field = data.subspan(i + bit / 8, 4);
       size_t shift = bit % 8;
       uint32_t all = Load32(field);
-      uint32_t address = ((all >> shift) - bundle) & kFieldMask;
+      uint32_t address =
+          ((all >> shift) + (undo ? 0U - bundle : bundle)) & kFieldMask;
       Store32(field, (all & ~(kFieldMask << shift)) | address << shift);
     }
   }
 }
 
-std::vector<uint8_t> UndoRarDelta(std::span<const uint8_t> data,
-                                  uint32_t channels) {
+std::vector<uint8_t> UndoDelta(std::span<const uint8_t> data,
+                               uint32_t channels) {
   std::vector<uint8_t> out(data.size());
   size_t from = 0;
   for (size_t channel = 0; channel < std::min<size_t>(channels, out.size());
@@ -91,35 +94,48 @@ std::vector<uint8_t> UndoRarDelta(std::span<const uint8_t> data,
   return out;
 }
 
-std::vector<uint8_t> UndoRarRgb(std::span<const uint8_t> data, uint32_t stride,
-                                uint32_t red) {
-  constexpr size_t kColours = 3;
+std::vector<uint8_t> ApplyDelta(std::span<const uint8_t> data,
+                                uint32_t channels) {
+  std::vector<uint8_t> out;
+  out.reserve(data.size());
+  for (size_t channel = 0; channel < std::min<size_t>(channels, data.size());
+       ++channel) {
+    uint8_t last = 0;
+    for (size_t i = channel; i < data.size(); i += channels) {
+      out.push_back(static_cast<uint8_t>(last - data[i]));
+      last = data[i];
+    }
+  }
+  // Of no channels, undoing makes zeros of anything.
+  out.resize(data.size());
+  return out;
+}
+
+// What a byte of an image should be, from the one before it of its colour and
+// those above, as in PNG's Paeth filter. `up` is how far a line is without its
+// first pixel.
+int PredictRgb(std::span<const uint8_t> pixels, size_t i, size_t up, int left) {
+  if (i < up + kColours) return left;
+  int above = pixels[i - up];
+  int corner = pixels[i - up - kColours];
+  int sum = left + above - corner;
+  int from_left = std::abs(sum - left);
+  int from_above = std::abs(sum - above);
+  int from_corner = std::abs(sum - corner);
+  if (from_left <= from_above && from_left <= from_corner) return left;
+  return from_above <= from_corner ? above : corner;
+}
+
+std::vector<uint8_t> UndoRgb(std::span<const uint8_t> data, uint32_t stride,
+                             uint32_t red) {
   std::vector<uint8_t> out(data.size());
   size_t from = 0;
-  // The program has the stride without the first pixel.
   size_t up = static_cast<size_t>(stride) - kColours;
   for (size_t colour = 0; colour < std::min(kColours, out.size()); ++colour) {
     int left = 0;
     for (size_t i = colour; i < out.size(); i += kColours) {
-      int predicted = left;
-      if (i >= up + kColours) {
-        // As in PNG's Paeth filter.
-        int above = out[i - up];
-        int corner = out[i - up - kColours];
-        int sum = left + above - corner;
-        int from_left = std::abs(sum - left);
-        int from_above = std::abs(sum - above);
-        int from_corner = std::abs(sum - corner);
-        if (from_left <= from_above && from_left <= from_corner) {
-          predicted = left;
-        } else if (from_above <= from_corner) {
-          predicted = above;
-        } else {
-          predicted = corner;
-        }
-      }
-      out[i] = static_cast<uint8_t>(predicted - data[from++]);
-      left = out[i];
+      left = static_cast<uint8_t>(PredictRgb(out, i, up, left) - data[from++]);
+      out[i] = static_cast<uint8_t>(left);
     }
   }
   // Red and blue were stored without green.
@@ -131,12 +147,39 @@ std::vector<uint8_t> UndoRarRgb(std::span<const uint8_t> data, uint32_t stride,
   return out;
 }
 
-std::vector<uint8_t> UndoRarAudio(std::span<const uint8_t> data,
-                                  uint32_t channels) {
+std::vector<uint8_t> ApplyRgb(std::span<const uint8_t> data, uint32_t stride,
+                              uint32_t red) {
+  std::vector<uint8_t> pixels(data.begin(), data.end());
+  for (size_t i = red; i + 2 < pixels.size(); i += kColours) {
+    uint8_t green = pixels[i + 1];
+    pixels[i] = static_cast<uint8_t>(pixels[i] - green);
+    pixels[i + 2] = static_cast<uint8_t>(pixels[i + 2] - green);
+  }
+  std::vector<uint8_t> out;
+  out.reserve(pixels.size());
+  // What is there already when the filter is undone, and zeros.
+  std::vector<uint8_t> undone(pixels.size());
+  size_t up = static_cast<size_t>(stride) - kColours;
+  for (size_t colour = 0; colour < kColours; ++colour) {
+    int left = 0;
+    for (size_t i = colour; i < pixels.size(); i += kColours) {
+      int predicted = PredictRgb(undone, i, up, left);
+      left = pixels[i];
+      undone[i] = pixels[i];
+      out.push_back(static_cast<uint8_t>(predicted - left));
+    }
+  }
+  return out;
+}
+
+// Undoes the filter, or does it.
+std::vector<uint8_t> Audio(std::span<const uint8_t> data, uint32_t channels,
+                           bool undo) {
   constexpr int kMostWeight = 16;
   constexpr uint32_t kPeriod = 32;
   std::vector<uint8_t> out(data.size());
-  size_t from = 0;
+  // Where the next byte of the packed form is.
+  size_t packed = 0;
   for (size_t channel = 0; channel < std::min<size_t>(channels, out.size());
        ++channel) {
     // The last differences, what they weigh, and how far off the prediction
@@ -154,9 +197,11 @@ std::vector<uint8_t> UndoRarAudio(std::span<const uint8_t> data,
       int sum = 8 * last;
       for (size_t j = 0; j < 3; ++j) sum += weights[j] * steps[j];
       int predicted = sum >> 3 & 0xFF;
-      int stored = Signed(data[from++]);
-      auto value = static_cast<uint8_t>(predicted - stored);
-      out[i] = value;
+      auto other = static_cast<uint8_t>(predicted - data[undo ? packed : i]);
+      out[undo ? i : packed] = other;
+      uint8_t value = undo ? other : data[i];
+      int stored = Signed(static_cast<uint8_t>(predicted - value));
+      ++packed;
       last_step = Signed(static_cast<uint8_t>(value - last));
       last = value;
 
@@ -180,6 +225,78 @@ std::vector<uint8_t> UndoRarAudio(std::span<const uint8_t> data,
     }
   }
   return out;
+}
+
+// For each distance there is one number that is undone to it, as long as the
+// place is less than 2^31.
+void ApplyE8(std::span<uint8_t> data, bool jumps, uint32_t offset) {
+  size_t i = 0;
+  while (data.size() - i >= 5) {
+    uint8_t opcode = data[i++];
+    if (opcode != 0xE8 && !(jumps && opcode == 0xE9)) continue;
+    uint32_t place = offset + static_cast<uint32_t>(i);
+    std::span<uint8_t> field = data.subspan(i, 4);
+    uint32_t relative = Load32(field);
+    uint32_t absolute = relative + place;
+    // It takes the number that the others leave over.
+    uint32_t other = relative - kFileSize;
+    if (absolute < kFileSize) {
+      Store32(field, absolute);
+    } else if ((other & kNegative) != 0 && ((other + place) & kNegative) == 0) {
+      Store32(field, other);
+    }
+    i += 4;
+  }
+}
+
+}  // namespace
+
+void UndoRarFilter(const Rar3FilterUse &filter, uint32_t offset,
+                   std::vector<uint8_t> &data) {
+  switch (filter.kind) {
+    case Rar3FilterKind::kE8:
+      UndoE8(data, /*jumps=*/false, offset);
+      break;
+    case Rar3FilterKind::kE8E9:
+      UndoE8(data, /*jumps=*/true, offset);
+      break;
+    case Rar3FilterKind::kItanium:
+      MoveItanium(data, offset, /*undo=*/true);
+      break;
+    case Rar3FilterKind::kDelta:
+      data = UndoDelta(data, filter.registers[0]);
+      break;
+    case Rar3FilterKind::kRgb:
+      data = UndoRgb(data, filter.registers[0], filter.registers[1]);
+      break;
+    case Rar3FilterKind::kAudio:
+      data = Audio(data, filter.registers[0], /*undo=*/true);
+      break;
+  }
+}
+
+void ApplyRarFilter(const Rar3FilterUse &filter, uint32_t offset,
+                    std::vector<uint8_t> &data) {
+  switch (filter.kind) {
+    case Rar3FilterKind::kE8:
+      ApplyE8(data, /*jumps=*/false, offset);
+      break;
+    case Rar3FilterKind::kE8E9:
+      ApplyE8(data, /*jumps=*/true, offset);
+      break;
+    case Rar3FilterKind::kItanium:
+      MoveItanium(data, offset, /*undo=*/false);
+      break;
+    case Rar3FilterKind::kDelta:
+      data = ApplyDelta(data, filter.registers[0]);
+      break;
+    case Rar3FilterKind::kRgb:
+      data = ApplyRgb(data, filter.registers[0], filter.registers[1]);
+      break;
+    case Rar3FilterKind::kAudio:
+      data = Audio(data, filter.registers[0], /*undo=*/false);
+      break;
+  }
 }
 
 }  // namespace refold

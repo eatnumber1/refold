@@ -72,13 +72,26 @@ struct Chd {
   uint64_t bytes;
 };
 
-absl::StatusOr<Chd> Write(std::span<const ChdTrack> tracks,
-                          std::span<const uint8_t> image) {
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor plain, EmptyFile());
-  RETURN_IF_ERROR(WriteAt(plain, 0, image));
-  FileSource source(plain, 0, image.size());
+// A file with these bytes.
+absl::StatusOr<bedrock::FileDescriptor> FileOf(std::span<const uint8_t> bytes) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file, EmptyFile());
-  ASSIGN_OR_RETURN(uint64_t bytes, WriteChd(tracks, source, file));
+  RETURN_IF_ERROR(WriteAt(file, 0, bytes));
+  return file;
+}
+
+absl::StatusOr<Chd> Write(std::span<const ChdTrack> tracks,
+                          std::span<const uint8_t> image,
+                          std::span<const uint8_t> subchannel = {}) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor plain, FileOf(image));
+  FileSource source(plain, 0, image.size());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor plain_subchannel,
+                   FileOf(subchannel));
+  FileSource subchannel_source(plain_subchannel, 0, subchannel.size());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file, EmptyFile());
+  ASSIGN_OR_RETURN(
+      uint64_t bytes,
+      WriteChd(tracks, source,
+               subchannel.empty() ? nullptr : &subchannel_source, file));
   return Chd{.file = std::move(file), .bytes = bytes};
 }
 
@@ -137,6 +150,75 @@ TEST(ChdTest, SectorsWithoutTheirFramingSurvive) {
   Image read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
   EXPECT_TRUE(read == disc.image);
+}
+
+TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadCloneCdDisc());
+  ASSERT_EQ(disc.subchannel.size(), 221 * 96);
+  ASSERT_OK_AND_ASSIGN(Chd chd,
+                       Write(disc.tracks, disc.image, disc.subchannel));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
+  Image read(disc.image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == disc.image);
+
+  ASSERT_EQ(reader.subchannel_bytes(), disc.subchannel.size());
+  read.resize(disc.subchannel.size());
+  ASSERT_THAT(reader.ReadSubchannel(0, read), IsOk());
+  EXPECT_TRUE(read == disc.subchannel);
+  std::mt19937 random(5);
+  for (int i = 0; i < 100; ++i) {
+    size_t offset = random() % disc.subchannel.size();
+    size_t size =
+        std::min<size_t>(random() % 300, disc.subchannel.size() - offset);
+    read.resize(size);
+    ASSERT_THAT(reader.ReadSubchannel(offset, read), IsOk());
+    ASSERT_TRUE(std::ranges::equal(
+        read, std::span(disc.subchannel).subspan(offset, size)))
+        << size << " bytes at " << offset;
+  }
+  std::array<uint8_t, 2> two;
+  EXPECT_THAT(reader.ReadSubchannel(disc.subchannel.size() - 1, two),
+              StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(ChdTest, OnlySomeTracksHaveSubchannelData) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadCloneCdDisc());
+  // The first and the last of three.
+  disc.tracks[0].subchannel = ChdTrack::Subchannel::kRw;
+  disc.tracks[1].subchannel = ChdTrack::Subchannel::kNone;
+  uint64_t gone = disc.tracks[1].sectors * 96;
+  disc.subchannel.resize(disc.subchannel.size() - gone);
+  ASSERT_OK_AND_ASSIGN(Chd chd,
+                       Write(disc.tracks, disc.image, disc.subchannel));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
+  ASSERT_EQ(reader.subchannel_bytes(), disc.subchannel.size());
+  Image read(disc.subchannel.size());
+  ASSERT_THAT(reader.ReadSubchannel(0, read), IsOk());
+  EXPECT_TRUE(read == disc.subchannel);
+  read.resize(disc.image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == disc.image);
+}
+
+TEST(ChdTest, TheSubchannelDataMustBeAsLongAsItsTracks) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadCloneCdDisc());
+  Image longer = disc.subchannel;
+  longer.push_back(0);
+  std::span<const uint8_t> shorter = std::span(disc.subchannel).first(96);
+  for (std::span<const uint8_t> wrong : {std::span<const uint8_t>(longer),
+                                         shorter, std::span<const uint8_t>()}) {
+    EXPECT_THAT(Write(disc.tracks, disc.image, wrong),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  // Data that no track has.
+  for (ChdTrack &track : disc.tracks) {
+    track.subchannel = ChdTrack::Subchannel::kNone;
+  }
+  EXPECT_THAT(Write(disc.tracks, disc.image, disc.subchannel),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(ChdTest, StoresARepeatedHunkOnce) {

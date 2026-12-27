@@ -21,6 +21,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
+#include "refold/cd_sheet.h"
 #include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
@@ -56,7 +57,15 @@ absl::Status WriteWithRefold(const FakeDisc &disc) {
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("refold.chd"),
                                 O_RDWR | O_CREAT | O_TRUNC, 0600));
   FileSource image(in, 0, disc.image.size());
-  return WriteChd(disc.tracks, image, out).status();
+  RETURN_IF_ERROR(
+      bedrock::WriteStringToFile(PathOf("in.sub"), TextOf(disc.subchannel)));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor in_subchannel,
+                   bedrock::syscalls::openat(bedrock::DirFd::kCwd,
+                                             PathOf("in.sub"), O_RDONLY));
+  FileSource subchannel(in_subchannel, 0, disc.subchannel.size());
+  return WriteChd(disc.tracks, image,
+                  disc.subchannel.empty() ? nullptr : &subchannel, out)
+      .status();
 }
 
 class ChdmanTest : public testing::TestWithParam<std::string_view> {};
@@ -104,6 +113,56 @@ TEST_P(ChdmanTest, RefoldReadsItsFile) {
                        bedrock::ReadFileToString(PathOf("refold.chd")));
   EXPECT_THAT(refolds.substr(64, 40), ElementsAreArray(chdmans.substr(64, 40)));
   EXPECT_LE(refolds.size(), chdmans.size());
+}
+
+// A cue sheet has no subchannel data, so these are with the .toc files of
+// cdrdao. They have big-endian audio and each sector's channels after it.
+TEST(ChdmanCloneCdTest, SubchannelDataSurvivesBothWays) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadCloneCdDisc());
+  std::string frames;
+  size_t sector = 0;
+  for (const ChdTrack &track : disc.tracks) {
+    for (uint64_t i = 0; i < track.sectors; ++i, ++sector) {
+      std::string bytes(TextOf(disc.image).substr(sector * 2352, 2352));
+      if (track.type == CdSheet::TrackType::kAudio) {
+        for (size_t j = 0; j < bytes.size(); j += 2) {
+          std::swap(bytes[j], bytes[j + 1]);
+        }
+      }
+      absl::StrAppend(&frames, bytes,
+                      TextOf(disc.subchannel).substr(sector * 96, 96));
+    }
+  }
+
+  ASSERT_THAT(WriteWithRefold(disc), IsOk());
+  EXPECT_THAT(Chdman({"verify", "-i", PathOf("refold.chd")}), IsOk());
+  ASSERT_THAT(Chdman({"extractcd", "-f", "-i", PathOf("refold.chd"), "-o",
+                      PathOf("out.toc"), "-ob", PathOf("out.bin")}),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(std::string extracted,
+                       bedrock::ReadFileToString(PathOf("out.bin")));
+  EXPECT_TRUE(extracted == frames);
+
+  ASSERT_THAT(Chdman({"createcd", "-f", "-i", PathOf("out.toc"), "-o",
+                      PathOf("chdman.chd")}),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
+                                O_RDONLY));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+  ASSERT_EQ(reader.tracks().size(), disc.tracks.size());
+  for (const ChdTrack &track : reader.tracks()) {
+    EXPECT_EQ(track.subchannel, ChdTrack::Subchannel::kRwRaw);
+  }
+  ASSERT_EQ(reader.image_bytes(), disc.image.size());
+  std::vector<uint8_t> read(disc.image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == disc.image);
+  ASSERT_EQ(reader.subchannel_bytes(), disc.subchannel.size());
+  read.resize(disc.subchannel.size());
+  ASSERT_THAT(reader.ReadSubchannel(0, read), IsOk());
+  EXPECT_TRUE(read == disc.subchannel);
 }
 
 }  // namespace

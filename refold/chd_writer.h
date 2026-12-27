@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/byte_source.h"
@@ -16,12 +17,14 @@ namespace refold {
 
 // Writes `image`, which is the sectors of `tracks` one after the other with
 // little-endian audio, to the empty file `out`, and returns how many bytes that
-// took. The header comes last, so that a file that was not finished is no CHD.
-// kInvalidArgument if the image is not as long as its tracks, or if a CHD
-// cannot describe one. It does not check the result: read it back with
-// ChdReader before anything depends on it.
+// took. `subchannel` has the subchannel data of the tracks that have it, and is
+// null if none does. The header comes last, so that a file that was not
+// finished is no CHD. kInvalidArgument if the image or the subchannel data is
+// not as long as its tracks, or if a CHD cannot describe one. It does not check
+// the result: read it back with ChdReader before anything depends on it.
 absl::StatusOr<uint64_t> WriteChd(std::span<const ChdTrack> tracks,
                                   ByteSource &image,
+                                  ByteSource *absl_nullable subchannel,
                                   const bedrock::FileDescriptor &out);
 
 }  // namespace refold

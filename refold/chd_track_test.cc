@@ -71,6 +71,21 @@ TEST(ChdTrackTest, ReadsWhatItWrites) {
   }
 }
 
+TEST(ChdTrackTest, NamesTheSubchannelData) {
+  ChdTrack track = {.type = TrackType::kAudio,
+                    .sector_bytes = 2352,
+                    .sectors = 9,
+                    .subchannel = ChdTrack::Subchannel::kRwRaw};
+  constexpr std::string_view kText =
+      "TRACK:1 TYPE:AUDIO SUBTYPE:RW_RAW FRAMES:9 PREGAP:0 PGTYPE:MODE1 "
+      "PGSUB:NONE POSTGAP:0";
+  EXPECT_THAT(FormatChdTrack(1, track), IsOkAndHolds(kText));
+  EXPECT_THAT(ParseChdTrack(1, kText), IsOkAndHolds(track));
+  track.subchannel = ChdTrack::Subchannel::kRw;
+  EXPECT_THAT(ParseChdTrack(1, "TRACK:1 TYPE:AUDIO SUBTYPE:RW FRAMES:9"),
+              IsOkAndHolds(track));
+}
+
 TEST(ChdTrackTest, ReadsTheOldFormWithoutGaps) {
   ASSERT_OK_AND_ASSIGN(
       ChdTrack track,
@@ -89,12 +104,12 @@ TEST(ChdTrackTest, RefusesATextThatItCannotServe) {
            "TRACK:1 TYPE:AUDIO SUBTYPE:NONE FRAMES:4294967296",
            "TRACK:1 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PREGAP:x",
            "TRACK:1 TYPE:VINYL SUBTYPE:NONE FRAMES:9",
+           "TRACK:1 TYPE:AUDIO SUBTYPE:XY FRAMES:9",
+           "TRACK:1 TYPE:AUDIO FRAMES:9",
        }) {
     EXPECT_THAT(ParseChdTrack(1, text), StatusIs(absl::StatusCode::kDataLoss))
         << text;
   }
-  EXPECT_THAT(ParseChdTrack(1, "TRACK:1 TYPE:AUDIO SUBTYPE:RW FRAMES:9"),
-              StatusIs(absl::StatusCode::kUnimplemented));
 }
 
 TEST(ChdTrackTest, RefusesATrackThatACHDCannotDescribe) {

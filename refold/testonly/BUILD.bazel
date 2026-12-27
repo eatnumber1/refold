@@ -36,6 +36,19 @@ DISCS = {
     for name, files in DISCS.items()
 ]
 
+# A CloneCD image, with its subchannel data.
+genrule(
+    name = "clone_disc",
+    srcs = ["discs/clone.ccd"],
+    outs = [
+        "discs/clone.img",
+        "discs/clone.sub",
+    ],
+    cmd = "$(execpath :make_disc) $< 221 $(execpath discs/clone.img) " +
+          "$(execpath discs/clone.sub)",
+    tools = [":make_disc"],
+)
+
 cc_binary(
     name = "make_disc",
     srcs = ["make_disc_main.cc"],
@@ -56,7 +69,10 @@ cc_library(
     name = "fake_disc",
     srcs = ["fake_disc.cc"],
     hdrs = ["fake_disc.h"],
-    data = glob(["discs/*.cue"]) + [name + "_disc" for name in DISCS],
+    data = glob([
+        "discs/*.ccd",
+        "discs/*.cue",
+    ]) + [name + "_disc" for name in DISCS] + [":clone_disc"],
     deps = [
         "//refold:cd_sheet",
         "//refold:chd_track",

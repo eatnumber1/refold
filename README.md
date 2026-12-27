@@ -151,9 +151,9 @@ libraries that no program uses yet:
   with MAME's own tool, chdman. It is how refold stores discs, for now.
   Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
   A GD-ROM (`.gdi`) is written as chdman writes one.
-- `refold/disc_set.h` puts all files of a cue sheet, a GDI or a CloneCD image
-  into one CHD and reads each of them back from it. The sheet itself is not in
-  it, and neither is subchannel data.
+- `refold/disc_set.h` puts the files of a cue sheet, a GDI or a CloneCD image
+  into one CHD and says where each piece of them is in it. Of WAVE files it takes
+  the samples. Other audio files, the sheet and subchannel data are not in it.
 - `refold/subchannel_codec.h` stores subchannel data (a CloneCD `.sub` file): it
   predicts each sector from the one before and keeps the differences.
 

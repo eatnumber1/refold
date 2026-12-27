@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -94,8 +95,9 @@ class Strings {
   size_t time_ = 0;
 };
 
-absl::Status AppendData(TrackType type, uint64_t sector_number, uint64_t place,
-                        Random &random, std::string &out) {
+// The whole sector, or its data alone if it `is_cooked`.
+absl::Status AppendData(TrackType type, bool is_cooked, uint64_t sector_number,
+                        uint64_t place, Random &random, std::string &out) {
   CdSectorKind kind = CdSectorKind::kMode1;
   if (type == TrackType::kMode2) {
     kind = std::array{CdSectorKind::kMode2Form1, CdSectorKind::kMode2Form2,
@@ -107,6 +109,10 @@ absl::Status AppendData(TrackType type, uint64_t sector_number, uint64_t place,
                         [&] { return static_cast<uint8_t>(random() % 16); });
   if (kind == CdSectorKind::kMode2Form1) payload[2] = 0x08;
   if (kind == CdSectorKind::kMode2Form2) payload[2] = 0x20;
+  if (is_cooked) {
+    out.append(payload.begin(), payload.end());
+    return absl::OkStatus();
+  }
   std::array<uint8_t, kCdSectorBytes> sector;
   CdAddress address = {0, static_cast<uint8_t>(2 + sector_number / 75),
                        static_cast<uint8_t>(sector_number % 75)};
@@ -135,7 +141,8 @@ absl::StatusOr<std::string> Content(std::span<const Part> parts,
     Strings strings;
     for (uint64_t sector = part.start; sector < end; ++sector) {
       if (part.track->type != TrackType::kAudio) {
-        RETURN_IF_ERROR(AppendData(part.track->type, sector,
+        RETURN_IF_ERROR(AppendData(part.track->type,
+                                   part.track->sector_bytes == 2048, sector,
                                    sector - part.start, random, out));
       } else if (sector < part.gap_end && part.track->number != 1) {
         out.append(kCdSectorBytes, '\0');
@@ -149,6 +156,35 @@ absl::StatusOr<std::string> Content(std::span<const Part> parts,
     }
   }
   return out;
+}
+
+void AppendNumber(uint64_t number, size_t bytes, std::string &out) {
+  for (size_t i = 0; i < bytes; ++i) {
+    out.push_back(static_cast<char>(number >> (8 * i) & 0xFF));
+  }
+}
+
+// A WAVE file of the samples and 100 bytes more, as programs that know nothing
+// of sectors leave them, with a chunk of text at its end.
+std::string WaveOf(std::string samples) {
+  samples.append(100, '\1');
+  std::string text = "fake";
+  std::string out = "RIFF";
+  AppendNumber(4 + 8 + 16 + 8 + samples.size() + 8 + text.size(), 4, out);
+  out += "WAVEfmt ";
+  AppendNumber(16, 4, out);
+  AppendNumber(1, 2, out);
+  AppendNumber(2, 2, out);
+  AppendNumber(44'100, 4, out);
+  AppendNumber(44'100 * 4, 4, out);
+  AppendNumber(4, 2, out);
+  AppendNumber(16, 2, out);
+  out += "data";
+  AppendNumber(samples.size(), 4, out);
+  out += samples;
+  out += "LIST";
+  AppendNumber(text.size(), 4, out);
+  return out + text;
 }
 
 absl::Status MakeDisc(std::span<const std::string_view> args) {
@@ -189,6 +225,9 @@ absl::Status MakeDisc(std::span<const std::string_view> args) {
       return absl::InvalidArgumentError("a length is not a number");
     }
     ASSIGN_OR_RETURN(std::string content, Content(parts, sectors, random));
+    if (sheet.files[file].kind == CdSheet::FileKind::kAudioFile) {
+      content = WaveOf(std::move(content));
+    }
     RETURN_IF_ERROR(bedrock::WriteStringToFile(args[2 * file + 1], content));
     if (is_clone_cd) {
       RETURN_IF_ERROR(bedrock::WriteStringToFile(

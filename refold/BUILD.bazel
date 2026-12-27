@@ -289,9 +289,9 @@ cc_library(
     deps = [
         ":byte_source",
         ":cd_sheet",
-        ":chd_reader",
         ":chd_track",
         ":chd_writer",
+        ":wave_file",
         "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
@@ -452,6 +452,19 @@ cc_library(
         "@absl//absl/container:btree",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
+    ],
+)
+
+cc_library(
+    name = "wave_file",
+    srcs = ["wave_file.cc"],
+    hdrs = ["wave_file.h"],
+    deps = [
+        ":byte_source",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -949,6 +962,24 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "wave_file_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["wave_file_test.cc"],
+    deps = [
+        ":wave_file",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

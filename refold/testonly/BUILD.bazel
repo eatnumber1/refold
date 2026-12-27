@@ -27,6 +27,12 @@ DISCS = {
     },
     "hidden_track.cue": {"hidden_track.bin": 310},
     "mixed.cue": {"mixed.bin": 156},
+    # The lengths are of the sectors alone.
+    "waves.cue": {
+        "waves_1.iso": 45,
+        "waves_2.wav": 97,
+        "waves_3.wav": 30,
+    },
 }
 
 [

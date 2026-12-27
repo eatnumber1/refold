@@ -393,7 +393,9 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "//refold/core:bytes",
+        "@absl//absl/base:core_headers",
         "@absl//absl/status",
+        "@absl//absl/synchronization",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
@@ -679,6 +681,18 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
         "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "gamecube_padding",
+    srcs = ["gamecube_padding.cc"],
+    hdrs = ["gamecube_padding.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
         "@bedrock//bedrock:status",
     ],
 )
@@ -2298,6 +2312,20 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "gamecube_padding_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["gamecube_padding_test.cc"],
+    deps = [
+        ":gamecube_padding",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
         "@googletest//:gtest_main",
     ],
 )

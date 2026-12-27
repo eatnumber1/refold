@@ -65,32 +65,41 @@ std::vector<TestSlice> SlicesOf(std::span<const uint8_t> stream) {
 // and another reads it.
 class ElementsOut {
  public:
-  bool Skipped(uint32_t, bool value) { return Put(value); }
-  bool EndOfSlice(bool value) { return Put(value); }
-  bool Transform8x8(uint32_t, bool value) {
+  bool Skipped(const H264Place &, uint32_t, bool value) { return Put(value); }
+  bool EndOfSlice(const H264Place &, bool value) { return Put(value); }
+  bool Transform8x8(const H264Place &, uint32_t, bool value) {
     if (value) has_8x8_ = true;
     ++transforms_;
     return Put(value);
   }
-  uint8_t Type(uint32_t, uint8_t value) {
+  uint8_t Type(const H264Place &, uint32_t, uint8_t value) {
     types_.insert(value);
     return Put(value);
   }
-  uint8_t QuarterType(uint8_t value) {
+  uint8_t QuarterType(const H264Place &, uint8_t value) {
     quarter_types_.insert(value);
     return Put(value);
   }
-  uint32_t Reference(uint32_t, uint32_t value) {
+  uint32_t Reference(const H264Place &, uint32_t, uint32_t value) {
     most_reference_ = std::max(most_reference_, value);
     return Put(value);
   }
-  int32_t Motion(uint32_t, uint32_t, int32_t value) { return Put(value); }
-  int8_t IntraMode(int8_t value) { return Put(value); }
-  uint8_t ChromaMode(uint32_t, uint8_t value) { return Put(value); }
-  bool HasLuma(uint32_t, bool value) { return Put(value); }
-  uint8_t HasChroma(uint32_t, uint32_t, uint8_t value) { return Put(value); }
-  int32_t QuantizerChange(bool, int32_t value) { return Put(value); }
-  bool Coefficients(H264Block, uint32_t, uint32_t, std::span<int32_t> values) {
+  int32_t Motion(const H264Place &, uint32_t, uint32_t, int32_t value) {
+    return Put(value);
+  }
+  int8_t IntraMode(const H264Place &, int8_t value) { return Put(value); }
+  uint8_t ChromaMode(const H264Place &, uint32_t, uint8_t value) {
+    return Put(value);
+  }
+  bool HasLuma(const H264Place &, uint32_t, bool value) { return Put(value); }
+  uint8_t HasChroma(const H264Place &, uint32_t, uint32_t, uint8_t value) {
+    return Put(value);
+  }
+  int32_t QuantizerChange(const H264Place &, bool, int32_t value) {
+    return Put(value);
+  }
+  bool Coefficients(const H264Place &, H264Block, uint32_t, uint32_t,
+                    std::span<int32_t> values) {
     for (int32_t value : values) {
       Put(value);
       largest_ = std::max(largest_, value);
@@ -134,23 +143,34 @@ class ElementsIn {
   bool ok() const { return true; }
   bool at_end() const { return elements_.empty(); }
 
-  bool Skipped(uint32_t, bool) { return Take() != 0; }
-  bool EndOfSlice(bool) { return Take() != 0; }
-  bool Transform8x8(uint32_t, bool) { return Take() != 0; }
-  uint8_t Type(uint32_t, uint8_t) { return static_cast<uint8_t>(Take()); }
-  uint8_t QuarterType(uint8_t) { return static_cast<uint8_t>(Take()); }
-  uint32_t Reference(uint32_t, uint32_t) {
-    return static_cast<uint32_t>(Take());
-  }
-  int32_t Motion(uint32_t, uint32_t, int32_t) { return Take(); }
-  int8_t IntraMode(int8_t) { return static_cast<int8_t>(Take()); }
-  uint8_t ChromaMode(uint32_t, uint8_t) { return static_cast<uint8_t>(Take()); }
-  bool HasLuma(uint32_t, bool) { return Take() != 0; }
-  uint8_t HasChroma(uint32_t, uint32_t, uint8_t) {
+  bool Skipped(const H264Place &, uint32_t, bool) { return Take() != 0; }
+  bool EndOfSlice(const H264Place &, bool) { return Take() != 0; }
+  bool Transform8x8(const H264Place &, uint32_t, bool) { return Take() != 0; }
+  uint8_t Type(const H264Place &, uint32_t, uint8_t) {
     return static_cast<uint8_t>(Take());
   }
-  int32_t QuantizerChange(bool, int32_t) { return Take(); }
-  bool Coefficients(H264Block, uint32_t, uint32_t, std::span<int32_t> values) {
+  uint8_t QuarterType(const H264Place &, uint8_t) {
+    return static_cast<uint8_t>(Take());
+  }
+  uint32_t Reference(const H264Place &, uint32_t, uint32_t) {
+    return static_cast<uint32_t>(Take());
+  }
+  int32_t Motion(const H264Place &, uint32_t, uint32_t, int32_t) {
+    return Take();
+  }
+  int8_t IntraMode(const H264Place &, int8_t) {
+    return static_cast<int8_t>(Take());
+  }
+  uint8_t ChromaMode(const H264Place &, uint32_t, uint8_t) {
+    return static_cast<uint8_t>(Take());
+  }
+  bool HasLuma(const H264Place &, uint32_t, bool) { return Take() != 0; }
+  uint8_t HasChroma(const H264Place &, uint32_t, uint32_t, uint8_t) {
+    return static_cast<uint8_t>(Take());
+  }
+  int32_t QuantizerChange(const H264Place &, bool, int32_t) { return Take(); }
+  bool Coefficients(const H264Place &, H264Block, uint32_t, uint32_t,
+                    std::span<int32_t> values) {
     bool has_any = false;
     for (int32_t &value : values) {
       value = Take();
@@ -478,12 +498,12 @@ TEST(H264SliceTest, RefusesANumberThatIsTooLong) {
     std::vector<uint8_t> data;
     H264BitsOut bits_out(data);
     H264Syntax out(bits_out, header);
-    out.Motion(0, 0, motion);
-    out.EndOfSlice(true);
+    out.Motion({}, 0, 0, motion);
+    out.EndOfSlice({}, true);
     H264BitsIn bits_in(data);
     H264Syntax in(bits_in, header);
     bool is_short = motion == 1 << 24;
-    EXPECT_THAT(in.Motion(0, 0, 0) == motion, Eq(is_short));
+    EXPECT_THAT(in.Motion({}, 0, 0, 0) == motion, Eq(is_short));
     EXPECT_THAT(in.ok(), Eq(is_short));
   }
 }

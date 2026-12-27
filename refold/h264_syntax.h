@@ -30,6 +30,9 @@ inline constexpr uint8_t kH264Intra = 32;
 inline constexpr uint8_t kH264Samples = kH264Intra + 25;
 inline constexpr uint8_t kH264Skipped = 60;
 
+// Where an element stands (refold/h264_slice.h). CABAC has no use for it.
+struct H264Place;
+
 // The kinds of block that have coefficients (ctxBlockCat).
 enum class H264Block : uint8_t {
   kLumaDc,
@@ -142,35 +145,41 @@ class H264Syntax {
 
   // `near` in each of these is ctxIdxInc, which follows from the macroblocks
   // to the left and above.
-  bool Skipped(uint32_t near, bool value) {
+  bool Skipped(const H264Place &, uint32_t near, bool value) {
     return Decision((is_b() ? 24 : 11) + near, value);
   }
-  bool EndOfSlice(bool value) { return bits_.Terminate(value); }
+  bool EndOfSlice(const H264Place &, bool value) {
+    return bits_.Terminate(value);
+  }
   // The bits that fill the last byte before samples, and at the end of the
   // slice. They should be 0, but x264 sets the last of them in some slices.
   uint8_t Padding(uint8_t value) { return bits_.Padding(value); }
   // Those of a macroblock of type kH264Samples, after its type and padding.
   void Samples(std::span<uint8_t> samples) { bits_.Bytes(samples); }
-  bool Transform8x8(uint32_t near, bool value) {
+  bool Transform8x8(const H264Place &, uint32_t near, bool value) {
     return Decision(399 + near, value);
   }
-  uint8_t Type(uint32_t near, uint8_t value);
+  uint8_t Type(const H264Place &, uint32_t near, uint8_t value);
   // Of a quarter of a macroblock (tables 7-17 and 7-18).
-  uint8_t QuarterType(uint8_t value);
-  uint32_t Reference(uint32_t near, uint32_t value);
+  uint8_t QuarterType(const H264Place &, uint8_t value);
+  uint32_t Reference(const H264Place &, uint32_t near, uint32_t value);
   // One coordinate of a motion vector, less what was predicted.
-  int32_t Motion(uint32_t coordinate, uint32_t near, int32_t value);
+  int32_t Motion(const H264Place &, uint32_t coordinate, uint32_t near,
+                 int32_t value);
   // The mode of a block, or -1 for the one that was predicted.
-  int8_t IntraMode(int8_t value);
-  uint8_t ChromaMode(uint32_t near, uint8_t value);
-  bool HasLuma(uint32_t near, bool value) { return Decision(73 + near, value); }
+  int8_t IntraMode(const H264Place &, int8_t value);
+  uint8_t ChromaMode(const H264Place &, uint32_t near, uint8_t value);
+  bool HasLuma(const H264Place &, uint32_t near, bool value) {
+    return Decision(73 + near, value);
+  }
   // 0 for none, 1 for only the DC coefficients, 2 for all.
-  uint8_t HasChroma(uint32_t near, uint32_t near_all, uint8_t value);
-  int32_t QuantizerChange(bool after_change, int32_t value);
+  uint8_t HasChroma(const H264Place &, uint32_t near, uint32_t near_all,
+                    uint8_t value);
+  int32_t QuantizerChange(const H264Place &, bool after_change, int32_t value);
   // The coefficients of a block, in scanning order, and whether there are any.
   // `rows` is how many rows of 4x4 blocks the chroma has.
-  bool Coefficients(H264Block kind, uint32_t near, uint32_t rows,
-                    std::span<int32_t> values);
+  bool Coefficients(const H264Place &, H264Block kind, uint32_t near,
+                    uint32_t rows, std::span<int32_t> values);
 
  private:
   bool is_b() const { return type_ == H264SliceType::kB; }
@@ -248,7 +257,8 @@ uint8_t H264Syntax<Bits>::IntraType(uint32_t first, uint8_t value) {
 }
 
 template <class Bits>
-uint8_t H264Syntax<Bits>::Type(uint32_t near, uint8_t value) {
+uint8_t H264Syntax<Bits>::Type(const H264Place &, uint32_t near,
+                               uint8_t value) {
   if (type_ == H264SliceType::kI) {
     if (!Decision(3 + near, value != kH264Intra)) return kH264Intra;
     return WholeIntraType(5, true, value);
@@ -278,7 +288,7 @@ uint8_t H264Syntax<Bits>::Type(uint32_t near, uint8_t value) {
 }
 
 template <class Bits>
-uint8_t H264Syntax<Bits>::QuarterType(uint8_t value) {
+uint8_t H264Syntax<Bits>::QuarterType(const H264Place &, uint8_t value) {
   if (!is_b()) {
     if (Decision(21, value == 0)) return 0;
     if (!Decision(22, value != 1)) return 1;
@@ -295,7 +305,8 @@ uint8_t H264Syntax<Bits>::QuarterType(uint8_t value) {
 }
 
 template <class Bits>
-uint32_t H264Syntax<Bits>::Reference(uint32_t near, uint32_t value) {
+uint32_t H264Syntax<Bits>::Reference(const H264Place &, uint32_t near,
+                                     uint32_t value) {
   uint32_t result = 0;
   while (result < 32 && Decision(54 + near, value > result)) {
     ++result;
@@ -305,8 +316,8 @@ uint32_t H264Syntax<Bits>::Reference(uint32_t near, uint32_t value) {
 }
 
 template <class Bits>
-int32_t H264Syntax<Bits>::Motion(uint32_t coordinate, uint32_t near,
-                                 int32_t value) {
+int32_t H264Syntax<Bits>::Motion(const H264Place &, uint32_t coordinate,
+                                 uint32_t near, int32_t value) {
   uint32_t first = coordinate == 0 ? 40 : 47;
   int32_t size = std::abs(value);
   if (!Decision(first + near, size > 0)) return 0;
@@ -321,7 +332,7 @@ int32_t H264Syntax<Bits>::Motion(uint32_t coordinate, uint32_t near,
 }
 
 template <class Bits>
-int8_t H264Syntax<Bits>::IntraMode(int8_t value) {
+int8_t H264Syntax<Bits>::IntraMode(const H264Place &, int8_t value) {
   if (Decision(68, value < 0)) return -1;
   // The last bit comes first.
   uint32_t mode = 0;
@@ -332,21 +343,23 @@ int8_t H264Syntax<Bits>::IntraMode(int8_t value) {
 }
 
 template <class Bits>
-uint8_t H264Syntax<Bits>::ChromaMode(uint32_t near, uint8_t value) {
+uint8_t H264Syntax<Bits>::ChromaMode(const H264Place &, uint32_t near,
+                                     uint8_t value) {
   if (!Decision(64 + near, value > 0)) return 0;
   if (!Decision(67, value > 1)) return 1;
   return Decision(67, value > 2) ? 3 : 2;
 }
 
 template <class Bits>
-uint8_t H264Syntax<Bits>::HasChroma(uint32_t near, uint32_t near_all,
-                                    uint8_t value) {
+uint8_t H264Syntax<Bits>::HasChroma(const H264Place &, uint32_t near,
+                                    uint32_t near_all, uint8_t value) {
   if (!Decision(77 + near, value > 0)) return 0;
   return Decision(81 + near_all, value > 1) ? 2 : 1;
 }
 
 template <class Bits>
-int32_t H264Syntax<Bits>::QuantizerChange(bool after_change, int32_t value) {
+int32_t H264Syntax<Bits>::QuantizerChange(const H264Place &, bool after_change,
+                                          int32_t value) {
   // 1, -1, 2, -2 and so on.
   int32_t code = value > 0 ? 2 * value - 1 : -2 * value;
   int32_t result = 0;
@@ -360,8 +373,9 @@ int32_t H264Syntax<Bits>::QuantizerChange(bool after_change, int32_t value) {
 }
 
 template <class Bits>
-bool H264Syntax<Bits>::Coefficients(H264Block kind, uint32_t near,
-                                    uint32_t rows, std::span<int32_t> values) {
+bool H264Syntax<Bits>::Coefficients(const H264Place &, H264Block kind,
+                                    uint32_t near, uint32_t rows,
+                                    std::span<int32_t> values) {
   // The first contexts of each kind but the last, less those of the first.
   static constexpr std::array<uint32_t, 5> kPlaces = {0, 15, 29, 44, 47};
   static constexpr std::array<uint32_t, 5> kSizes = {0, 10, 20, 30, 39};

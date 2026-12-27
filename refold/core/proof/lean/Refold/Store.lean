@@ -1,77 +1,298 @@
 -- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import Refold.Gate
+import Refold.Reach
 /-!
-Recipes on recipes, to any depth (DESIGN.md, "Recursion").
+A store of any number of objects, with recipes on recipes to any depth
+(refold/store.h and store.cc).
 
-This is a proof about the design: refold/store.cc was written beside it, and
-nothing here is tied to code but the gate. A store gives each object either its bytes or a
-recipe: a function and the objects it takes. Proved: replacing a stored object
-by a recipe that gives the same bytes changes no object, whatever is built on
-it, however often that is done; an object that `Rebuilds` is in no circle; and
-removing what nothing needs changes nothing that is kept.
+Proved: whatever is put, committed, restored and removed, in any order and any
+number of times, each object that the store could make it still can, with the
+same bytes.
 
-`Rebuilds` asks that each input rebuilds too. The gate does not show that: a
-function that never reads an input passes it though the input is missing, or in a
-circle, or cannot be rebuilt itself. The store has to check, before a commit,
-that every input of a recipe is there, that none leads back, and that each
-derived object that the plan adds was itself rebuilt in full without an error.
+The steps below are written from store.cc by hand. Each names what the code
+checks before it writes, and takes for granted that
+
+- a function stays in the program, and gives the same bytes each time it gets the
+  same inputs;
+- the disk keeps what was synced, and a file is written whole or not at all: so
+  there is no damage here, and no repair of it by Put or Restore;
+- two contents of one id are the same, where only ids are compared;
+- there are files and memory enough for all that lies under an object, which
+  store.cc does not limit yet.
 -/
 namespace Refold
 
-abbrev Id := Nat
 abbrev Content := List UInt8
 
-inductive Node where
-  | stored (content : Content)
-  | derived (function : List Content → Option Content) (inputs : List Id)
+/-- The function with its parameters, and its inputs. -/
+structure Recipe where
+  function : List Content → Option Content
+  inputs : List Id
 
-/-- What there is. An object that is not there has no node. -/
-abbrev Store := Id → Option Node
+/-- An object may have both. -/
+structure Store where
+  bytes : Id → Option Content
+  recipe : Id → Option Recipe
+
+/-- What Reaches is given. -/
+def Store.inputsOf (store : Store) (id : Id) : List Id :=
+  match store.recipe id with
+  | none => []
+  | some recipe => recipe.inputs
 
 mutual
-/-- The object `id` can be rebuilt, in finitely many steps, and is `content`. -/
-inductive Rebuilds (store : Store) : Id → Content → Prop where
-  | stored {id content} : store id = some (.stored content) →
-    Rebuilds store id content
-  | derived {id function inputs contents content} :
-    store id = some (.derived function inputs) →
-    RebuildsAll store inputs contents → function contents = some content →
-    Rebuilds store id content
-inductive RebuildsAll (store : Store) : List Id → List Content → Prop where
-  | nil : RebuildsAll store [] []
-  | cons {id content ids contents} : Rebuilds store id content →
-    RebuildsAll store ids contents →
-    RebuildsAll store (id :: ids) (content :: contents)
+/-- Get answers `content` for `id`: from its own bytes if they are there, and
+otherwise by its recipe. -/
+inductive Gets (store : Store) : Id → Content → Prop where
+  | stored {id content} : store.bytes id = some content →
+    Gets store id content
+  | derived {id recipe contents content} : store.bytes id = none →
+    store.recipe id = some recipe → GetsAll store recipe.inputs contents →
+    recipe.function contents = some content → Gets store id content
+inductive GetsAll (store : Store) : List Id → List Content → Prop where
+  | nil : GetsAll store [] []
+  | cons {id content ids contents} : Gets store id content →
+    GetsAll store ids contents →
+    GetsAll store (id :: ids) (content :: contents)
 end
 
-/-- `Below store a b`: `a` is an input of `b`'s recipe, or of one of its inputs,
-and so on. -/
-inductive Below (store : Store) : Id → Id → Prop where
-  | input {a b function inputs} : store b = some (.derived function inputs) →
-    a ∈ inputs → Below store a b
-  | trans {a b c} : Below store a b → Below store b c → Below store a c
+/-- Make answers `content` for the recipe. -/
+def Makes (store : Store) (recipe : Recipe) (content : Content) : Prop :=
+  ∃ contents, GetsAll store recipe.inputs contents ∧
+    recipe.function contents = some content
+
+/-- The gate said `same` for two objects with these bytes. -/
+def Passed (gate : GateCode) (first second : Content) : Prop :=
+  ∃ half, ∃ one other : Object, one.Has first ∧ other.Has second ∧
+    gate.compare half one other = .same
+
+def Store.withBytes (store : Store) (id : Id) (bytes : Option Content) :
+    Store :=
+  { store with bytes := fun other => if other = id then bytes
+      else store.bytes other }
+
+def Store.withRecipe (store : Store) (id : Id) (recipe : Option Recipe) :
+    Store :=
+  { store with recipe := fun other => if other = id then recipe
+      else store.recipe other }
+
+/-- What changes a store. -/
+inductive Step (gate : GateCode) (search : ComeUponCode) :
+    Store → Store → Prop where
+  /-- Put. `known`: what the store has by this id already is the same. -/
+  | put {store id content} (known : ∀ old, Gets store id old → old = content) :
+    Step gate search store (store.withBytes id (some content))
+  /-- One recipe of a Commit. A plan is several, each checked with those before
+  it in place, and written in that order: so a crash leaves some of these steps
+  and not another store. `known` is the comparison with what Get answers. -/
+  | commit {store id recipe content turns}
+    (noCircle : search.reaches store.inputsOf turns recipe.inputs id =
+      some false)
+    (makes : Makes store recipe content)
+    (known : ∀ old, Gets store id old → Passed gate old content) :
+    Step gate search store (store.withRecipe id (some recipe))
+  /-- Restore. MakeAgain fails where it meets the object itself: it makes the
+  inputs as if the store had nothing of it. `known`: both have the id. -/
+  | restore {store id recipe content} (has : store.recipe id = some recipe)
+    (makes : Makes ((store.withBytes id none).withRecipe id none) recipe content)
+    (known : ∀ old, Gets store id old → old = content) :
+    Step gate search store (store.withBytes id (some content))
+  /-- RemoveStored. -/
+  | removeStored {store id recipe content stored}
+    (has : store.recipe id = some recipe)
+    (makes : Makes ((store.withBytes id none).withRecipe id none) recipe content)
+    (was : store.bytes id = some stored) (passed : Passed gate stored content) :
+    Step gate search store (store.withBytes id none)
+
+/-- Any number of steps. -/
+inductive Steps (gate : GateCode) (search : ComeUponCode) :
+    Store → Store → Prop where
+  | none {store} : Steps gate search store store
+  | more {first second third} : Steps gate search first second →
+    Step gate search second third → Steps gate search first third
+
+section Proof
+
+variable {gate : GateCode} {search : ComeUponCode}
+
+private theorem passed_same (facts : gate.Facts) {first second : Content}
+    (passed : Passed gate first second) : first = second := by
+  obtain ⟨half, _, _, one, other, same⟩ := passed
+  exact compare_same facts one other half same
+
+/-- If one object is still answered as it was, and all others have what they
+had, then all are answered as they were. -/
+private theorem keeps {before after : Store} (id : Id)
+    (self : ∀ content, Gets before id content → Gets after id content)
+    (bytes : ∀ other, other ≠ id → after.bytes other = before.bytes other)
+    (recipe : ∀ other, other ≠ id → after.recipe other = before.recipe other)
+    {other : Id} {content : Content} (h : Gets before other content) :
+    Gets after other content := by
+  refine Gets.rec
+    (motive_1 := fun other content _ => Gets after other content)
+    (motive_2 := fun others contents _ => GetsAll after others contents)
+    ?_ ?_ ?_ ?_ h
+  · intro other content e
+    by_cases it : other = id
+    · subst it; exact self _ (.stored e)
+    · exact .stored ((bytes _ it).trans e)
+  · intro other made contents content none e all result ih
+    by_cases it : other = id
+    · subst it; exact self _ (.derived none e all result)
+    · exact .derived ((bytes _ it).trans none) ((recipe _ it).trans e) ih result
+  · exact .nil
+  · intro _ _ _ _ _ _ one all; exact .cons one all
+
+/-- What does not lead to an object does not notice a change of its recipe. -/
+private theorem apart {before after : Store} (id : Id)
+    (bytes : ∀ other, after.bytes other = before.bytes other)
+    (recipe : ∀ other, other ≠ id → after.recipe other = before.recipe other)
+    {ids : List Id} {contents : List Content}
+    (h : GetsAll before ids contents)
+    (missed : ∀ other ∈ ids, ¬Leads before.inputsOf other id) :
+    GetsAll after ids contents := by
+  refine GetsAll.rec
+    (motive_1 := fun other content _ => ¬Leads before.inputsOf other id →
+      Gets after other content)
+    (motive_2 := fun others contents _ =>
+      (∀ other ∈ others, ¬Leads before.inputsOf other id) →
+      GetsAll after others contents)
+    ?_ ?_ ?_ ?_ h missed
+  · intro other content e _; exact .stored ((bytes _).trans e)
+  · intro other made contents content none e _ result ih missed
+    have it : other ≠ id := fun same => missed (same ▸ .here)
+    refine .derived ((bytes _).trans none) ((recipe _ it).trans e) (ih ?_) result
+    intro input there leads
+    exact missed (.input (by simpa [Store.inputsOf, e] using there) leads)
+  · intro _; exact .nil
+  · intro _ _ _ _ _ _ one all missed
+    exact .cons (one (missed _ (by simp)))
+      (all fun other there => missed other (by simp [there]))
+
+/-- What is made as if the store had nothing of an object is made the same with
+whatever it has of it. -/
+private theorem without {without_ after : Store} (id : Id)
+    (nothing : without_.bytes id = none ∧ without_.recipe id = none)
+    (bytes : ∀ other, other ≠ id → after.bytes other = without_.bytes other)
+    (recipe : ∀ other, other ≠ id →
+      after.recipe other = without_.recipe other)
+    {ids : List Id} {contents : List Content}
+    (h : GetsAll without_ ids contents) : GetsAll after ids contents := by
+  refine GetsAll.rec
+    (motive_1 := fun other content _ => Gets after other content)
+    (motive_2 := fun others contents _ => GetsAll after others contents)
+    ?_ ?_ ?_ ?_ h
+  · intro other content e
+    have it : other ≠ id := by rintro rfl; simp [nothing.1] at e
+    exact .stored ((bytes _ it).trans e)
+  · intro other made contents content none e _ result ih
+    have it : other ≠ id := by rintro rfl; simp [nothing.2] at e
+    exact .derived ((bytes _ it).trans none) ((recipe _ it).trans e) ih result
+  · exact .nil
+  · intro _ _ _ _ _ _ one all; exact .cons one all
+
+/-- **What a commit takes is there:** the store answers the object with the bytes
+of the original, with which the gate compared what the recipe made. -/
+theorem commit_makes (gateFacts : gate.Facts) (searchFacts : search.Facts)
+    {store : Store} {id : Id} {recipe : Recipe} {content : Content}
+    {turns : Nat}
+    (noCircle : search.reaches store.inputsOf turns recipe.inputs id =
+      some false)
+    (makes : Makes store recipe content)
+    (known : ∀ old, Gets store id old → Passed gate old content)
+    {original : Content} (passed : Passed gate original content) :
+    Gets (store.withRecipe id (some recipe)) id original := by
+  rw [passed_same gateFacts passed]
+  cases stored : store.bytes id with
+  | some kept =>
+    rw [← passed_same gateFacts (known kept (.stored stored))]
+    exact .stored stored
+  | none =>
+    obtain ⟨contents, all, result⟩ := makes
+    refine .derived (recipe := recipe) stored (by simp [Store.withRecipe])
+      ?_ result
+    exact apart (before := store)
+      (after := store.withRecipe id (some recipe)) id (fun _ => rfl)
+      (fun _ it => by simp [Store.withRecipe, it]) all
+      (reaches_not searchFacts turns _ noCircle)
+
+/-- **One step changes no object.** -/
+theorem step_keeps (gateFacts : gate.Facts) (searchFacts : search.Facts)
+    {before after : Store} (step : Step gate search before after) {other : Id}
+    {bytes : Content} (h : Gets before other bytes) :
+    Gets after other bytes := by
+  cases step with
+  | @put id content known =>
+    refine keeps (before := before)
+      (after := before.withBytes id (some content)) id ?_
+      (fun _ it => by simp [Store.withBytes, it])
+      (fun _ _ => rfl) h
+    intro old gets
+    exact .stored (by simp [Store.withBytes, known old gets])
+  | @commit id recipe content turns noCircle makes known =>
+    refine keeps (before := before)
+      (after := before.withRecipe id (some recipe)) id ?_ (fun _ _ => rfl)
+      (fun _ it => by simp [Store.withRecipe, it]) h
+    intro old gets
+    exact commit_makes gateFacts searchFacts noCircle makes known
+      (known old gets)
+  | @restore id recipe content has makes known =>
+    refine keeps (before := before)
+      (after := before.withBytes id (some content)) id ?_
+      (fun _ it => by simp [Store.withBytes, it])
+      (fun _ _ => rfl) h
+    intro old gets
+    exact .stored (by simp [Store.withBytes, known old gets])
+  | @removeStored id recipe content stored has makes was passed =>
+    refine keeps (before := before)
+      (after := before.withBytes id none) id ?_
+      (fun _ it => by simp [Store.withBytes, it])
+      (fun _ _ => rfl) h
+    intro old gets
+    have same := passed_same gateFacts passed
+    subst same
+    have : old = stored := by
+      cases gets with
+      | stored e => rw [was] at e; simpa using e.symm
+      | derived none => simp [was] at none
+    subst this
+    obtain ⟨contents, all, result⟩ := makes
+    refine .derived (recipe := recipe) (by simp [Store.withBytes]) has ?_ result
+    exact without (without_ := (before.withBytes id none).withRecipe id none)
+      (after := before.withBytes id none) id
+      (by simp [Store.withBytes, Store.withRecipe])
+      (fun _ it => by simp [Store.withBytes, Store.withRecipe, it])
+      (fun _ it => by simp [Store.withBytes, Store.withRecipe, it]) all
+
+/-- **Nothing is lost:** after any number of steps, the store answers each object
+that it answered before, with the bytes that it had. -/
+theorem nothing_is_lost (gateFacts : gate.Facts) (searchFacts : search.Facts)
+    {before after : Store} (steps : Steps gate search before after) {id : Id}
+    {content : Content} (h : Gets before id content) : Gets after id content := by
+  induction steps with
+  | none => exact h
+  | more _ last ih => exact step_keeps gateFacts searchFacts last ih
 
 /-- An object has one content. -/
-theorem rebuilds_once {store : Store} {id : Id} {first second : Content}
-    (h : Rebuilds store id first) : Rebuilds store id second →
-      first = second := by
-  refine Rebuilds.rec
-    (motive_1 := fun id first _ => ∀ second, Rebuilds store id second →
+theorem gets_once {store : Store} {id : Id} {first second : Content}
+    (h : Gets store id first) : Gets store id second → first = second := by
+  refine Gets.rec
+    (motive_1 := fun id first _ => ∀ second, Gets store id second →
       first = second)
-    (motive_2 := fun ids first _ => ∀ second, RebuildsAll store ids second →
+    (motive_2 := fun ids first _ => ∀ second, GetsAll store ids second →
       first = second)
     ?_ ?_ ?_ ?_ h second
   · intro id content e second h
     cases h with
     | stored e' => rw [e] at e'; simpa using e'
-    | derived e' => rw [e] at e'; simp at e'
-  · intro id function inputs contents content e _ result ih second h
+    | derived none => simp [e] at none
+  · intro id recipe contents content none e _ result ih second h
     cases h with
-    | stored e' => rw [e] at e'; simp at e'
-    | derived e' all result' =>
+    | stored e' => simp [none] at e'
+    | derived _ e' all result' =>
       rw [e] at e'
-      simp only [Option.some.injEq, Node.derived.injEq] at e'
-      obtain ⟨rfl, rfl⟩ := e'
+      simp only [Option.some.injEq] at e'
+      subst e'
       rw [← ih _ all, result] at result'
       simpa using result'
   · intro second h; cases h; rfl
@@ -79,173 +300,6 @@ theorem rebuilds_once {store : Store} {id : Id} {first second : Content}
     cases h with
     | cons one all => rw [ih _ one, ihs _ all]
 
-/-- A commit: `id` was stored and gets a recipe. The objects that the plan adds
-are new; every other object keeps its node. -/
-structure Commit (before after : Store) (id : Id) (content : Content) :
-    Prop where
-  was : before id = some (.stored content)
-  others : ∀ other node, other ≠ id → before other = some node →
-    after other = some node
-  /-- That it rebuilds is for the store to check, that it is `content` is for
-  the gate. -/
-  same : Rebuilds after id content
-
-/-- **A commit changes no object,** at any height over the one it replaces. -/
-theorem commit_keeps {before after : Store} {id : Id} {content : Content}
-    (commit : Commit before after id content) {other : Id} {bytes : Content}
-    (h : Rebuilds before other bytes) : Rebuilds after other bytes := by
-  refine Rebuilds.rec
-    (motive_1 := fun other bytes _ => Rebuilds after other bytes)
-    (motive_2 := fun others all _ => RebuildsAll after others all)
-    ?_ ?_ ?_ ?_ h
-  · intro other bytes e
-    by_cases it : other = id
-    · subst it
-      have : content = bytes := by
-        have := commit.was
-        rw [e] at this
-        simpa using this.symm
-      rw [← this]
-      exact commit.same
-    · exact .stored (commit.others _ _ it e)
-  · intro other function inputs contents bytes e _ result ih
-    have : other ≠ id := by
-      intro it
-      subst it
-      have := commit.was
-      rw [e] at this
-      simp at this
-    exact .derived (commit.others _ _ this e) ih result
-  · exact .nil
-  · intro _ _ _ _ _ _ one all; exact .cons one all
-
-/-- Removing objects, as garbage collection does: what is left has the node it
-had. -/
-def Removal (before after : Store) : Prop :=
-  ∀ id node, after id = some node → before id = some node
-
-/-- What is kept is what it was: a removal may take an object away, but cannot
-make another of it. -/
-theorem removal_keeps {before after : Store} (removal : Removal before after)
-    {id : Id} {content : Content} (h : Rebuilds after id content) :
-    Rebuilds before id content := by
-  refine Rebuilds.rec
-    (motive_1 := fun id content _ => Rebuilds before id content)
-    (motive_2 := fun ids all _ => RebuildsAll before ids all)
-    ?_ ?_ ?_ ?_ h
-  · intro id content e; exact .stored (removal _ _ e)
-  · intro id function inputs contents content e _ result ih
-    exact .derived (removal _ _ e) ih result
-  · exact .nil
-  · intro _ _ _ _ _ _ one all; exact .cons one all
-
-/-- **Removing what an object does not need leaves it whole.** -/
-theorem removal_spares {before after : Store} {root : Id} {content : Content}
-    (self : after root = before root)
-    (needed : ∀ id, Below before id root → after id = before id)
-    (h : Rebuilds before root content) : Rebuilds after root content := by
-  refine Rebuilds.rec
-    (motive_1 := fun id content _ => after id = before id →
-      (∀ below, Below before below id → after below = before below) →
-      Rebuilds after id content)
-    (motive_2 := fun ids all _ => (∀ id ∈ ids, after id = before id ∧
-      ∀ below, Below before below id → after below = before below) →
-      RebuildsAll after ids all)
-    ?_ ?_ ?_ ?_ h self needed
-  · intro id content e self _; exact .stored (self.trans e)
-  · intro id function inputs contents content e _ result ih self needed
-    refine .derived (self.trans e) (ih ?_) result
-    intro input there
-    exact ⟨needed _ (.input e there),
-      fun below h => needed _ (.trans h (.input e there))⟩
-  · intro _; exact .nil
-  · intro id _ ids _ _ _ one all h
-    exact .cons (one (h id (by simp)).1 (h id (by simp)).2)
-      (all fun other there => h other (by simp [there]))
-
-/-- **What rebuilds, with all its inputs, is not made of itself.** -/
-theorem no_circle {store : Store} {id : Id} {content : Content}
-    (h : Rebuilds store id content) : ¬ Below store id id := by
-  have grounded : Acc (Below store) id := by
-    refine Rebuilds.rec
-      (motive_1 := fun id _ _ => Acc (Below store) id)
-      (motive_2 := fun ids _ _ => ∀ id ∈ ids, Acc (Below store) id)
-      ?_ ?_ ?_ ?_ h
-    · intro id content e
-      constructor
-      intro below under
-      exfalso
-      have : ∀ a b, Below store a b → ∃ function inputs,
-          store b = some (.derived function inputs) := by
-        intro a b h
-        induction h with
-        | input e _ => exact ⟨_, _, e⟩
-        | trans _ _ _ ih => exact ih
-      obtain ⟨_, _, e'⟩ := this _ _ under
-      rw [e] at e'
-      simp at e'
-    · intro id function inputs contents content e _ _ ih
-      constructor
-      intro below under
-      have : ∀ a b, Below store a b → b = id →
-          a ∈ inputs ∨ ∃ input ∈ inputs, Below store a input := by
-        intro a b h
-        induction h with
-        | input e' there =>
-          intro same
-          subst same
-          rw [e] at e'
-          simp only [Option.some.injEq, Node.derived.injEq] at e'
-          obtain ⟨_, rfl⟩ := e'
-          exact .inl there
-        | trans first _ _ ih =>
-          intro same
-          rcases ih same with there | ⟨input, there, under⟩
-          · exact .inr ⟨_, there, first⟩
-          · exact .inr ⟨input, there, .trans first under⟩
-      rcases this _ _ under rfl with there | ⟨input, there, under⟩
-      · exact ih _ there
-      · exact (ih _ there).inv under
-    · simp
-    · intro id _ ids _ _ _ one all other there
-      rcases List.mem_cons.mp there with rfl | there
-      · exact one
-      · exact all _ there
-  intro circle
-  clear h
-  induction grounded with
-  | intro id _ ih => exact ih id circle circle
-
-/-- One conversion, as the design has it: the store has checked that the object
-rebuilds, to whatever bytes; it is read as it was and as it is rebuilt, and the
-gate says `same`. -/
-structure Conversion (gate : GateCode) (before after : Store) : Prop where
-  passed : ∃ id content rebuilt half, ∃ old new : Object,
-    before id = some (.stored content) ∧ old.Has content ∧
-    Rebuilds after id rebuilt ∧ new.Has rebuilt ∧
-    gate.compare half old new = .same ∧
-    ∀ other node, other ≠ id → before other = some node →
-      after other = some node
-
-/-- Conversions, any number of them. -/
-inductive Conversions (gate : GateCode) : Store → Store → Prop where
-  | none {store} : Conversions gate store store
-  | more {first second third} : Conversions gate first second →
-    Conversion gate second third → Conversions gate first third
-
-/-- **Nothing is lost:** after any number of conversions, of any objects, each
-object that could be rebuilt before still is, and has the bytes it had. -/
-theorem nothing_is_lost {gate : GateCode} (facts : gate.Facts)
-    {before after : Store} (conversions : Conversions gate before after)
-    {id : Id} {content : Content} (h : Rebuilds before id content) :
-    Rebuilds after id content := by
-  induction conversions with
-  | none => exact h
-  | more _ last ih =>
-    obtain ⟨replaced, old, rebuilt, half, _, _, was, hasOld, now, hasNew,
-      passed, others⟩ := last.passed
-    have same := compare_same facts hasOld hasNew half passed
-    subst same
-    exact commit_keeps ⟨was, others, now⟩ ih
+end Proof
 
 end Refold

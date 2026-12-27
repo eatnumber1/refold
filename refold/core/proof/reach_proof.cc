@@ -9,11 +9,13 @@
 // a step keeps the invariant: a seen object is still to be looked at or was
 // looked at; and an input that a step came upon is seen, and not the target.
 //
-// On paper: the search comes upon all it begins with, and upon each input of an
-// object when it looks at it, and ends when nothing is left to look at. Then
-// all it saw was looked at, so each input of a seen object is seen, and so is
-// every object on a chain from the beginning. None of them is the target. It
-// ends, since an object is looked at once.
+// In lean/Refold/Reach.lean: the search comes upon all it begins with, and upon
+// each input of an object when it looks at it, and ends when nothing is left to
+// look at. Then all it saw was looked at, so each input of a seen object is
+// seen, and so is every object on a chain from the beginning. None of them is
+// the target.
+//
+// On paper: it ends, since an object is looked at once.
 #include <cstdint>
 
 #include "refold/core/proof/harness.h"

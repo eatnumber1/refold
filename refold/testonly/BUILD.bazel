@@ -511,3 +511,14 @@ cc_library(
         "@googletest//:gtest",
     ],
 )
+
+cc_library(
+    name = "fake_gamecube",
+    srcs = ["fake_gamecube.cc"],
+    hdrs = ["fake_gamecube.h"],
+    deps = [
+        "//refold:gamecube_padding",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)

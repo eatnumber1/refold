@@ -66,7 +66,7 @@ class RefoldTest : public testing::Test {
   // "abcdef", as "abc" and "def", which are stored.
   void CommitAJoin() {
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                         Store::Open(root_ + "/store", AllFunctions()));
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
     Planner planner(*store);
     const std::vector<PlannedPiece> kPieces(2, {.size = 3, .making = {}});
     ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(InMemory("abcdef"), kPieces));
@@ -129,7 +129,7 @@ TEST_F(RefoldTest, IngestsATree) {
   ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "some bytes"), IsOk());
   {
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                         Store::Open(root_ + "/store", AllFunctions()));
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
   }
   ASSERT_OK_AND_ASSIGN(Result dry, Refold({"--dry_run", "ingest", tree}));
   EXPECT_EQ(dry.status, 0);
@@ -147,7 +147,7 @@ TEST_F(RefoldTest, IngestsATree) {
       ObjectId::FromHex(ingest.output.substr(start.size(), kHexSize));
   ASSERT_TRUE(id.has_value());
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
-                       Store::Open(root_ + "/store", AllFunctions()));
+                       Store::Open(root_ + "/store", AllFunctions(root_)));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store->Get(*id));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
                        Manifest::Open(bytes));

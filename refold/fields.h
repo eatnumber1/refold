@@ -10,6 +10,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -52,6 +53,8 @@ class Fields {
 };
 
 // The `size` bytes from `offset`, an error if the file has not so many.
+absl::StatusOr<std::vector<uint8_t>> ReadAt(const Bytes &file, uint64_t offset,
+                                            uint64_t size);
 absl::StatusOr<std::vector<uint8_t>> ReadAt(const bedrock::FileDescriptor &file,
                                             uint64_t offset, uint64_t size);
 

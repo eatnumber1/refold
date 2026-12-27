@@ -37,6 +37,9 @@ class Function {
   virtual absl::StatusOr<std::shared_ptr<const Bytes>> Open(
       std::string_view parameters,
       std::vector<std::shared_ptr<const Bytes>> inputs) const = 0;
+  // Whether what Open gives does work that it keeps for later reads, so that
+  // several readers should share one.
+  virtual bool keeps_work() const { return false; }
 };
 
 // How a piece is made: `function` of the parameters and the inputs.

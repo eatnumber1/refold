@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/zip_archive.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,8 +22,9 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
-#include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 #include "refold/fields.h"
+#include "refold/file_bytes.h"
 #include "refold/member_name.h"
 #include "refold/sdk.h"
 
@@ -63,8 +63,8 @@ struct End {
   std::string comment;
 };
 
-absl::StatusOr<End> ReadEnd(const bedrock::FileDescriptor &file,
-                            uint64_t file_size) {
+absl::StatusOr<End> ReadEnd(const Bytes &file) {
+  uint64_t file_size = file.size();
   uint64_t tail_size = std::min(file_size, kMostTail);
   ASSIGN_OR_RETURN(std::vector<uint8_t> tail,
                    ReadAt(file, file_size - tail_size, tail_size));
@@ -276,9 +276,8 @@ std::string_view ZipMarkName(ZipMark mark) {
   }
 }
 
-absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file) {
-  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
-  ASSIGN_OR_RETURN(End end, ReadEnd(file, static_cast<uint64_t>(stat.st_size)));
+absl::StatusOr<ZipArchive> ReadZipArchive(const Bytes &file) {
+  ASSIGN_OR_RETURN(End end, ReadEnd(file));
   uint64_t directory_begin = end.directory_end - end.directory_size;
   ASSIGN_OR_RETURN(std::vector<uint8_t> directory,
                    ReadAt(file, directory_begin, end.directory_size));
@@ -326,8 +325,13 @@ absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file) {
   return archive;
 }
 
-absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
-    const bedrock::FileDescriptor &file, const ZipMember &member) {
+absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadZipArchive(*bytes);
+}
+
+absl::StatusOr<ZipLocalHeader> ReadLocalHeader(const Bytes &file,
+                                               const ZipMember &member) {
   uint64_t space = member.end - member.begin;
   if (space < kLocalBytes) {
     return absl::DataLossError("There is no room for a member's header");
@@ -396,6 +400,12 @@ absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
                                   .name_end = member.name_end,
                                   .volume_set = member.volume_set});
   return header;
+}
+
+absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
+    const bedrock::FileDescriptor &file, const ZipMember &member) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadLocalHeader(*bytes, member);
 }
 
 }  // namespace refold

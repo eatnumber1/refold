@@ -29,6 +29,7 @@
 #include "lzma_sdk/Ppmd7.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 #include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 #include "refold/sdk.h"
@@ -432,6 +433,14 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
     const Block &block, PackedOpener open_packed) {
   return OpenCoder(block, block.coders[block.main_coder], open_packed);
+}
+
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Bytes &file,
+                                                      const Block &block) {
+  return OpenBlock(block, [&](size_t index) {
+    const CoderInput &input = block.inputs[index];
+    return std::make_unique<BytesSource>(file, input.offset, input.size);
+  });
 }
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(

@@ -945,8 +945,8 @@ convert it.
 "We do need to come up with a scheme that allows us to apply better
 compression algorithms in newer versions of Refold" (russ, 2026-12-27).
 What is stored today must stay readable for ever, and yet get smaller
-with every better codec. Of this, `upgrade`, the two modes and the models
-are not built yet.
+with every better codec. Not built yet: candidates that pack an input
+again, the two modes, and the models.
 
 **What is frozen** is what turns stored bytes back into the original:
 decoders, predictors, and the writers that pack a zip or rar again
@@ -978,13 +978,25 @@ store has. It never decides that they are right.
 
 1. Without anything else it lists which objects a candidate of this
    refold has not been tried on, and their sizes. That is cheap.
-2. With `--dry-run` it also encodes them, in a scratch directory, makes
+2. With `--dry_run` it also encodes them, in a scratch directory, makes
    the originals from that, compares, and says what would be saved. That
    takes as long as the upgrade, since nobody knows how small a thing gets
    before it was packed.
 3. With `--apply` it does so one object, or one input with all that is
    made of it, after the other. A form is taken only if the store gets
-   smaller, with the recipes and hashes counted.
+   smaller, with the recipes and hashes counted, and what other objects
+   still need. The former forms are not: they go with `gc`.
+
+The first candidate, `contents`, looks at the bytes of an object as
+`recompress` looks at a file: for what is in it, and else for the best
+general compressor. Its number goes up whenever one of the formats that
+it knows may come out smaller.
+
+A file that was made from an archive may be what the archive is now to be
+made from. Then the store first has the file's own bytes, checked on the
+disk, and drops its recipe, so that there is no circle. A plan like that
+is tried as a whole before anything is dropped. If the archive's upgrade
+is undone, the file stays as its own bytes.
 
 A step commits as every conversion does: the new objects are written,
 synced and read back from the disk, every object that gets a new recipe
@@ -999,8 +1011,9 @@ hand is lost, and its leftovers are unreachable (below).
 
 **The old form stays** until the owner frees it. When a recipe takes the
 place of another, or of an object's own bytes, the store keeps a note of
-the *former* form beside it. `upgrade --undo` puts that back. Until it is
-freed the store is larger than before, by the new form.
+the *former* form beside it. The command `undo` puts that back, after it
+looked that the bytes are still the right ones. Until it is freed the
+store is larger than before, by the new form.
 
 **Freeing** is a command of its own, `gc`, and the only one that deletes
 an object. Alone it lists what it would delete, and `--delete` does it:

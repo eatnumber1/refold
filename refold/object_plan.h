@@ -12,6 +12,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
@@ -48,12 +49,30 @@ class ObjectPlan {
   // and of recipes.
   uint64_t stored_bytes() const { return stored_bytes_; }
 
+  struct Part {
+    ObjectId id;
+    // Whether it is made by a recipe, and not kept as it is.
+    bool is_made = false;
+    // What the store would have for it alone, with its hashes.
+    uint64_t stored_bytes = 0;
+    std::vector<ObjectId> inputs;
+  };
+  // All objects of the plan, in no order.
+  std::vector<Part> Parts() const;
+
   // Makes every object that has a recipe from the objects before it, and
   // compares it byte for byte. kDataLoss, or the error of the function, if one
   // comes out wrong.
   absl::Status Try() const;
+  // Which of the objects that are kept are made from one that the plan makes,
+  // by the recipes that `inputs_of` tells of. The plan would close a circle
+  // with such a recipe.
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> MadeFromPlanned(
+      absl::FunctionRef<absl::StatusOr<std::vector<ObjectId>>(const ObjectId &)>
+          inputs_of) const;
   // Stores what is kept, and has the store prove and take the recipes, all or
-  // none. After an error what was kept is left over.
+  // none. Before that, the objects of MadeFromPlanned lose their recipes in the
+  // store. After an error what was kept is left over.
   absl::Status Commit(Store &store) const;
 
  private:

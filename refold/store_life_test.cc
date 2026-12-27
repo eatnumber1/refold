@@ -84,7 +84,14 @@ class Joiner : public Function {
 };
 
 // What is so once a call has said that it is done, whatever happens then.
-enum class Done { kNothing, kCanMake, kCanMakeWithFiles, kAskedFor };
+enum class Done {
+  kNothing,
+  kCanMake,
+  kCanMakeWithFiles,
+  kAskedFor,
+  // Has no recipe any more, but its bytes.
+  kOnlyBytes,
+};
 
 struct Call {
   std::string name;
@@ -198,6 +205,28 @@ class StoreLifeTest : public testing::Test {
         .name = "remove the bytes of " + object,
         .run = [=](Store &store) { return store.RemoveStored(IdOf(object)); },
         .relies_on_files = object};
+  }
+  // It may have no former form, or none that can be put back.
+  static Call Undo(const std::string &object, Done done = Done::kNothing) {
+    return {.name = "undo " + object,
+            .run = [=](Store &store) { return store.Undo(IdOf(object)); },
+            .done = done,
+            .object = object};
+  }
+  static Call KeepOnlyBytes(const std::string &object) {
+    return {
+        .name = "keep only the bytes of " + object,
+        .run = [=](Store &store) { return store.KeepOnlyBytes(IdOf(object)); },
+        .done = Done::kOnlyBytes,
+        .object = object};
+  }
+  static Call NoteTried(const std::string &object) {
+    return {.name = "note what was tried on " + object,
+            .run =
+                [=](Store &store) {
+                  return store.NoteTried(IdOf(object), "one", 1);
+                },
+            .must_work = true};
   }
   static Call Ask(const std::string &object, bool is_manifest = false) {
     return {.name = "ask for " + object,
@@ -430,6 +459,15 @@ class StoreLifeTest : public testing::Test {
       case Done::kCanMakeWithFiles:
         is_done = now.with_files.contains(call.object);
         break;
+      case Done::kOnlyBytes:
+        is_done = now.without_files.contains(call.object);
+        for (const auto &[name, bytes] : after) {
+          if (name.starts_with("recipes/") &&
+              name.ends_with(IdOf(call.object).Hex().substr(2))) {
+            is_done = false;
+          }
+        }
+        break;
       case Done::kAskedFor:
         is_done =
             now.asked_for.has_value() && now.asked_for->contains(call.object);
@@ -628,8 +666,8 @@ TEST_P(StoreLifeOrderTest, LosesNothingThatIsNeeded) {
   const std::string &ab = objects_[1];
   const std::string &abc = objects_[2];
   LiveAll({Put(a), Locate(a), Put(ab), Put(abc), Commit(a, ab), Commit(ab, abc),
-           Commit(a, abc), Restore(ab), Restore(abc), Ask(abc), Forget(abc),
-           Free()},
+           Commit(a, abc), Restore(ab), Restore(abc), Undo(abc), Ask(abc),
+           Forget(abc), Free()},
           {{Free()}});
   EXPECT_GT(known_.size(), 900);
 }
@@ -638,12 +676,36 @@ INSTANTIATE_TEST_SUITE_P(All, StoreLifeOrderTest, testing::Range(0, 6));
 // Any call may follow one that was killed, and what it says is done stays done.
 TEST_F(StoreLifeTest, WhatIsDoneAfterAKillStays) {
   objects_ = {"a", "ab"};
-  const std::vector<Call> kCalls = {
-      Put("a"),      Locate("a"),        Put("ab"), Commit("a", "ab"),
-      Restore("ab"), Ask("ab"),          Ask("a"),  Forget("ab"),
-      Forget("a"),   RemoveStored("ab"), Free()};
+  const std::vector<Call> kCalls = {Put("a"),
+                                    Locate("a"),
+                                    Put("ab"),
+                                    Commit("a", "ab"),
+                                    Restore("ab"),
+                                    Ask("ab"),
+                                    Ask("a"),
+                                    Forget("ab"),
+                                    Forget("a"),
+                                    RemoveStored("ab"),
+                                    Undo("ab", Done::kOnlyBytes),
+                                    Free()};
   LiveAll(kCalls, kCalls);
   EXPECT_GT(known_.size(), 100);
+}
+
+// What an upgrade does, and undoing it.
+TEST_F(StoreLifeTest, LosesNothingOfAnUpgrade) {
+  objects_ = {"a", "ab"};
+  const std::vector<Call> kCalls = {Put("a"),
+                                    Put("ab"),
+                                    Commit("a", "ab"),
+                                    NoteTried("ab"),
+                                    Ask("ab"),
+                                    Undo("ab", Done::kOnlyBytes),
+                                    KeepOnlyBytes("ab"),
+                                    Forget("ab"),
+                                    Free()};
+  LiveAll(kCalls, kCalls);
+  EXPECT_GT(known_.size(), 50);
 }
 
 // Objects that are made from two, two files outside, and two recipes at once.

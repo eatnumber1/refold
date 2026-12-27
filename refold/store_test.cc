@@ -596,9 +596,9 @@ TEST_F(StoreTest, IsMadeOnAnEmptyFileSystemAndAfterACrash) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, left), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
     EXPECT_THAT(bedrock::ReadFileToString(marker),
-                IsOkAndHolds("refold store 3\n"));
-    for (std::string_view kind :
-         {"objects", "recipes", "places", "hashes", "roots", "former"}) {
+                IsOkAndHolds("refold store 4\n"));
+    for (std::string_view kind : {"objects", "recipes", "places", "hashes",
+                                  "roots", "former", "tried"}) {
       ASSERT_THAT(bedrock::syscalls::rmdir(absl::StrCat(other, "/", kind)),
                   IsOk());
     }
@@ -616,8 +616,8 @@ TEST_F(StoreTest, AMarkerThatIsNotItsOwnIsLeftAlone) {
   std::string marker = other + "/refold-store";
   ASSERT_THAT(bedrock::syscalls::mkdir(other, 0777), IsOk());
   for (std::string_view text :
-       {"refold store 2\n", "refold store 30\n", "somebody's",
-        "refold store 3\nand a line that somebody added\n"}) {
+       {"refold store 3\n", "refold store 40\n", "somebody's",
+        "refold store 4\nand a line that somebody added\n"}) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, text), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()),
                 StatusIs(absl::StatusCode::kFailedPrecondition,
@@ -1254,6 +1254,89 @@ TEST_F(FreeTest, NothingGoesIfItIsNotKnownWhatIsNeeded) {
   ASSERT_THAT(store_->AddRoot(IdOf("abc"), /*is_manifest=*/true), IsOk());
   EXPECT_THAT(Free(), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(store_->IsStored(IdOf("other")), IsOkAndHolds(true));
+}
+
+TEST_F(FreeTest, UndoGivesBackTheBytesAndNotTheRecipe) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  EXPECT_THAT(store_->Undo(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(store_->Undo(IdOf("abc")), IsOk());
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(std::nullopt));
+  EXPECT_THAT(store_->FindFormer(IdOf("abc")), IsOkAndHolds(std::nullopt));
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("ab", true))));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(FreeTest, UndoLeavesARecipeWhoseBytesAreDamaged) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  Damage(FileOf("objects", "abc"));
+  EXPECT_THAT(store_->Undo(IdOf("abc")), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")),
+              IsOkAndHolds(testing::Ne(std::nullopt)));
+}
+
+TEST_F(FreeTest, UndoPutsBackTheRecipeBefore) {
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  // And then the one after it.
+  for (std::string_view input : {"a", "ab"}) {
+    ASSERT_THAT(store_->Undo(IdOf("abc")), IsOk());
+    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                         store_->FindRecipe(IdOf("abc")));
+    ASSERT_TRUE(recipe.has_value());
+    EXPECT_THAT(recipe->inputs, ElementsAre(IdOf(input)));
+  }
+}
+
+TEST_F(FreeTest, UndoMakesNothingNeedAFileOutside) {
+  std::string file = testing::TempDir() + "/undone";
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "a"), IsOk());
+  ASSERT_THAT(store_->Locate(file), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  EXPECT_THAT(store_->Undo(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("needs a file outside")));
+}
+
+TEST_F(FreeTest, RemembersWhatWasTried) {
+  ASSERT_THAT(Put("abc"), IsOk());
+  Tried tried = {.object = IdOf("abc"), .candidates = {}};
+  EXPECT_THAT(store_->FindTried(IdOf("abc")), IsOkAndHolds(tried));
+  ASSERT_THAT(store_->NoteTried(IdOf("abc"), "one", 1), IsOk());
+  ASSERT_THAT(store_->NoteTried(IdOf("abc"), "two", 1), IsOk());
+  ASSERT_THAT(store_->NoteTried(IdOf("abc"), "one", 3), IsOk());
+  tried.candidates = {{"one", 3}, {"two", 1}};
+  EXPECT_THAT(store_->FindTried(IdOf("abc")), IsOkAndHolds(tried));
+  Damage(FileOf("tried", "abc"));
+  tried.candidates = {};
+  EXPECT_THAT(store_->FindTried(IdOf("abc")), IsOkAndHolds(tried));
+  // Nobody asked for it.
+  ASSERT_THAT(Free(), IsOk());
+  EXPECT_FALSE(std::filesystem::exists(FileOf("tried", "abc")));
+}
+
+TEST_F(FreeTest, CountsWhatIsKeptOfAnObject) {
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(Put("abc"), IsOk());
+  EXPECT_THAT(store_->BytesFor(IdOf("abc")), IsOkAndHolds(3));
+  EXPECT_THAT(store_->BytesFor(IdOf("x")), IsOkAndHolds(0));
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  EXPECT_THAT(
+      store_->BytesFor(IdOf("abc")),
+      IsOkAndHolds(std::filesystem::file_size(FileOf("recipes", "abc"))));
+  std::string large(kPartBytes + 1, 'a');
+  ASSERT_THAT(Put(large), IsOk());
+  EXPECT_THAT(store_->BytesFor(IdOf(large)),
+              IsOkAndHolds(large.size() + TreeBytes(large.size())));
 }
 
 TEST_F(FreeTest, SaysWhichFunctionsAreNeeded) {

@@ -30,6 +30,7 @@
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
 #include "refold/core/bytes.h"
+#include "refold/core/note.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
 #include "refold/file_bytes.h"
@@ -39,6 +40,7 @@
 #include "refold/recompress.h"
 #include "refold/refold_commit.h"
 #include "refold/store.h"
+#include "refold/upgrade.h"
 
 ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
@@ -47,8 +49,11 @@ ABSL_FLAG(std::vector<std::string>, archives, {},
           "for ingest: archives, or directories that have some, separated by "
           "commas; a file of the tree that one of them has is made from it");
 ABSL_FLAG(bool, dry_run, false,
-          "for put, ingest, recompress, materialize, restore, forget and gc: "
-          "say what would be done, and do nothing");
+          "for put, ingest, recompress, materialize, restore, forget, gc, "
+          "upgrade and undo: say what would be done, and do nothing");
+ABSL_FLAG(bool, apply, false,
+          "for upgrade: take each smaller form that is found; the former one "
+          "stays until gc --delete");
 ABSL_FLAG(bool, delete, false,
           "for gc: remove for good what nothing needs, instead of listing it");
 
@@ -343,6 +348,51 @@ absl::Status Forget(Store &store, std::string_view text) {
   return WriteLine({{"object", id.Hex()}});
 }
 
+// Without a flag it only lists what it would try: how small a form is, nobody
+// knows before it was made, and that takes long.
+absl::Status UpgradeAll(Store &store) {
+  const std::vector<Candidate> kCandidates = AllCandidates();
+  bool applies = absl::GetFlag(FLAGS_apply) && !absl::GetFlag(FLAGS_dry_run);
+  if (!applies && !absl::GetFlag(FLAGS_dry_run)) {
+    uint64_t size = 0;
+    ASSIGN_OR_RETURN(std::vector<Untried> untried,
+                     FindUntried(store, kCandidates));
+    for (const Untried &one : untried) {
+      size += one.bytes;
+      RETURN_IF_ERROR(
+          WriteLine({{"object", one.id.Hex()}, {"stored", one.bytes}}));
+    }
+    return WriteLine({{"untried", untried.size()}, {"stored", size}});
+  }
+  uint64_t failed = 0;
+  uint64_t saved = 0;
+  absl::Status not_noted;
+  RETURN_IF_ERROR(Upgrade(
+      store, kCandidates,
+      {.scratch = absl::GetFlag(FLAGS_store), .apply = applies},
+      [&](const ObjectId &id, const absl::StatusOr<Upgraded> &result) {
+        Json line = {{"object", id.Hex()}};
+        if (result.ok()) {
+          saved += result->saved;
+          line["saved"] = result->saved;
+          if (result->saved != 0) line["candidate"] = result->candidate;
+          if (!result->noted.ok()) {
+            line["not_noted"] = bedrock::EscapeBytes(result->noted.ToString());
+            if (not_noted.ok()) not_noted = result->noted;
+          }
+        } else {
+          ++failed;
+          line["error"] = bedrock::EscapeBytes(result.status().ToString());
+        }
+        return WriteLine(line);
+      }));
+  RETURN_IF_ERROR(WriteLine({{"applied", applies}, {"saved", saved}}));
+  // What that tried is tried again, but no form is lost.
+  if (failed == 0) return not_noted;
+  return absl::DataLossError(
+      absl::StrCat(failed, " objects could not be tried, and are as before"));
+}
+
 absl::Status CollectGarbage(Store &store) {
   uint64_t failed = 0;
   uint64_t size = 0;
@@ -385,6 +435,17 @@ absl::Status ListFunctions(Store &store) {
   return absl::OkStatus();
 }
 
+absl::Status Undo(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  ASSIGN_OR_RETURN(std::optional<Former> former, store.FindFormer(id));
+  if (!former.has_value()) {
+    return absl::FailedPreconditionError(
+        absl::StrCat("Object ", id.Hex(), " has no former form"));
+  }
+  if (!absl::GetFlag(FLAGS_dry_run)) RETURN_IF_ERROR(store.Undo(id));
+  return WriteLine({{"object", id.Hex()}});
+}
+
 struct Command {
   std::string_view name;
   // For each argument. Null for those that take them together.
@@ -403,6 +464,8 @@ constexpr Command kCommands[] = {{"put", Put},
                                  {"materialize", nullptr},
                                  {"forget", Forget},
                                  {"gc", nullptr, CollectGarbage},
+                                 {"upgrade", nullptr, UpgradeAll},
+                                 {"undo", Undo},
                                  {"functions", nullptr, ListFunctions}};
 
 int Fail(const absl::Status &status, int exit_status) {
@@ -490,6 +553,8 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR restore OBJECT...\n"
       "       refold --store=DIR forget OBJECT...\n"
       "       refold --store=DIR gc [--delete]\n"
+      "       refold --store=DIR upgrade [--dry_run|--apply]\n"
+      "       refold --store=DIR undo OBJECT...\n"
       "       refold --store=DIR functions");
   std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
   return refold::Main(std::span<char *const>(arguments).subspan(1));

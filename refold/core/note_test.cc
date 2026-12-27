@@ -36,6 +36,9 @@ Former AFormer() {
                            .inputs = {AnId(2), AnId(3)},
                            .proved_by = "me"}};
 }
+Tried ATried() {
+  return {.object = AnId(1), .candidates = {{"one", 1}, {"two", 300}}};
+}
 std::string HashOf(std::string_view text) {
   Blake3 hash;
   hash.Update(bedrock::BlobOf(text));
@@ -47,6 +50,8 @@ TEST(NoteTest, ComesBackFromItsBytes) {
   EXPECT_THAT(DecodeRoot(EncodeRoot(Root())), IsOkAndHolds(Root()));
   EXPECT_THAT(DecodeFormer(EncodeFormer(AFormer())), IsOkAndHolds(AFormer()));
   EXPECT_THAT(DecodeFormer(EncodeFormer(Former())), IsOkAndHolds(Former()));
+  EXPECT_THAT(DecodeTried(EncodeTried(ATried())), IsOkAndHolds(ATried()));
+  EXPECT_THAT(DecodeTried(EncodeTried(Tried())), IsOkAndHolds(Tried()));
 }
 
 TEST(NoteTest, ItsFormStaysAsItIs) {
@@ -55,6 +60,8 @@ TEST(NoteTest, ItsFormStaysAsItIs) {
             "99418933bc825121e881855728f5ac2b1a9282f626a60567e3fa3a50e536ffb8");
   EXPECT_EQ(HashOf(EncodeFormer(AFormer())),
             "31a45afede73547db002525ea75700187515625d056322fdb5dc05690877e709");
+  EXPECT_EQ(HashOf(EncodeTried(ATried())),
+            "a5e4bde463b986ba94a1e0b622eb22812412c521d62f8870b5ca332414b8de5f");
 }
 
 TEST(NoteTest, AnyDamageIsFound) {
@@ -73,6 +80,15 @@ TEST(NoteTest, AnyDamageIsFound) {
     EXPECT_THAT(DecodeRoot(std::string_view(root).substr(0, i)),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
+  std::string tried = EncodeTried(ATried());
+  for (size_t i = 0; i < tried.size(); ++i) {
+    std::string damaged = tried;
+    damaged[i] ^= 1;
+    EXPECT_THAT(DecodeTried(damaged), StatusIs(absl::StatusCode::kDataLoss));
+    EXPECT_THAT(DecodeTried(std::string_view(tried).substr(0, i)),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
+  EXPECT_THAT(DecodeTried(root), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(DecodeRoot(former), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(DecodeFormer(root), StatusIs(absl::StatusCode::kDataLoss));
 }

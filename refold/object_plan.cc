@@ -4,15 +4,20 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "refold/core/bytes.h"
 #include "refold/core/gate.h"
+#include "refold/core/hash_tree.h"
 #include "refold/core/recipe.h"
 #include "refold/planner.h"
 #include "refold/store.h"
@@ -59,6 +64,25 @@ void ObjectPlan::Add(ObjectPlan other) {
   }
 }
 
+std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
+  std::vector<Part> parts;
+  for (const auto &[id, bytes] : kept_) {
+    parts.push_back({.id = id,
+                     .is_made = false,
+                     .stored_bytes = bytes->size() + TreeBytes(bytes->size()),
+                     .inputs = {}});
+  }
+  for (const Made &made : made_) {
+    const Recipe &recipe = made.conversion.recipe;
+    parts.push_back(
+        {.id = recipe.object,
+         .is_made = true,
+         .stored_bytes = EncodeRecipe(recipe).size() + TreeBytes(recipe.size),
+         .inputs = recipe.inputs});
+  }
+  return parts;
+}
+
 absl::Status ObjectPlan::Try() const {
   absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> objects = kept_;
   std::vector<uint8_t> room(size_t{1} << 21);
@@ -84,12 +108,57 @@ absl::Status ObjectPlan::Try() const {
   return absl::OkStatus();
 }
 
+absl::StatusOr<absl::flat_hash_set<ObjectId>> ObjectPlan::MadeFromPlanned(
+    absl::FunctionRef<absl::StatusOr<std::vector<ObjectId>>(const ObjectId &)>
+        inputs_of) const {
+  absl::flat_hash_set<ObjectId> found;
+  // Whether each object is one that the plan makes, or is made from one.
+  absl::flat_hash_map<ObjectId, bool> leads;
+  for (const auto &[kept, bytes] : kept_) {
+    // The second time that an object comes up, all under it is in `leads`.
+    std::vector<std::pair<ObjectId, bool>> next = {{kept, false}};
+    while (!next.empty()) {
+      auto [id, is_done] = next.back();
+      next.pop_back();
+      if (!is_done && !leads.emplace(id, made_ids_.contains(id)).second) {
+        continue;
+      }
+      if (leads[id]) continue;
+      ASSIGN_OR_RETURN(std::vector<ObjectId> inputs, inputs_of(id));
+      if (is_done) {
+        leads[id] = absl::c_any_of(
+            inputs, [&](const ObjectId &input) { return leads.at(input); });
+        continue;
+      }
+      if (inputs.empty()) continue;
+      next.emplace_back(id, true);
+      for (const ObjectId &input : inputs) next.emplace_back(input, false);
+    }
+    if (leads[kept]) found.insert(kept);
+  }
+  return found;
+}
+
 absl::Status ObjectPlan::Commit(Store &store) const {
   for (const auto &[id, bytes] : kept_) {
     ASSIGN_OR_RETURN(ObjectId stored, store.Put(*bytes));
     if (stored != id) {
       return absl::AbortedError("a file changed as it was read");
     }
+  }
+  ASSIGN_OR_RETURN(
+      absl::flat_hash_set<ObjectId> circular,
+      MadeFromPlanned(
+          [&](const ObjectId &id) -> absl::StatusOr<std::vector<ObjectId>> {
+            ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
+                             store.FindRecipe(id));
+            return recipe.has_value() ? std::move(recipe->inputs)
+                                      : std::vector<ObjectId>();
+          }));
+  // A plan that is wrong is to cost no recipe.
+  if (!circular.empty()) RETURN_IF_ERROR(Try());
+  for (const ObjectId &id : circular) {
+    RETURN_IF_ERROR(store.KeepOnlyBytes(id));
   }
   std::vector<Conversion> conversions;
   for (const Made &made : made_) {

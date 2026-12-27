@@ -45,3 +45,9 @@ jobs:
           fi
       - name: Build everything and run every test
         run: bazel test --noshow_progress --keep_going //...
+      # The queue submits by a rebase, which leaves merge commits out and replays
+      # the others one by one. With one commit that gives what was tested. The
+      # queue's own pull requests, which join others, have more.
+      - name: Refuse a pull request of several commits (amend it to one, rebased on master)
+        if: ${{ github.event.pull_request.commits != 1 && github.event.pull_request.user.login != 'mergify[bot]' }}
+        run: exit 1

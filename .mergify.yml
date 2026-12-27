@@ -26,9 +26,10 @@ merge_protections_settings:
 
 queue_rules:
   - name: default
-    # A pull request becomes one commit (AGENTS.md, "Landing"). Its message is
-    # GitHub's default, that of the pull request's commits.
-    merge_method: squash
+    # Each commit of the pull request is submitted as a commit of its own, with
+    # its message as it is. GitHub's squash rewrites the Co-Authored-By line and
+    # drops the model's name from it (#41).
+    merge_method: rebase
     # The most pull requests of a batch. It starts with fewer if no more come
     # within 30 seconds of the first (batch_max_wait_time's default).
     batch_size: 4

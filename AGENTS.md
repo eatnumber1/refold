@@ -25,12 +25,16 @@ refold has no Integration session, history gate, lane or QEMU harness yet. Until
 it has, these stand in place of the dcfs rules that need them:
 
 - Landing: A thread pushes only branches of its own whose names begin with
-  `claude/`, and never by force over another's work. It lands a change with a
-  pull request, squashed to a single commit on `master`, after the one review of
-  a code change, below.
-- Tests before landing: An agent runs every test of the repository through Bazel
-  on the change, rebased on `master`, and lands it only if they pass. A test
-  that fails on `master` is fixed first.
+  `claude/`, and never by force over another's work. A change is a pull request
+  of one commit. After the one review of a code change, below, an agent puts the
+  label `submit` on it, and Mergify's merge queue submits it
+  ([README.md](/README.md#submitting-a-change)). Only russ may approve a merge
+  that passes the queue by. When a pull request changes what the
+  check runs (`.github`, `.mergify.yml`, `.bazelrc`, `tools/bazel` or a `manual`
+  tag), its review looks for what the check would now let through.
+- Tests before landing: The queue submits a pull request only if its check
+  `//:presubmit` passes on top of `master`: it runs every test. A test that fails
+  on `master` is fixed first.
 - The main checkout: any agent may bring its own `master` up to date, by
   fast-forward.
 - Privileges: refold runs as any user, so dcfs's rule that it needs root does

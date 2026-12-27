@@ -1,6 +1,7 @@
 # refold: design
 
-Status: design, nothing implemented yet. This document is the only seed
+Status: design. The measuring tools of the first milestone exist
+(`README.md`), nothing else yet. This document is the only seed
 of the project: it is meant to be sufficient on its own, and where it is
 not, that is a defect in the document. Statements marked **measured**
 come from one real collection (described in section 3); statements
@@ -13,8 +14,10 @@ any other it can derive: the files inside an archive or a disc image
 without unpacking them, a plain image from a compressed one, an original
 archive from a better-compressed form of its contents. The same content
 can be folded into many shapes; refold keeps one and serves the rest,
-exactly and reversibly. It is a library, a command-line tool and a
-read-only FUSE filesystem over one store, and it covers zip, 7z, rar
+exactly and reversibly. It is made for archival data: kept for good, read
+seldom, and stored as small as it can be. It is a core library, and a
+command-line tool and a read-only FUSE filesystem that both use it over
+one store, and it covers zip, 7z, rar
 and tar archives, compressed streams, ISO and other disc images,
 compressed disc-image formats, and any nesting of these.
 
@@ -70,23 +73,30 @@ Goals, in priority order:
    "it was not in the first collection" is never a reason to leave
    something out. `rsync -aHAX` from the original source must find
    nothing to copy.
-3. **Nothing is lost by choosing what to store.** Every object stays
-   derivable, byte for byte, from the stored ones. A change of what is
-   stored commits only after the round trip is proven, and can be
-   undone (`restore`). refold itself never deletes an original.
+3. **Nothing is lost by choosing what to store.** Every conversion goes
+   both ways: whatever refold stores, the original can be rebuilt from
+   it, byte for byte, always. A change of what is stored commits only
+   after the original was rebuilt and compared, and can be undone
+   (`restore`). refold itself never deletes an original. The core that
+   this rests on is proven, not only tested (section 7.1).
 4. **Sources untouched.** Files left in place as stored objects (an
    archive that is being seeded) are opened read-only, never rewritten,
    moved or renamed, and never held in a way that stops a torrent
    client seeding them or a parity tool reading them.
-5. **Random access at usable speed** into every supported format,
+5. **The smallest stored form.** Among encodings that keep goals 1 to 4,
+   the best compression ratio wins, over the time to encode and over the
+   speed to read (section 6.5). Damage does not end this: what can be
+   parsed of a damaged container is compressed, and only the rest is kept
+   as it is (section 6.7).
+6. **Random access at usable speed** into every supported format,
    including long solid streams, so files can be played and copied, not
    only listed.
-6. **Bounded memory.** The target is a busy file server with little
+7. **Bounded memory.** The target is a busy file server with little
    memory to spare. Resident memory must not grow with the number of
    files in a view (section 9).
-7. **Usable without the filesystem.** Everything can be read, checked
+8. **Usable without the filesystem.** Everything can be read, checked
    and rebuilt with the command-line tool alone (section 4).
-8. **Caches are only caches.** Indexes and decoded or re-encoded data
+9. **Caches are only caches.** Indexes and decoded or re-encoded data
    are regenerable from the stored objects and the manifests, which are
    the only durable state.
 
@@ -156,8 +166,8 @@ format.
 
 refold is **not only a filesystem**. It is an engine with three faces:
 
-- a **library** that knows objects, recipes, manifests, the store and
-  the caches, and can produce the bytes of any object;
+- a **core library** that knows objects, recipes, manifests, the store and
+  the caches, and can produce the bytes of any object (section 4.4);
 - a **command-line tool** over that library, which is where all work
   that changes anything happens (ingest, recompress, verify, index,
   materialize, garbage collection) and which can also read any object
@@ -302,6 +312,27 @@ the same directory can also exist on a disk branch, and ingest must
 leave its metadata identical there. (**To verify** per union
 configuration, e.g. mergerfs `func.getattr=newest`: which branch's
 directory metadata the union reports, and that rsync sees no change.)
+
+### 4.4 The core library
+
+The command-line tool and the daemon are both thin: they parse arguments
+or FUSE requests, and call the core. Whatever decides which bytes an
+object has is in the core and exists once, so the bytes that `verify`
+checked are made by the code that serves them.
+
+It has two parts:
+
+- **The pure core:** parsing, splitting a container into its pieces,
+  putting it together again, the recipes, and the decision that a
+  conversion may commit. It opens no file, starts no thread, reads no
+  clock and keeps no global state: input comes through an interface that
+  reads a range of bytes, and output goes to one that takes them. That
+  makes it deterministic, and small enough to prove (section 7.1).
+- **The store and the caches**, which do the input and output for it.
+
+No format or conversion code may be in the tool or the daemon. A build
+check enforces it: neither may depend on a codec or a format library
+directly, only on the core.
 
 ## 5. The manifest
 
@@ -488,8 +519,9 @@ methods).
 | cue sheets with several `bin` files; `gdi` with its tracks | arithmetic over the track files |
 
 Sets of 2 to nearly 100 volumes are common. A set is one source made of
-several files: its identity (section 4.2) covers every piece, and one
-missing or changed piece fails the whole source.
+several files: its identity (section 4.2) covers every piece. A piece that changes
+or goes missing after ingest fails the whole source. A set that is
+incomplete when it is ingested is a damaged container (section 6.7).
 
 **Disc images**
 
@@ -645,10 +677,20 @@ Policy for when to checkpoint (defaults to tune from measurements):
 
 ### 6.5 Recompression: deriving originals from a better encoding
 
+**Choosing the encoding.** The ratio decides. For each kind of content
+refold tries several candidates and keeps the smallest that passes the
+round trip, however long encoding takes. That means strong settings,
+large dictionaries, a codec made for the content where there is one
+(audio, images, machine code), and similar objects compressed together,
+also across archives. What a read then costs is bounded only by a limit
+on the time and memory to decode, which the operator sets (question 15).
+Which candidates to try is settled by measurement.
+
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
-while FLAC removes a third or more of it. The owner wants to store the
-FLAC, and still have the exact original image and the exact original zip
+while a lossless audio codec removes a third or more of it. (Which codec
+is open, question 14; FLAC stands for it below.) The owner wants to store
+the FLAC, and still have the exact original image and the exact original zip
 (for seeding, and for hash-verified preservation sets).
 
 **The image** is the easy half. Only decoding must be deterministic, and
@@ -657,7 +699,10 @@ header and error-correction bytes of data sectors are regenerated from
 the user data, with exceptions stored for discs where they are
 deliberately or accidentally wrong; the track layout comes from the cue
 sheet. Existing formats already do exactly this (CHD with its CD
-codecs): prefer storing in such a format over inventing one.
+codecs). Their small, independent blocks cost ratio, though, and ratio
+comes first here (goal 5): use such a format only where a measurement
+shows that it is no larger than the pieces stored apart, each with the
+codec that suits it.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does
@@ -695,7 +740,7 @@ Safety rules for exact re-encoding recipes, on top of section 7:
   counts and memory limits, as part of the build.
 - **A conversion commits only after a full round trip.** The original is
   rebuilt from the new stored objects by the same code that will serve
-  it, and compared by strong hash; where a torrent file exists, its
+  it, and compared byte for byte and by strong hash; where a torrent file exists, its
   piece hashes are checked too, as an independent witness. Only then may
   the original be marked removable. Removing it is still the operator's
   separate step.
@@ -749,6 +794,50 @@ game-engine asset archives (hundreds of formats), chunk-deduplicating
 backup repositories, and the tracks and attachments inside media
 containers.
 
+### 6.7 Damaged and partly unreadable containers
+
+A container that is cut short, has wrong bytes, or uses something refold
+does not know is still worth compressing. The rule: **what parses is
+compressed, and only what does not is stored as it is.** The original,
+damage included, is rebuilt byte for byte like any other.
+
+- **A container becomes a list of pieces** that covers its bytes from
+  the first to the last, with no gap and no overlap. A piece is either
+  *derived*, by a recipe from stored objects, or *raw*: the bytes
+  themselves, kept in the store. A sound container has no raw pieces
+  but its skeleton; one that refold cannot parse at all is a single raw
+  piece. There is no third outcome: nothing is refused for being
+  damaged, and nothing is repaired.
+- **The damage is held to the smallest unit** that the format lets a
+  parser leave and enter again:
+
+  | Container | What one bad spot makes raw |
+  |---|---|
+  | zip | one member's compressed stream; without a central directory, the members are found by their local headers |
+  | a deflate stream with a bad spot | what follows the last block that decodes; what came before is derived |
+  | tar, cpio | one header, up to the next that is valid |
+  | CD image | one sector of 2352 bytes |
+  | CHD, CSO and others with a block table | one block |
+  | 7z, rar | one block (all of a solid archive), for as long as no exact re-encoder exists for them (section 6.5) |
+  | anything cut short | the unfinished unit at the end |
+
+- **A wrong checksum is not by itself unparseable.** If a member decodes
+  and re-encodes to the same bytes, it is derived, and its wrong
+  checksum is part of the skeleton. The round trip decides, never the
+  container's own test.
+- **Raw pieces are compressed too,** with a general codec, when that
+  makes them smaller.
+- **Unpacked files.** A damaged archive can still be the source of the
+  members that are sound: each needs its own checksum to agree and the
+  comparison by content of section 7. The files of its damaged members
+  go to the content store or stay loose (section 4.3).
+- **The report** says for each container which ranges are raw, why, and
+  what they cost.
+
+The same path serves formats that refold knows only in part: an unknown
+method inside a known container is a raw piece, and a later version can
+convert it.
+
 ## 7. Integrity
 
 The archive formats give per-member checksums (CRC-32), the manifest
@@ -773,13 +862,79 @@ both:
 - **Failure is always loud:** a missing or changed archive, an unreadable
   index, a cache error: `EIO` for the affected files, one log line, a
   nonzero `status`. Never zeros, never short reads, never stale data.
-- Archives that fail their own test are not used as a source; the files
-  unpacked from them go to the content store or stay loose (section
-  4.3).
+- An archive that fails its own test is used for the members that are
+  sound, and for nothing else (section 6.7).
 - refold never deletes anything. Removing the loose files is a
   separate step the operator takes after `verify` passed on the mounted
   view (`list-loose`, section 10). Until then loose tree and view
   coexist, with the view mounted elsewhere for comparison.
+
+### 7.1 What is proven
+
+**The requirement** (russ, 2026-12-26): the core library is proven with
+crux-llvm to be lossless, byte for byte, in both directions. Where that
+rests on a third-party library, such as an audio codec, the library is
+part of the proof.
+
+**What the tool can do.** crux-llvm runs a program on symbolic input. It
+shows that an assertion holds for every value of that input, and that no
+access is out of bounds, or gives a counterexample. It has no loop
+invariants: it follows a loop as often as the input makes it turn, so
+the input needs a bound. dcfs uses it for its FUSE request parser, through
+`bedrock/proof`, which refold uses too. There a proof covers every message
+up to a length, and one loop over 32 symbolic bytes did not finish in
+200 s until a contract took its place. So a proof about every
+file of every size, in one run, is out of reach. One about every small
+unit is not, and the core is built from small units for that reason.
+
+**What is to be proven**, each for every value of its input:
+
+1. **The commit gate.** A conversion commits only if the bytes that
+   were rebuilt equal the original's. The codecs are stand-ins here that
+   may return anything, wrong output and errors included. This is the
+   most valuable proof: it holds whatever a third-party library does.
+2. **The list of pieces** (section 6.7) covers the container exactly:
+   no gap, no overlap, no byte twice. Putting the pieces together gives
+   back what was split, for damaged input too.
+3. **Every transformation of refold's own** undoes itself, both ways:
+   rebuild(split(x)) = x for every x, and split(rebuild(y)) = y for
+   every y that split can produce. A CD sector, for example, has a fixed
+   size and depends on no other sector, so a proof of one is a proof of
+   an image of any length.
+4. **The long loops, by one step.** For a loop with no fixed bound the
+   proof is of one turn from any state that the invariant allows. That
+   the turns then add up to the whole is an argument on paper, written
+   beside the proof, and not checked by the tool.
+5. **Third-party decoders and encoders:** no access out of bounds, and
+   decode(encode(x)) = x, for the units that the codec works in, up to a
+   stated size. For an audio codec those are the predictor, the entropy
+   code of the residual, and one short frame. The proof is of the
+   portable C code, so that is what refold must build: the SIMD and
+   assembly variants are left out, or tested against it.
+
+Each proof states its bounds, and has a planted bug that it must find.
+
+**What stays unproven,** and what covers it:
+
+| Not proven | Covered by |
+|---|---|
+| units larger than the bounds, and the step from units to a whole file | the full round trip of every conversion, before it commits |
+| the machine code: the proof reads LLVM bitcode, built with other flags than the program | the same round trip, made by the program that will serve the bytes; its tests |
+| crux-llvm, its model of memory, the solver and the stand-ins | the planted bugs; the round trip |
+| the disk, the memory and the kernel after the commit | the strong hash, checked on read and by `verify` |
+| the hash itself: two contents with one hash | comparing the bytes, not only the hashes, at the commit |
+
+So the two work together. The round trip shows that this file came back,
+on this machine, on this day. The proof shows that the code which decided
+so cannot be fooled, and that a unit cannot be lost for some input that
+nobody has met yet. **Neither replaces the other: no proof lets a
+conversion skip its round trip.**
+
+A stronger claim, about inputs of any length, needs a proof assistant.
+There is a Deflate whose compressor and decompressor are proven inverse
+in Coq ([Senjak and Hofmann, 2016](https://arxiv.org/abs/1609.01220)), but
+it takes minutes for 152 KB. That is a specification to test against,
+not a codec to ship.
 
 ## 8. Deployment under a union filesystem
 
@@ -985,6 +1140,9 @@ Serving:
   prefer libarchive for rar.
 - **No sleeps or timeouts as logic** in code or tests: wait for the
   event itself; a timeout may only turn a hang into a failure.
+- **Proofs:** crux-llvm through `@bedrock//bedrock/proof`, as test
+  actions in the ordinary build (section 7.1). New code of the pure core
+  comes with its proof, or with the reason why it has none.
 - **Tests** must be able to fail, and never depend on machine speed. They
   use archives of made-up data, which the real tools, pinned, pack during
   the build. No archive is checked in without the owner's approval
@@ -999,15 +1157,17 @@ Serving:
    blocks small enough to need no index, and what PPMD and BCJ2 archives
    cost under the baseline. Decide default spacing. *Accept:* numbers
    recorded; go/no-go on checkpoints confirmed.
-2. **Layer interface, manifest, ingest and materialize** for zip, 7z,
-   rar, several
+2. **The core library, with the layer interface, manifest, ingest and
+   materialize** for zip, 7z, rar, several
    archives per directory, nested archives, hard links, non-UTF-8 names,
    the content store, and every row of section 5.1. *Accept:*
    deterministic output; files no archive reproduces listed with
    reasons; results agree with an independent size-and-CRC comparison;
    a fixture tree holding every kind of data in section 5.1 survives
    ingest then materialize unchanged, apart from what a real filesystem
-   cannot be told to set.
+   cannot be told to set; the proofs 1 and 2 of section 7.1 pass, and so
+   does 3 for each transformation that exists; the build check of
+   section 4.4 fails for a tool that uses a codec directly.
 3. **Baseline daemon:** read-only FUSE over a manifest, every format via
    whole-block decode and the disk cache. Needs fusewire with the gaps of
    section 9.1 closed; milestones 1 and 2 do not. *Accept:* `diff -r`
@@ -1040,13 +1200,16 @@ Serving:
    audio and mixed-mode discs round-trip as images.
 9. **Large and seeded packs:** measure one; extend formats or tuning as
    it requires.
-10. **Recompression** (section 6.5): recipes for CD images with FLAC
-   audio; zip skeletons; the deterministic packer and reconstruction
+10. **Recompression** (section 6.5): recipes for CD images with
+   losslessly compressed audio; damaged containers (section 6.7); zip skeletons; the deterministic packer and reconstruction
    data paths for deflate; `recompress`, `restore`, `explain`.
    *Accept:* for a set of real archives, the rebuilt archive equals the
    original by strong hash and by torrent piece hashes; determinism
    tests pass across machines; the report states saving per archive and
-   which streams stayed stored; serving cost measured against a real
+   which streams stayed stored; every kind of damage in section 6.7's
+   table, made on purpose in generated files, comes back byte for byte
+   with no more raw bytes than the table says; the proofs of section 7.1
+   pass for the codecs in use; serving cost measured against a real
    torrent client.
 
 ## 13. Open questions
@@ -1070,7 +1233,7 @@ Serving:
    original also be known to exist on a verified backup?
 8. **Which exact re-encoders first?** Proposed: the TorrentZip packer,
    the common deflate encoder through reconstruction data, and CD images
-   with FLAC audio; then measure how much of a real collection those
+   with compressed audio; then measure how much of a real collection those
    cover before adding more.
 9. **Seeding from derived archives:** is regenerate-on-first-touch
    acceptable when the first piece of a cold archive can take as long as
@@ -1080,7 +1243,10 @@ Serving:
    than derived.
 11. **Staging:** recompression is specified here as part of refold
    because it is the same object graph, but is it built after the
-   read-only view works (proposed), or alongside?
+   read-only view works (proposed at first), or alongside? Now that the
+   smallest stored form is a goal of its own (goal 5), the core and
+   recompression before the daemon looks better: they need no FUSE, and
+   the daemon waits for fusewire anyway.
 12. *Settled 2026-12-27:* the licence is PolyForm Noncommercial 1.0.0
    (section 11).
 13. **The supported set** (section 6.2) follows one library. Is
@@ -1088,6 +1254,14 @@ Serving:
    carry in the first versions (the 8-bit and 16-bit disk images, `arj`,
    the legacy zip methods, WIM, the virtual disks, each found only a
    handful of times)?
+
+14. **Which lossless audio codec?** Being settled. It has to have source
+   that refold may build and that can be proven in part (section 7.1),
+   not only the best ratio.
+15. **How slow may a read become** for the sake of ratio? The strongest
+   compressors need as long to decode as to encode, and gigabytes of
+   memory. A limit per object, on the time and memory to decode it, has
+   to be chosen before the candidates of section 6.5 can be compared.
 
 ## 14. Related work
 
@@ -1147,5 +1321,10 @@ So that the implementer knows what to trust:
   how stable the common deflate encoder's output is across versions
   (section 6.5). The whole of section 6.5 is reasoning, with no
   measurement behind it yet.
+- **What crux-llvm can do** (section 7.1): from its README and its
+  limitations page, and from dcfs's notes on using it, read 2026-12-27.
+  No proof of refold's code exists yet, so which bounds are practical
+  for a codec is unknown. The table of section 6.7 is reasoning from the
+  formats, with nothing built.
 - **Not tested at all:** every interaction in section 8, the memory
   behaviour in section 9, and the seeding behaviour in section 6.5.

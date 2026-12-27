@@ -27,6 +27,7 @@ cc_library(
     srcs = ["fields.cc"],
     hdrs = ["fields.h"],
     deps = [
+        "//refold/core:bytes",
         ":byte_source",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -85,6 +86,8 @@ cc_library(
     srcs = ["zip_archive.cc"],
     hdrs = ["zip_archive.h"],
     deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
         ":fields",
         ":archive_7z",
         ":byte_source",
@@ -135,6 +138,9 @@ cc_library(
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
     deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
+        "@absl//absl/base:nullability",
         ":member_name",
         "@absl//absl/hash",
         ":sdk",
@@ -174,6 +180,7 @@ cc_library(
     srcs = ["block_decoder.cc"],
     hdrs = ["block_decoder.h"],
     deps = [
+        "//refold/core:bytes",
         ":deflate_source",
         ":archive_7z",
         ":byte_source",
@@ -497,6 +504,7 @@ cc_library(
     srcs = ["file_bytes.cc"],
     hdrs = ["file_bytes.h"],
     deps = [
+        "@absl//absl/base:nullability",
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
@@ -543,6 +551,10 @@ cc_library(
     srcs = ["store.cc"],
     hdrs = ["store.h"],
     deps = [
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/synchronization",
         ":directory",
         ":file_bytes",
         ":file_lock",
@@ -568,10 +580,46 @@ cc_library(
 )
 
 cc_library(
+    name = "spool",
+    srcs = ["spool.cc"],
+    hdrs = ["spool.h"],
+    deps = [
+        ":byte_source",
+        "//refold/core:bytes",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "archive_functions",
+    srcs = ["archive_functions.cc"],
+    hdrs = ["archive_functions.h"],
+    deps = [
+        ":archive_7z",
+        ":block_decoder",
+        ":spool",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "functions",
     srcs = ["functions.cc"],
     hdrs = ["functions.h"],
     deps = [
+        ":archive_functions",
         ":disc_functions",
         ":store",
         "//refold/core:bytes",
@@ -2016,6 +2064,50 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "spool_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["spool_test.cc"],
+    deps = [
+        ":spool",
+        ":byte_source",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "archive_functions_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["archive_functions_test.cc"],
+    deps = [
+        ":archive_functions",
+        ":archive_7z",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:test_archives",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:syscalls",
+        "@absl//absl/strings",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
     ],
 )

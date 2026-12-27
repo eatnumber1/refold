@@ -56,7 +56,8 @@ class MaterializeTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "materialize"));
     ASSERT_THAT(bedrock::MakeDirectory(At("")), IsOk());
-    ASSERT_OK_AND_ASSIGN(store_, Store::Open(root_ + "/store", AllFunctions()));
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
   std::string At(std::string_view name) const {

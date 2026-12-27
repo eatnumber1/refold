@@ -258,7 +258,7 @@ int Main(Arguments arguments) {
                       command->run == Recompress) &&
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
-      path, AllFunctions(),
+      path, AllFunctions(path),
       makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail);
   if (!store.ok()) return Fail(store.status(), kBadUsage);
 

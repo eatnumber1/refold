@@ -12,6 +12,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -105,6 +106,7 @@ struct Archive7z {
 };
 
 // Memory grows with the archive's own header: about 100 bytes a file.
+absl::StatusOr<Archive7z> ReadArchive7z(const Bytes &file);
 absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file);
 
 }  // namespace refold

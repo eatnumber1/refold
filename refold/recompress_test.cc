@@ -45,7 +45,8 @@ class RecompressTest : public testing::Test {
   void SetUp() override {
     ASSERT_OK_AND_ASSIGN(
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "recompress"));
-    ASSERT_OK_AND_ASSIGN(store_, Store::Open(root_ + "/store", AllFunctions()));
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
     ASSERT_THAT(bedrock::syscalls::mkdir(root_ + "/disc", 0700), IsOk());
   }
 

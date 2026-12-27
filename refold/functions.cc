@@ -3,12 +3,14 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
@@ -38,8 +40,9 @@ std::shared_ptr<const Function> JoinFunction() {
   return std::make_shared<Joiner>();
 }
 
-Functions AllFunctions() {
-  return {JoinFunction(), ChdImageFunction(), SubchannelFunction()};
+Functions AllFunctions(const std::string &scratch) {
+  return {JoinFunction(), ChdImageFunction(), SubchannelFunction(),
+          SliceFunction(), UnpackFunction(scratch)};
 }
 
 }  // namespace refold

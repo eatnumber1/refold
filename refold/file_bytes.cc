@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -49,7 +50,10 @@ absl::StatusOr<size_t> ReadSome(const bedrock::FileDescriptor &file,
 class FileBytes : public Bytes {
  public:
   FileBytes(bedrock::FileDescriptor file, uint64_t size, bool direct)
-      : file_(std::move(file)), size_(size), direct_(direct) {}
+      : owned_(std::move(file)), file_(owned_), size_(size), direct_(direct) {}
+  // Of a file that is not its own.
+  FileBytes(const bedrock::FileDescriptor *absl_nonnull file, uint64_t size)
+      : file_(*file), size_(size), direct_(false) {}
 
   uint64_t size() const override { return size_; }
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
@@ -85,7 +89,8 @@ class FileBytes : public Bytes {
     return absl::OkStatus();
   }
 
-  bedrock::FileDescriptor file_;
+  bedrock::FileDescriptor owned_;
+  const bedrock::FileDescriptor &file_;
   uint64_t size_;
   bool direct_;
 };
@@ -121,6 +126,13 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
 absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
     bedrock::FileDescriptor file, ReadFrom from) {
   return MakeFileBytes(std::move(file), from == ReadFrom::kDisk);
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> BorrowFile(
+    const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
+  return std::make_unique<FileBytes>(&file,
+                                     static_cast<uint64_t>(stat.st_size));
 }
 
 }  // namespace refold

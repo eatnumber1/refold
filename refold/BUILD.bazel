@@ -3354,6 +3354,7 @@ cc_test(
         ":h264_slice",
         ":h264_syntax",
         "//refold/testonly:h264_random_elements",
+        "//refold/testonly:h264_random_headers",
         "//refold/testonly:test_videos",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",

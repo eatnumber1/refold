@@ -282,6 +282,14 @@ void H264References::Mark(const H264ParameterSets::Slice &slice,
   }
 }
 
+std::vector<std::shared_ptr<const H264Frame>> H264References::frames() const {
+  std::vector<std::shared_ptr<const H264Frame>> frames;
+  for (const Kept &kept : kept_) {
+    if (kept.frame != nullptr) frames.push_back(kept.frame);
+  }
+  return frames;
+}
+
 void H264References::End(const H264ParameterSets::Slice &slice,
                          const std::shared_ptr<H264Frame> &frame) {
   const H264SliceHeader &header = slice.header;

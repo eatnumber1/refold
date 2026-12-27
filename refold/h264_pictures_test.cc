@@ -26,6 +26,7 @@
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/testonly/h264_random_elements.h"
+#include "refold/testonly/h264_random_headers.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -76,11 +77,25 @@ class Foreseeing : public H264Decoder {
     chroma_blocks_ = slice.sequence.chroma * 4;
     H264Decoder::Begin(slice);
   }
+  // Asks for the motion if it is skipped, which has to be what it is then.
+  bool Skipped(const H264Place &place, uint32_t near, bool value) {
+    ForeseeSkipped(place);
+    skipped_ = MotionOf(place.macroblock);
+    is_skipped_ = value;
+    if (value) CheckMotion(place);
+    return H264Decoder::Skipped(place, near, value);
+  }
   bool Coefficients(const H264Place &place, H264Block kind, uint32_t near,
                     uint32_t rows, std::span<const int32_t> values) {
+    if (asked_.empty() && !place.now->is_intra()) {
+      ForeseeWhole();
+      CheckMotion(place);
+    }
     Foresee(place, kind);
     asked_.push_back({.kind = kind,
-                      .block = place.block,
+                      .block = kind == H264Block::kChromaAc
+                                   ? FirstOf(place.plane) + place.block
+                                   : place.block,
                       .samples = SamplesOf(place.macroblock)});
     if (std::ranges::any_of(values, [](int32_t value) { return value != 0; })) {
       Fill(place, kind);
@@ -89,6 +104,10 @@ class Foreseeing : public H264Decoder {
   }
   bool EndOfSlice(const H264Place &place, bool value) {
     H264Decoder::EndOfSlice(place, value);
+    if (is_skipped_) {
+      EXPECT_TRUE(MotionOf(place.macroblock) == skipped_);
+      ++skips_;
+    }
     Blocks end = SamplesOf(place.macroblock);
     for (const Asked &asked : asked_) Check(place, asked, end);
     Forget();
@@ -99,13 +118,49 @@ class Foreseeing : public H264Decoder {
   // and how many of them were other samples in the end.
   std::array<size_t, 2> full() const { return full_; }
   std::array<size_t, 2> changed() const { return changed_; }
+  size_t skips() const { return skips_; }
 
  private:
+  using AllMotion = std::array<H264Motion, 16>;
+  AllMotion MotionOf(size_t macroblock) const {
+    size_t in_row = frame()->blocks_in_row;
+    size_t first =
+        macroblock / (in_row / 4) * 4 * in_row + macroblock % (in_row / 4) * 4;
+    AllMotion all;
+    for (size_t i = 0; i < 16; ++i) {
+      all[i] = frame()->motion[first + i / 4 * in_row + i % 4];
+    }
+    return all;
+  }
+
+  // The motion has to have the orders of its pictures, and with one alone
+  // both parts of a prediction are the same.
+  void CheckMotion(const H264Place &place) {
+    const H264Motion motion = MotionOf(place.macroblock)[0];
+    for (size_t list = 0; list < 2; ++list) {
+      if (motion.references[list] < 0) continue;
+      const H264Frame &from =
+          *references(list)[static_cast<size_t>(motion.references[list])].frame;
+      EXPECT_EQ(motion.orders[list], from.order);
+      EXPECT_EQ(motion.pictures[list], from.number);
+    }
+    if (motion.references[0] >= 0 && motion.references[1] >= 0) {
+      return;
+    }
+    Parts parts;
+    size_t in_row = frame()->blocks_in_row / 4;
+    Predict(motion, 0, static_cast<int32_t>(place.macroblock % in_row * 16),
+            static_cast<int32_t>(place.macroblock / in_row * 16), 16, 16,
+            parts);
+    EXPECT_TRUE(parts.lists[0] == parts.lists[1]);
+  }
+
   // The samples of each 4x4 block in the order of coding: 16 of luma, and those
   // of each chroma plane.
   using Blocks = std::vector<std::vector<uint16_t>>;
   struct Asked {
     H264Block kind = H264Block::kLumaDc;
+    // Of chroma's AC the place in `samples`.
     uint32_t block = 0;
     Blocks samples;
   };
@@ -113,12 +168,17 @@ class Foreseeing : public H264Decoder {
   void Forget() {
     asked_.clear();
     is_full_.fill(false);
+    is_skipped_ = false;
+  }
+
+  // Where the blocks of a plane begin.
+  uint32_t FirstOf(uint32_t plane) const {
+    return plane == 0 ? 0 : 16 + (plane - 1) * chroma_blocks_;
   }
 
   // The blocks that these coefficients are for.
   void Fill(const H264Place &place, H264Block kind) {
-    size_t chroma =
-        place.plane == 0 ? 0 : 16 + size_t{place.plane - 1} * chroma_blocks_;
+    size_t chroma = FirstOf(place.plane);
     switch (kind) {
       case H264Block::kLumaDc:
         std::fill_n(is_full_.begin(), 16, true);
@@ -150,7 +210,9 @@ class Foreseeing : public H264Decoder {
     for (size_t i = 0; i < end.size(); ++i) {
       bool is_same = asked.samples[i] == end[i];
       bool is_luma = i < 16;
-      if (is_luma && (is_chroma || (!is_dc && i < asked.block))) {
+      bool is_before = i < asked.block && !is_dc;
+      if (is_luma ? is_chroma || is_before
+                  : asked.kind == H264Block::kChromaAc && is_before) {
         EXPECT_TRUE(is_same) << "a block before is not finished: " << i;
         continue;
       }
@@ -193,6 +255,9 @@ class Foreseeing : public H264Decoder {
   }
 
   uint32_t chroma_blocks_ = 0;
+  AllMotion skipped_ = {};
+  bool is_skipped_ = false;
+  size_t skips_ = 0;
   std::vector<Asked> asked_;
   std::array<bool, 32> is_full_ = {};
   std::array<size_t, 2> full_ = {};
@@ -239,6 +304,9 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   for (size_t i = 0; i < 2; ++i) {
     EXPECT_GE(decoder.changed()[i], decoder.full()[i] * 8 / 10);
   }
+  // The slices are of P or B unless all are of I.
+  bool is_intra = std::string(GetParam()) == "intra";
+  EXPECT_EQ(decoder.skips() == 0, is_intra);
   // To be asked changes nothing.
   H264Decoder plain;
   Frames again = Decode(stream, plain);
@@ -262,8 +330,8 @@ INSTANTIATE_TEST_SUITE_P(
                       "random_forward", "random_gaps", "random_steps", "scaled",
                       "slices", "temporal", "ten_bits"));
 
-// Numbers that no stream should have, for all that the pictures depend on, and
-// the largest elements. References and the pictures before may be missing.
+// The pictures of random headers and elements. References and the pictures
+// before may be missing.
 class Wild {
  public:
   // Some slices stop within a macroblock if `may_stop`.
@@ -275,11 +343,10 @@ class Wild {
     Decoder decoder;
     H264ParameterSets::Slice slice;
     slice.parameters.has_cabac = true;
+    H264RandomHeaders headers(random_);
     Frames frames;
     for (int i = 0; i < 40; ++i) {
-      if (Below(4) == 0) ChooseSequence(slice.sequence);
-      ChooseParameters(slice.parameters);
-      ChooseHeader(slice);
+      headers.Change(slice);
       EXPECT_TRUE(H264Decoder::Knows(slice));
       decoder.Begin(slice);
       uint32_t size = slice.sequence.width * slice.sequence.height;
@@ -305,92 +372,6 @@ class Wild {
  private:
   uint32_t Below(uint32_t end) {
     return static_cast<uint32_t>(random_() % end);
-  }
-  int32_t UpTo(int32_t most) {
-    return static_cast<int32_t>(Below(static_cast<uint32_t>(2 * most + 1))) -
-           most;
-  }
-  // Any number, or a small one.
-  int32_t Any() {
-    return Below(2) == 0 ? UpTo(3) : static_cast<int32_t>(random_());
-  }
-
-  void ChooseSequence(H264Sequence &sequence) {
-    sequence.width = 1 + Below(4);
-    sequence.height = 1 + Below(4);
-    sequence.chroma = Below(3);
-    sequence.luma_bits = 8 + Below(7);
-    sequence.chroma_bits = 8 + Below(7);
-    sequence.direct_8x8 = Below(2) == 0;
-    sequence.most_references = Below(17);
-    sequence.frame_number_bits = 4 + Below(13);
-    sequence.order_type = Below(3);
-    sequence.order_bits = 4 + Below(13);
-    sequence.order_offset = Any();
-    sequence.bottom_offset = Any();
-    sequence.order_offsets.clear();
-    for (uint32_t count = Below(4); count > 0; --count) {
-      sequence.order_offsets.push_back(Any());
-    }
-  }
-
-  void ChooseParameters(H264Parameters &parameters) {
-    parameters.has_8x8 = Below(2) == 0;
-    parameters.has_constrained_intra = Below(2) == 0;
-    parameters.weighs_p = Below(2) == 0;
-    parameters.weighs_b = Below(3);
-    parameters.chroma_quantizers = {UpTo(12), UpTo(12)};
-    parameters.scaling.reset();
-    if (Below(2) == 0) return;
-    parameters.scaling.emplace().small[Below(6)].emplace().fill(255);
-    parameters.scaling->large[Below(2)].emplace().fill(255);
-  }
-
-  std::vector<H264Step> Steps(uint32_t operations) {
-    std::vector<H264Step> steps(Below(4));
-    for (H264Step &step : steps) {
-      step = {
-          .operation = Below(operations),
-          .number = Below(4) == 0 ? static_cast<uint32_t>(random_()) : Below(4),
-          .second = Below(3)};
-    }
-    return steps;
-  }
-
-  void ChooseHeader(H264ParameterSets::Slice &slice) {
-    H264SliceHeader &header = slice.header;
-    const H264Sequence &sequence = slice.sequence;
-    header.type = std::array{H264SliceType::kI, H264SliceType::kP,
-                             H264SliceType::kB}[Below(3)];
-    header.context_table = header.type == H264SliceType::kI ? 0 : 1 + Below(3);
-    header.first_macroblock = Below(sequence.width * sequence.height);
-    header.quantizer =
-        static_cast<int32_t>(Below(52 + 6 * (sequence.luma_bits - 8))) -
-        6 * static_cast<int32_t>(sequence.luma_bits - 8);
-    header.is_reference = Below(3) != 0;
-    header.idr.reset();
-    if (Below(8) == 0) header.idr = Below(2);
-    header.is_long_term = Below(2) == 0;
-    header.frame_number = Below(1U << sequence.frame_number_bits);
-    header.order = Below(1U << sequence.order_bits);
-    header.order_deltas = {Any(), Any()};
-    header.is_direct_spatial = Below(2) == 0;
-    header.markings.reset();
-    if (Below(2) == 0) header.markings = Steps(7);
-    header.deblocking = Below(3);
-    header.deblocking_offsets = {UpTo(6), UpTo(6)};
-    header.weight_bits = {Below(8), Below(8)};
-    for (size_t list = 0; list < 2; ++list) {
-      header.references[list] = 1 + Below(32);
-      header.reorderings[list] = Steps(3);
-      header.weights[list].assign(header.references[list], {});
-      for (H264Weight &weight : header.weights[list]) {
-        for (size_t plane = 0; plane < 3; ++plane) {
-          weight.weights[plane] = static_cast<int32_t>(Below(257)) - 128;
-          weight.offsets[plane] = static_cast<int32_t>(Below(256)) - 128;
-        }
-      }
-    }
   }
 
   std::mt19937 random_;

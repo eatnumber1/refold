@@ -73,6 +73,23 @@ TEST_F(H264ReferencesTest, HasRoomForPicturesThatWereLeftOut) {
   EXPECT_THAT(List(1), ElementsAre(0, 0, 0, 0));
 }
 
+// The next picture may have left some out, for which there is nothing.
+TEST_F(H264ReferencesTest, GivesThePicturesThatAreKept) {
+  auto numbers = [&] {
+    std::vector<uint64_t> all;
+    for (const auto &frame : references_.frames()) all.push_back(frame->number);
+    return all;
+  };
+  EXPECT_THAT(numbers(), ElementsAre());
+  Add(0);
+  Add(1);
+  EXPECT_THAT(numbers(), ElementsAre(1, 2));
+  Add(3);
+  EXPECT_THAT(numbers(), ElementsAre(1, 2, 3));
+  Add(5);
+  EXPECT_THAT(numbers(), ElementsAre(3, 4));
+}
+
 // 7.4.3: they are counted from the last picture that was kept, also after one
 // that was not. FFmpeg counts from the latter, so no stream shows this.
 TEST_F(H264ReferencesTest, CountsPicturesThatWereLeftOutFromTheLastKeptOne) {

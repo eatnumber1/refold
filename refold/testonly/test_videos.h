@@ -13,6 +13,8 @@
 
 namespace refold {
 
+// `name` is that of a stream, or of a file with its extension: of the stream
+// "high" there are also high.mkv and high.flv.
 absl::StatusOr<std::vector<uint8_t>> ReadTestVideo(std::string_view name);
 
 // The NAL units of a stream, without the start codes and zeros between them.

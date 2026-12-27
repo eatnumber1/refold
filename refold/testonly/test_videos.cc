@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -19,11 +20,12 @@
 namespace refold {
 
 absl::StatusOr<std::vector<uint8_t>> ReadTestVideo(std::string_view name) {
-  ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor file,
-      bedrock::syscalls::openat(bedrock::DirFd::kCwd,
-                                absl::StrCat("refold/testonly/", name, ".264"),
-                                O_RDONLY));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   bedrock::syscalls::openat(
+                       bedrock::DirFd::kCwd,
+                       absl::StrCat("refold/testonly/", name,
+                                    absl::StrContains(name, '.') ? "" : ".264"),
+                       O_RDONLY));
   std::vector<uint8_t> stream;
   std::vector<uint8_t> buffer(size_t{1} << 16);
   while (true) {

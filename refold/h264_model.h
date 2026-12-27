@@ -33,6 +33,8 @@ class H264Model {
   // it a few bytes would take much memory.
   static constexpr size_t kMostMacroblocks = 36'864;
   static bool Knows(const H264Sequence &sequence);
+  // Its kinds of bits are below this. The coder may have others beside them.
+  static constexpr uint32_t kKinds = 96;
 
   // `coder` must outlive this.
   explicit H264Model(MixingCoder &coder) : coder_(coder) {}

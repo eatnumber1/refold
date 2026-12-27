@@ -762,6 +762,19 @@ H264_STREAMS = {
     for name, (chroma, switches) in H264_STREAMS.items()
 ]
 
+[
+    h264_of(
+        name = "h264_in_" + container,
+        out = "high." + container,
+        switches = H264_STREAMS["high"][1],
+        video = "video_420.y4m",
+    )
+    for container in [
+        "flv",
+        "mkv",
+    ]
+]
+
 cc_library(
     name = "h264_random_elements",
     hdrs = ["h264_random_elements.h"],
@@ -783,7 +796,10 @@ cc_library(
     name = "test_videos",
     srcs = ["test_videos.cc"],
     hdrs = ["test_videos.h"],
-    data = [name + ".264" for name in H264_STREAMS],
+    data = [name + ".264" for name in H264_STREAMS] + [
+        "high.flv",
+        "high.mkv",
+    ],
     deps = [
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

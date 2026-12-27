@@ -804,6 +804,31 @@ made by itself and compared, as a read in the middle does it: a read from
 front to back would not show that. A run of solid files is kept up to the
 first one that does not come back.
 
+**H.264 video** is stored in about 5% less, as its slices' syntax elements
+under a better model than CABAC's (`refold/h264_model.h`). Containers are not
+parsed: refold looks through the whole file for units with a length before them
+that are slices of one of the file's decoder configurations, or for start codes.
+So MP4, Matroska, FLV and a damaged file of any of them are one case. The file is
+then made from two objects: the **rest**, which is all that is not a slice, mostly
+sound, stored as it is; and the **record**, with the slices and where they go. Only
+a slice that comes out again of its elements is taken. CAVLC, fields and 4:4:4 are
+not known yet and stay in the rest. The record is cut into chunks of about 500 kB
+of the file, each starting its model anew, and a read makes only the chunks that it
+touches. Each slice says which parameter sets it needs, so a chunk needs no
+other. Longer ones save more: 1 MB takes 0.24 points less than 500 kB, and 250 kB
+0.26 more, on six streams (2026-12-27). A chunk begins with a picture, so it is
+longer where a picture is, up to four times that.
+
+Sound has many bytes that could be the start of a slice, most with a length of
+megabytes. Such a one is followed only until it shows that it is none, which takes a
+few kilobytes, and how much may be read in vain grows with how far the search is.
+Past that only slices are looked at whose picture number goes on from the last one,
+and for some time after one is missed all of them. A file may have up to 16
+configurations, as one with two tracks does, and a candidate is tried with each.
+What is overlooked costs space and no data. Not found so far are the slices of
+MPEG-TS, of AVI, and of files with lengths of two bytes or whose sets are only
+among the units.
+
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
 (a threshold, default to be set from measurements).
@@ -1278,7 +1303,10 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    write and read, the coder foresees a bit before it is given the bit, and
    its step is proven for any chance. A poor guess costs space and no data. The
    tests have slices with the largest numbers that there are, and the round
-   trip of each stream covers the rest.
+   trip of each stream covers the rest. The record around it
+   (`h264_pack.cc`) has no proof either, for the same reason: it is coded with
+   the same model. Its table of chunks is the one that deflate's and RAR's
+   records have, and its reader refuses what does not add up.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

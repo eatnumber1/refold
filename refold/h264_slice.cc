@@ -37,4 +37,26 @@ std::optional<size_t> CheckH264Slice(const H264ParameterSets::Slice &slice,
   return start + bytes;
 }
 
+H264SliceBeginning LookAtH264Slice(const H264ParameterSets::Slice &slice,
+                                   std::span<const uint8_t> payload) {
+  if (!CanWalkH264Slice(slice)) return {};
+  size_t start = (slice.header.data_bit + 7) / 8;
+  if (start >= payload.size()) return {.may_go_on = true, .read = 0};
+  std::span<const uint8_t> data = payload.subspan(start);
+  H264BitsIn bits_in(data);
+  H264Syntax in(bits_in, slice.header);
+  std::vector<uint8_t> written;
+  H264BitsOut bits_out(written);
+  H264Syntax out(bits_out, slice.header);
+  bool has_ended = H264Walk(slice, in, out).Run();
+  // It went on into what is not here.
+  if (!bits_in.ok()) return {.may_go_on = true, .read = payload.size()};
+  // Only zeros may come after the end.
+  size_t bytes = (bits_in.position() + 7) / 8;
+  bool may_go_on =
+      has_ended && std::ranges::all_of(data.subspan(bytes),
+                                       [](uint8_t byte) { return byte == 0; });
+  return {.may_go_on = may_go_on, .read = start + bytes};
+}
+
 }  // namespace refold

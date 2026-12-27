@@ -158,6 +158,24 @@ cc_library(
 )
 
 cc_library(
+    name = "xz_blocks",
+    srcs = ["xz_blocks.cc"],
+    hdrs = ["xz_blocks.h"],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@xz//:lzma",
+    ],
+)
+
+cc_library(
     name = "archive_7z",
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
@@ -2104,6 +2122,29 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "xz_blocks_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["xz_blocks_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+        "@xz//:lzma",
     ],
 )
 

@@ -2547,7 +2547,10 @@ cc_test(
     size = "small",
     timeout = "moderate",
     srcs = ["recompress_zip_test.cc"],
-    data = ["//refold/testonly:discs"],
+    data = [
+        "//refold/testonly:discs",
+        "//refold/testonly/pc:pkzip_zips",
+    ],
     deps = [
         ":archive_functions",
         "@bedrock//bedrock:syscalls",

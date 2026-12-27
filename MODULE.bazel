@@ -133,6 +133,16 @@ http_archive(
     urls = ["https://files.pythonhosted.org/packages/04/96/15fe7ef562f7494c358cbd9b521d2da82d7a331b5513703756166478bd5f/imageio_ffmpeg-0.7.0-py3-none-manylinux2014_x86_64.whl"],
 )
 
+# Adobe's own code for DNG files, which makes those that the tests read
+# (third_party/dng_sdk/README.md). refold does not link it.
+http_archive(
+    name = "dng_sdk",
+    build_file = "//third_party/dng_sdk:BUILD.dng_sdk",
+    sha256 = "bcdab7d078a58bb47d4fd7c31e2066d6616e86e1c43721dc18e9c64ec3080dca",
+    strip_prefix = "dng_sdk-ae301a57b4e14a6826914e29daf6d40459ef6acf",
+    urls = ["https://github.com/yanburman/dng_sdk/archive/ae301a57b4e14a6826914e29daf6d40459ef6acf.tar.gz"],
+)
+
 # Info-ZIP's and TorrentZip's own programs, which make zips that the tests read
 # (third_party/info_zip/README.md, third_party/trrntzip/README.md). Nothing
 # links them.

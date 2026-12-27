@@ -17,6 +17,7 @@
 #include "refold/gamecube_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
+#include "refold/raw_photo_plan.h"
 #include "refold/scratch.h"
 #include "refold/video_plan.h"
 #include "refold/zip_plan.h"
@@ -54,6 +55,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> zip,
                    PlanZip(content.bytes, scratch, plan_inner, facts.zips));
   if (zip.has_value()) return zip;
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> photo,
+                   PlanRawPhoto(content.bytes, scratch, plan_inner,
+                                facts.photos));
+  if (photo.has_value()) return photo;
   return PlanVideo(content.bytes, scratch, facts.videos);
 }
 

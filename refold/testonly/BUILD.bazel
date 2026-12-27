@@ -471,6 +471,34 @@ cc_library(
     ],
 )
 
+# Adobe's own code writes the DNG files.
+cc_binary(
+    name = "make_dng",
+    srcs = ["make_dng_main.cc"],
+    deps = [
+        ":fake_photo",
+        "@absl//absl/log:check",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+        "@dng_sdk",
+    ],
+)
+
+run_binary(
+    name = "photos",
+    outs = [
+        "photo.arw",
+        "photo.dng",
+        "photo_alone.dng",
+    ],
+    args = [
+        "$(execpath photo.arw)",
+        "$(execpath photo.dng)",
+        "$(execpath photo_alone.dng)",
+    ],
+    tool = ":make_dng",
+)
+
 cc_library(
     name = "fake_rar",
     srcs = ["fake_rar.cc"],

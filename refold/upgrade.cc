@@ -316,7 +316,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 6, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 7, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

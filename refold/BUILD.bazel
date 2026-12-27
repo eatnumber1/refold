@@ -287,6 +287,7 @@ cc_library(
         ":gamecube_plan",
         ":object_plan",
         ":rar_plan",
+        ":raw_photo_plan",
         ":scratch",
         ":video_plan",
         ":zip_plan",
@@ -727,6 +728,63 @@ cc_library(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "raw_photo_plan",
+    srcs = ["raw_photo_plan.cc"],
+    hdrs = ["raw_photo_plan.h"],
+    deps = [
+        ":archive_functions",
+        ":contents",
+        ":deflate_pack",
+        ":dng_original",
+        ":file_bytes",
+        ":lossless_jpeg",
+        ":lossless_tiles",
+        ":object_plan",
+        ":planner",
+        ":scratch",
+        ":sensor_pack",
+        ":tiff",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "dng_original",
+    srcs = ["dng_original.cc"],
+    hdrs = ["dng_original.h"],
+    deps = [
+        ":deflate_pack",
+        ":deflate_run",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "tiff",
+    srcs = ["tiff.cc"],
+    hdrs = ["tiff.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -1402,7 +1460,9 @@ cc_library(
         ":gcz",
         ":h264_pack",
         ":isolated",
+        ":lossless_tiles",
         ":rar3_pack",
+        ":sensor_pack",
         ":store",
         ":xz_blocks",
         "//refold/core:bytes",
@@ -3118,6 +3178,35 @@ cc_test(
 )
 
 cc_test(
+    name = "recompress_photo_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["recompress_photo_test.cc"],
+    data = ["//refold/testonly:photos"],
+    deps = [
+        ":contents",
+        ":functions",
+        ":lossless_jpeg",
+        ":raw_photo_plan",
+        ":recompress",
+        ":scratch",
+        ":store",
+        ":tiff",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_photo",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "lossless_tiles_test",
     size = "small",
     timeout = "short",
@@ -3153,6 +3242,22 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "tiff_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["tiff_test.cc"],
+    deps = [
+        ":tiff",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_photo",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

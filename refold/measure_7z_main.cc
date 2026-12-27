@@ -23,6 +23,7 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
 #include "absl/flags/usage.h"
@@ -84,6 +85,10 @@ struct Settings {
   std::vector<std::vector<std::string>> sets;
 };
 
+std::string_view BaseName(std::string_view path) {
+  return path.substr(path.rfind('/') + 1);
+}
+
 absl::StatusOr<std::string> ReadText(const std::string &file) {
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor fd,
@@ -127,7 +132,15 @@ absl::StatusOr<Settings> ReadSettings(std::span<char *const> arguments) {
           "--sets_from does not end with two NULs");
     }
     for (std::string_view set : absl::StrSplit(text, kEnd, absl::SkipEmpty())) {
-      settings.sets.push_back(absl::StrSplit(set, '\0', absl::SkipEmpty()));
+      std::vector<std::string> volumes =
+          absl::StrSplit(set, '\0', absl::SkipEmpty());
+      // Those of old versions are only told apart by their names. The
+      // directories do not matter: they may be on different disks.
+      absl::c_stable_sort(volumes,
+                          [](const std::string &a, const std::string &b) {
+                            return BaseName(a) < BaseName(b);
+                          });
+      settings.sets.push_back(std::move(volumes));
     }
   }
   if (settings.paths.empty() && settings.sets.empty() &&
@@ -149,9 +162,23 @@ class Run {
   // written, which is the error.
   absl::Status Measure(const Settings &settings) {
     std::vector<std::vector<std::string>> archives = settings.sets;
+    // A volume that is also found by itself is not measured alone.
+    absl::flat_hash_set<std::pair<uint64_t, uint64_t>> in_sets;
+    auto identity = [](const std::string &path) {
+      absl::StatusOr<struct stat> stat =
+          bedrock::syscalls::fstatat(bedrock::DirFd::kCwd, path, 0);
+      return stat.ok()
+                 ? std::pair<uint64_t, uint64_t>(stat->st_dev, stat->st_ino)
+                 : std::pair<uint64_t, uint64_t>();
+    };
+    for (const std::vector<std::string> &set : settings.sets) {
+      for (const std::string &volume : set) in_sets.insert(identity(volume));
+    }
+    in_sets.erase(std::pair<uint64_t, uint64_t>());
     for (const std::string &path : settings.paths) {
       ArchivePaths found = FindArchives(path, stop_);
       for (std::string &one : found.paths) {
+        if (!in_sets.empty() && in_sets.contains(identity(one))) continue;
         archives.push_back({std::move(one)});
       }
       for (const absl::Status &error : found.errors) {
@@ -189,9 +216,14 @@ class Run {
   }
 
  private:
-  // The archive goes by the name of its first volume.
+  // The archive goes by the name of its first volume, but not by that alone:
+  // the volume may have a record of its own.
   absl::Status MeasureOne(std::span<const std::string> volumes) {
     FileVersion version = {.path = bedrock::EscapeBytes(volumes.front())};
+    if (volumes.size() > 1) {
+      absl::StrAppend(&version.path, " and ", volumes.size() - 1,
+                      " more volumes");
+    }
     std::vector<bedrock::FileDescriptor> files;
     for (const std::string &path : volumes) {
       absl::StatusOr<bedrock::FileDescriptor> file =

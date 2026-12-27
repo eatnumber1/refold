@@ -5,6 +5,7 @@
 #ifndef REFOLD_RAR_ARCHIVE_H_
 #define REFOLD_RAR_ARCHIVE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -55,6 +56,17 @@ struct RarArchive {
   // Times are those that are finer than DOS has them.
   ArchiveFacts facts;
   uint64_t packed_bytes = 0;
+  // Whether it has metadata of itself, such as the name it was made with.
+  bool has_metadata = false;
+  // Where unpacking can begin: at the first volume, and at each that no member
+  // goes on into and whose first member needs none before it. libarchive does
+  // not always find the way from one to the next.
+  struct Run {
+    size_t volume = 0;
+    // The first member that begins there.
+    size_t member = 0;
+  };
+  std::vector<Run> runs = {Run()};
 };
 
 // What is in `file` alone. kPermissionDenied if its headers are

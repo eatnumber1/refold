@@ -45,6 +45,7 @@ struct Surveyed {
 struct Limits {
   MemberAllowance members = {};
   uint64_t spool = uint64_t{1} << 30;
+  uint64_t memory = uint64_t{1} << 30;
 };
 
 // Does not measure the blocks that are in `known`.
@@ -59,7 +60,7 @@ absl::StatusOr<Surveyed> Survey(const std::vector<std::string> &files,
   }
   std::vector<const bedrock::FileDescriptor *> volumes;
   for (const bedrock::FileDescriptor &file : opened) volumes.push_back(&file);
-  MemoryBudget memory(uint64_t{1} << 30);
+  MemoryBudget memory(limits.memory);
   bedrock::TerminationFlag stop;
   MeasureOptions options = {
       .spacings = {100'000},
@@ -180,6 +181,73 @@ TEST_P(SurveyRarTest, UnpacksVolumesGivenInAnyOrder) {
   EXPECT_EQ(gap.archive["reason"], "damaged");
 }
 
+TEST_P(SurveyRarTest, GoesOnBehindAVolumeThatEndsWithAMember) {
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "a", .contents = std::string(1'000, 'a')},
+                             {.name = "b", .contents = std::string(2'000, 'b')},
+                             {.name = "c", .contents = "c"}}};
+  std::vector<std::string> files = rar.Volumes(1'000);
+  ASSERT_THAT(files, SizeIs(4));
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey(files));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_EQ(block["checked"], 3'001) << block;
+  EXPECT_EQ(block["member_count"], 3);
+  EXPECT_THAT(block["packed_blake3"], SizeIs(4));
+  EXPECT_TRUE(surveyed.archive.contains("content_id"));
+}
+
+TEST_P(SurveyRarTest, AnEncryptedMemberInTwoVolumesDoesNotHideTheNext) {
+  FakeRar rar = {
+      .format = GetParam(),
+      .members = {
+          {.name = "a", .contents = "a"},
+          {.name = "b", .contents = std::string(1'500, 'b'), .encrypted = true},
+          {.name = "c", .contents = "c"},
+          {.name = "d", .contents = "d"}}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey(rar.Volumes(1'000)));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_EQ(block["member_count"], 3) << block;
+  EXPECT_EQ(block["failed_members"], Json({{"encrypted", 1}}));
+}
+
+TEST_P(SurveyRarTest, MeasuresAMemberOfAnUnknownKindOfFile) {
+  FakeRar rar = {
+      .format = GetParam(),
+      .members = {{.name = "a", .contents = "a", .attributes = 1},
+                  // It has contents, but claims to be a directory.
+                  {.name = "b", .contents = "b", .attributes = 0040755}}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 2) << surveyed.blocks[0];
+}
+
+TEST(SurveyStreamTest, DoesNotTakeLibarchivesWordForTheEnd) {
+  // It passes over what goes on from nowhere.
+  FakeRar rar = {.members = {{.name = "a", .contents = "a"},
+                             {.name = "b", .contents = "b", .continues = true},
+                             {.name = "c", .contents = "c"}}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_EQ(block["reason"], "damaged") << block;
+  EXPECT_THAT(block["detail"].get<std::string>(),
+              ::testing::HasSubstr("too early"));
+  EXPECT_EQ(block["member_count"], 1);
+  EXPECT_EQ(block["failed_members"],
+            Json({{"damaged", 1}, {"not reached", 1}}));
+}
+
+TEST_P(SurveyRarTest, AMemberThatEndsEarlyIsDamaged) {
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "a", .contents = "aaa", .size = 5}}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 0) << surveyed.blocks[0];
+  EXPECT_EQ(surveyed.blocks[0]["failed_members"], Json({{"damaged", 1}}));
+}
+
 TEST(SurveyStreamTest, UnpacksWhatWinRarCompressed) {
   struct Sample {
     std::string_view name;
@@ -223,16 +291,21 @@ TEST(SurveyStreamTest, ReadsNothingOfWhatLibarchiveCannotUnpack) {
       .name = "b", .contents = "bbb", .method = 3, .version = 70};
   FakeRarMember large = {
       .name = "b", .contents = "bbb", .method = 3, .dictionary_bits = 10};
+  FakeRarMember unknown = {
+      .name = "b", .contents = "bbb", .unknown_size = true};
   for (const Case &one :
        {Case{{.format = 4, .members = {first, solid}, .solid = true},
              "solid RAR 4"},
+        Case{{.members = {first, first}, .metadata = true},
+             "RAR archive metadata"},
+        Case{{.members = {first, unknown}}, "RAR member of unknown size"},
         Case{{.members = {first, version7}}, "RAR 7"},
         Case{{.members = {first, large}}, "RAR dictionary over 64 MiB"}}) {
     ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({one.rar.Bytes()}));
     ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
     const Json &block = surveyed.blocks[0];
     EXPECT_EQ(block["reason"], one.reason);
-    EXPECT_THAT(block["coders"], SizeIs(2));
+    EXPECT_THAT(block["coders"], SizeIs(Ge(1)));
     EXPECT_FALSE(block.contains("packed_blake3"));
     EXPECT_EQ(surveyed.archive["files"], 2);
   }
@@ -315,6 +388,7 @@ TEST(SurveyStreamTest, DescribesATarArchive) {
   EXPECT_TRUE(archive.contains("content_id"));
   const Json &block = surveyed.blocks[0];
   EXPECT_EQ(block["method"], "tar");
+  EXPECT_EQ(block["links"], 1);
   EXPECT_EQ(block["checked"], 0);
   ASSERT_THAT(block["members"], SizeIs(2));
   EXPECT_EQ(block["members"][1]["blake3"], Blake3Of("twice"));
@@ -334,6 +408,32 @@ TEST(SurveyStreamTest, SaysThatATarArchiveIsCut) {
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   EXPECT_EQ(surveyed.blocks[0]["reason"], "damaged");
   EXPECT_THAT(surveyed.blocks[0]["members"], SizeIs(1));
+}
+
+TEST(SurveyStreamTest, HasALimitForTheHolesOfSparseFiles) {
+  std::vector<FakeTarMember> members = {
+      {.name = "days", .contents = "a", .sparse_size = uint64_t{1} << 50},
+      {.name = "short", .contents = "b", .sparse_size = 1'000'000},
+      {.name = "none", .contents = "c"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(members)}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_EQ(block["failed_members"], Json({{"sparse and too large", 1}}))
+      << block;
+  EXPECT_EQ(block["unpacked"], 1'000'001);
+}
+
+TEST(SurveyStreamTest, SaysThatMoreIsBehindTheEndOfATarArchive) {
+  std::vector<FakeTarMember> members = {
+      {.name = "a", .contents = std::string(2'000'000, 'a')}};
+  std::string bytes = FakeTar(members);
+  ASSERT_OK_AND_ASSIGN(Surveyed alone, Survey({bytes + std::string(9'000, 0)}));
+  ASSERT_THAT(alone.blocks, SizeIs(1));
+  EXPECT_FALSE(alone.blocks[0].contains("bytes_after_end"));
+  ASSERT_OK_AND_ASSIGN(Surveyed two, Survey({bytes + bytes}));
+  ASSERT_THAT(two.blocks, SizeIs(1));
+  EXPECT_GT(two.blocks[0]["bytes_after_end"], 2'000'000);
+  EXPECT_LT(two.blocks[0]["bytes_after_end"], 2'000'200);
 }
 
 TEST(SurveyStreamTest, LooksIntoArchivesInsideOthers) {
@@ -410,6 +510,42 @@ TEST(SurveyStreamTest, JoinsVolumesInsideABlockOf7z) {
   EXPECT_EQ(members, 2 + 9);
 }
 
+TEST(SurveyStreamTest, JoinsVolumesInSeveralBlocksOf7z) {
+  ASSERT_OK_AND_ASSIGN(std::string bytes, TestFile("rar_volumes_apart.7z"));
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(4));
+  EXPECT_FALSE(surveyed.blocks[3].contains("volume_sets"));
+  ASSERT_THAT(surveyed.archive["volume_sets"], SizeIs(1));
+  const Json &set = surveyed.archive["volume_sets"][0];
+  EXPECT_FALSE(Has(set, "reason")) << set;
+  EXPECT_EQ(set["block_records"][0]["member_count"], 9);
+  // A run that goes on has to read them all again.
+  std::vector<Json> known(surveyed.blocks.begin(), surveyed.blocks.begin() + 2);
+  ASSERT_OK_AND_ASSIGN(Surveyed again, Survey({bytes}, {}, known));
+  EXPECT_THAT(again.blocks, SizeIs(4));
+  EXPECT_FALSE(Has(again.archive["volume_sets"][0], "reason"));
+}
+
+TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
+  ASSERT_OK_AND_ASSIGN(std::string packed, TestFile("ppmd.7z"));
+  FakeRar rar = {.members = {{.name = "a.7z", .contents = packed}}};
+  std::vector<FakeZipMember> zipped;
+  for (const std::string &volume : rar.Volumes(packed.size() / 2 + 1)) {
+    zipped.push_back({.name = absl::StrCat("a.part", zipped.size() + 1, ".rar"),
+                      .contents = volume,
+                      .level = {}});
+  }
+  FakeZip zip = {.members = zipped};
+  ASSERT_OK_AND_ASSIGN(Surveyed small,
+                       Survey({zip.Bytes()}, {.memory = 5'000'000}));
+  ASSERT_THAT(small.blocks, SizeIs(1));
+  EXPECT_THAT(small.blocks[0].dump(), ::testing::HasSubstr("\"memory\""));
+  EXPECT_EQ(small.blocks[0]["retry"], true);
+  EXPECT_EQ(small.archive["retry"], true);
+  ASSERT_OK_AND_ASSIGN(Surveyed large, Survey({zip.Bytes()}));
+  EXPECT_FALSE(Has(large.archive, "retry"));
+}
+
 TEST(SurveyStreamTest, KeepsNoMoreVolumesThanTheSpoolHolds) {
   FakeZip zip = {.members = ZippedVolumes(5)};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
@@ -436,16 +572,18 @@ TEST(SurveyStreamTest, AGroupOfAZipArchiveHoldsAllVolumes) {
   for (size_t i = 0; i < volumes.size(); ++i) {
     zip.members.push_back({.name = absl::StrCat("a.part", i + 1, ".rar"),
                            .contents = volumes[i]});
+    // Another file between them does not part them.
+    if (i == 0) zip.members.push_back({.name = "a.txt", .contents = "x"});
   }
   zip.members.push_back({.name = "z", .contents = "x"});
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({zip.Bytes()}));
   ASSERT_THAT(surveyed.blocks, SizeIs(2));
-  EXPECT_THAT(surveyed.blocks[0]["streams"], SizeIs(1'001));
+  EXPECT_THAT(surveyed.blocks[0]["streams"], SizeIs(1'002));
   EXPECT_EQ(surveyed.blocks[0]["volume_sets"][0]["volumes"], 3);
 
   // Records of groups that an earlier version divided otherwise are of no use.
   std::vector<Json> known = surveyed.blocks;
-  known[0]["streams"].erase(1'000);
+  known[0]["streams"].erase(1'001);
   ASSERT_OK_AND_ASSIGN(Surveyed again, Survey({zip.Bytes()}, {}, known));
   EXPECT_THAT(again.blocks, SizeIs(2));
   EXPECT_EQ(again.archive["content_id"], surveyed.archive["content_id"]);

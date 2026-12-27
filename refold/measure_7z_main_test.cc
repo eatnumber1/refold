@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +36,7 @@
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -210,6 +212,61 @@ TEST(Measure7zTest, MeasuresSetsOfVolumes) {
   ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
   ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun wrong, Measure7z({from}));
   EXPECT_EQ(WEXITSTATUS(wrong.wait_status), 2);
+}
+
+TEST(Measure7zTest, KnowsTheVolumesOfASetWhereverItFindsThem) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string volumes = absl::StrCat(directory, "/volumes");
+  ASSERT_THAT(bedrock::MakeDirectory(volumes), IsOk());
+  // As RAR 2 has them: only their names tell their order.
+  FakeRar rar = {.format = 4,
+                 .members = {{.name = "a",
+                              .contents = std::string(2'500, 'a'),
+                              .version = 20}},
+                 .numbered = false};
+  std::vector<std::string> files = rar.Volumes(1'000);
+  ASSERT_EQ(files.size(), 3);
+  std::string sets;
+  auto add = [&](std::string_view name, std::string_view bytes) {
+    std::string path = absl::StrCat(volumes, "/", name);
+    absl::StrAppend(&sets, path, std::string_view("\0", 1));
+    return bedrock::WriteStringToFile(path, bytes);
+  };
+  ASSERT_THAT(add("a.r01", files[2]), IsOk());
+  ASSERT_THAT(add("a.rar", files[0]), IsOk());
+  ASSERT_THAT(add("a.r00", files[1]), IsOk());
+  sets.push_back('\0');
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  // The directory has them too.
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first,
+                       Measure7z({from, json, volumes}));
+  EXPECT_THAT(first.output, HasSubstr("1 archives, 1 blocks measured"));
+  EXPECT_EQ(WEXITSTATUS(first.wait_status), 0);
+  // The first volume's own record does not take the place of the set's.
+  ASSERT_THAT(Measure7z({json, volumes}), IsOk());
+  auto records = [&] {
+    return bedrock::FileSize(absl::StrCat(directory, "/out.json"));
+  };
+  ASSERT_OK_AND_ASSIGN(off_t before, records());
+  ASSERT_THAT(Measure7z({from, json}), IsOk());
+  EXPECT_THAT(records(), ::absl_testing::IsOkAndHolds(before));
+  // Another time of any volume makes it another set.
+  ASSERT_EQ(::utimensat(AT_FDCWD, absl::StrCat(volumes, "/a.r01").c_str(),
+                        std::array<struct timespec, 2>{
+                            {{.tv_sec = 4'000'000'000, .tv_nsec = 0},
+                             {.tv_sec = 4'000'000'000, .tv_nsec = 0}}}
+                            .data(),
+                        0),
+            0);
+  ASSERT_THAT(Measure7z({from, json}), IsOk());
+  ASSERT_OK_AND_ASSIGN(off_t after, records());
+  EXPECT_GT(after, before);
 }
 
 TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {

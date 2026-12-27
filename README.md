@@ -99,10 +99,18 @@ A rar or tar archive has one block, which is unpacked by
 with how many `members` have it. `failed_members` counts by reason those that
 could not be unpacked; those behind a fault that libarchive does not get past
 are `not reached`. What it cannot unpack by the word of the headers is not read
-at all: a solid archive of RAR 4, one of RAR 7, or one with a dictionary of more
-than 64 MiB. Volumes that lie in another archive are `in_volume_set`, and the
+at all: a solid archive of RAR 4, one of RAR 7, one with a dictionary of more
+than 64 MiB, or one with metadata of itself (RAR's `-ams`). `links` counts the
+symbolic and hard links, which have no contents. A sparse file in a tar archive
+is unpacked with its holes, if all holes of the archive are less than 256 GiB.
+`bytes_after_end` counts the bytes behind the end of a tar archive that are not
+zero: there may be another one, which was not read. Volumes that lie in another archive are `in_volume_set`, and the
 records of the archives that they make are in the `volume_sets` of the block or
-group that has them.
+group that has them, or of the 7z archive if they lie in several of its blocks.
+A run that goes on with such an archive reads those blocks again.
+
+The `path` of a set given with `--sets_from` is that of the volume whose name
+sorts first, and says how many more there are.
 
 Those of blocks and archives begin with the archive's `path` (with what is not printable
 ASCII escaped), `size` and `modified_ns`. What was not measured has a `reason`

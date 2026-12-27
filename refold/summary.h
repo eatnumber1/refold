@@ -149,7 +149,7 @@ class Summary {
     ZlibTotals zlib;
   };
 
-  static void AddArchiveTo(Totals &totals, const Json &archive);
+  void AddArchiveTo(Totals &totals, const Json &archive);
   void AddNested(const Json &archive);
   void AddBlockTo(Totals &totals, const Json &block);
   static void AddSettings(Totals &totals, const Json &block);

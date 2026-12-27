@@ -24,8 +24,14 @@ struct FakeRarMember {
   int dictionary_bits = 0;
   bool solid = false;
   bool encrypted = false;
-  // Takes the place of what is right.
+  // Take the place of what is right.
   std::optional<uint32_t> crc32 = {};
+  std::optional<uint64_t> size = {};
+  std::optional<uint64_t> attributes = {};
+  // Says that it goes on from the volume before, wherever it is.
+  bool continues = false;
+  // Says that the size is not known, in RAR 5.
+  bool unknown_size = false;
 };
 
 struct FakeRar {
@@ -36,6 +42,10 @@ struct FakeRar {
   bool recovery_record = false;
   bool locked = false;
   bool encrypted_headers = false;
+  // Of the archive itself, in RAR 5.
+  bool metadata = false;
+  // Whether the volumes of RAR 4 say which they are.
+  bool numbered = true;
 
   std::string Bytes() const { return Files(0).front(); }
   // Volumes, each but the last with so many bytes of the members' contents.

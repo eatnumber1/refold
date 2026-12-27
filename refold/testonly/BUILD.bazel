@@ -213,6 +213,8 @@ ARCHIVES = {
     "separate": ("-m0=LZMA2 -ms=off", ["noise.bin", "text.txt"]),
     "silence": ("-m0=LZMA2", ["silence.bin"]),
     "rar_volumes": ("-m0=LZMA2", RAR4_VOLUMES[::-1] + RAR5_VOLUMES),
+    # Each volume in a block of its own.
+    "rar_volumes_apart": ("-m0=LZMA2 -ms=off", RAR5_VOLUMES),
     "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
     # 7-Zip stores what it cannot compress.
     "stored": ("-m0=LZMA2", ["noise.bin"]),

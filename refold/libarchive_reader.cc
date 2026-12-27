@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -93,6 +95,7 @@ absl::StatusOr<size_t> LibarchiveReader::ReadVolume(Volume &volume) {
       bedrock::syscalls::pread(*volume.file, buffer_.data(), buffer_.size(),
                                static_cast<off_t>(volume.offset)));
   volume.offset += count;
+  if (count > 0) last_read_ = count;
   ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
   volume.hash.Update(std::span(buffer_).first(count));
   ASSIGN_OR_RETURN(Clocks end, ReadClocks());
@@ -140,9 +143,11 @@ absl::StatusOr<std::optional<StreamEntry>> LibarchiveReader::Next() {
     found.name = name;
   }
   found.size = static_cast<uint64_t>(archive_entry_size(entry));
-  found.directory = archive_entry_filetype(entry) == AE_IFDIR;
-  found.regular = archive_entry_filetype(entry) == AE_IFREG &&
-                  archive_entry_hardlink(entry) == nullptr;
+  auto type = archive_entry_filetype(entry);
+  // Whatever else it claims to be, its contents are not passed over.
+  found.link = type == AE_IFLNK || archive_entry_hardlink(entry) != nullptr;
+  found.directory = type == AE_IFDIR && found.size == 0;
+  found.regular = !found.link && (type == AE_IFREG || found.size > 0);
   found.encrypted = archive_entry_is_encrypted(entry) != 0;
   found.modification_time = archive_entry_mtime_is_set(entry) != 0;
   found.attributes = archive_entry_perm(entry) != 0;
@@ -158,11 +163,24 @@ absl::StatusOr<size_t> LibarchiveReader::Read(std::span<uint8_t> out) {
 
 absl::StatusOr<std::vector<std::string>> LibarchiveReader::HashVolumes() {
   RETURN_IF_ERROR(status_);
+  auto count_rest = [this](std::span<const uint8_t> bytes) {
+    bytes_after_end_ += static_cast<uint64_t>(
+        absl::c_count_if(bytes, [](uint8_t byte) { return byte != 0; }));
+  };
+  uint64_t read = 0;
+  for (const Volume &volume : volumes_) read += volume.offset;
+  // What it did not take of its last read, which is still in the buffer.
+  uint64_t taken = static_cast<uint64_t>(
+      std::max<la_int64_t>(archive_filter_bytes(archive_.get(), 0), 0));
+  size_t rest = static_cast<size_t>(
+      std::min<uint64_t>(read - std::min(read, taken), last_read_));
+  count_rest(std::span(buffer_).first(last_read_).last(rest));
   std::vector<std::string> hashes;
   for (Volume &volume : volumes_) {
     while (true) {
       ASSIGN_OR_RETURN(size_t count, ReadVolume(volume));
       if (count == 0) break;
+      count_rest(std::span(buffer_).first(count));
     }
     hashes.push_back(volume.hash.Hex());
   }

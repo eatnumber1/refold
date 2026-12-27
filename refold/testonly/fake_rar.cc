@@ -63,6 +63,8 @@ struct Part {
 
 std::string File4(const Part &part) {
   const FakeRarMember &member = part.member;
+  uint64_t attributes =
+      member.attributes.value_or(member.directory ? 0040755 : 0100644);
   uint64_t flags = 0x8000;
   if (part.split_before) flags |= 1;
   if (part.split_after) flags |= 2;
@@ -80,7 +82,7 @@ std::string File4(const Part &part) {
           0x74, flags,
           absl::StrCat(
               LittleEndian(part.contents.size(), 4),
-              LittleEndian(member.contents.size(), 4),
+              LittleEndian(member.size.value_or(member.contents.size()), 4),
               // Made on Unix.
               LittleEndian(3, 1), LittleEndian(part.crc32(), 4),
               LittleEndian(kTime, 4),
@@ -88,13 +90,14 @@ std::string File4(const Part &part) {
                                member.version == 0 ? kVersion : member.version),
                            1),
               LittleEndian(static_cast<uint64_t>('0' + member.method), 1),
-              LittleEndian(name.size(), 2),
-              LittleEndian(member.directory ? 0040755 : 0100644, 4), name)),
+              LittleEndian(name.size(), 2), LittleEndian(attributes, 4), name)),
       part.contents);
 }
 
 std::string File5(const Part &part) {
   const FakeRarMember &member = part.member;
+  uint64_t attributes =
+      member.attributes.value_or(member.directory ? 0040755 : 0100644);
   // The encryption's version, flags, count and random bytes, which nothing
   // here reads. Without the time, libarchive does not go on behind it.
   constexpr uint32_t kTime = 1'700'000'000;
@@ -122,10 +125,11 @@ std::string File5(const Part &part) {
           extra.empty() ? "" : Variable(extra.size()),
           Variable(part.contents.size()),
           // It has a time of Unix and a CRC-32.
-          Variable(member.directory ? 7 : 6), Variable(member.contents.size()),
-          Variable(member.directory ? 0040755 : 0100644),
-          LittleEndian(kTime, 4), LittleEndian(part.crc32(), 4),
-          Variable(compression),
+          Variable((member.directory ? 7U : 6U) |
+                   (member.unknown_size ? 8U : 0U)),
+          Variable(member.size.value_or(member.contents.size())),
+          Variable(attributes), LittleEndian(kTime, 4),
+          LittleEndian(part.crc32(), 4), Variable(compression),
           // Made on Unix.
           Variable(1), Variable(member.name.size()), member.name, extra)),
       part.contents);
@@ -145,9 +149,10 @@ std::vector<std::string> FakeRar::Files(size_t contents) const {
       return;
     }
     // With the volume's number, if it is one.
-    files.back() +=
-        Block4(0x7B, uint64_t{0x4000} | (more ? 1U : 0U) | (volumes ? 8U : 0U),
-               volumes ? LittleEndian(files.size() - 1, 2) : "");
+    files.back() += Block4(
+        0x7B,
+        uint64_t{0x4000} | (more ? 1U : 0U) | (volumes && numbered ? 8U : 0U),
+        volumes && numbered ? LittleEndian(files.size() - 1, 2) : "");
   };
   auto begin = [&] {
     size_t number = files.size();
@@ -158,21 +163,25 @@ std::vector<std::string> FakeRar::Files(size_t contents) const {
       uint64_t flags = (volumes ? 1U : 0U) | (number > 0 ? 2U : 0U) |
                        (solid ? 4U : 0U) | (recovery_record ? 8U : 0U) |
                        (locked ? 16U : 0U);
-      files.back() +=
-          Block5(absl::StrCat(Variable(1), Variable(0), Variable(flags),
-                              number > 0 ? Variable(number) : ""));
+      // A record of two more bytes: its kind, and that it has nothing.
+      std::string extra =
+          metadata ? Variable(2) + Variable(2) + Variable(0) : "";
+      files.back() += Block5(
+          absl::StrCat(Variable(1), Variable(metadata ? 1 : 0),
+                       metadata ? Variable(extra.size()) : "", Variable(flags),
+                       number > 0 ? Variable(number) : "", extra));
       return;
     }
     uint64_t flags = (volumes ? 1U : 0U) | (locked ? 4U : 0U) |
                      (solid ? 8U : 0U) | (recovery_record ? 0x40U : 0U) |
                      (encrypted_headers ? 0x80U : 0U) |
-                     (volumes && number == 0 ? 0x100U : 0U);
+                     (volumes && numbered && number == 0 ? 0x100U : 0U);
     files.back() += Block4(0x73, flags, std::string(6, '\0'));
   };
   begin();
   for (const FakeRarMember &member : members) {
     std::string_view rest = member.contents;
-    bool split = false;
+    bool split = member.continues;
     while (true) {
       if (volumes && left == 0) {
         end(true);

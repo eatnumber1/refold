@@ -176,6 +176,30 @@ TEST_P(RarArchiveTest, SaysWhyItCannotRead) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
+TEST(RarVersion4Test, HasALimitOfBlocks) {
+  std::string bytes = FakeRar{.format = 4}.Bytes();
+  // Seven bytes each, which nothing is known of.
+  constexpr std::string_view kBlock("\0\0\x77\0\0\x07\0", 7);
+  bytes.resize(bytes.size() - kBlock.size());
+  for (int i = 0; i < 4'000'000; ++i) bytes += kBlock;
+  EXPECT_THAT(Read({bytes}).status(),
+              StatusIs(absl::StatusCode::kUnimplemented));
+}
+
+TEST_P(RarArchiveTest, SaysWhereUnpackingCanBegin) {
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "a", .contents = std::string(15, 'a')},
+                             {.name = "b", .contents = std::string(15, 'b')},
+                             {.name = "c", .contents = "c"}}};
+  ASSERT_OK_AND_ASSIGN(RarArchive archive, Read(rar.Volumes(10)));
+  ASSERT_THAT(archive.runs, SizeIs(2));
+  EXPECT_EQ(archive.runs[1].volume, 3);
+  EXPECT_EQ(archive.runs[1].member, 2);
+  rar.members[2].solid = true;
+  ASSERT_OK_AND_ASSIGN(RarArchive solid, Read(rar.Volumes(10)));
+  EXPECT_THAT(solid.runs, SizeIs(1));
+}
+
 TEST_P(RarArchiveTest, NoPrefixIsReadBeyondItsEnd) {
   FakeRar rar = {.format = GetParam(),
                  .members = {{.name = "a", .contents = "aaa"}}};

@@ -37,6 +37,11 @@ constexpr std::array<uint8_t, 8> kSignature5 = {'R',  'a', 'r', '!',
 constexpr size_t kMostMembers = 1'000'000;
 // Most headers are shorter, and what is read beyond one is read again.
 constexpr uint64_t kFirstRead = 512;
+// If headers follow each other closely, so much is read at once.
+constexpr uint64_t kMostRead = 64 * 1024;
+// A member has about one more, such as one for its owner. A file could be made
+// of nothing but empty ones.
+constexpr size_t kMostBlocks = 4 * kMostMembers;
 constexpr uint64_t kMostHeader5 = uint64_t{2} << 20;
 
 class Reader {
@@ -64,10 +69,27 @@ class Reader {
   }
 
  private:
-  // The `size` bytes at offset_, or an error.
-  absl::StatusOr<std::vector<uint8_t>> Header(uint64_t size) {
+  // The `size` bytes at offset_, or an error. They stay until the next call.
+  absl::StatusOr<std::span<const uint8_t>> Header(uint64_t size) {
     if (size > size_ - offset_) return Cut();
-    return ReadAt(file_, offset_, size);
+    bool is_near = offset_ - window_begin_ <= window_.size();
+    if (!is_near || window_.size() - (offset_ - window_begin_) < size) {
+      read_size_ = is_near ? std::min(2 * read_size_, kMostRead) : kFirstRead;
+      ASSIGN_OR_RETURN(window_, ReadAt(file_, offset_,
+                                       std::min(std::max(size, read_size_),
+                                                size_ - offset_)));
+      window_begin_ = offset_;
+    }
+    return std::span<const uint8_t>(window_).subspan(offset_ - window_begin_,
+                                                     size);
+  }
+  // As many as a header's start may take.
+  absl::StatusOr<std::span<const uint8_t>> Start() {
+    if (++blocks_ > kMostBlocks) {
+      return absl::UnimplementedError("A rar archive has too many blocks");
+    }
+    constexpr uint64_t kLongestStart = 16;
+    return Header(std::min(kLongestStart, size_ - offset_));
   }
   static absl::Status Cut() {
     return absl::DataLossError("A rar archive is cut");
@@ -119,8 +141,7 @@ class Reader {
     constexpr uint64_t kShortest = 7;
     bool first = true;
     while (offset_ < size_) {
-      ASSIGN_OR_RETURN(std::vector<uint8_t> bytes,
-                       Header(std::min<uint64_t>(kFirstRead, size_ - offset_)));
+      ASSIGN_OR_RETURN(std::span<const uint8_t> bytes, Start());
       if (bytes.size() < kShortest) return Cut();
       Fields fields(bytes);
       fields.U16();
@@ -225,8 +246,7 @@ class Reader {
   absl::Status ReadBlocks5() {
     bool first = true;
     while (offset_ < size_) {
-      ASSIGN_OR_RETURN(std::vector<uint8_t> bytes,
-                       Header(std::min<uint64_t>(kFirstRead, size_ - offset_)));
+      ASSIGN_OR_RETURN(std::span<const uint8_t> bytes, Start());
       Fields fields(bytes);
       fields.U32();
       uint64_t header_size = fields.Variable();
@@ -234,13 +254,13 @@ class Reader {
       if (fields.is_short() || header_size == 0) return Damaged();
       if (header_size > kMostHeader5) return Damaged();
       ASSIGN_OR_RETURN(bytes, Header(before + header_size));
-      fields = Fields(std::span(bytes).subspan(before));
+      fields = Fields(bytes.subspan(before));
       uint64_t type = fields.Variable();
       uint64_t flags = fields.Variable();
       uint64_t extra_size = (flags & 1) != 0 ? fields.Variable() : 0;
       uint64_t data = (flags & 2) != 0 ? fields.Variable() : 0;
       if (extra_size > header_size) return Damaged();
-      std::span<const uint8_t> extra = std::span(bytes).last(extra_size);
+      std::span<const uint8_t> extra = bytes.last(extra_size);
       if (first && type != 1 && type != 4) return Damaged();
       first = false;
       if (type == 1) {
@@ -256,6 +276,7 @@ class Reader {
         archive_.solid = (archive_flags & 4) != 0;
         archive_.has_recovery_record = (archive_flags & 8) != 0;
         archive_.locked = (archive_flags & 16) != 0;
+        RETURN_IF_ERROR(ReadMainExtra(extra));
       } else if (type == 2) {
         RETURN_IF_ERROR(ReadFile5(fields, flags, data, extra));
       } else if (type == 4) {
@@ -268,6 +289,17 @@ class Reader {
       RETURN_IF_ERROR(Skip(before + header_size, data));
     }
     return Cut();
+  }
+
+  absl::Status ReadMainExtra(std::span<const uint8_t> extra) {
+    constexpr uint64_t kMetadata = 2;
+    Fields records(extra);
+    while (records.size() > 0) {
+      Fields record(records.Take(static_cast<size_t>(records.Variable())));
+      if (records.is_short()) return Damaged();
+      if (record.Variable() == kMetadata) archive_.has_metadata = true;
+    }
+    return absl::OkStatus();
   }
 
   absl::Status ReadFile5(Fields &fields, uint64_t block_flags, uint64_t data,
@@ -333,6 +365,11 @@ class Reader {
   const bedrock::FileDescriptor &file_;
   uint64_t size_;
   uint64_t offset_ = 0;
+  // What was read last, and from where.
+  std::vector<uint8_t> window_;
+  uint64_t window_begin_ = 0;
+  uint64_t read_size_ = kFirstRead;
+  size_t blocks_ = 0;
   RarArchive archive_;
   absl::flat_hash_set<size_t> names_;
 };
@@ -364,6 +401,12 @@ absl::StatusOr<RarArchive> ReadRarArchive(
     }
     archive.more_volumes = next.more_volumes;
     archive.packed_bytes += next.packed_bytes;
+    archive.has_metadata = archive.has_metadata || next.has_metadata;
+    if ((archive.members.empty() || !archive.members.back().split_after) &&
+        (next.members.empty() || !next.members.front().solid)) {
+      archive.runs.push_back(
+          {.volume = number, .member = archive.members.size()});
+    }
     std::span<RarMember> rest = next.members;
     if (!rest.empty() && rest.front().split_before) {
       if (archive.members.empty()) {

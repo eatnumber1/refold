@@ -30,6 +30,19 @@ std::string FakeTar(std::span<const FakeTarMember> members) {
     put(257, std::string_view("ustar\x00"
                               "00",
                               8));
+    if (member.sparse_size > 0) {
+      put(156, "S");
+      put(257, std::string_view("ustar  \0", 8));
+      put(386, absl::StrFormat("%011o", 0));
+      put(398, absl::StrFormat("%011o", member.contents.size()));
+      // A number that does not start with a digit is in binary.
+      std::string size(12, '\0');
+      size[0] = '\x80';
+      for (size_t i = 0; i < 8; ++i) {
+        size[11 - i] = static_cast<char>(member.sparse_size >> (8 * i) & 0xFF);
+      }
+      put(483, size);
+    }
     // The sum counts its own field as spaces.
     put(148, std::string(8, ' '));
     uint32_t sum = 0;

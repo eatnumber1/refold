@@ -172,8 +172,10 @@ TEST(SummaryTest, AddsUpRarArchives) {
                   {"volumes", 3},
                   {"recovery_record", true},
                   {"blocks", 1}};
+  archive["volume_sets"] = {{{"format", "rar"}, {"locked", true}}};
   summary.AddArchive(archive);
   Json block = Block("RAR 5", kMebi);
+  block["bytes_after_end"] = 9;
   block["members"] = {{{"size", 1}}};
   block["member_count"] = 1;
   block["reason"] = "damaged";
@@ -197,6 +199,9 @@ TEST(SummaryTest, AddsUpRarArchives) {
   EXPECT_THAT(text,
               HasSubstr("| RAR 5 method 3, dictionary 32 MiB | 7 | 1.0 |\n"));
   EXPECT_THAT(text, HasSubstr("| of RAR 5 or later | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| locked | 1 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| bytes after the end of a tar archive | 0 | 1 |\n"));
   EXPECT_THAT(text, HasSubstr("| volumes of all archives | 3 |\n"));
   EXPECT_THAT(text, HasSubstr("| volumes of all archives | 2 |\n"));
   EXPECT_THAT(text, HasSubstr("| with a recovery record | 1 |\n"));

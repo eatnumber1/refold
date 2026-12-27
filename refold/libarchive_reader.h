@@ -29,7 +29,9 @@ struct StreamEntry {
   std::string name;
   uint64_t size = 0;
   bool directory = false;
-  // One with contents: no link, device or the like.
+  // A symbolic or a hard one.
+  bool link = false;
+  // One with contents, or a file without.
   bool regular = false;
   bool encrypted = false;
   bool modification_time = false;
@@ -55,6 +57,9 @@ class LibarchiveReader {
 
   // Reads what is left of the volumes, and returns the BLAKE3 of each.
   absl::StatusOr<std::vector<std::string>> HashVolumes();
+  // How many of the bytes behind the archive's end are not zero, once
+  // HashVolumes has read them.
+  uint64_t bytes_after_end() const { return bytes_after_end_; }
   // What the hashes took so far.
   const Clocks &hash_clocks() const { return hash_clocks_; }
 
@@ -88,6 +93,9 @@ class LibarchiveReader {
   absl::Status status_;
   bool can_go_on_ = true;
   Clocks hash_clocks_;
+  uint64_t bytes_after_end_ = 0;
+  // How much of buffer_ the last read filled.
+  size_t last_read_ = 0;
 
   std::unique_ptr<struct archive, Free> archive_;
 };

@@ -59,6 +59,7 @@ cc_library(
     srcs = ["libarchive_reader.cc"],
     hdrs = ["libarchive_reader.h"],
     deps = [
+        "@absl//absl/algorithm:container",
         ":clocks",
         ":hash",
         "@absl//absl/base:nullability",
@@ -378,6 +379,7 @@ cc_binary(
     name = "measure_7z",
     srcs = ["measure_7z_main.cc"],
     deps = [
+        "@absl//absl/container:flat_hash_set",
         ":archive_paths",
         ":journal",
         ":measure",
@@ -717,6 +719,7 @@ cc_library(
     srcs = ["survey.cc"],
     hdrs = ["survey.h"],
     deps = [
+        "@absl//absl/container:flat_hash_map",
         "@absl//absl/base:nullability",
         ":clocks",
         ":libarchive_reader",
@@ -1204,6 +1207,7 @@ cc_test(
     srcs = ["measure_7z_main_test.cc"],
     data = [":measure_7z"],
     deps = [
+        "//refold/testonly:fake_rar",
         "@bedrock//bedrock:status",
         "//refold/testonly:test_archives",
         "@absl//absl/cleanup",

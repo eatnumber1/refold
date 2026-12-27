@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -18,6 +19,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/hash/hash.h"
@@ -183,6 +185,7 @@ absl::StatusOr<Json> SurveyNested(Volumes volumes, int depth,
 struct HeldVolumes {
   struct Volume {
     uint64_t set = 0;
+    uint64_t size = 0;
     bedrock::FileDescriptor file;
   };
   std::vector<Volume> volumes;
@@ -228,8 +231,9 @@ absl::StatusOr<Json> MemberJson(MemberReport &member, int depth,
                IsRarVolume(*file)) {
       json["in_volume_set"] = true;
       held.bytes += member.size;
-      held.volumes.push_back(
-          {.set = member.volume_set, .file = *std::move(file)});
+      held.volumes.push_back({.set = member.volume_set,
+                              .size = member.size,
+                              .file = *std::move(file)});
     } else {
       ASSIGN_OR_RETURN(
           json["archive"],
@@ -429,20 +433,15 @@ class Blocks {
       absl::FunctionRef<bool(const Json &)> fits = [](const Json &) {
         return true;
       }) {
-    size_t index = count_++;
-    Json record = others_fit_ ? callbacks_.find_block(index) : Json();
+    Json record = callbacks_.find_block(count_);
     others_fit_ = others_fit_ && (record.is_null() || fits(record));
-    if (record.is_null() || !others_fit_) {
-      ASSIGN_OR_RETURN(record, survey());
-      RETURN_IF_ERROR(callbacks_.on_block(index, record));
-    }
-    retry_ = retry_ || Has(record, "retry");
-    all_read_ = all_read_ && record.contains("packed_blake3");
-    if (!all_read_) return record;
-    for (const Json &hash : record["packed_blake3"]) {
-      UpdateWithText(content_, hash);
-    }
-    return record;
+    return Take(others_fit_ ? std::move(record) : Json(), survey);
+  }
+
+  // Measures the next block, whether there is a record or not.
+  absl::StatusOr<Json> AddAnew(
+      absl::FunctionRef<absl::StatusOr<Json>()> survey) {
+    return Take(Json(), survey);
   }
 
   // Adds what they say together to the archive's record. The error is
@@ -464,6 +463,23 @@ class Blocks {
   }
 
  private:
+  // Counts the next block, and measures it if `record` is null.
+  absl::StatusOr<Json> Take(Json record,
+                            absl::FunctionRef<absl::StatusOr<Json>()> survey) {
+    size_t index = count_++;
+    if (record.is_null()) {
+      ASSIGN_OR_RETURN(record, survey());
+      RETURN_IF_ERROR(callbacks_.on_block(index, record));
+    }
+    retry_ = retry_ || Has(record, "retry");
+    all_read_ = all_read_ && record.contains("packed_blake3");
+    if (!all_read_) return record;
+    for (const Json &hash : record["packed_blake3"]) {
+      UpdateWithText(content_, hash);
+    }
+    return record;
+  }
+
   const bedrock::FileDescriptor &file_;
   const MeasureOptions &options_;
   SurveyCallbacks callbacks_;
@@ -600,8 +616,26 @@ absl::StatusOr<Json> SurveyZipGroup(const bedrock::FileDescriptor &file,
   return json;
 }
 
-// How many of the first `members` make the next group.
-size_t GroupSize(std::span<const ZipMember> members) {
+// For each member, how many of the members come before the end of the rar
+// archive that it is a volume of, or just before its own end if it is none.
+std::vector<size_t> VolumeSetEnds(std::span<const ZipMember> members) {
+  absl::flat_hash_map<uint64_t, size_t> last;
+  for (size_t i = 0; i < members.size(); ++i) {
+    if (members[i].volume_set != 0) last[members[i].volume_set] = i + 1;
+  }
+  std::vector<size_t> ends;
+  for (size_t i = 0; i < members.size(); ++i) {
+    uint64_t set = members[i].volume_set;
+    ends.push_back(set == 0 ? i + 1 : last[set]);
+  }
+  return ends;
+}
+
+// How many of the members from `begin` on make the next group. `ends` is of
+// VolumeSetEnds.
+size_t GroupSize(std::span<const ZipMember> all, std::span<const size_t> ends,
+                 size_t begin) {
+  std::span<const ZipMember> members = all.subspan(begin);
   uint64_t packed = 0;
   size_t count = 0;
   while (count < std::min(members.size(), kMostGrouped) &&
@@ -609,15 +643,14 @@ size_t GroupSize(std::span<const ZipMember> members) {
           members[count].packed_size <= kMostGroupedBytes - packed)) {
     packed += std::min(members[count++].packed_size, kMostGroupedBytes);
   }
-  // The volumes of one archive have to be in one group, if they follow each
-  // other. So many are only in a file that is made to harm.
+  // The volumes of one archive have to be in one group, whatever lies between
+  // them. So many members are only in a file that is made to harm.
   constexpr size_t kMostVolumes = 20 * kMostGrouped;
-  while (count < std::min(members.size(), kMostVolumes) &&
-         members[count].volume_set != 0 &&
-         members[count].volume_set == members[count - 1].volume_set) {
-    ++count;
+  size_t end = begin + count;
+  for (size_t i = begin; i < end; ++i) {
+    end = std::min(std::max(end, ends[i]), begin + kMostVolumes);
   }
-  return count;
+  return end - begin;
 }
 
 // Whether the record is of so many members.
@@ -639,9 +672,12 @@ absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
   }
   Blocks blocks(file, options, callbacks);
   size_t groups = 0;
-  for (std::span<const ZipMember> rest = archive->members; !rest.empty();) {
-    std::span<const ZipMember> group = rest.first(GroupSize(rest));
-    rest = rest.subspan(group.size());
+  std::vector<size_t> ends = VolumeSetEnds(archive->members);
+  for (size_t begin = 0; begin < archive->members.size();) {
+    std::span<const ZipMember> group =
+        std::span(archive->members)
+            .subspan(begin, GroupSize(archive->members, ends, begin));
+    begin += group.size();
     RETURN_IF_ERROR(
         blocks
             .Add([&] { return SurveyZipGroup(file, group, depth, options); },
@@ -663,6 +699,21 @@ absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
   return json;
 }
 
+// The rar archives whose volumes do not all lie in one block.
+absl::flat_hash_set<uint64_t> SetsInSeveralBlocks(const Archive7z &archive) {
+  absl::flat_hash_map<uint64_t, size_t> block_of;
+  absl::flat_hash_set<uint64_t> sets;
+  for (size_t i = 0; i < archive.blocks.size(); ++i) {
+    if (!archive.blocks[i].ok()) continue;
+    for (const Member &member : archive.blocks[i]->members) {
+      if (member.volume_set == 0) continue;
+      auto [found, is_new] = block_of.try_emplace(member.volume_set, i);
+      if (!is_new && found->second != i) sets.insert(member.volume_set);
+    }
+  }
+  return sets;
+}
+
 absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
                               uint64_t size, int depth,
                               const MeasureOptions &options,
@@ -679,42 +730,59 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
   }
   bool solid = false;
   bool encrypted = false;
+  absl::flat_hash_set<uint64_t> spread = SetsInSeveralBlocks(*archive);
+  HeldVolumes spread_volumes;
   Blocks blocks(file, options, callbacks);
   for (const absl::StatusOr<Block> &block : archive->blocks) {
+    bool has_spread = false;
     if (block.ok()) {
       solid = solid || block->members.size() > 1;
       encrypted =
           encrypted || absl::c_any_of(block->coders, [](const Coder &coder) {
             return coder.method == Method::kAes;
           });
+      has_spread = absl::c_any_of(block->members, [&](const Member &member) {
+        return spread.contains(member.volume_set);
+      });
     }
     if (depth > 0 && !TakeBlock(*options.allowance,
                                 block.ok() ? block->unpacked_size() : 0)) {
       blocks.PassOver();
       continue;
     }
+    auto survey = [&]() -> absl::StatusOr<Json> {
+      MeasureOptions one = options;
+      // One for all that is inside the outermost block.
+      MemberAllowance allowance = options.limits;
+      if (one.allowance == nullptr) one.allowance = &allowance;
+      one.spool.limit -= std::min(one.spool.limit, spread_volumes.bytes);
+      HeldVolumes held;
+      ASSIGN_OR_RETURN(Json json, SurveyBlock(file, block, depth, one, held));
+      auto others = std::ranges::stable_partition(
+          held.volumes, [&](const HeldVolumes::Volume &volume) {
+            return !spread.contains(volume.set);
+          });
+      for (HeldVolumes::Volume &volume : others) {
+        spread_volumes.bytes += volume.size;
+        spread_volumes.volumes.push_back(std::move(volume));
+      }
+      held.volumes.erase(others.begin(), others.end());
+      RETURN_IF_ERROR(SurveyHeldVolumes(held, depth, one, json));
+      return json;
+    };
+    // An earlier run's copies of the volumes are gone.
     RETURN_IF_ERROR(
-        blocks
-            .Add([&]() -> absl::StatusOr<Json> {
-              MeasureOptions one = options;
-              // One for all that is inside the outermost block.
-              MemberAllowance allowance = options.limits;
-              if (one.allowance == nullptr) {
-                one.allowance = &allowance;
-              }
-              HeldVolumes held;
-              ASSIGN_OR_RETURN(Json json,
-                               SurveyBlock(file, block, depth, one, held));
-              RETURN_IF_ERROR(SurveyHeldVolumes(held, depth, one, json));
-              return json;
-            })
-            .status());
+        (has_spread ? blocks.AddAnew(survey) : blocks.Add(survey)).status());
   }
   const ArchiveFacts &facts = archive->facts;
   Json json = ArchiveJson("7z", facts, archive->blocks.size(),
                           size - (facts.packed_end - facts.packed_begin));
   json["solid"] = solid;
   json["encrypted"] = encrypted;
+  MeasureOptions rest = options;
+  MemberAllowance allowance = options.limits;
+  if (rest.allowance == nullptr) rest.allowance = &allowance;
+  RETURN_IF_ERROR(SurveyHeldVolumes(spread_volumes, depth, rest, json));
   RETURN_IF_ERROR(blocks.Finish(facts, size, json));
   return json;
 }
@@ -770,6 +838,7 @@ std::string_view ReasonNotToUnpack(const RarArchive &archive) {
     if (member.dictionary > kLargestDictionary) {
       return "RAR dictionary over 64 MiB";
     }
+    if (archive.has_metadata) return "RAR archive metadata";
     if (member.unknown_size) return "RAR member of unknown size";
   }
   return "";
@@ -787,14 +856,16 @@ class StreamSurvey {
  public:
   // `rar` is null for a tar archive. `options` must have an allowance. All
   // must outlive it.
-  StreamSurvey(Volumes volumes, const RarArchive *absl_nullable rar, int depth,
+  StreamSurvey(Volumes volumes, uint64_t size,
+               const RarArchive *absl_nullable rar, int depth,
                const MeasureOptions &options)
       : volumes_(volumes),
         rar_(rar),
         depth_(depth),
         options_(options),
         scanner_({}, options.spool, *options.allowance),
-        buffer_(kReadSize) {}
+        buffer_(kReadSize),
+        tar_left_(size) {}
 
   // The error is kCancelled.
   absl::StatusOr<Json> Run() {
@@ -811,23 +882,25 @@ class StreamSurvey {
           reason, absl::UnimplementedError("libarchive cannot unpack it")));
       return std::move(json_);
     }
-    absl::StatusOr<std::unique_ptr<LibarchiveReader>> reader =
-        LibarchiveReader::Create(
-            volumes_, rar_ == nullptr ? StreamFormat::kTar : StreamFormat::kRar,
-            *options_.stop);
-    absl::Status end = reader.status();
-    if (reader.ok()) {
-      reader_ = *std::move(reader);
-      end = ReadMembers();
+    absl::Status end;
+    std::optional<std::vector<std::string>> hashes = std::vector<std::string>();
+    std::vector<RarArchive::Run> runs = {RarArchive::Run()};
+    if (rar_ != nullptr) runs = rar_->runs;
+    for (size_t i = 0; i < runs.size(); ++i) {
+      bool is_last = i + 1 == runs.size();
+      size_t next = is_last ? volumes_.size() : runs[i + 1].volume;
+      size_t members_end = 0;
+      if (rar_ != nullptr) {
+        members_end = is_last ? rar_->members.size() : runs[i + 1].member;
+      }
+      absl::Status status =
+          ReadRun(volumes_.subspan(runs[i].volume, next - runs[i].volume),
+                  members_end, hashes);
+      if (absl::IsCancelled(status)) return status;
+      end.Update(status);
     }
-    if (absl::IsCancelled(end)) return end;
     RETURN_IF_ERROR(SurveyHeldVolumes(held_, depth_, options_, json_));
-    if (reader_ != nullptr) {
-      absl::StatusOr<std::vector<std::string>> hashes = reader_->HashVolumes();
-      if (absl::IsCancelled(hashes.status())) return hashes.status();
-      if (hashes.ok()) json_["packed_blake3"] = *hashes;
-      end.Update(hashes.status());
-    }
+    if (hashes.has_value()) json_["packed_blake3"] = *std::move(hashes);
     Finish(end);
     return std::move(json_);
   }
@@ -846,6 +919,64 @@ class StreamSurvey {
       decode_ += *end - *begin - (reader_->hash_clocks() - hash_begin);
     }
     return result;
+  }
+
+  // Reads these volumes, whose members end before `members_end`, and adds their
+  // hashes. If it cannot, there are none. An error but kCancelled is why not
+  // all members were read.
+  absl::Status ReadRun(Volumes volumes, size_t members_end,
+                       std::optional<std::vector<std::string>> &hashes) {
+    absl::StatusOr<std::unique_ptr<LibarchiveReader>> reader =
+        LibarchiveReader::Create(
+            volumes, rar_ == nullptr ? StreamFormat::kTar : StreamFormat::kRar,
+            *options_.stop);
+    absl::Status end = reader.status();
+    if (reader.ok()) {
+      reader_ = *std::move(reader);
+      end = ReadMembers();
+    }
+    if (absl::IsCancelled(end)) return end;
+    if (rar_ != nullptr) {
+      // libarchive also takes some damage for the end.
+      uint64_t left = 0;
+      for (; index_ < members_end; ++index_) {
+        const RarMember &member = rar_->members[index_];
+        if (!member.directory && member.unpacked_size > 0) ++left;
+      }
+      if (left > 0) {
+        failed_["not reached"] += left;
+        end.Update(absl::DataLossError("The archive seemed to end too early"));
+      }
+      index_ = members_end;
+    }
+    if (!reader.ok()) {
+      hashes.reset();
+      return end;
+    }
+    absl::StatusOr<std::vector<std::string>> more = reader_->HashVolumes();
+    if (absl::IsCancelled(more.status())) return more.status();
+    end.Update(more.status());
+    if (!more.ok()) {
+      hashes.reset();
+    } else if (hashes.has_value()) {
+      absl::c_move(*more, std::back_inserter(*hashes));
+    }
+    if (rar_ == nullptr && end.ok() && reader_->bytes_after_end() > 0) {
+      json_["bytes_after_end"] = reader_->bytes_after_end();
+    }
+    return end;
+  }
+
+  // Whether so much may be unpacked. The holes of a sparse file are in no
+  // byte of the archive, so what is longer than that is taken from the
+  // allowance.
+  bool TakeMember(uint64_t size) {
+    if (rar_ != nullptr) return true;
+    uint64_t real = std::min(size, tar_left_);
+    if (size - real > options_.allowance->bytes) return false;
+    tar_left_ -= real;
+    options_.allowance->bytes -= size - real;
+    return true;
   }
 
   // OK if it came to the end of the archive.
@@ -873,11 +1004,14 @@ class StreamSurvey {
       std::u16string name((*entry)->name.begin(), (*entry)->name.end());
       AddFacts(**entry, name);
       if (!(*entry)->regular || (*entry)->size == 0) continue;
+      if (!TakeMember((*entry)->size)) {
+        ++failed_["sparse and too large"];
+        continue;
+      }
       absl::Status status = ReadMember(**entry, name, found);
       if (absl::IsCancelled(status)) return status;
       if (status.ok()) continue;
-      bool encrypted =
-          (*entry)->encrypted || (found != nullptr && found->encrypted);
+      bool encrypted = found != nullptr && found->encrypted;
       ++failed_[encrypted ? "encrypted" : ReasonOf(status)];
       if (!reader_->can_go_on()) return status;
     }
@@ -888,7 +1022,8 @@ class StreamSurvey {
                           const RarMember *absl_nullable found) {
     // libarchive would unpack some of them as if they were not, and stop at the
     // nonsense. Without a read, it passes over them.
-    if (entry.encrypted || (found != nullptr && found->encrypted)) {
+    // Its own mark is also on the member after one that several volumes share.
+    if (found != nullptr && found->encrypted) {
       return absl::UnimplementedError("Encrypted");
     }
     if (found != nullptr && IsOldMethod(*found)) {
@@ -898,9 +1033,7 @@ class StreamSurvey {
                                             .crc32 = {},
                                             .name_end = NameEnd(name),
                                             .volume_set = VolumeSet(name)}};
-    // That of an encrypted member is changed by the key.
-    if (found != nullptr && found->unpacked_size == entry.size &&
-        !found->encrypted) {
+    if (found != nullptr && found->unpacked_size == entry.size) {
       members[0].crc32 = found->crc32;
     }
     scanner_.Begin(members, held_.bytes);
@@ -933,6 +1066,7 @@ class StreamSurvey {
   void AddFacts(const StreamEntry &entry, const std::u16string &name) {
     ++facts_.files;
     if (entry.directory) ++facts_.directories;
+    if (entry.link) ++links_;
     if (entry.regular && entry.size == 0) ++facts_.empty_files;
     if (entry.modification_time) ++facts_.with_modification_time;
     if (entry.attributes) ++facts_.with_attributes;
@@ -942,6 +1076,7 @@ class StreamSurvey {
 
   void Finish(const absl::Status &end) {
     json_["member_count"] = members_;
+    if (links_ > 0) json_["links"] = links_;
     json_["unpacked"] = unpacked_;
     json_["packed"] = rar_ == nullptr ? unpacked_ : rar_->packed_bytes;
     json_["checked"] = scanner_.checked_bytes();
@@ -969,15 +1104,6 @@ class StreamSurvey {
     AddMoreMembers(scanner_.unopened(), scanner_.TakeMoreMembers(), json_);
     if (!end.ok()) {
       json_.update(Failure(ReasonOf(end), end));
-      if (rar_ != nullptr) {
-        for (const RarMember &member :
-             std::span(rar_->members)
-                 .subspan(std::min(index_, rar_->members.size()))) {
-          if (!member.directory && member.unpacked_size > 0) {
-            ++failed_["not reached"];
-          }
-        }
-      }
     }
     for (const auto &[reason, count] : failed_) {
       json_["failed_members"][reason] = count;
@@ -1000,7 +1126,10 @@ class StreamSurvey {
   ArchiveFacts facts_;
   absl::flat_hash_set<size_t> names_;
   uint64_t members_ = 0;
+  uint64_t links_ = 0;
   uint64_t unpacked_ = 0;
+  // Bytes of a tar archive that no member was longer than.
+  uint64_t tar_left_ = 0;
   absl::btree_map<std::string, uint64_t> failed_;
   Clocks decode_;
 };
@@ -1026,7 +1155,7 @@ absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
       MemberAllowance allowance = options.limits;
       MeasureOptions one = options;
       if (one.allowance == nullptr) one.allowance = &allowance;
-      return StreamSurvey(volumes, rar, depth, one).Run();
+      return StreamSurvey(volumes, size, rar, depth, one).Run();
     }));
   }
   ArchiveFacts facts;

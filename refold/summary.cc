@@ -91,6 +91,9 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   if (Has(archive, "reason")) {
     ++totals.failures[TextIn(archive, "reason")].first;
   }
+  for (const Json &set : archive.value("volume_sets", Json::array())) {
+    AddNested(set);
+  }
   if (uint64_t blocks = NumberIn(archive, "unmeasured_blocks"); blocks > 0) {
     totals.failures["too many blocks inside"].second += blocks;
   }
@@ -175,6 +178,9 @@ void Summary::AddBlockTo(Totals &totals, const Json &block) {
   }
   if (NumberIn(block, "unopened_members") > 0) {
     ++totals.failures["too many archives and CD images inside"].second;
+  }
+  if (NumberIn(block, "bytes_after_end") > 0) {
+    ++totals.failures["bytes after the end of a tar archive"].second;
   }
   uint64_t unpacked = NumberIn(block, "unpacked");
   ++totals.blocks;

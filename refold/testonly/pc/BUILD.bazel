@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//third_party/debian:guest_rootfs.bzl", "guest_rootfs")
+load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":packages.bzl", "debian_tar")
-load(":pc.bzl", "dos_run")
+load(":pc.bzl", "dos_run", "windows_run")
 
 package(
     default_testonly = True,
@@ -21,6 +22,34 @@ guest_rootfs(
     epoch = _EPOCH,
     packages = ":dos_packages",
     size = "1500M",
+)
+
+debian_tar(
+    name = "windows_64_bit_packages",
+    packages = "@windows_packages//:packages",
+)
+
+# Those, and in Wine's own directory the 32-bit half of it.
+run_in_directory(
+    name = "windows_packages",
+    srcs = [
+        ":windows_64_bit_packages",
+        "@wine_32_bit//file",
+    ],
+    out = "windows_packages.tar",
+    steps = [
+        ["run", "$(execpath @libarchive//tar:bsdtar)", "-xf", "{root}/$(execpath @wine_32_bit//file)", "data.tar.xz"],
+        ["run", "$(execpath @libarchive//tar:bsdtar)", "-cf", "wine32.tar", "--include=./usr/lib/i386-linux-gnu/wine/i386-windows/*", "-s", ",i386-linux-gnu,x86_64-linux-gnu,", "@data.tar.xz"],
+        ["run", "$(execpath @libarchive//tar:bsdtar)", "-cf", "{out}", "@{root}/$(execpath :windows_64_bit_packages)", "@wine32.tar"],
+    ],
+    tools = ["@libarchive//tar:bsdtar"],
+)
+
+guest_rootfs(
+    name = "windows",
+    epoch = _EPOCH,
+    packages = ":windows_packages",
+    size = "4G",
 )
 
 # PKZIP's switches for the most, the usual, fast and the fastest compression,
@@ -48,5 +77,59 @@ dos_run(
     outs = [
         "PKZIP_%s.ZIP" % switch[2:].upper()
         for switch in _LEVELS
+    ],
+)
+
+# WinZip's switches: Deflate from the most compression to the least, none,
+# Deflate64, bzip2, LZMA, PPMd, Zstandard and XZ.
+_WINZIP_METHODS = [
+    "-ex",
+    "-en",
+    "-ef",
+    "-es",
+    "-e0",
+    "-ee",
+    "-eb",
+    "-el",
+    "-ep",
+    "-et",
+    "-eq",
+]
+
+# The same text twice, too far apart for Deflate to see it. Without that, a zip
+# of WinZip's is no larger than what its members and the record take, and recompress
+# leaves it as it is.
+run_in_directory(
+    name = "twice",
+    srcs = ["//refold/testonly:text.txt"],
+    out = "twice.tar",
+    steps = [
+        ["copy", "first.txt", "$(execpath //refold/testonly:text.txt)"],
+        ["copy", "second.txt", "$(execpath //refold/testonly:text.txt)"],
+        ["run", "$(execpath @libarchive//tar:bsdtar)", "--uid=0", "--gid=0", "--uname=", "--gname=", "-cf", "{out}", "first.txt", "second.txt"],
+    ],
+    tools = ["@libarchive//tar:bsdtar"],
+)
+
+# A zip for each method of WinZip. It is not registered, so each run of wzzip
+# asks for a key.
+windows_run(
+    name = "winzip_zips",
+    commands = [
+        "start /wait msiexec /i winzip.msi /qn",
+        "start /wait msiexec /i addon.msi /qn",
+    ] + [
+        "\"C:\\Program Files\\WinZip\\wzzip.exe\" %s winzip_%s.zip twice.tar noise.bin" % (switch, switch[2:])
+        for switch in _WINZIP_METHODS
+    ],
+    files = {
+        "addon.msi": "@winzip_command_line//file",
+        "noise.bin": "//refold/testonly:noise.bin",
+        "twice.tar": ":twice.tar",
+        "winzip.msi": "@winzip//file",
+    },
+    outs = [
+        "winzip_%s.zip" % switch[2:]
+        for switch in _WINZIP_METHODS
     ],
 )

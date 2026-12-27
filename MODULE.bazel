@@ -284,7 +284,7 @@ http_archive(
     urls = ["https://github.com/deus-libri/preflate/archive/609eefaa96ac6c51d7b1a3fb29e0ed94d0f3623e.tar.gz"],
 )
 
-# The programs of the guest that runs DOS programs
+# The programs of the guests that run DOS and Windows programs
 # (refold/testonly/pc/README.md).
 apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
 apt.sources_list(
@@ -303,7 +303,19 @@ apt.install(
     ],
     suites = ["trixie"],
 )
-use_repo(apt, "dos_packages")
+apt.install(
+    dependency_set = "windows_packages",
+    packages = [
+        "bash",
+        "bsdutils",
+        "coreutils",
+        "mount",
+        "wine",
+        "wine64",
+    ],
+    suites = ["trixie"],
+)
+use_repo(apt, "dos_packages", "windows_packages")
 
 # PKWARE's PKZIP 2.04g for DOS (refold/testonly/pc/README.md). A zip.
 http_archive(
@@ -312,4 +324,30 @@ http_archive(
     sha256 = "004b48f1cdfe0f31888d213e94ae3997aa5fc02bed8a2d75addaf34ae02d1024",
     type = "zip",
     urls = ["https://downloads.sourceforge.net/project/freexp/tools/Packer/PK204G.EXE"],
+)
+
+# The 32-bit half of windows_packages' Wine. It isn't one of them, because that
+# would bring in the 32-bit form of every library that it needs under Linux, and
+# Wine runs 32-bit Windows programs without those.
+http_file(
+    name = "wine_32_bit",
+    downloaded_file_path = "libwine_i386.deb",
+    sha256 = "fef4802a6553a17eaa40003333a86fc697440d1d21c5824f2dbd1c444f01527b",
+    urls = ["https://snapshot.debian.org/archive/debian/20261006T082722Z/pool/main/w/wine/libwine_10.0~repack-6_i386.deb"],
+)
+
+# WinZip and its command line programs, from WinZip's own site
+# (refold/testonly/pc/README.md).
+http_file(
+    name = "winzip",
+    downloaded_file_path = "winzip.msi",
+    sha256 = "ab9c1f43c464a11ae2dcfc21b416103fd8c3dd33674f4068a3c0577763d40f26",
+    urls = ["https://download.winzip.com/winzip175-64.msi"],
+)
+
+http_file(
+    name = "winzip_command_line",
+    downloaded_file_path = "wzcline.msi",
+    sha256 = "6cacf9d42e2663c41e5a2d89ff7466f5d43b714919caa6505155537b2c559c80",
+    urls = ["https://download.winzip.com/wzcline60-64.msi"],
 )

@@ -103,6 +103,7 @@ TEST_P(ChdmanTest, RefoldReadsItsFile) {
   ASSERT_OK_AND_ASSIGN(std::string refolds,
                        bedrock::ReadFileToString(PathOf("refold.chd")));
   EXPECT_THAT(refolds.substr(64, 40), ElementsAreArray(chdmans.substr(64, 40)));
+  EXPECT_LE(refolds.size(), chdmans.size());
 }
 
 }  // namespace

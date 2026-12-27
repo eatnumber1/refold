@@ -23,6 +23,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -43,7 +44,9 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
+using ::testing::Each;
 using ::testing::ElementsAreArray;
+using ::testing::Gt;
 
 using Image = std::vector<uint8_t>;
 using TrackType = CdSheet::TrackType;
@@ -157,21 +160,79 @@ TEST(ChdTest, StoresARepeatedHunkOnce) {
   EXPECT_TRUE(read == image);
 }
 
+// Opens `chd` with libchdr alone, which closes neither the stream nor the file
+// behind it.
+struct Decoder {
+  struct CloseStream {
+    void operator()(FILE *opened) const { fclose(opened); }
+  };
+  struct CloseChd {
+    void operator()(chd_file *opened) const { chd_close(opened); }
+  };
+  std::unique_ptr<FILE, CloseStream> stream;
+  std::unique_ptr<chd_file, CloseChd> file;
+};
+
+absl::StatusOr<Decoder> OpenWithLibchdr(const Chd &chd) {
+  Decoder decoder;
+  std::string path =
+      absl::StrCat("/proc/self/fd/", bedrock::DescriptorNumber(chd.file));
+  decoder.stream.reset(fopen(path.c_str(), "rb"));
+  if (decoder.stream == nullptr) return absl::ErrnoToStatus(errno, path);
+  chd_file *file = nullptr;
+  chd_error error =
+      chd_open_file(decoder.stream.get(), CHD_OPEN_READ, nullptr, &file);
+  if (error != CHDERR_NONE) return absl::DataLossError(chd_error_string(error));
+  decoder.file.reset(file);
+  return decoder;
+}
+
+TEST(ChdTest, EachCodecIsTheSmallestForSomeData) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
+  ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
+  ASSERT_OK_AND_ASSIGN(Decoder decoder, OpenWithLibchdr(chd));
+  const chd_header &header = *chd_get_header(decoder.file.get());
+  // The map has 12 bytes for each hunk, the first of them its codec.
+  std::array<int, 16> uses{};
+  for (size_t i = 0; i < header.totalhunks; ++i) {
+    ++uses[bedrock::SpanOf(header.rawmap, header.totalhunks * 12)[i * 12] % 16];
+  }
+  EXPECT_THAT(std::span(uses).first(3), Each(Gt(0)));
+}
+
+TEST(ChdTest, AHunkOfDataAndMusicSurvivesAsFlac) {
+  // Four sectors of data, which have a sync pattern and an ECC, then four of
+  // music, which only FLAC makes much smaller.
+  Image image;
+  for (uint8_t i = 0; i < 4; ++i) {
+    std::array<uint8_t, kCdSectorBytes> sector;
+    Image payload(CdPayloadBytes(CdSectorKind::kMode1));
+    ASSERT_THAT(RebuildCdSector(CdSectorKind::kMode1, CdAddress{0, 2, i},
+                                payload, sector),
+                IsOk());
+    image.insert(image.end(), sector.begin(), sector.end());
+  }
+  ASSERT_OK_AND_ASSIGN(FakeDisc music, LoadDisc("hidden_track"));
+  image.insert(image.end(), &music.image[30 * kCdSectorBytes],
+               &music.image[34 * kCdSectorBytes]);
+  std::vector<ChdTrack> tracks = {
+      {.type = TrackType::kMode1, .sector_bytes = 2352, .sectors = 4},
+      {.type = TrackType::kAudio, .sector_bytes = 2352, .sectors = 4}};
+  ASSERT_OK_AND_ASSIGN(Chd chd, Write(tracks, image));
+  ASSERT_OK_AND_ASSIGN(Decoder decoder, OpenWithLibchdr(chd));
+  EXPECT_EQ(chd_get_header(decoder.file.get())->rawmap[0], 2);
+
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  Image read(image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == image);
+}
+
 TEST(ChdTest, TheHeaderHasTheHashOfTheFrames) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  // Read with nothing of refold's: libchdr closes neither `stream` nor the
-  // file behind it.
-  struct CloseStream {
-    void operator()(FILE *stream) const { fclose(stream); }
-  };
-  std::string path =
-      absl::StrCat("/proc/self/fd/", bedrock::DescriptorNumber(chd.file));
-  std::unique_ptr<FILE, CloseStream> stream(fopen(path.c_str(), "rb"));
-  ASSERT_NE(stream, nullptr);
-  chd_file *file = nullptr;
-  ASSERT_EQ(chd_open_file(stream.get(), CHD_OPEN_READ, nullptr, &file),
-            CHDERR_NONE);
+  ASSERT_OK_AND_ASSIGN(Decoder decoder, OpenWithLibchdr(chd));
+  chd_file *file = decoder.file.get();
   chd_header header = *chd_get_header(file);
   EXPECT_EQ(header.version, 5);
   // 36 + 20 + 92 + 16 frames with what fills up each track, half a hunk more
@@ -188,7 +249,6 @@ TEST(ChdTest, TheHeaderHasTheHashOfTheFrames) {
         &sha1, hunk.data(),
         std::min<uint64_t>(hunk.size(), header.logicalbytes - i * hunk.size()));
   }
-  chd_close(file);
   std::array<uint8_t, SHA1_DIGEST_SIZE> digest;
   Sha1_Final(&sha1, digest.data());
   EXPECT_THAT(header.rawsha1, ElementsAreArray(digest));

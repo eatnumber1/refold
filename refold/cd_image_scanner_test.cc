@@ -5,8 +5,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status_matchers.h"
@@ -52,7 +54,7 @@ std::span<uint8_t, kCdSectorBytes> Append(Image &image, CdSectorKind kind,
 
 absl::StatusOr<CdImageCounts> Scan(std::span<const uint8_t> image,
                                    size_t piece = 100'000) {
-  CdImageScanner scanner(image.size());
+  CdImageScanner scanner;
   while (!image.empty()) {
     std::span<const uint8_t> part = image.first(std::min(piece, image.size()));
     RETURN_IF_ERROR(scanner.Update(part));
@@ -69,8 +71,10 @@ TEST(MayBeRawCdImageTest, GoesByTheSyncPatternOrTheName) {
   std::array<uint8_t, 16> other{};
   EXPECT_FALSE(MayBeRawCdImage(other, 2352, "track.iso"));
   EXPECT_TRUE(MayBeRawCdImage(other, size_t{2352} * 10, "track.bin"));
-  EXPECT_TRUE(MayBeRawCdImage(other, size_t{2448} * 10, "DISC.IMG"));
+  EXPECT_TRUE(MayBeRawCdImage(other, size_t{2352} * 10, "DISC.IMG"));
   EXPECT_FALSE(MayBeRawCdImage(other, 2353, "track.bin"));
+  // Sectors of 2048 bytes that are also whole ones of 2368.
+  EXPECT_FALSE(MayBeRawCdImage(other, size_t{2048} * 37, "disc.img"));
   EXPECT_FALSE(MayBeRawCdImage({}, 0, "track.bin"));
 }
 
@@ -162,7 +166,7 @@ TEST(CdImageScannerTest, MeasuresAudio) {
   EXPECT_EQ(noisy.silent_sectors, 0);
   EXPECT_GT(noisy.flac_bytes, noise.size());
 
-  // Loud but smooth in 16-bit little-endian samples only.
+  // Smooth in 16-bit little-endian samples only.
   Image ramp;
   for (size_t i = 0; i < noise.size() / 4; ++i) {
     for (int channel = 0; channel < 2; ++channel) {
@@ -172,40 +176,98 @@ TEST(CdImageScannerTest, MeasuresAudio) {
   }
   ASSERT_OK_AND_ASSIGN(CdImageCounts smooth, Scan(ramp));
   EXPECT_LT(smooth.flac_bytes, ramp.size() / 20);
+  EXPECT_EQ(smooth.big_endian_sectors, 0);
+
+  Image swapped = ramp;
+  for (size_t i = 0; i < swapped.size(); i += 2) {
+    std::swap(swapped[i], swapped[i + 1]);
+  }
+  ASSERT_OK_AND_ASSIGN(CdImageCounts big_endian, Scan(swapped));
+  EXPECT_EQ(big_endian.big_endian_sectors, 100);
 }
 
 TEST(CdImageScannerTest, FindsSubchannelData) {
   for (size_t extra : {size_t{16}, size_t{96}}) {
     SCOPED_TRACE(extra);
+    // As many sectors as make the size one of whole 2352-byte sectors too,
+    // the last one of audio.
     Image image;
-    for (size_t i = 0; i < 3; ++i) {
-      Append(image, CdSectorKind::kMode1, InPlace(i));
-      image.resize(image.size() + extra, i == 1 ? 1 : 0);
+    for (size_t i = 0; i < 147; ++i) {
+      if (i < 146) {
+        Append(image, CdSectorKind::kMode1, InPlace(i));
+      } else {
+        image.resize(image.size() + kCdSectorBytes);
+      }
+      image.resize(image.size() + extra, i < 145 ? 1 : 0);
     }
     ASSERT_OK_AND_ASSIGN(CdImageCounts counts, Scan(image));
     EXPECT_EQ(counts.stride, 2352 + extra);
-    EXPECT_EQ(counts.mode1.exact, 3);
+    EXPECT_EQ(counts.mode1.exact, 146);
+    EXPECT_EQ(counts.audio_sectors, 1);
+    EXPECT_EQ(counts.addresses_in_place, 146);
     EXPECT_EQ(counts.empty_subchannels, 2);
   }
-  // Without a data sector in front the size decides.
-  ASSERT_OK_AND_ASSIGN(CdImageCounts counts, Scan(Image(size_t{2448} * 5)));
-  EXPECT_EQ(counts.stride, 2448);
-  EXPECT_EQ(counts.audio_sectors, 5);
+}
+
+// Data, audio that is not silent, and data again, `extra` bytes after each.
+Image MixedMode(size_t extra) {
+  std::mt19937 random(1);
+  Image image;
+  for (size_t i = 0; i < 30; ++i) {
+    if (i < 10 || i >= 20) {
+      Append(image, CdSectorKind::kMode1, InPlace(i));
+    } else {
+      for (size_t j = 0; j < kCdSectorBytes; ++j) {
+        image.push_back(static_cast<uint8_t>(random() % 8));
+      }
+    }
+    image.resize(image.size() + extra, 0xAA);
+  }
+  return image;
+}
+
+TEST(CdImageScannerTest, GoesOnAfterTheAudioOfAMixedDisc) {
+  ASSERT_OK_AND_ASSIGN(CdImageCounts counts, Scan(MixedMode(0)));
+  EXPECT_EQ(counts.audio_sectors, 10);
+  EXPECT_EQ(counts.mode1.exact, 20);
+  EXPECT_EQ(counts.addresses_in_place, 20);
+  EXPECT_EQ(counts.address_jumps, 0);
+
+  // Only the audio is in the FLAC stream, not the subchannel data.
+  ASSERT_OK_AND_ASSIGN(CdImageCounts with_subchannel, Scan(MixedMode(96)));
+  EXPECT_EQ(with_subchannel.flac_bytes, counts.flac_bytes);
+  Image audio = MixedMode(0);
+  ASSERT_OK_AND_ASSIGN(
+      CdImageCounts alone,
+      Scan(std::span(audio).subspan(10 * kCdSectorBytes, 10 * kCdSectorBytes)));
+  EXPECT_EQ(alone.flac_bytes, counts.flac_bytes);
+}
+
+TEST(CdImageScannerTest, CanBeMoved) {
+  Image image = MixedMode(0);
+  std::span<const uint8_t> bytes = image;
+  ASSERT_OK_AND_ASSIGN(CdImageCounts whole, Scan(image));
+  std::optional<CdImageScanner> first(std::in_place);
+  ASSERT_THAT(first->Update(bytes.first(15 * kCdSectorBytes)), IsOk());
+  CdImageScanner second = *std::move(first);
+  first.reset();
+  ASSERT_THAT(second.Update(bytes.subspan(15 * kCdSectorBytes)), IsOk());
+  ASSERT_OK_AND_ASSIGN(CdImageCounts counts, second.Finish());
+  EXPECT_EQ(counts, whole);
 }
 
 TEST(CdImageScannerTest, TheSizeOfThePiecesDoesNotMatter) {
-  Image image;
-  for (size_t i = 0; i < 4; ++i) {
-    Append(image, CdSectorKind::kMode1, InPlace(i));
-  }
-  image.resize(image.size() + kCdSectorBytes + 10);
-  for (size_t piece : {size_t{1}, size_t{2351}, size_t{2353}, image.size()}) {
-    SCOPED_TRACE(piece);
-    ASSERT_OK_AND_ASSIGN(CdImageCounts counts, Scan(image, piece));
-    EXPECT_EQ(counts.sectors, 5);
-    EXPECT_EQ(counts.mode1.exact, 4);
-    EXPECT_EQ(counts.audio_sectors, 1);
-    EXPECT_EQ(counts.trailing_bytes, 10);
+  for (size_t extra : {size_t{0}, size_t{16}, size_t{96}}) {
+    Image image = MixedMode(extra);
+    image.resize(image.size() + 10);
+    ASSERT_OK_AND_ASSIGN(CdImageCounts whole, Scan(image, image.size()));
+    EXPECT_EQ(whole.sectors, 30);
+    EXPECT_EQ(whole.trailing_bytes, 10);
+    for (size_t piece : {size_t{1}, size_t{2351}, size_t{2353}}) {
+      SCOPED_TRACE(piece);
+      ASSERT_OK_AND_ASSIGN(CdImageCounts counts, Scan(image, piece));
+      EXPECT_EQ(counts, whole);
+    }
   }
 }
 

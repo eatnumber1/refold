@@ -22,8 +22,8 @@
 namespace refold {
 
 // Whether a file is worth scanning: it begins with the sync pattern of a data
-// sector, or it is whole sectors long and `name` ends in .bin or .img. Audio
-// has nothing of its own to be recognised by.
+// sector, or it is whole 2352-byte sectors long and `name` ends in .bin or
+// .img. Audio has nothing of its own to be recognised by.
 bool MayBeRawCdImage(std::span<const uint8_t> front, uint64_t size,
                      std::string_view name);
 
@@ -36,11 +36,14 @@ struct CdCodedCounts {
   uint64_t wrong_ecc = 0;
   uint64_t wrong_edc_and_ecc = 0;
   uint64_t wrong_zeros = 0;
+
+  bool operator==(const CdCodedCounts &) const = default;
 };
 
 struct CdImageCounts {
   // From one sector to the next: 2352, and 96 or 16 more if each sector is
-  // followed by subchannel data.
+  // followed by subchannel data. That is only found out if the file begins
+  // with two data sectors.
   uint64_t stride = 0;
   uint64_t sectors = 0;
   // After the last whole sector.
@@ -50,6 +53,9 @@ struct CdImageCounts {
   uint64_t audio_sectors = 0;
   // Those of them that are all zeros.
   uint64_t silent_sectors = 0;
+  // Those of them that are at least twice as smooth with the bytes of each
+  // sample swapped: big-endian audio. flac_bytes takes them as they are.
+  uint64_t big_endian_sectors = 0;
   // All of them as one FLAC stream at libFLAC's default level.
   uint64_t flac_bytes = 0;
 
@@ -75,15 +81,14 @@ struct CdImageCounts {
 
   // Sectors whose subchannel data is all zeros, where the stride has any.
   uint64_t empty_subchannels = 0;
+
+  bool operator==(const CdImageCounts &) const = default;
 };
 
 class CdImageScanner {
  public:
-  // `size` is that of the file. It only decides the stride of an image that
-  // does not begin with a data sector.
-  explicit CdImageScanner(uint64_t size) : size_(size) {}
-
-  // The next bytes of the file, as many as there are.
+  // The next bytes of the file, as many as there are. The scanner is of no
+  // more use after an error, which only libFLAC can cause.
   absl::Status Update(std::span<const uint8_t> data);
 
   // After the last bytes.
@@ -101,7 +106,6 @@ class CdImageScanner {
   absl::Status ScanAudio(CdSector sector);
   void ScanAddress(const CdAddress &address);
 
-  uint64_t size_;
   CdImageCounts counts_;
   std::vector<uint8_t> buffer_;
   // Of the last address that was BCD: how far it was from its position.

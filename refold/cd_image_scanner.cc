@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -31,6 +32,7 @@ constexpr size_t kStrideFront = kStrides.back() + kCdSync.size();
 
 constexpr unsigned kChannels = 2;
 constexpr unsigned kSamples = kCdSectorBytes / 4;
+using Samples = std::array<FLAC__int32, size_t{kChannels} * kSamples>;
 
 // 75 frames to a second (ECMA-130, section 14.2). The first sector of the
 // program area has the address 00:02:00.
@@ -42,14 +44,11 @@ bool HasSyncAt(std::span<const uint8_t> front, size_t offset) {
          absl::c_equal(front.subspan(offset, kCdSync.size()), kCdSync);
 }
 
-size_t StrideOf(std::span<const uint8_t> front, uint64_t size) {
+size_t StrideOf(std::span<const uint8_t> front) {
   if (HasSyncAt(front, 0)) {
     for (size_t stride : kStrides) {
       if (HasSyncAt(front, stride)) return stride;
     }
-  }
-  for (size_t stride : kStrides) {
-    if (size % stride == 0) return stride;
   }
   return kCdSectorBytes;
 }
@@ -124,6 +123,25 @@ FLAC__StreamEncoderWriteStatus CountWritten(
   return FLAC__STREAM_ENCODER_WRITE_STATUS_OK;
 }
 
+// The samples of an audio sector whose low bytes are at `low` in each pair.
+Samples SamplesOf(CdSector sector, size_t low) {
+  Samples samples;
+  for (size_t i = 0; i < samples.size(); ++i) {
+    samples[i] = static_cast<int16_t>(sector[2 * i + low] |
+                                      unsigned{sector[2 * i + 1 - low]} << 8);
+  }
+  return samples;
+}
+
+// The sum of the steps from each sample to the next of its channel.
+int64_t Roughness(const Samples &samples) {
+  int64_t sum = 0;
+  for (size_t i = kChannels; i < samples.size(); ++i) {
+    sum += std::abs(samples[i] - samples[i - kChannels]);
+  }
+  return sum;
+}
+
 absl::Status EncoderError(const FLAC__StreamEncoder &encoder) {
   return absl::InternalError(absl::StrCat(
       "libFLAC: ", FLAC__stream_encoder_get_resolved_state_string(&encoder)));
@@ -134,12 +152,9 @@ absl::Status EncoderError(const FLAC__StreamEncoder &encoder) {
 bool MayBeRawCdImage(std::span<const uint8_t> front, uint64_t size,
                      std::string_view name) {
   if (HasSyncAt(front, 0)) return true;
-  if (size == 0 || (!absl::EndsWithIgnoreCase(name, ".bin") &&
-                    !absl::EndsWithIgnoreCase(name, ".img"))) {
-    return false;
-  }
-  return absl::c_any_of(kStrides,
-                        [&](size_t stride) { return size % stride == 0; });
+  return size != 0 && size % kCdSectorBytes == 0 &&
+         (absl::EndsWithIgnoreCase(name, ".bin") ||
+          absl::EndsWithIgnoreCase(name, ".img"));
 }
 
 absl::Status CdImageScanner::Update(std::span<const uint8_t> data) {
@@ -166,7 +181,7 @@ absl::StatusOr<CdImageCounts> CdImageScanner::Finish() {
 }
 
 absl::Status CdImageScanner::ScanBuffer() {
-  if (counts_.stride == 0) counts_.stride = StrideOf(buffer_, size_);
+  if (counts_.stride == 0) counts_.stride = StrideOf(buffer_);
   std::span<const uint8_t> left = buffer_;
   while (left.size() >= counts_.stride) {
     CdSector sector = left.first<kCdSectorBytes>();
@@ -199,20 +214,20 @@ absl::Status CdImageScanner::ScanAudio(CdSector sector) {
       return absl::ResourceExhaustedError("No memory for a FLAC encoder");
     }
     // The settings of a new encoder are those of CD audio at level 5.
-    if (FLAC__stream_encoder_init_stream(
-            encoder_.get(), CountWritten, /*seek_callback=*/nullptr,
-            /*tell_callback=*/nullptr, /*metadata_callback=*/nullptr,
-            flac_bytes_.get()) != FLAC__STREAM_ENCODER_INIT_STATUS_OK) {
-      return EncoderError(*encoder_);
+    FLAC__StreamEncoderInitStatus init = FLAC__stream_encoder_init_stream(
+        encoder_.get(), CountWritten, /*seek_callback=*/nullptr,
+        /*tell_callback=*/nullptr, /*metadata_callback=*/nullptr,
+        flac_bytes_.get());
+    if (init != FLAC__STREAM_ENCODER_INIT_STATUS_OK) {
+      return absl::InternalError(
+          absl::StrCat("libFLAC: cannot start an encoder, status ", init));
     }
   }
 
-  std::array<FLAC__int32, size_t{kChannels} * kSamples> samples;
-  for (size_t i = 0; i < samples.size(); ++i) {
-    // Little-endian, as images have it.
-    samples[i] =
-        static_cast<int16_t>(sector[2 * i] | unsigned{sector[2 * i + 1]} << 8);
-  }
+  // Most images have it little-endian.
+  Samples samples = SamplesOf(sector, /*low=*/0);
+  int64_t swapped = Roughness(SamplesOf(sector, /*low=*/1));
+  if (2 * swapped < Roughness(samples)) ++counts_.big_endian_sectors;
   if (!FLAC__stream_encoder_process_interleaved(encoder_.get(), samples.data(),
                                                 kSamples)) {
     return EncoderError(*encoder_);

@@ -79,10 +79,11 @@ struct DiscPlan {
 // files.
 //
 // Of a WAVE file with the samples of a CD, the whole sectors go into the CHD.
-// Any other audio file stays out of it, with the tracks that start in it, and
-// so does a damaged file without one whole sector. So does what a file has
-// after its last whole sector. The errors are those of ChdTracksOf, and
-// kUnimplemented if there is nothing for a CHD.
+// Any other audio file stays out of it, and so does a damaged file without one
+// whole sector and what a file has after its last whole sector. A file may end
+// before tracks that the sheet says are in it: the CHD has what is there. The
+// errors are those of ChdTracksOf, and kUnimplemented if there is nothing for a
+// CHD.
 absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet, DiscFiles files);
 
 // Writes the CHD of the same files to the empty file `out`, and returns how

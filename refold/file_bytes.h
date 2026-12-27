@@ -26,6 +26,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(
     bedrock::DirFd directory, std::string_view path,
     ReadFrom from = ReadFrom::kAnywhere);
 
+// The same of a regular file that is open for reading, as kAnywhere.
+absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+    bedrock::FileDescriptor file);
+
 }  // namespace refold
 
 #endif  // REFOLD_FILE_BYTES_H_

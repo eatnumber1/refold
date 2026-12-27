@@ -22,7 +22,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "bedrock/dirents.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -31,6 +30,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/reach.h"
 #include "refold/core/recipe.h"
+#include "refold/directory.h"
 #include "refold/file_bytes.h"
 #include "refold/file_lock.h"
 #include "refold/hash.h"
@@ -42,7 +42,6 @@ constexpr std::string_view kObjects = "objects";
 constexpr std::string_view kRecipes = "recipes";
 constexpr std::string_view kNew = "new";
 constexpr size_t kBlock = size_t{1} << 20;
-constexpr size_t kDirectoryBlock = size_t{1} << 16;
 constexpr mode_t kDirectoryMode = 0777;
 constexpr mode_t kFileMode = 0444;
 
@@ -109,27 +108,6 @@ class TextBytes : public Bytes {
  private:
   std::string text_;
 };
-
-// The names in the directory, without "." and "..".
-absl::StatusOr<std::vector<std::string>> NamesIn(bedrock::DirFd parent,
-                                                 std::string_view path) {
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor directory,
-                   bedrock::syscalls::openat(
-                       parent, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-  std::vector<std::string> names;
-  std::vector<char> records(kDirectoryBlock);
-  while (true) {
-    ASSIGN_OR_RETURN(ssize_t size,
-                     bedrock::syscalls::getdents64(directory, records.data(),
-                                                   records.size()));
-    if (size == 0) return names;
-    RETURN_IF_ERROR(bedrock::ForEachDirent(
-        std::span<const char>(records).first(static_cast<size_t>(size)),
-        [&](uint64_t /*ino*/, std::string_view name) {
-          names.emplace_back(name);
-        }));
-  }
-}
 
 }  // namespace
 

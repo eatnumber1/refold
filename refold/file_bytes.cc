@@ -90,6 +90,16 @@ class FileBytes : public Bytes {
   bool direct_;
 };
 
+absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+    bedrock::FileDescriptor file, bool direct) {
+  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
+  if (!S_ISREG(stat.st_mode)) {
+    return absl::InvalidArgumentError("Not a regular file");
+  }
+  return std::make_shared<FileBytes>(
+      std::move(file), static_cast<uint64_t>(stat.st_size), direct);
+}
+
 }  // namespace
 
 absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
@@ -105,12 +115,12 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
     file = bedrock::syscalls::openat(directory, path, kFlags);
   }
   RETURN_IF_ERROR(file.status());
-  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(*file));
-  if (!S_ISREG(stat.st_mode)) {
-    return absl::InvalidArgumentError("Not a regular file");
-  }
-  return std::make_shared<FileBytes>(
-      *std::move(file), static_cast<uint64_t>(stat.st_size), direct);
+  return BytesOfFile(*std::move(file), direct);
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+    bedrock::FileDescriptor file) {
+  return BytesOfFile(std::move(file), /*direct=*/false);
 }
 
 }  // namespace refold

@@ -202,11 +202,18 @@ there. `refold/planner.h` turns files into recipes, each as a list of pieces tha
 are made from stored objects or kept as they are, and has the store take them
 all or none.
 
-`refold/refold_main.cc` is the `refold` command, which so far puts files into a
-store, gives them back, and explains, verifies and restores objects:
+`refold/recompress.h` stores a disc: the sectors as a CHD, subchannel data in a
+form of its own, and the sheet as it is. It leaves the disc's own files where they
+are.
+
+`refold/refold_main.cc` is the `refold` command, which so far puts files and discs
+into a store, gives their files back, and explains, verifies and restores objects.
+A disc is named by its `.cue`, `.gdi` or `.ccd` file. With `--dry_run`,
+`recompress` only says how many bytes it would take:
 
 ```bash
 bazel run //refold -- --store=DIR put FILE...
+bazel run //refold -- --store=DIR recompress SHEET...
 ```
 
 A program over the library may use no codec or format library itself:

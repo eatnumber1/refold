@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -276,12 +277,27 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
   return status;
 }
 
-ArchiveIndex::Plan ArchiveIndex::PlanOf(
-    const absl::flat_hash_set<ObjectId> &wanted) const {
-  absl::flat_hash_set<ObjectId> needed;
-  for (ObjectId id : wanted) {
-    while (needed.insert(id).second) id = objects_.at(id).input;
-  }
+absl::StatusOr<ArchiveIndex::Plan> ArchiveIndex::PlanOf(
+    const IdSet &wanted,
+    absl::FunctionRef<absl::StatusOr<IdSet>(const IdSet &ids)> prove_whole)
+    const {
+  // Those that are to be made, with what they are made from, but for what is in
+  // `whole`.
+  auto closure = [&](const IdSet &whole) {
+    IdSet all;
+    for (ObjectId id : wanted) {
+      while (!whole.contains(id) && all.insert(id).second) {
+        id = objects_.at(id).input;
+      }
+    }
+    return all;
+  };
+  IdSet made = closure({});
+  absl::erase_if(made, [&](const ObjectId &id) {
+    return objects_.at(id).function == nullptr;
+  });
+  ASSIGN_OR_RETURN(IdSet whole, prove_whole(made));
+  IdSet needed = closure(whole);
   Plan plan;
   for (const ObjectId &id : order_) {
     if (!needed.contains(id)) continue;

@@ -64,6 +64,19 @@ class ArchiveIndexTest : public testing::Test {
     return id.value_or(ObjectId());
   }
 
+  absl::StatusOr<ArchiveIndex::Plan> PlanOf(
+      const absl::flat_hash_set<ObjectId> &wanted) {
+    return index_->PlanOf(wanted, [](const ArchiveIndex::IdSet &) {
+      return ArchiveIndex::IdSet();
+    });
+  }
+
+  std::vector<size_t> ArchivesFor(const ObjectId &id) {
+    absl::StatusOr<ArchiveIndex::Plan> plan = PlanOf({id});
+    EXPECT_THAT(plan, IsOk());
+    return plan.ok() ? plan->archives : std::vector<size_t>();
+  }
+
   // Has a new store make `contents` as the index says, and compares them.
   void Make(const std::vector<std::string> &contents, size_t expected_recipes) {
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
@@ -74,7 +87,7 @@ class ArchiveIndexTest : public testing::Test {
       ASSERT_TRUE(index_->Has(Id(content))) << content.size();
       wanted.insert(Id(content));
     }
-    ArchiveIndex::Plan plan = index_->PlanOf(wanted);
+    ASSERT_OK_AND_ASSIGN(ArchiveIndex::Plan plan, PlanOf(wanted));
     EXPECT_THAT(plan.conversions, SizeIs(expected_recipes));
     for (size_t archive : plan.archives) {
       ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
@@ -138,12 +151,12 @@ TEST_F(ArchiveIndexTest, AnArchiveThatIsAlsoInAnotherIsReadOnce) {
   ASSERT_NO_FATAL_FAILURE(Add("copy.7z"));
   ObjectId noise = Id(Text("noise.bin"));
   EXPECT_EQ(index_->ArchiveOf(noise), 0);
-  EXPECT_THAT(index_->PlanOf({noise}).archives, ElementsAre(0));
+  EXPECT_THAT(ArchivesFor(noise), ElementsAre(0));
   // In the other order the inner one is there itself.
   index_ = std::make_unique<ArchiveIndex>(root_);
   ASSERT_NO_FATAL_FAILURE(Add("copy.7z"));
   ASSERT_NO_FATAL_FAILURE(Add("nested.7z"));
-  EXPECT_THAT(index_->PlanOf({noise}).archives, ElementsAre(0));
+  EXPECT_THAT(ArchivesFor(noise), ElementsAre(0));
   Make({Text("noise.bin"), Text("text.txt")}, 3);
 }
 
@@ -227,7 +240,7 @@ TEST_F(ArchiveIndexTest, ReadsAnArchiveThatOnlyLiesInABlock) {
   ASSERT_TRUE(index_->Has(noise));
   // It is the first archive that is stored for it.
   EXPECT_EQ(index_->ArchiveOf(noise), 0);
-  EXPECT_THAT(index_->PlanOf({noise}).archives, ElementsAre(0));
+  EXPECT_THAT(ArchivesFor(noise), ElementsAre(0));
   Make({Text("noise.bin")}, 2);
 }
 

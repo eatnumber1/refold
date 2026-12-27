@@ -13,6 +13,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/archive_7z.h"
@@ -58,14 +59,20 @@ class ArchiveIndex {
   size_t ArchiveOf(const ObjectId &id) const { return objects_.at(id).archive; }
 
   struct Plan {
-    // The archives that have to be in the store, as indexes into archives().
+    // The archives that `wanted` is made from, as indexes into archives().
     std::vector<size_t> archives;
     // For Store::Commit.
     std::vector<Conversion> conversions;
   };
-  // How the store makes `wanted`, of which Has was true. The files of one block
-  // are together, so that it is unpacked once.
-  Plan PlanOf(const absl::flat_hash_set<ObjectId> &wanted) const;
+  // How the store makes `wanted`, of which Has was true. `prove_whole` is
+  // called once, with them and with the blocks that they are in: those that it
+  // returns stay as the store has them. The files of one block are together, so
+  // that it is unpacked once.
+  using IdSet = absl::flat_hash_set<ObjectId>;
+  absl::StatusOr<Plan> PlanOf(
+      const IdSet &wanted,
+      absl::FunctionRef<absl::StatusOr<IdSet>(const IdSet &ids)> prove_whole)
+      const;
 
   // Why no archive has `content`, which Has does not know: that one which
   // cannot be read says that it has a file of this size and CRC-32, or that

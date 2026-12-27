@@ -286,8 +286,14 @@ each, and `refold/ingest.h` has the store take its contents and its manifest. Th
 tree stays as it is. What cannot be read whole, or changes meanwhile, is an error
 that names the file.
 
-With `--archives`, a file that a 7z or a zip archive has is made from that archive,
-which is copied into the store, and not stored itself. `refold/archive_index.h`
+With `--archives`, a file that a 7z or a zip archive has is made from that archive
+and not stored itself. The archive stays where it is, so it has to be kept: the
+store has its path, its size, its time and its hash (`refold/core/place.h`), and
+`explain` shows the path. After it was moved, `locate` tells the store where it is
+now, and `put` copies it into the store. An archive that the tree has too is copied
+at once, so that nothing is lost with the tree. What the store already makes
+without such a file is not made to need one. The command names each file that has
+to stay. `refold/archive_index.h`
 unpacks all archives, and those in them, and finds files by their hashes, whatever
 they are called. The command lists each archive with what in it cannot be read, and
 each file that no archive has. A read of a file in a solid block unpacks all that
@@ -307,6 +313,7 @@ bytes it would take:
 
 ```bash
 bazel run //refold -- --store=DIR put FILE...
+bazel run //refold -- --store=DIR locate FILE...
 bazel run //refold -- --store=DIR [--archives=DIR,...] ingest TREE...
 bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
 bazel run //refold -- --store=DIR recompress SHEET...

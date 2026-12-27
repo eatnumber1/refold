@@ -11,6 +11,7 @@
 // this test then has no more of:
 //
 // - chd-image: ChdmanTest.RefoldReadsItsFile reads what chdman wrote.
+// - unxz: xz's own files are read, and XzBlocksTest.XzCanReadIt.
 // - subchannel: SubchannelCodecTest.Version1IsStillRead has old bytes.
 //
 // An archive's input may also change where its members get other names or other
@@ -52,6 +53,7 @@
 #include "refold/testonly/file_bytes.h"
 #include "refold/testonly/rar3_files.h"
 #include "refold/testonly/test_archives.h"
+#include "refold/xz_blocks.h"
 
 namespace refold {
 namespace {
@@ -156,6 +158,17 @@ absl::StatusOr<std::vector<Use>> UsesOfSubchannel() {
   return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
 }
 
+absl::StatusOr<std::vector<Use>> UsesOfUnxz() {
+  std::string content;
+  for (uint64_t i = 0; i < 100'000; ++i) absl::StrAppend(&content, i * i, " ");
+  const std::array<uint64_t, 2> kGroups = {300'000, content.size() - 300'000};
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteXzBlocks(*InMemory(content), kGroups, out).status());
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::string input, ReadAll(*packed));
+  return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -166,6 +179,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
                              GatheredPart{0, 1, 1}};
   uses["gather 1"] = {
       {.parameters = GatherParameters(kParts), .inputs = {"abcdefg", "0123"}}};
+  ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -211,6 +225,9 @@ constexpr Pin kPins[] = {
     {"unrar4 1",
      "aea10ef9a7ce738116f0206e7f1f09e96d7f1b46040a0b4db092f954a71e21f4",
      "bb9b23d70b18ed9b232cabe6e21da2b0258d8c0c5dd47ab89b5726dfdc7b5806"},
+    {"unxz 1",
+     "60758b1ea4d99c1655187aab3f97422e38ab381ff663d2abeabfdc873dba182b",
+     "ad5fc51f412bf3da91649fea392acbee39d3fec972cfb4074111a9ca4267db9b"},
 };
 
 TEST(FunctionOutputsTest, NeverChange) {

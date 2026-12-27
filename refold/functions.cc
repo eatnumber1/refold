@@ -16,6 +16,7 @@
 #include "refold/core/pieces.h"
 #include "refold/disc_functions.h"
 #include "refold/store.h"
+#include "refold/xz_blocks.h"
 
 namespace refold {
 namespace {
@@ -43,7 +44,7 @@ std::shared_ptr<const Function> JoinFunction() {
 Functions AllFunctions(const std::string &scratch) {
   return {JoinFunction(),         ChdImageFunction(),      SubchannelFunction(),
           SliceFunction(),        UnpackFunction(scratch), GatherFunction(),
-          UnrarFunction(scratch), Unrar4Function(scratch)};
+          UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction()};
 }
 
 }  // namespace refold

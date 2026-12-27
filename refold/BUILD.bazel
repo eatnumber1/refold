@@ -159,6 +159,35 @@ cc_library(
 )
 
 cc_library(
+    name = "shared_blocks",
+    srcs = ["shared_blocks.cc"],
+    hdrs = ["shared_blocks.h"],
+    deps = [
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/synchronization",
+    ],
+)
+
+cc_library(
+    name = "xz_blocks",
+    srcs = ["xz_blocks.cc"],
+    hdrs = ["xz_blocks.h"],
+    deps = [
+        "//refold/core:join",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@xz//:lzma",
+    ],
+)
+
+cc_library(
     name = "archive_7z",
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
@@ -676,6 +705,7 @@ cc_library(
         ":archive_functions",
         ":disc_functions",
         ":store",
+        ":xz_blocks",
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:pieces",
@@ -1463,6 +1493,17 @@ cc_test(
 )
 
 cc_test(
+    name = "shared_blocks_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["shared_blocks_test.cc"],
+    deps = [
+        ":shared_blocks",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "refold_main_test",
     size = "small",
     timeout = "short",
@@ -2233,6 +2274,29 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "xz_blocks_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["xz_blocks_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+        "@xz//:lzma",
     ],
 )
 

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The one check that decides whether a pull request may be submitted: every
-# target builds and every test passes (README.md, "Submitting a change"). It
-# also runs on the draft pull requests in which Mergify's queue tests others.
+# target builds, every test passes and every weakened test has a reason
+# (README.md, "Submitting a change"). It also runs on the draft pull requests in
+# which Mergify's queue tests others.
 #
 # It tests what GitHub makes of the pull request and master together, not the
 # branch alone.
@@ -38,6 +39,7 @@ jobs:
       # them whatever they changed: a conflict that one resolved, say. On the
       # queue's own pull requests this makes the rebase that will be submitted.
       - name: Check that a rebase gives the files that are tested
+        id: rebase
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -45,6 +47,7 @@ jobs:
           cd "$RUNNER_TEMP/rebased"
           git -c user.name=ci -c user.email=ci@localhost rebase --keep-base --no-fork-point origin/master
           git diff --exit-code --stat "$HEAD_SHA" HEAD
+          echo "head=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
       # Into ~/.bazelrc, as README.md says, and nowhere else.
       - name: Use BuildBuddy if there is a key
         env:
@@ -57,3 +60,12 @@ jobs:
           fi
       - name: Build everything and run every test
         run: bazel test --noshow_progress --keep_going //...
+      # It reads the commits as the queue will submit them. It runs after a failed
+      # test too, so that one run tells everything there is to mend.
+      - name: Check that each weakened test has a reason
+        if: ${{ !cancelled() && steps.rebase.outcome == 'success' }}
+        env:
+          HEAD_SHA: ${{ steps.rebase.outputs.head }}
+        run: >-
+          bazel run --noshow_progress @groundrules//weakens:weakens_tool --
+          --base=origin/master --last="$HEAD_SHA" --config=weakens.conf

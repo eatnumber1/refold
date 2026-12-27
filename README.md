@@ -367,10 +367,40 @@ and none may be another pull request's.
 - The queue takes no pull request from a fork, whose code could then read the key
   for BuildBuddy. Read it, and push its commits to a branch of this repository.
 
-`//:presubmit` (`.github/workflows/presubmit.yml`) builds everything and runs
-every test, on BuildBuddy if the repository has the secret `BUILDBUDDY_API_KEY`
-and otherwise on GitHub's runner. A pull request runs its own version of it, so
-whoever reviews one reads what it changes under `.github`.
+`//:presubmit` (`.github/workflows/presubmit.yml`) builds everything, runs
+every test and makes the Weakens check below, on BuildBuddy if the repository has
+the secret `BUILDBUDDY_API_KEY` and otherwise on GitHub's runner. A pull request
+runs its own version of it, so whoever reviews one reads what it changes under
+`.github`.
+
+### The Weakens check
+
+A commit that takes something from a test needs a line `Weakens: REASON` among the
+last lines of its message, beside `Co-Authored-By`
+([the rule](/AGENTS.md#what-protects-the-product)). The check finds the deleted
+cases, the lost assertions and the looser values of each commit, and fails if
+nothing answers for one. A line in another commit of the pull request answers too
+if it names the file or the test. Make the check before you push:
+
+```bash
+bazel run @groundrules//weakens:weakens_tool -- \
+  --base=origin/master --last=HEAD --config=weakens.conf
+```
+
+It only sees that there is a reason: the reviewer judges it. `weakens.conf` says
+which files of refold are tests. It is read where the branch left `master`, so a
+branch that is older than the file fails with `NOT_FOUND`: rebase it.
+
+Of a proof (`refold/core/proof/`) it sees that a whole target is gone or that a
+text in quotes changed that has a line to itself, such as a planted bug's: that
+needs a `Weakens` line too, also when nothing is weaker. A reviewer looks for what it does not see:
+
+- a theorem in Lean that says less;
+- a `Check` of a harness for crux-llvm that is gone or says less, or an `Assume`
+  that says more;
+- a planted bug that is gone from `BUILD.bazel`;
+- a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
+  that expects less.
 
 ## The bedrock pin
 

@@ -293,6 +293,7 @@ cc_library(
         "//refold/core:bytes",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+        "@absl//absl/status",
     ],
 )
 
@@ -320,6 +321,8 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        ":member_name",
+        ":rar_archive",
     ],
 )
 
@@ -1750,7 +1753,6 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -3777,6 +3779,9 @@ cc_test(
         "//refold/testonly/rar:disc",
         "//refold/testonly/rar:old_names",
         "//refold/testonly/rar:small",
+        "//refold/testonly/rar:volumes_of_disc",
+        "//refold/testonly/rar:volumes_of_disc_old",
+        "//refold/testonly/rar:volumes_of_text",
         "//refold/testonly/rar:volumes_without_end",
         "//refold/testonly/rar:with_empty_files",
         "//refold/testonly/rar:zip_inside",

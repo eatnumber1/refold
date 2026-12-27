@@ -60,7 +60,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
     ASSIGN_OR_RETURN(
         inputs.emplace_back(),
         PlanContents(plan, std::span(&content, 1),
-                     [&](const Content &inner)
+                     [&](std::span<const Content> inner)
                          -> absl::StatusOr<std::optional<ObjectPlan>> {
                        if (stream != CdStream::kData) return std::nullopt;
                        return plan_inner(inner);

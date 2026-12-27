@@ -213,6 +213,40 @@ rar_archive(
     ],
 )
 
+# The image goes over several. NAME_old has them as NAME_old.rar, NAME_old.r00
+# and so on.
+[
+    rar_archive(
+        name = "volumes_of_disc" + name,
+        srcs = OTHERS["disc"],
+        switches = [
+            "-m3",
+            "-mt1",
+            "-v150k",
+        ] + switches,
+    )
+    for name, switches in {
+        "": [],
+        "_old": ["-vn"],
+    }.items()
+]
+
+# PPMd packs text better than xz does. The text goes over two volumes, and the
+# zip is in one.
+rar_archive(
+    name = "volumes_of_text",
+    srcs = [
+        "//refold/testonly:disc.zip",
+        "text.txt",
+    ],
+    switches = [
+        "-m5",
+        "-mct+",
+        "-mt1",
+        "-v430k",
+    ],
+)
+
 # As NAME.rar, NAME.r00 and so on.
 rar_archive(
     name = "old_names",

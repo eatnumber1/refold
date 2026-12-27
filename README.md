@@ -317,6 +317,7 @@ it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264
 are stored in about 5% less and all else as it is: `refold/video_pack.h` finds them,
 and `refold/h264_pack.h` stores them. A disc, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
+volumes of a rar inside an archive are stored together if none between them is missing. The
 files themselves stay where they are.
 
 `refold/record.h` reads a tree of files, with all that the file system says of

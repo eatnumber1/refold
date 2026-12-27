@@ -17,7 +17,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/container_plan.h"
@@ -153,9 +152,9 @@ absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
   ContainerFacts facts;
   ASSIGN_OR_RETURN(std::optional<DiscImage> image,
                    PlanDiscImage(forms, bytes_of, plan_.scratch(),
-                                 [&](const Content &inner) {
-                                   return PlanContainer(inner, plan_.scratch(),
-                                                        facts);
+                                 [&](std::span<const Content> inner) {
+                                   return PlanContainer(inner[0],
+                                                        plan_.scratch(), facts);
                                  }));
   DiscObjects objects;
   if (image.has_value()) {
@@ -310,11 +309,6 @@ absl::StatusOr<Archive> OpenArchive(const std::string &path) {
   return Archive{.bytes = std::move(bytes), .id = id};
 }
 
-uint64_t RarSetOf(std::string_view name) {
-  std::span<const uint8_t> units = bedrock::BlobOf(name);
-  return VolumeSet(std::u16string(units.begin(), units.end()));
-}
-
 // The names of the volumes that belong to the one at `path`, which is among
 // them, with its directory.
 absl::StatusOr<std::vector<std::string>> VolumesBeside(
@@ -322,18 +316,14 @@ absl::StatusOr<std::vector<std::string>> VolumesBeside(
   // npos + 1 is 0.
   size_t name_at = path.rfind('/') + 1;
   std::string directory = path.substr(0, name_at);
-  uint64_t set = RarSetOf(std::string_view(path).substr(name_at));
+  uint64_t set = VolumeSet(std::string_view(path).substr(name_at));
   if (set == 0) return std::vector<std::string>{path};
   ASSIGN_OR_RETURN(
       std::vector<std::string> names,
       NamesIn(bedrock::DirFd::kCwd, directory.empty() ? "." : directory));
   std::erase_if(names,
-                [&](std::string_view name) { return RarSetOf(name) != set; });
-  // Old volumes do not say which one they are: .r99 is before .s00, and .part9
-  // before .part10. The first one says that it is.
-  std::ranges::sort(names, {}, [](const std::string &name) {
-    return std::pair(name.size(), std::string_view(name));
-  });
+                [&](std::string_view name) { return VolumeSet(name) != set; });
+  std::ranges::sort(names, {}, VolumeNameKey);
   for (std::string &name : names) name = absl::StrCat(directory, name);
   return names;
 }
@@ -394,10 +384,7 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
     }
     absl::StatusOr<std::vector<size_t>> order = OrderOfRarVolumes(bytes);
     // With one that cannot be read, all are stored as they are.
-    can_read = !absl::IsInvalidArgument(order.status()) &&
-               !absl::IsDataLoss(order.status()) &&
-               !absl::IsPermissionDenied(order.status()) &&
-               !absl::IsUnimplemented(order.status());
+    can_read = !IsOfUnreadableRar(order.status());
     if (!can_read) {
       order.emplace(bytes.size());
       absl::c_iota(*order, size_t{0});

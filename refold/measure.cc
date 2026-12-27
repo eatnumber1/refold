@@ -291,7 +291,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
 
   // The meters go on whenever the file has been read further for the decoder,
   // so that little of it is kept, and after the decoder's end.
-  MemberAllowance own_allowance;
+  MemberAllowance own_allowance = options.limits;
   MemberScanner scanner(
       block.members, options.spool,
       options.allowance == nullptr ? own_allowance : *options.allowance);

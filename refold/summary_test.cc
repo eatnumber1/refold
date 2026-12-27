@@ -128,6 +128,16 @@ TEST(SummaryTest, CountsTheMembersThatHaveNoRecordOfTheirOwn) {
   EXPECT_THAT(text, HasSubstr("| 4 KiB | 5 | 2.0 |\n"));
 }
 
+TEST(SummaryTest, CountsTheBlocksInsideThatWereTooMany) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  Json block = Block("Copy", kMebi);
+  block["members"] = {{{"size", 1}, {"archive", {{"unmeasured_blocks", 7}}}}};
+  summary.AddBlock(block);
+  EXPECT_THAT(summary.Markdown(),
+              HasSubstr("| too many blocks inside | 0 | 7 |\n"));
+  EXPECT_FALSE(summary.is_complete());
+}
+
 TEST(SummaryTest, SaysThatNotAllMembersWereLookedInto) {
   Summary summary(std::vector<uint64_t>{kMebi});
   Json block = Block("Copy", kMebi);

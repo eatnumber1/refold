@@ -169,6 +169,30 @@ TEST(SurveyArchiveTest, CountsTheSectorsOfAnImageOfACd) {
   EXPECT_EQ(image["mode1"]["sectors"], 0);
 }
 
+TEST(SurveyArchiveTest, CountsTheArchivesItDidNotLookInto) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("nested.7z"));
+  MemoryBudget memory(uint64_t{1} << 30);
+  bedrock::TerminationFlag stop;
+  Json block;
+  ASSERT_THAT(
+      SurveyArchive(file,
+                    {.spacings = {100'000},
+                     .spool = {.directory = ::testing::TempDir(),
+                               .limit = uint64_t{1} << 30},
+                     .memory = &memory,
+                     .limits = {.listed = 10, .opened = 1, .blocks = 10},
+                     .stop = &stop},
+                    {.find_block = [](size_t) { return Json(); },
+                     .on_block =
+                         [&](size_t, const Json &record) {
+                           block = record;
+                           return absl::OkStatus();
+                         }}),
+      ::absl_testing::IsOk());
+  EXPECT_EQ(block["unopened_members"], 1);
+  EXPECT_FALSE(block["members"][1].contains("archive"));
+}
+
 TEST(CdImageJsonTest, HasEachCountUnderItsName) {
   CdImageCounts counts;
   counts.stride = 1;
@@ -218,15 +242,16 @@ TEST(SurveyArchiveTest, SharesTheAllowanceWithTheArchivesInside) {
   MemoryBudget memory(uint64_t{1} << 30);
   bedrock::TerminationFlag stop;
   // copy.7z and separate.7z are opened. Of what is left, text.txt is listed,
-  // and then the one member of copy.7z.
-  MemberAllowance allowance = {.listed = 2, .opened = 2};
+  // and then the one member of copy.7z. Of the three blocks inside, two are
+  // measured.
+  MemberAllowance limits = {.listed = 2, .opened = 2, .blocks = 2};
   Json block;
   ASSERT_THAT(SurveyArchive(file,
                             {.spacings = {100'000},
                              .spool = {.directory = ::testing::TempDir(),
                                        .limit = uint64_t{1} << 30},
                              .memory = &memory,
-                             .allowance = &allowance,
+                             .limits = limits,
                              .stop = &stop},
                             {.find_block = [](size_t) { return Json(); },
                              .on_block =
@@ -239,6 +264,8 @@ TEST(SurveyArchiveTest, SharesTheAllowanceWithTheArchivesInside) {
   EXPECT_THAT(block["members"][0]["archive"]["block_records"][0]["members"],
               SizeIs(1));
   const Json &separate = block["members"][1]["archive"]["block_records"];
+  EXPECT_EQ(block["members"][1]["archive"]["unmeasured_blocks"], 1);
+  ASSERT_THAT(separate, SizeIs(1));
   EXPECT_THAT(separate[0]["members"], SizeIs(0));
   EXPECT_THAT(separate[0]["more_members"], SizeIs(1));
 }

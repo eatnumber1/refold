@@ -62,7 +62,9 @@ struct MeasureOptions {
   Spool spool;
   // Must outlive the measuring.
   MemoryBudget *absl_nonnull memory;
-  // Of the block and those inside it; null for one of the block's own.
+  // For each block that is not inside another.
+  MemberAllowance limits = {};
+  // What is left of them for a block that is; null for one that is not.
   MemberAllowance *absl_nullable allowance = nullptr;
   const bedrock::TerminationFlag *absl_nonnull stop;
 };

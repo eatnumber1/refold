@@ -63,6 +63,8 @@ struct Spool {
 struct MemberAllowance {
   size_t listed = 100'000;
   size_t opened = 20'000;
+  // Blocks of the archives inside that are measured.
+  size_t blocks = 20'000;
 };
 
 class MemberScanner {

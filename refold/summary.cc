@@ -91,6 +91,9 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   if (Has(archive, "reason")) {
     ++totals.failures[TextIn(archive, "reason")].first;
   }
+  if (uint64_t blocks = NumberIn(archive, "unmeasured_blocks"); blocks > 0) {
+    totals.failures["too many blocks inside"].second += blocks;
+  }
   if (Has(archive, "solid")) ++totals.solid;
   if (Has(archive, "encrypted")) ++totals.encrypted;
   totals.header_bytes += NumberIn(archive, "header_bytes");

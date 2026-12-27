@@ -138,15 +138,26 @@ absl::StatusOr<Json> SurveyNested(
     return Failure("too deep", absl::OutOfRangeError("Too many archives deep"));
   }
   Json blocks = Json::array();
+  uint64_t unmeasured = 0;
   ASSIGN_OR_RETURN(Json record,
                    Survey(*file, depth, options,
-                          {.find_block = [](size_t) { return Json(); },
+                          {.find_block =
+                               [&](size_t) {
+                                 if (options.allowance->blocks > 0) {
+                                   --options.allowance->blocks;
+                                   return Json();
+                                 }
+                                 ++unmeasured;
+                                 // Any record that is not null will do.
+                                 return Json::object();
+                               },
                            .on_block =
                                [&](size_t, const Json &block) {
                                  blocks.push_back(block);
                                  return absl::OkStatus();
                                }}));
   record["block_records"] = std::move(blocks);
+  if (unmeasured > 0) record["unmeasured_blocks"] = unmeasured;
   return record;
 }
 
@@ -177,7 +188,7 @@ absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
                                  const absl::StatusOr<Block> &block, int depth,
                                  MeasureOptions options) {
   // One for all that is inside the outermost block.
-  MemberAllowance allowance;
+  MemberAllowance allowance = options.limits;
   if (options.allowance == nullptr) options.allowance = &allowance;
   if (!block.ok()) return Failure(ReasonOf(block.status()), block.status());
   Json coders = Json::array();

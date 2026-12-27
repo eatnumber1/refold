@@ -594,11 +594,29 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_history",
+    srcs = ["h264_history.cc"],
+    hdrs = ["h264_history.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+    ],
+)
+
+cc_library(
+    name = "h264_measures",
+    hdrs = ["h264_measures.h"],
+)
+
+cc_library(
     name = "h264_model",
     srcs = ["h264_model.cc"],
     hdrs = ["h264_model.h"],
     deps = [
         ":h264_headers",
+        ":h264_history",
+        ":h264_measures",
         ":h264_slice",
         ":h264_syntax",
         ":mixing_coder",

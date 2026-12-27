@@ -1466,6 +1466,57 @@ cc_library(
 )
 
 cc_library(
+    name = "rar3_match_finder",
+    srcs = ["rar3_match_finder.cc"],
+    hdrs = ["rar3_match_finder.h"],
+    deps = [
+        ":rar3_format",
+    ],
+)
+
+cc_library(
+    name = "rar3_code_lengths",
+    srcs = ["rar3_code_lengths.cc"],
+    hdrs = ["rar3_code_lengths.h"],
+    deps = [
+        ":rar3_format",
+        ":rar3_steps",
+    ],
+)
+
+cc_library(
+    name = "rar3_chunk_coder",
+    srcs = ["rar3_chunk_coder.cc"],
+    hdrs = ["rar3_chunk_coder.h"],
+    deps = [
+        ":choice_coder",
+        ":rar3_code_lengths",
+        ":rar3_format",
+        ":rar3_match_finder",
+        ":rar3_steps",
+        ":rar3_writer",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar3_chunks",
+    srcs = ["rar3_chunks.cc"],
+    hdrs = ["rar3_chunks.h"],
+    deps = [
+        ":rar3_chunk_coder",
+        ":rar3_format",
+        ":rar3_steps",
+        ":rar3_writer",
+        "@absl//absl/status",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "rar3_decoder",
     srcs = ["rar3_decoder.cc"],
     hdrs = ["rar3_decoder.h"],
@@ -2616,6 +2667,32 @@ cc_test(
         ":choice_coder",
         ":coder_range",
         "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar3_chunks_test",
+    size = "medium",
+    srcs = ["rar3_chunks_test.cc"],
+    shard_count = 8,
+    deps = [
+        ":byte_source",
+        ":rar3_chunk_coder",
+        ":rar3_chunks",
+        ":rar3_decoder",
+        ":rar3_format",
+        ":rar3_steps",
+        ":rar3_writer",
+        "//refold/testonly:rar3_files",
+        "//refold/testonly/rar:real_rars",
+        "@absl//absl/crc:crc32c",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
     ],
 )

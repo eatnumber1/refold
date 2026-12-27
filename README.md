@@ -388,9 +388,10 @@ This is what is still taken, and why:
   steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
   script outside the build, so it can't be a program that the build makes.
 - What bedrock's toolchain needs, until bedrock changes it. Its compiler wrapper
-  is a bash script. Its steps for crux-llvm run bash, sed and python3. Its pinned
-  clang, crux-llvm and z3 load the machine's C library and a few others. On
-  BuildBuddy all this comes from an image that is pinned by its digest.
+  is a bash script. Its steps for crux-llvm start their programs with bash,
+  and crux-llvm with timeout of coreutils. Its pinned clang, crux-llvm and z3 load
+  the machine's C library and a few others. On BuildBuddy all this comes from an
+  image that is pinned by its digest.
 
 The check does not see everything: not a target tagged `manual`, not one in a
 BUILD file of `third_party`, not a script whose name does not end like one, and not

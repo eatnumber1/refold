@@ -26,10 +26,11 @@
 #include "refold/memory_budget.h"
 #include "refold/survey.h"
 #include "refold/testonly/fake_rar.h"
-#include "refold/testonly/fake_tar.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
+#include "refold/testonly/real_tar.h"
+#include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 #include "zlib.h"
 
@@ -473,13 +474,13 @@ TEST_P(SurveyRarTest, CountsWhatIsBehindTheDamage) {
 }
 
 TEST(SurveyStreamTest, DescribesATarArchive) {
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "directory/", .type = '5'},
       {.name = "text.txt", .contents = std::string(300'000, 'a')},
       {.name = "text.txt", .contents = "twice"},
       {.name = "link", .type = '2'},
       {.name = "empty"}};
-  std::string bytes = FakeTar(members);
+  std::string bytes = Tar(members);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   const Json &archive = surveyed.archive;
@@ -503,11 +504,49 @@ TEST(SurveyStreamTest, DescribesATarArchive) {
   EXPECT_EQ(again.archive, archive);
 }
 
+class SurveyTarFormatTest : public ::testing::TestWithParam<std::string> {};
+INSTANTIATE_TEST_SUITE_P(Formats, SurveyTarFormatTest,
+                         ::testing::Values("gnu", "oldgnu", "pax", "ustar",
+                                           "v7"));
+
+TEST_P(SurveyTarFormatTest, ReadsTheMembers) {
+  // Only these have room for a longer name.
+  bool long_names = GetParam() != "ustar" && GetParam() != "v7";
+  std::vector<TarMember> members = {
+      {.name = std::string(long_names ? 200 : 90, 'n'), .contents = "one"},
+      {.name = "link", .type = '2'},
+      {.name = "b", .contents = std::string(3'000, 'b')}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members, GetParam())}));
+  EXPECT_EQ(surveyed.archive["format"], "tar") << surveyed.archive;
+  EXPECT_EQ(surveyed.archive["files"], 3);
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_FALSE(Has(block, "reason")) << block;
+  EXPECT_EQ(block["links"], 1);
+  ASSERT_THAT(block["members"], SizeIs(2));
+  EXPECT_EQ(block["members"][0]["blake3"], Blake3Of("one"));
+  EXPECT_EQ(block["members"][1]["blake3"], Blake3Of(std::string(3'000, 'b')));
+  // One in another is found, too.
+  std::vector<TarMember> outer = {
+      {.name = "a", .contents = Tar(members, GetParam())}};
+  ASSERT_OK_AND_ASSIGN(Surveyed nested, Survey({Tar(outer)}));
+  const Json &inside = nested.blocks[0]["members"][0];
+  ASSERT_TRUE(inside.contains("archive")) << inside;
+  EXPECT_EQ(inside["archive"]["format"], "tar") << inside;
+}
+
+// The oldest format has no signature, and its first bytes are a name.
+TEST(SurveyStreamTest, ATarWhoseFirstNameLooksLikeAnotherTypeIsATar) {
+  std::vector<TarMember> members = {{.name = "MZ.txt", .contents = "text"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members, "v7")}));
+  EXPECT_EQ(surveyed.archive["format"], "tar") << surveyed.archive;
+}
+
 TEST(SurveyStreamTest, SaysThatATarArchiveIsCut) {
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "a", .contents = "a"},
       {.name = "b", .contents = std::string(5'000, 'b')}};
-  std::string bytes = FakeTar(members);
+  std::string bytes = Tar(members);
   bytes.resize(3'000);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
@@ -516,11 +555,11 @@ TEST(SurveyStreamTest, SaysThatATarArchiveIsCut) {
 }
 
 TEST(SurveyStreamTest, HasALimitForTheHolesOfSparseFiles) {
-  std::vector<FakeTarMember> members = {
-      {.name = "days", .contents = "a", .sparse_size = uint64_t{1} << 50},
+  std::vector<TarMember> members = {
+      {.name = "days", .contents = "a", .sparse_size = uint64_t{1} << 43},
       {.name = "short", .contents = "b", .sparse_size = 1'000'000},
       {.name = "none", .contents = "c"}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(members)}));
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members)}));
   ASSERT_THAT(surveyed.blocks, SizeIs(1));
   const Json &block = surveyed.blocks[0];
   EXPECT_EQ(block["failed_members"], Json({{"sparse and too large", 1}}))
@@ -529,11 +568,11 @@ TEST(SurveyStreamTest, HasALimitForTheHolesOfSparseFiles) {
 }
 
 TEST(SurveyStreamTest, OnlyHolesAreTakenFromTheAllowance) {
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "a", .contents = std::string(5'000, 'a')},
       {.name = "b", .contents = std::string(5'000, 'b')}};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
-                       Survey({FakeTar(members)}, {.members = {.bytes = 100}}));
+                       Survey({Tar(members)}, {.members = {.bytes = 100}}));
   ASSERT_THAT(surveyed.blocks, SizeIs(1));
   EXPECT_EQ(surveyed.blocks[0]["member_count"], 2) << surveyed.blocks[0];
 }
@@ -544,11 +583,11 @@ INSTANTIATE_TEST_SUITE_P(Programs, SurveyCompressedTarTest,
                          ::testing::Values("gzip", "bzip2", "xz", "zstd"));
 
 std::string TwoFiles() {
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "a", .contents = std::string(5'000, 'a')},
       {.name = "d/", .type = '5'},
       {.name = "b.txt", .contents = std::string(300'000, 'b')}};
-  return FakeTar(members);
+  return Tar(members);
 }
 
 TEST_P(SurveyCompressedTarTest, DescribesTheArchiveInIt) {
@@ -579,9 +618,9 @@ TEST_P(SurveyCompressedTarTest, DescribesTheArchiveInIt) {
 TEST_P(SurveyCompressedTarTest, LooksIntoOneInAnotherArchive) {
   std::string packed = Compressed(TwoFiles(), GetParam());
   std::string no_tar = Compressed(std::string(300'000, 'x'), GetParam());
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = packed},
-                                        {.name = "b", .contents = no_tar}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(members)}));
+  std::vector<TarMember> members = {{.name = "a", .contents = packed},
+                                    {.name = "b", .contents = no_tar}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members)}));
   const Json &found = surveyed.blocks[0]["members"];
   ASSERT_THAT(found, SizeIs(2));
   EXPECT_EQ(found[0]["type"], GetParam());
@@ -593,11 +632,11 @@ TEST_P(SurveyCompressedTarTest, LooksIntoOneInAnotherArchive) {
 TEST_P(SurveyCompressedTarTest, SaysThatItIsDamaged) {
   // More than two blocks of bzip2, of which the last is cut.
   std::string noise = Noise(2'000'000);
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "a", .contents = std::string(5'000, 'a')},
       {.name = "b", .contents = noise.substr(0, 1'000'000)},
       {.name = "c", .contents = noise.substr(1'000'000)}};
-  std::string packed = Compressed(FakeTar(members), GetParam());
+  std::string packed = Compressed(Tar(members), GetParam());
   packed.resize(packed.size() - 100'000);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({packed}));
   ASSERT_THAT(surveyed.blocks, SizeIs(1)) << surveyed.archive;
@@ -631,8 +670,8 @@ TEST_P(SurveyCompressedTarTest, IsNoTarIfItOnlyBeginsWithZeros) {
   std::string packed = Compressed(image, GetParam());
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({packed}));
   EXPECT_EQ(surveyed.archive["reason"], "compressed, but no tar archive");
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = packed}};
-  ASSERT_OK_AND_ASSIGN(Surveyed outer, Survey({FakeTar(members)}));
+  std::vector<TarMember> members = {{.name = "a", .contents = packed}};
+  ASSERT_OK_AND_ASSIGN(Surveyed outer, Survey({Tar(members)}));
   EXPECT_FALSE(outer.blocks[0]["members"][0].contains("archive"));
 }
 
@@ -648,11 +687,10 @@ TEST_P(SurveyCompressedTarTest, CountsWhatIsBehindIt) {
 
 TEST_P(SurveyCompressedTarTest, IsKnownByALongBlock) {
   // bzip2 unpacks no byte of a block before it has the whole.
-  std::vector<FakeTarMember> one = {
-      {.name = "n", .contents = Noise(2'000'000)}};
-  std::vector<FakeTarMember> members = {
-      {.name = "a", .contents = Compressed(FakeTar(one), GetParam())}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(members)}));
+  std::vector<TarMember> one = {{.name = "n", .contents = Noise(2'000'000)}};
+  std::vector<TarMember> members = {
+      {.name = "a", .contents = Compressed(Tar(one), GetParam())}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members)}));
   const Json &found = surveyed.blocks[0]["members"][0];
   ASSERT_TRUE(found.contains("archive")) << found;
   EXPECT_EQ(found["archive"]["block_records"][0]["member_count"], 1);
@@ -663,37 +701,38 @@ TEST(SurveyStreamTest, CountsTheTimeOfAllThatIsUnpacked) {
   // which takes any machine many times as long as this.
   constexpr double kLittle = 0.005;
   std::string noise = Noise(4'000'000);
-  std::vector<FakeTarMember> one = {
+  std::vector<TarMember> one = {
       {.name = "n", .contents = noise.substr(0, 800'000)}};
-  ASSERT_OK_AND_ASSIGN(Surveyed first,
-                       Survey({Compressed(FakeTar(one), "bzip2")}));
+  ASSERT_OK_AND_ASSIGN(Surveyed first, Survey({Compressed(Tar(one), "bzip2")}));
   ASSERT_THAT(first.blocks, SizeIs(1)) << first.archive;
   double opening = first.blocks[0]["decode_cpu_seconds"];
   EXPECT_GT(opening, kLittle);
   // This has five such blocks, all but one of them behind the last member.
-  std::vector<FakeTarMember> small = {{.name = "s", .contents = "text"}};
+  std::vector<TarMember> small = {{.name = "s", .contents = "text"}};
   ASSERT_OK_AND_ASSIGN(Surveyed second,
-                       Survey({Compressed(FakeTar(small) + noise, "bzip2")}));
+                       Survey({Compressed(Tar(small) + noise, "bzip2")}));
   ASSERT_THAT(second.blocks, SizeIs(1)) << second.archive;
   EXPECT_GT(second.blocks[0]["decode_cpu_seconds"], 2 * opening);
 }
 
 TEST(SurveyStreamTest, SaysThatACompressedMemberNeedsTooLargeADictionary) {
-  // A zstd file with a window of 2 GiB.
+  // A zstd file with a window of 2 GiB. Made here, because the program would
+  // take gigabytes of memory to write one.
   std::string bytes("\x28\xB5\x2F\xFD\0\xA8\x09\0\0x", 10);
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = bytes}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(members)}));
+  std::vector<TarMember> members = {{.name = "a", .contents = bytes}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members)}));
   const Json &found = surveyed.blocks[0]["members"][0];
   ASSERT_TRUE(found.contains("archive")) << found;
   EXPECT_EQ(found["archive"]["reason"], "unsupported");
   // It counts as one that was looked into.
   members.push_back(members[0]);
   ASSERT_OK_AND_ASSIGN(Surveyed few,
-                       Survey({FakeTar(members)}, {.members = {.opened = 1}}));
+                       Survey({Tar(members)}, {.members = {.opened = 1}}));
   EXPECT_FALSE(few.blocks[0]["members"][1].contains("archive"));
 }
 
 TEST(SurveyStreamTest, KnowsAZstdFileThatBeginsWithAPassedOverFrame) {
+  // Made here, because the program writes no such frame.
   std::string skipped("\x50\x2A\x4D\x18\1\0\0\0a", 9);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
                        Survey({skipped + Compressed(TwoFiles(), "zstd")}));
@@ -724,7 +763,7 @@ TEST(SurveyStreamTest, SaysWhetherZlibMakesTheGzipFileAgain) {
   EXPECT_EQ(block["gzip"]["flags"], 0);
 
   // With all that a header can have: an extra field, a name, a comment and a
-  // checksum.
+  // checksum. Made here, because gzip itself writes only the name.
   std::string header = packed.substr(0, 10);
   header[3] = 2 + 4 + 8 + 16;
   header += std::string("\x03\0abcname\0comment\0", 18);
@@ -752,8 +791,8 @@ TEST(SurveyStreamTest, SaysThatMoreIsBehindACompressedArchive) {
 
 TEST(SurveyStreamTest, LimitsWhatAnArchiveInsideUnpacksTo) {
   std::string packed = Compressed(TwoFiles(), "gzip");
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = packed}};
-  std::string outer = FakeTar(members);
+  std::vector<TarMember> members = {{.name = "a", .contents = packed}};
+  std::string outer = Tar(members);
   Limits limits = {.members = {.bytes = 200'000}};
   ASSERT_OK_AND_ASSIGN(Surveyed inside, Survey({outer}, limits));
   const Json &block =
@@ -767,11 +806,11 @@ TEST(SurveyStreamTest, LimitsWhatAnArchiveInsideUnpacksTo) {
 TEST(SurveyStreamTest, CopiesACompressedFileOnlyIfItIsATar) {
   // They are longer than what is looked at first.
   std::string noise = Noise(3'000'000);
-  std::vector<FakeTarMember> one = {{.name = "n", .contents = noise}};
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> one = {{.name = "n", .contents = noise}};
+  std::vector<TarMember> members = {
       {.name = "a", .contents = Compressed(noise, "gzip")},
-      {.name = "b", .contents = Compressed(FakeTar(one), "gzip")}};
-  std::string outer = FakeTar(members);
+      {.name = "b", .contents = Compressed(Tar(one), "gzip")}};
+  std::string outer = Tar(members);
   ASSERT_OK_AND_ASSIGN(Surveyed whole, Survey({outer}));
   const Json &found = whole.blocks[0]["members"];
   EXPECT_FALSE(found[0].contains("archive"));
@@ -791,9 +830,9 @@ TEST(SurveyStreamTest, CopiesACompressedFileOnlyIfItIsATar) {
 }
 
 TEST(SurveyStreamTest, SaysThatMoreIsBehindTheEndOfATarArchive) {
-  std::vector<FakeTarMember> members = {
+  std::vector<TarMember> members = {
       {.name = "a", .contents = std::string(2'000'000, 'a')}};
-  std::string bytes = FakeTar(members);
+  std::string bytes = Tar(members);
   ASSERT_OK_AND_ASSIGN(Surveyed alone, Survey({bytes + std::string(9'000, 0)}));
   ASSERT_THAT(alone.blocks, SizeIs(1));
   EXPECT_FALSE(alone.blocks[0].contains("bytes_after_end"));
@@ -804,12 +843,12 @@ TEST(SurveyStreamTest, SaysThatMoreIsBehindTheEndOfATarArchive) {
 }
 
 TEST(SurveyStreamTest, LooksIntoArchivesInsideOthers) {
-  std::vector<FakeTarMember> tar = {{.name = "text", .contents = "in a tar"}};
-  FakeRar rar = {.members = {{.name = "a.tar", .contents = FakeTar(tar)}}};
-  FakeZip zip = {.members = {{.name = "a.rar", .contents = rar.Bytes()}}};
-  std::vector<FakeTarMember> outer = {
-      {.name = "a.zip", .contents = zip.Bytes()}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({FakeTar(outer)}));
+  std::vector<TarMember> tar = {{.name = "text", .contents = "in a tar"}};
+  FakeRar rar = {.members = {{.name = "a.tar", .contents = Tar(tar)}}};
+  std::vector<ZippedFile> zip = {{.name = "a.rar", .contents = rar.Bytes()}};
+  std::vector<TarMember> outer = {
+      {.name = "a.zip", .contents = Zip(zip, ZipProgram::kInfoZip)}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(outer)}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   const Json &in_tar = surveyed.blocks[0]["members"][0]["archive"];
   EXPECT_EQ(in_tar["format"], "zip") << surveyed.blocks[0];
@@ -823,7 +862,7 @@ TEST(SurveyStreamTest, LooksIntoArchivesInsideOthers) {
 }
 
 // The volumes of two archives, one of them named in the old way.
-std::vector<FakeZipMember> ZippedVolumes(int format) {
+std::vector<ZippedFile> ZippedVolumes(int format) {
   std::string text(2'500, 'a');
   FakeRar one = {.format = format,
                  .members = {{.name = "a", .contents = text}}};
@@ -840,13 +879,13 @@ std::vector<FakeZipMember> ZippedVolumes(int format) {
 }
 
 TEST_P(SurveyRarTest, JoinsVolumesInsideAnArchive) {
-  std::vector<FakeZipMember> zipped = ZippedVolumes(GetParam());
-  std::vector<FakeTarMember> tarred;
-  for (const FakeZipMember &member : zipped) {
+  std::vector<ZippedFile> zipped = ZippedVolumes(GetParam());
+  std::vector<TarMember> tarred;
+  for (const ZippedFile &member : zipped) {
     tarred.push_back({.name = member.name, .contents = member.contents});
   }
-  FakeZip zip = {.members = zipped};
-  for (const std::string &bytes : {zip.Bytes(), FakeTar(tarred)}) {
+  for (const std::string &bytes :
+       {Zip(zipped, ZipProgram::kInfoZip), Tar(tarred)}) {
     ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({bytes}));
     ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
     const Json &sets = surveyed.blocks[0]["volume_sets"];
@@ -913,15 +952,13 @@ TEST(SurveyStreamTest, ASetIsUnpackedAsSoonAsItIsWhole) {
 TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
   ASSERT_OK_AND_ASSIGN(std::string packed, TestFile("ppmd.7z"));
   FakeRar rar = {.members = {{.name = "a.7z", .contents = packed}}};
-  std::vector<FakeZipMember> zipped;
+  std::vector<ZippedFile> zipped;
   for (const std::string &volume : rar.Volumes(packed.size() / 2 + 1)) {
     zipped.push_back({.name = absl::StrCat("a.part", zipped.size() + 1, ".rar"),
-                      .contents = volume,
-                      .level = {}});
+                      .contents = volume});
   }
-  FakeZip zip = {.members = zipped};
-  ASSERT_OK_AND_ASSIGN(Surveyed small,
-                       Survey({zip.Bytes()}, {.memory = 24'000'000}));
+  std::string zip = Zip(zipped, ZipProgram::kInfoZip, {"-0"});
+  ASSERT_OK_AND_ASSIGN(Surveyed small, Survey({zip}, {.memory = 24'000'000}));
   ASSERT_THAT(small.blocks, SizeIs(1));
   // The volumes were unpacked, but not what they hold.
   ASSERT_TRUE(small.blocks[0].contains("volume_sets")) << small.blocks[0];
@@ -929,14 +966,13 @@ TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
               ::testing::HasSubstr("\"memory\""));
   EXPECT_EQ(small.blocks[0]["retry"], true);
   EXPECT_EQ(small.archive["retry"], true);
-  ASSERT_OK_AND_ASSIGN(Surveyed large, Survey({zip.Bytes()}));
+  ASSERT_OK_AND_ASSIGN(Surveyed large, Survey({zip}));
   EXPECT_FALSE(Has(large.archive, "retry"));
 }
 
 TEST(SurveyStreamTest, KeepsNoMoreVolumesThanTheSpoolHolds) {
-  FakeZip zip = {.members = ZippedVolumes(5)};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
-                       Survey({zip.Bytes()}, {.spool = 4'000}));
+  std::string zip = Zip(ZippedVolumes(5), ZipProgram::kInfoZip);
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({zip}, {.spool = 4'000}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   const Json &group = surveyed.blocks[0];
   EXPECT_EQ(group["streams"][5]["members"][0]["archive"]["reason"],
@@ -952,18 +988,19 @@ TEST(SurveyStreamTest, KeepsNoMoreVolumesThanTheSpoolHolds) {
 TEST(SurveyStreamTest, AGroupOfAZipArchiveHoldsAllVolumes) {
   FakeRar rar = {.members = {{.name = "a", .contents = std::string(30, 'a')}}};
   std::vector<std::string> volumes = rar.Volumes(10);
-  FakeZip zip;
+  std::vector<ZippedFile> zipped;
   for (int i = 0; i < 998; ++i) {
-    zip.members.push_back({.name = absl::StrCat(i), .contents = "x"});
+    zipped.push_back({.name = absl::StrCat(i), .contents = "x"});
   }
   for (size_t i = 0; i < volumes.size(); ++i) {
-    zip.members.push_back({.name = absl::StrCat("a.part", i + 1, ".rar"),
-                           .contents = volumes[i]});
+    zipped.push_back({.name = absl::StrCat("a.part", i + 1, ".rar"),
+                      .contents = volumes[i]});
     // Another file between them does not part them.
-    if (i == 0) zip.members.push_back({.name = "a.txt", .contents = "x"});
+    if (i == 0) zipped.push_back({.name = "a.txt", .contents = "x"});
   }
-  zip.members.push_back({.name = "z", .contents = "x"});
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({zip.Bytes()}));
+  zipped.push_back({.name = "z", .contents = "x"});
+  std::string zip = Zip(zipped, ZipProgram::kInfoZip);
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({zip}));
   ASSERT_THAT(surveyed.blocks, SizeIs(2));
   EXPECT_THAT(surveyed.blocks[0]["streams"], SizeIs(1'002));
   EXPECT_EQ(surveyed.blocks[0]["volume_sets"][0]["volumes"], 3);
@@ -971,17 +1008,18 @@ TEST(SurveyStreamTest, AGroupOfAZipArchiveHoldsAllVolumes) {
   // Records of groups that an earlier version divided otherwise are of no use.
   std::vector<Json> known = surveyed.blocks;
   known[0]["streams"].erase(1'001);
-  ASSERT_OK_AND_ASSIGN(Surveyed again, Survey({zip.Bytes()}, {}, known));
+  ASSERT_OK_AND_ASSIGN(Surveyed again, Survey({zip}, {}, known));
   EXPECT_THAT(again.blocks, SizeIs(2));
   EXPECT_EQ(again.archive["content_id"], surveyed.archive["content_id"]);
 }
 
 TEST(SurveyStreamTest, TakesArchivesInsideFromTheAllowance) {
   FakeRar rar = {.members = {{.name = "a", .contents = std::string(900, 'a')}}};
-  FakeZip zip = {.members = {{.name = "a.rar", .contents = rar.Bytes()},
-                             {.name = "b.rar", .contents = rar.Bytes()}}};
+  std::vector<ZippedFile> zipped = {{.name = "a.rar", .contents = rar.Bytes()},
+                                    {.name = "b.rar", .contents = rar.Bytes()}};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
-                       Survey({zip.Bytes()}, {.members = {.bytes = 1'000}}));
+                       Survey({Zip(zipped, ZipProgram::kInfoZip)},
+                              {.members = {.bytes = 1'000}}));
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   const Json &streams = surveyed.blocks[0]["streams"];
   EXPECT_THAT(streams[0]["members"][0]["archive"]["block_records"], SizeIs(1));

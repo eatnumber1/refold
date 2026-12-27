@@ -25,6 +25,12 @@ inline constexpr size_t kContentTypeBytes = size_t{33} * 1024;
 // kContentTypeBytes only if the file is.
 ContentType ContentTypeOf(std::span<const uint8_t> front);
 
+// The bytes of the header in front of each member of a tar archive.
+inline constexpr size_t kTarHeaderBytes = 512;
+
+// Whether the checksum in it is right.
+bool IsTarHeader(std::span<const uint8_t, kTarHeaderBytes> header);
+
 }  // namespace refold
 
 #endif  // REFOLD_CONTENT_TYPE_H_

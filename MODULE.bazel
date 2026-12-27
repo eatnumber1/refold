@@ -113,6 +113,26 @@ http_archive(
     urls = ["https://github.com/mamedev/mame/archive/refs/tags/mame0283.tar.gz"],
 )
 
+debian_packages = use_repo_rule(
+    "//third_party/debian:packages.bzl",
+    "debian_packages",
+)
+
+# GNU tar and gzip, which make archives for tests (third_party/debian/README.md).
+debian_packages(
+    name = "debian",
+    build_file = "//third_party/debian:BUILD.debian",
+    packages = {
+        "a/acl/libacl1_2.3.2-2+b1_amd64.deb": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
+        "g/glibc/libc6_2.41-12+deb13u4_amd64.deb": "967aa62605721081c3eb2a17650611a792aa802d76a6511d1840242623d204c9",
+        "g/gzip/gzip_1.13-1+deb13u1_amd64.deb": "74cf12212beee4ab8d473bdc0107abf9e8cef737492198e2f4944a19f142b0ac",
+        "libs/libselinux/libselinux1_3.8.1-1_amd64.deb": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
+        "p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
+        "t/tar/tar_1.35+dfsg-3.1_amd64.deb": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
+    },
+    snapshot = "20261006T082722Z",
+)
+
 # Lean, which checks proofs about the core (third_party/lean/README.md). Nothing
 # links it.
 http_archive(

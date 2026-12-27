@@ -36,6 +36,22 @@ TEST(ContentTypeTest, KnowsATypeByBytesFurtherIn) {
   EXPECT_EQ(ContentTypeOf(std::span(front).first(32773)).name, "unknown");
 }
 
+// In packed data the sum of signed bytes is often close to 0, and then one or
+// two digits where tar has its checksum are easily right.
+TEST(ContentTypeTest, AChecksumOfTwoDigitsMakesNoTar) {
+  std::vector<uint8_t> front(kTarHeaderBytes);
+  absl::c_copy(bedrock::BlobOf("PK\x03\x04"), front.begin());
+  front[148] = '0';
+  front[149] = 0x80;
+  // These make the sum 0, with 8 spaces for the checksum itself.
+  front[200] = front[201] = front[202] = 0x80;
+  front[203] = 256 - 34;
+  EXPECT_EQ(ContentTypeOf(front).name, "zip");
+  front[149] = '0';
+  front[150] = 0x80;
+  EXPECT_EQ(ContentTypeOf(front).name, "zip");
+}
+
 TEST(ContentTypeTest, TextHasNoControlCharactersButBlanks) {
   EXPECT_EQ(NameOf("a line\r\n\tof text, \xC3\xA9"), "text");
   EXPECT_EQ(NameOf("a \x01"), "unknown");

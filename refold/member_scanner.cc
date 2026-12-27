@@ -31,8 +31,8 @@
 namespace refold {
 namespace {
 
-// Enough of a file's front to know an archive: tar's mark is at 257.
-constexpr size_t kSignature = 262;
+// Enough of a file's front to know an archive: tar's takes the most.
+constexpr size_t kSignature = kTarHeaderBytes;
 // More than the longest block of bzip2, which unpacks only whole ones.
 constexpr size_t kCompressedFront = size_t{1} << 20;
 // Enough of a file's front for MayBeRawCdImage: a sync pattern.

@@ -95,7 +95,40 @@ bool IsText(std::span<const uint8_t> front) {
 
 }  // namespace
 
+bool IsTarHeader(std::span<const uint8_t, kTarHeaderBytes> header) {
+  constexpr size_t kChecksum = 148;
+  constexpr size_t kChecksumBytes = 8;
+  // Its own bytes count as spaces. Some old programs added up signed ones.
+  int64_t sum = 0;
+  int64_t signed_sum = 0;
+  uint64_t expected = 0;
+  int digits = 0;
+  for (size_t i = 0; i < header.size(); ++i) {
+    bool is_own = i >= kChecksum && i < kChecksum + kChecksumBytes;
+    uint8_t byte = is_own ? uint8_t{' '} : header[i];
+    sum += byte;
+    signed_sum += static_cast<int8_t>(byte);
+  }
+  for (uint8_t byte : header.subspan<kChecksum, kChecksumBytes>()) {
+    if (byte >= '0' && byte <= '7') {
+      expected = expected * 8 + (byte - '0');
+      ++digits;
+    } else if (digits > 0 || byte != ' ') {
+      break;
+    }
+  }
+  int64_t written = static_cast<int64_t>(expected);
+  // The 8 spaces alone make three digits. Fewer are chance.
+  return digits >= 3 && (written == sum || written == signed_sum);
+}
+
 ContentType ContentTypeOf(std::span<const uint8_t> front) {
+  // The first tars had no signature, and begin with a name, which may look like
+  // that of another type.
+  if (front.size() >= kTarHeaderBytes &&
+      IsTarHeader(front.first<kTarHeaderBytes>())) {
+    return {.name = "tar", .kind = "archive"};
+  }
   for (const Signature &signature : kSignatures) {
     if (front.size() < signature.offset + signature.bytes.size()) continue;
     if (std::ranges::equal(

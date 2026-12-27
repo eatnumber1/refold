@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Makes zip archives for tests, with whatever a program may write into one.
+// Makes zip archives for tests that no program makes, such as damaged ones. The
+// others come from the programs themselves (real_zip.h).
 #ifndef REFOLD_TESTONLY_FAKE_ZIP_H_
 #define REFOLD_TESTONLY_FAKE_ZIP_H_
 
@@ -29,8 +30,6 @@ struct FakeZipMember {
   std::string extra = {};
   std::string local_extra = {};
   uint32_t attributes = 0;
-  // Writes its sizes and CRC-32 behind it, and not in front.
-  bool descriptor = false;
   // Writes the numbers of the directory in a zip64 field.
   bool zip64 = false;
   // Take the place of what is right.
@@ -41,12 +40,8 @@ struct FakeZipMember {
 
 struct FakeZip {
   std::vector<FakeZipMember> members = {};
-  std::string comment = {};
   // Adds the zip64 end records.
   bool zip64 = false;
-  // Makes the comment that TorrentZip does.
-  bool torrentzip = false;
-  uint16_t disk = 0;
 
   std::string Bytes() const;
 };

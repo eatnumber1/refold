@@ -922,7 +922,14 @@ both:
 **The requirement** (russ, 2026-12-26): the core library is proven with
 crux-llvm to be lossless, byte for byte, in both directions. Where that
 rests on a third-party library, such as an audio codec, the library is
-part of the proof.
+part of the proof. He wants certainty that no data is lost by
+recompressing it, and formal verification to be a big part of refold.
+
+**Two different promises.** *Nothing is lost* rests on the commit gate and
+on the code that serves and restores, and on no codec: the gate refuses
+whatever a codec got wrong. *Every sound input converts* rests on the
+codecs. The first is what certainty is needed for, and it is the smaller
+proof, so it comes first.
 
 **What the tool can do.** crux-llvm runs a program on symbolic input. It
 shows that an assertion holds for every value of that input, and that no
@@ -931,16 +938,39 @@ invariants: it follows a loop as often as the input makes it turn, so
 the input needs a bound. dcfs uses it for its FUSE request parser, through
 `bedrock/proof`, which refold uses too. There a proof covers every message
 up to a length, and one loop over 32 symbolic bytes did not finish in
-200 s until a contract took its place. So a proof about every
-file of every size, in one run, is out of reach. One about every small
-unit is not, and the core is built from small units for that reason.
+200 s until a contract took its place. So running the whole program on
+every file of every size is out of reach.
+
+**How a proof covers any length all the same.** By induction, whose two
+halves are programs without a long loop, which crux-llvm can take:
+
+- a loop in the pure core is a small state and a `Step` that takes one
+  unit: a byte, a word, a sample, a sector, a piece of a container;
+- the proof starts from *any* state that the invariant allows, not only
+  the first, runs one `Step` on any unit, and shows that the invariant
+  still holds. It also shows it for the first state, and that it gives
+  the claim at the end;
+- a claim about all bytes is made about one position k that may be any:
+  "if the gate has passed k and still says equal, byte k was equal".
+
+This was tried on 2026-12-26 with crux-llvm 0.12, on a model of the
+commit gate and not yet on refold's code. With a `Step` of one byte the
+gate is proven for files of any length below 2^63 in 0.4 s, and three
+planted bugs are found (a difference ignored at one offset, a difference
+forgotten later, the length not compared). A fourth order predictor, as
+in FLAC, is proven to undo itself for any history and sample in under a
+second. The unit has to be small: with a `Step` of a chunk that has a
+loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
+400 s.
 
 **What is to be proven**, each for every value of its input:
 
 1. **The commit gate.** A conversion commits only if the bytes that
    were rebuilt equal the original's. The codecs are stand-ins here that
    may return anything, wrong output and errors included. This is the
-   most valuable proof: it holds whatever a third-party library does.
+   most valuable proof: it holds whatever a third-party library does,
+   and for any length. In the code, the permission to commit is a value
+   that only the gate can make, so no other path can commit.
 2. **The list of pieces** (section 6.7) covers the container exactly:
    no gap, no overlap, no byte twice. Putting the pieces together gives
    back what was split, for damaged input too.
@@ -949,16 +979,19 @@ unit is not, and the core is built from small units for that reason.
    every y that split can produce. A CD sector, for example, has a fixed
    size and depends on no other sector, so a proof of one is a proof of
    an image of any length.
-4. **The long loops, by one step.** For a loop with no fixed bound the
-   proof is of one turn from any state that the invariant allows. That
-   the turns then add up to the whole is an argument on paper, written
-   beside the proof, and not checked by the tool.
+4. **Every long loop of the pure core**, by induction as above. The tool
+   checks the start, the step and the end. That these add up to the whole
+   file, and that layer upon layer adds up to the whole chain, is an
+   argument on paper, written beside the proof, until Lean checks it
+   (below).
 5. **Third-party decoders and encoders:** no access out of bounds, and
    decode(encode(x)) = x, for the units that the codec works in, up to a
    stated size. For an audio codec those are the predictor, the entropy
    code of the residual, and one short frame. The proof is of the
    portable C code, so that is what refold must build: the SIMD and
-   assembly variants are left out, or tested against it.
+   assembly variants are left out, or tested against it. A library's
+   loops were not written as steps, so its proofs keep their bounds
+   unless refold changes the library.
 
 Each proof states its bounds, and has a planted bug that it must find.
 
@@ -966,10 +999,12 @@ Each proof states its bounds, and has a planted bug that it must find.
 
 | Not proven | Covered by |
 |---|---|
-| units larger than the bounds, and the step from units to a whole file | the full round trip of every conversion, before it commits |
+| third-party units larger than the bounds | the commit gate refuses what came back wrong |
+| that the proven steps add up: the plain loop around a `Step`, and the chain of layers | the argument on paper, later in Lean; the full round trip of every conversion, before it commits |
+| that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
 | the machine code: the proof reads LLVM bitcode, built with other flags than the program | the same round trip, made by the program that will serve the bytes; its tests |
 | crux-llvm, its model of memory, the solver and the stand-ins | the planted bugs; the round trip |
-| the disk, the memory and the kernel after the commit | the strong hash, checked on read and by `verify` |
+| the disk, the memory and the kernel | at the commit, the stored objects are synced and read back; afterwards the strong hash, checked on read and by `verify`. A hash finds damage and repairs none: that takes parity or a second copy, which is not refold's |
 | the hash itself: two contents with one hash | comparing the bytes, not only the hashes, at the commit |
 
 So the two work together. The round trip shows that this file came back,
@@ -978,11 +1013,24 @@ so cannot be fooled, and that a unit cannot be lost for some input that
 nobody has met yet. **Neither replaces the other: no proof lets a
 conversion skip its round trip.**
 
-A stronger claim, about inputs of any length, needs a proof assistant.
-There is a Deflate whose compressor and decompressor are proven inverse
-in Coq ([Senjak and Hofmann, 2016](https://arxiv.org/abs/1609.01220)), but
-it takes minutes for 152 KB. That is a specification to test against,
-not a codec to ship.
+**The argument on paper is to be checked by Lean 4** (russ, 2026-12-26),
+once the first steps are proven with crux-llvm. Lean holds a model of the
+pieces, the recipes and the chain, and proves for files of any length
+that restoring gives back the original, from the facts that crux-llvm
+shows about each step. What stays by hand is that the two say the same
+thing about a step. Like crux-llvm, Lean is pinned and run by Bazel, and
+it is a tool of the tests only: nothing that refold ships depends on it.
+Whole codecs are proven this way:
+[lean-zip](https://github.com/kim-em/lean-zip) has a theorem that
+decompressing what it compressed gives back the data, at every level, for
+any input up to the size limit that it is given. That is a proof of Lean
+code and not of the C and C++ that refold runs, so it replaces nothing
+here. It shows that the tool is up to it.
+
+Tools that were read about and left aside: CBMC proves loops of any length
+with loop contracts, but its documentation shows them for C only; the
+loop invariants in crux-llvm's own library are described there as highly
+experimental, and the induction above does without them.
 
 ## 8. Deployment under a union filesystem
 
@@ -1234,7 +1282,8 @@ command-line tool only; the daemon follows.
    which streams stayed stored; every kind of damage in section 6.7's
    table, made on purpose in generated files, comes back byte for byte
    with no more raw bytes than the table says; the proofs of section 7.1
-   pass for the codecs in use; a random read of a rebuilt
+   pass for the codecs in use, and Lean checks that the
+   steps add up; a random read of a rebuilt
    archive stays under the constant of section 6.0.
 5. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
    their indexes; `ingest --from-source`. *Accept:* fixtures made with
@@ -1310,6 +1359,9 @@ command-line tool only; the daemon follows.
    an amount that grows with the size (section 6.0). The strongest
    compressor is the default, and one of extreme cost is the owner's
    decision (section 6.5).
+16. *Settled 2026-12-26:* Lean 4 is added beside crux-llvm, for the
+   argument that the proven steps add up to whole files, after the first
+   steps are proven (section 7.1).
 
 ## 14. Related work
 

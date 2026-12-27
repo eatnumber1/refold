@@ -51,7 +51,7 @@ constexpr size_t kMetadataHeaderBytes = 16;
 constexpr uint8_t kMetadataChecked = 1;
 constexpr std::string_view kTrackTag = "CHT2";
 // The codecs of the file, in the order of their numbers in the map.
-constexpr std::string_view kCodecs[] = {"cdlz", "cdfl"};
+constexpr std::string_view kCodecs[] = {"cdlz", "cdzl", "cdfl"};
 constexpr size_t kCodecSlots = 4;
 
 // How a hunk is stored, in the map: the number of a codec, or one of these.
@@ -158,65 +158,66 @@ Planes PlanesOf(std::span<const uint8_t, kChdHunkBytes> hunk) {
   return planes;
 }
 
-// cdlz: a bit for each sector whose sync and ECC are left out, the length of
-// the LZMA stream, that stream, and the subchannel data with deflate.
-class LzmaCodec {
- public:
-  absl::StatusOr<Bytes> Compress(Planes planes,
-                                 std::span<const uint8_t> subchannel) {
-    Bytes packed(1);
-    for (size_t i = 0; i < kChdHunkFrames; ++i) {
-      std::span<uint8_t, kChdSectorBytes> sector =
-          std::span(planes.sectors)
-              .subspan(i * kChdSectorBytes)
-              .first<kChdSectorBytes>();
-      if (!HasRightEcc(sector)) continue;
-      packed[0] |= static_cast<uint8_t>(1U << i);
-      absl::c_fill(sector.first<kCdSync.size()>(), uint8_t{0});
-      absl::c_fill(sector.subspan<kEccOffset>(), uint8_t{0});
-    }
+// Whether the decoder makes the same sync and ECC again. It makes them for any
+// sector with its bit set, but only these two kinds have an ECC.
+bool HasRightEcc(CdSector sector) {
+  CdSectorCheck check = CheckCdSector(sector);
+  return check.ecc_ok && (check.claimed == CdSectorKind::kMode1 ||
+                          check.claimed == CdSectorKind::kMode2Form1);
+}
 
-    ASSIGN_OR_RETURN(Bytes stream, Lzma(planes.sectors));
-    AppendNumber(packed, stream.size(), 2);
-    packed.insert(packed.end(), stream.begin(), stream.end());
-    packed.insert(packed.end(), subchannel.begin(), subchannel.end());
-    return packed;
+// Takes the sync and the ECC that the decoder makes again out of the sectors,
+// and returns a bit for each such sector.
+uint8_t TakeOutEcc(Planes &planes) {
+  uint8_t taken = 0;
+  for (size_t i = 0; i < kChdHunkFrames; ++i) {
+    std::span<uint8_t, kChdSectorBytes> sector =
+        std::span(planes.sectors)
+            .subspan(i * kChdSectorBytes)
+            .first<kChdSectorBytes>();
+    if (!HasRightEcc(sector)) continue;
+    taken |= static_cast<uint8_t>(1U << i);
+    absl::c_fill(sector.first<kCdSync.size()>(), uint8_t{0});
+    absl::c_fill(sector.subspan<kEccOffset>(), uint8_t{0});
   }
+  return taken;
+}
 
- private:
-  // Whether the decoder makes the same sync and ECC again. It makes them for
-  // any sector with its bit set, but only these two kinds have an ECC.
-  static bool HasRightEcc(CdSector sector) {
-    CdSectorCheck check = CheckCdSector(sector);
-    return check.ecc_ok && (check.claimed == CdSectorKind::kMode1 ||
-                            check.claimed == CdSectorKind::kMode2Form1);
-  }
+// cdlz and cdzl: the bits of TakeOutEcc, the length of the compressed sectors,
+// those, and the subchannel data with deflate.
+Bytes DataHunk(uint8_t taken, std::span<const uint8_t> sectors,
+               std::span<const uint8_t> subchannel) {
+  Bytes packed = {taken};
+  AppendNumber(packed, sectors.size(), 2);
+  packed.insert(packed.end(), sectors.begin(), sectors.end());
+  packed.insert(packed.end(), subchannel.begin(), subchannel.end());
+  return packed;
+}
 
-  static absl::StatusOr<Bytes> Lzma(std::span<const uint8_t> data) {
-    CLzmaEncProps props;
-    LzmaEncProps_Init(&props);
-    props.level = 9;
-    // The decoder is not told these: it takes the defaults, and a dictionary
-    // no shorter than a hunk.
-    props.lc = 3;
-    props.lp = 0;
-    props.pb = 2;
-    props.dictSize = static_cast<UInt32>(data.size());
-    props.numThreads = 1;
-    // Room for data that LZMA makes longer, as its own programs leave.
-    Bytes packed(data.size() + data.size() / 3 + 128);
-    size_t size = packed.size();
-    std::array<Byte, LZMA_PROPS_SIZE> written;
-    size_t written_size = written.size();
-    SRes result =
-        LzmaEncode(packed.data(), &size, data.data(), data.size(), &props,
-                   written.data(), &written_size, /*writeEndMark=*/0,
-                   /*progress=*/nullptr, SdkAllocator(), SdkAllocator());
-    RETURN_IF_ERROR(SdkStatus(result, "compress a hunk"));
-    packed.resize(size);
-    return packed;
-  }
-};
+absl::StatusOr<Bytes> Lzma(std::span<const uint8_t> data) {
+  CLzmaEncProps props;
+  LzmaEncProps_Init(&props);
+  props.level = 9;
+  // The decoder is not told these: it takes the defaults, and a dictionary no
+  // shorter than a hunk.
+  props.lc = 3;
+  props.lp = 0;
+  props.pb = 2;
+  props.dictSize = static_cast<UInt32>(data.size());
+  props.numThreads = 1;
+  // Room for data that LZMA makes longer, as its own programs leave.
+  Bytes packed(data.size() + data.size() / 3 + 128);
+  size_t size = packed.size();
+  std::array<Byte, LZMA_PROPS_SIZE> written;
+  size_t written_size = written.size();
+  SRes result =
+      LzmaEncode(packed.data(), &size, data.data(), data.size(), &props,
+                 written.data(), &written_size, /*writeEndMark=*/0,
+                 /*progress=*/nullptr, SdkAllocator(), SdkAllocator());
+  RETURN_IF_ERROR(SdkStatus(result, "compress a hunk"));
+  packed.resize(size);
+  return packed;
+}
 
 // cdfl: FLAC frames without a header, and the subchannel data with deflate.
 class FlacCodec {
@@ -232,6 +233,10 @@ class FlacCodec {
     FLAC__stream_encoder_set_sample_rate(encoder_.get(), 44100);
     FLAC__stream_encoder_set_compression_level(encoder_.get(), 8);
     FLAC__stream_encoder_set_streamable_subset(encoder_.get(), false);
+    // The most that a decoder takes, and more windows than level 8 tries. A
+    // full search of the models costs ten times as much for less than 1%.
+    FLAC__stream_encoder_set_max_lpc_order(encoder_.get(), FLAC__MAX_LPC_ORDER);
+    FLAC__stream_encoder_set_apodization(encoder_.get(), "subdivide_tukey(5)");
     FLAC__stream_encoder_set_blocksize(encoder_.get(), kFlacBlockSamples);
 
     std::array<FLAC__int32, kHunkSectorBytes / 2> samples;
@@ -326,9 +331,18 @@ class Writer {
     Planes planes = PlanesOf(hunk);
     ASSIGN_OR_RETURN(Bytes subchannel, Deflate(planes.subchannel));
     std::array<Bytes, std::size(kCodecs)> packed;
-    ASSIGN_OR_RETURN(packed[0], lzma_.Compress(planes, subchannel));
-    ASSIGN_OR_RETURN(packed[1], flac_.Compress(planes, subchannel));
-    size_t best = packed[0].size() <= packed[1].size() ? 0 : 1;
+    ASSIGN_OR_RETURN(packed[2], flac_.Compress(planes, subchannel));
+    uint8_t taken = TakeOutEcc(planes);
+    ASSIGN_OR_RETURN(Bytes lzma, Lzma(planes.sectors));
+    packed[0] = DataHunk(taken, lzma, subchannel);
+    ASSIGN_OR_RETURN(Bytes deflated, Deflate(planes.sectors));
+    packed[1] = DataHunk(taken, deflated, subchannel);
+    size_t best = static_cast<size_t>(
+        absl::c_min_element(packed,
+                            [](const Bytes &a, const Bytes &b) {
+                              return a.size() < b.size();
+                            }) -
+        packed.begin());
     bool is_smaller = packed[best].size() < hunk.size();
     std::span<const uint8_t> data = hunk;
     if (is_smaller) data = packed[best];
@@ -441,7 +455,6 @@ class Writer {
   // The first hunk with each content. Not by SHA-1, as MAME does: hunks that
   // differ can be made to have the same.
   absl::flat_hash_map<Sha256Digest, uint32_t> hunks_;
-  LzmaCodec lzma_;
   FlacCodec flac_;
 };
 

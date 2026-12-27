@@ -34,9 +34,9 @@ namespace {
 using Frames = std::vector<std::shared_ptr<const H264Frame>>;
 
 // In the order of the stream.
-Frames Decode(std::span<const uint8_t> stream) {
+template <class Decoder>
+Frames Decode(std::span<const uint8_t> stream, Decoder &decoder) {
   H264ParameterSets sets;
-  H264Decoder decoder;
   Frames frames;
   auto end = [&] {
     decoder.End();
@@ -65,13 +65,148 @@ Frames Decode(std::span<const uint8_t> stream) {
   return frames;
 }
 
+// Asks for what each block is predicted as, and checks at the end of the
+// macroblock what it was told: the blocks before were finished, and one without
+// coefficients stays as it was predicted, until the deblocking.
+class Foreseeing : public H264Decoder {
+ public:
+  void Begin(const H264ParameterSets::Slice &slice) {
+    // The slice before may have ended within a macroblock.
+    Forget();
+    chroma_blocks_ = slice.sequence.chroma * 4;
+    H264Decoder::Begin(slice);
+  }
+  bool Coefficients(const H264Place &place, H264Block kind, uint32_t near,
+                    uint32_t rows, std::span<const int32_t> values) {
+    Foresee(place, kind);
+    asked_.push_back({.kind = kind,
+                      .block = place.block,
+                      .samples = SamplesOf(place.macroblock)});
+    if (std::ranges::any_of(values, [](int32_t value) { return value != 0; })) {
+      Fill(place, kind);
+    }
+    return H264Decoder::Coefficients(place, kind, near, rows, values);
+  }
+  bool EndOfSlice(const H264Place &place, bool value) {
+    H264Decoder::EndOfSlice(place, value);
+    Blocks end = SamplesOf(place.macroblock);
+    for (const Asked &asked : asked_) Check(place, asked, end);
+    Forget();
+    return value;
+  }
+
+  // How many blocks with coefficients were asked for, of luma and of chroma,
+  // and how many of them were other samples in the end.
+  std::array<size_t, 2> full() const { return full_; }
+  std::array<size_t, 2> changed() const { return changed_; }
+
+ private:
+  // The samples of each 4x4 block in the order of coding: 16 of luma, and those
+  // of each chroma plane.
+  using Blocks = std::vector<std::vector<uint16_t>>;
+  struct Asked {
+    H264Block kind = H264Block::kLumaDc;
+    uint32_t block = 0;
+    Blocks samples;
+  };
+
+  void Forget() {
+    asked_.clear();
+    is_full_.fill(false);
+  }
+
+  // The blocks that these coefficients are for.
+  void Fill(const H264Place &place, H264Block kind) {
+    size_t chroma =
+        place.plane == 0 ? 0 : 16 + size_t{place.plane - 1} * chroma_blocks_;
+    switch (kind) {
+      case H264Block::kLumaDc:
+        std::fill_n(is_full_.begin(), 16, true);
+        break;
+      case H264Block::kLumaAc:
+      case H264Block::kLuma4x4:
+        is_full_[place.block] = true;
+        break;
+      case H264Block::kLuma8x8:
+        std::ranges::fill(std::span(is_full_).subspan(place.block, 4), true);
+        break;
+      case H264Block::kChromaDc:
+        std::ranges::fill(std::span(is_full_).subspan(chroma, chroma_blocks_),
+                          true);
+        break;
+      case H264Block::kChromaAc:
+        is_full_[chroma + place.block] = true;
+        break;
+    }
+  }
+
+  void Check(const H264Place &place, const Asked &asked, const Blocks &end) {
+    bool is_chroma = asked.kind == H264Block::kChromaDc ||
+                     asked.kind == H264Block::kChromaAc;
+    bool is_dc = asked.kind == H264Block::kLumaDc;
+    uint32_t size = asked.kind == H264Block::kLuma8x8 ? 4 : 1;
+    // Its luma is predicted as a whole.
+    bool is_whole = !place.now->is_intra() || place.now->is_whole_intra();
+    for (size_t i = 0; i < end.size(); ++i) {
+      bool is_same = asked.samples[i] == end[i];
+      bool is_luma = i < 16;
+      if (is_luma && (is_chroma || (!is_dc && i < asked.block))) {
+        EXPECT_TRUE(is_same) << "a block before is not finished: " << i;
+        continue;
+      }
+      bool is_asked = is_luma ? is_dc || i - asked.block < size : is_chroma;
+      bool is_predicted =
+          is_asked || (is_luma ? is_whole : !place.now->is_intra());
+      if (!is_predicted) continue;
+      if (!is_full_[i]) {
+        EXPECT_TRUE(is_same) << "not as it is predicted: " << i;
+      } else if (is_asked) {
+        size_t which = is_luma ? 0 : 1;
+        ++full_[which];
+        if (!is_same) ++changed_[which];
+      }
+    }
+  }
+
+  Blocks SamplesOf(size_t macroblock) const {
+    Blocks blocks;
+    size_t in_row = frame()->planes[0].width / 16;
+    for (size_t plane = 0; plane < 3; ++plane) {
+      size_t count = plane == 0 ? 16 : chroma_blocks_;
+      const H264Plane &from = frame()->planes[plane];
+      size_t width = plane == 0 ? 16 : 8;
+      size_t height = plane == 0 ? 16 : count * 2;
+      for (size_t i = 0; i < count; ++i) {
+        size_t x = i % 2 * 4 + (plane == 0 ? i / 4 % 2 * 8 : 0);
+        size_t y = plane == 0 ? i / 2 % 2 * 4 + i / 8 * 8 : i / 2 * 4;
+        x += macroblock % in_row * width;
+        y += macroblock / in_row * height;
+        std::vector<uint16_t> &samples = blocks.emplace_back();
+        for (size_t row = 0; row < 4; ++row) {
+          auto line =
+              std::span(from.samples).subspan((y + row) * from.width + x, 4);
+          samples.insert(samples.end(), line.begin(), line.end());
+        }
+      }
+    }
+    return blocks;
+  }
+
+  uint32_t chroma_blocks_ = 0;
+  std::vector<Asked> asked_;
+  std::array<bool, 32> is_full_ = {};
+  std::array<size_t, 2> full_ = {};
+  std::array<size_t, 2> changed_ = {};
+};
+
 class H264PicturesTest : public ::testing::TestWithParam<const char *> {};
 
 TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(GetParam()));
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> expected,
                        ReadTestVideo(std::string(GetParam()) + ".yuv"));
-  Frames frames = Decode(stream);
+  Foreseeing decoder;
+  Frames frames = Decode(stream, decoder);
   ASSERT_FALSE(frames.empty());
   std::ranges::stable_sort(frames, {}, [](const auto &frame) {
     return std::pair(frame->period, frame->order);
@@ -98,6 +233,26 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
     }
   }
   EXPECT_EQ(at, expected.size());
+
+  // Nearly all coefficients change something.
+  EXPECT_GT(decoder.full()[0], 0U);
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_GE(decoder.changed()[i], decoder.full()[i] * 8 / 10);
+  }
+  // To be asked changes nothing.
+  H264Decoder plain;
+  Frames again = Decode(stream, plain);
+  std::ranges::stable_sort(again, {}, [](const auto &frame) {
+    return std::pair(frame->period, frame->order);
+  });
+  ASSERT_EQ(again.size(), frames.size());
+  for (size_t i = 0; i < frames.size(); ++i) {
+    for (size_t plane = 0; plane < 3; ++plane) {
+      ASSERT_TRUE(again[i]->planes[plane].samples ==
+                  frames[i]->planes[plane].samples)
+          << "picture " << i << ", plane " << plane;
+    }
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -111,10 +266,13 @@ INSTANTIATE_TEST_SUITE_P(
 // the largest elements. References and the pictures before may be missing.
 class Wild {
  public:
-  explicit Wild(uint32_t seed) : random_(seed) {}
+  // Some slices stop within a macroblock if `may_stop`.
+  explicit Wild(uint32_t seed, bool may_stop = true)
+      : random_(seed), may_stop_(may_stop) {}
 
+  template <class Decoder>
   Frames Pictures() {
-    H264Decoder decoder;
+    Decoder decoder;
     H264ParameterSets::Slice slice;
     slice.parameters.has_cabac = true;
     Frames frames;
@@ -125,7 +283,7 @@ class Wild {
       EXPECT_TRUE(H264Decoder::Knows(slice));
       decoder.Begin(slice);
       uint32_t size = slice.sequence.width * slice.sequence.height;
-      if (Below(3) == 0) {
+      if (may_stop_ && Below(3) == 0) {
         // Any bytes, which end or make no sense somewhere within a macroblock.
         std::vector<uint8_t> bytes(Below(400));
         for (uint8_t &byte : bytes) byte = static_cast<uint8_t>(random_());
@@ -236,21 +394,34 @@ class Wild {
   }
 
   std::mt19937 random_;
+  bool may_stop_;
 };
+
+void ExpectSame(const Frames &frames, const Frames &others, uint32_t seed) {
+  ASSERT_EQ(frames.size(), others.size());
+  for (size_t i = 0; i < frames.size(); ++i) {
+    EXPECT_EQ(frames[i]->order, others[i]->order);
+    for (size_t plane = 0; plane < 3; ++plane) {
+      EXPECT_TRUE(frames[i]->planes[plane].samples ==
+                  others[i]->planes[plane].samples)
+          << "seed " << seed << ", slice " << i << ", plane " << plane;
+    }
+  }
+}
 
 TEST(H264DecoderTest, MakesTheSamePicturesOfAnything) {
   for (uint32_t seed = 0; seed < 50; ++seed) {
-    Frames frames = Wild(seed).Pictures();
-    Frames again = Wild(seed).Pictures();
-    ASSERT_EQ(frames.size(), again.size());
-    for (size_t i = 0; i < frames.size(); ++i) {
-      EXPECT_EQ(frames[i]->order, again[i]->order);
-      for (size_t plane = 0; plane < 3; ++plane) {
-        const std::vector<uint16_t> &samples = frames[i]->planes[plane].samples;
-        EXPECT_TRUE(samples == again[i]->planes[plane].samples)
-            << "seed " << seed << ", slice " << i << ", plane " << plane;
-      }
-    }
+    ExpectSame(Wild(seed).Pictures<Foreseeing>(),
+               Wild(seed).Pictures<Foreseeing>(), seed);
+    ExpectSame(Wild(seed).Pictures<H264Decoder>(),
+               Wild(seed).Pictures<H264Decoder>(), seed);
+  }
+}
+
+TEST(H264DecoderTest, ToBeAskedChangesNoWholeSlice) {
+  for (uint32_t seed = 0; seed < 50; ++seed) {
+    ExpectSame(Wild(seed, /*may_stop=*/false).Pictures<Foreseeing>(),
+               Wild(seed, /*may_stop=*/false).Pictures<H264Decoder>(), seed);
   }
 }
 

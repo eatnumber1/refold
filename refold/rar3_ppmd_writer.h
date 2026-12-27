@@ -36,6 +36,8 @@ class Rar3PpmdWriter {
   // How many symbols the model has learned from. One whose memory is full
   // begins anew, and then so does this. So they and no others make the model.
   uint64_t learned() const { return learned_; }
+  // How many symbols there were in all, of every model.
+  uint64_t written() const { return written_; }
 
   // Where the coder is within a block.
   struct Coder {
@@ -57,6 +59,7 @@ class Rar3PpmdWriter {
   CPpmd7 model_;
   bool has_model_ = false;
   uint64_t learned_ = 0;
+  uint64_t written_ = 0;
 };
 
 }  // namespace refold

@@ -54,6 +54,7 @@ void Rar3PpmdWriter::Put(uint8_t symbol) {
   const Byte *before = model_.Text;
   Ppmd7a_EncodeSymbol(&model_, symbol);
   ++learned_;
+  ++written_;
   if (before - model_.Text > 1) learned_ = 0;
 }
 

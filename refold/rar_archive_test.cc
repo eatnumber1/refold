@@ -146,7 +146,7 @@ TEST_P(RarArchiveTest, RefusesVolumesThatDoNotFollow) {
                  .members = {{.name = "a", .contents = std::string(35, 'a')}}};
   std::vector<std::string> files = rar.Volumes(10);
   EXPECT_THAT(Read({files[0], files[2]}).status(),
-              StatusIs(absl::StatusCode::kDataLoss));
+              StatusIs(absl::StatusCode::kNotFound));
   EXPECT_THAT(Read({files[1], files[0]}).status(),
               StatusIs(absl::StatusCode::kDataLoss));
   // Nothing follows an archive that is whole.

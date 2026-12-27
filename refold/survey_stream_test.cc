@@ -178,7 +178,7 @@ TEST_P(SurveyRarTest, UnpacksVolumesGivenInAnyOrder) {
     EXPECT_THAT(alone.blocks, SizeIs(0));
   }
   ASSERT_OK_AND_ASSIGN(Surveyed gap, Survey({files[0], files[2]}));
-  EXPECT_EQ(gap.archive["reason"], "damaged");
+  EXPECT_EQ(gap.archive["reason"], "other volumes not given");
 }
 
 TEST_P(SurveyRarTest, GoesOnBehindAVolumeThatEndsWithAMember) {
@@ -423,6 +423,16 @@ TEST(SurveyStreamTest, HasALimitForTheHolesOfSparseFiles) {
   EXPECT_EQ(block["unpacked"], 1'000'001);
 }
 
+TEST(SurveyStreamTest, OnlyHolesAreTakenFromTheAllowance) {
+  std::vector<FakeTarMember> members = {
+      {.name = "a", .contents = std::string(5'000, 'a')},
+      {.name = "b", .contents = std::string(5'000, 'b')}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({FakeTar(members)}, {.members = {.bytes = 100}}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 2) << surveyed.blocks[0];
+}
+
 TEST(SurveyStreamTest, SaysThatMoreIsBehindTheEndOfATarArchive) {
   std::vector<FakeTarMember> members = {
       {.name = "a", .contents = std::string(2'000'000, 'a')}};
@@ -526,6 +536,23 @@ TEST(SurveyStreamTest, JoinsVolumesInSeveralBlocksOf7z) {
   EXPECT_FALSE(Has(again.archive["volume_sets"][0], "reason"));
 }
 
+TEST(SurveyStreamTest, ASetIsUnpackedAsSoonAsItIsWhole) {
+  ASSERT_OK_AND_ASSIGN(std::string bytes, TestFile("rar_sets_apart.7z"));
+  // Enough for the last archive alone, but not for a set besides it.
+  ASSERT_OK_AND_ASSIGN(Surveyed enough, Survey({bytes}, {.spool = 180'000}));
+  ASSERT_THAT(enough.blocks, SizeIs(11));
+  EXPECT_FALSE(Has(enough.blocks[10]["members"][0]["archive"], "reason"))
+      << enough.blocks[10];
+  ASSERT_THAT(enough.archive["volume_sets"], SizeIs(2));
+  for (const Json &set : enough.archive["volume_sets"]) {
+    EXPECT_FALSE(Has(set, "reason")) << set;
+  }
+  // They are held until then, and count.
+  ASSERT_OK_AND_ASSIGN(Surveyed little, Survey({bytes}, {.spool = 20'000}));
+  EXPECT_EQ(little.archive["volume_sets"][0]["reason"],
+            "other volumes not given");
+}
+
 TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
   ASSERT_OK_AND_ASSIGN(std::string packed, TestFile("ppmd.7z"));
   FakeRar rar = {.members = {{.name = "a.7z", .contents = packed}}};
@@ -537,9 +564,12 @@ TEST(SurveyStreamTest, ASetIsTriedAgainIfItNeededMoreMemory) {
   }
   FakeZip zip = {.members = zipped};
   ASSERT_OK_AND_ASSIGN(Surveyed small,
-                       Survey({zip.Bytes()}, {.memory = 5'000'000}));
+                       Survey({zip.Bytes()}, {.memory = 24'000'000}));
   ASSERT_THAT(small.blocks, SizeIs(1));
-  EXPECT_THAT(small.blocks[0].dump(), ::testing::HasSubstr("\"memory\""));
+  // The volumes were unpacked, but not what they hold.
+  ASSERT_TRUE(small.blocks[0].contains("volume_sets")) << small.blocks[0];
+  EXPECT_THAT(small.blocks[0]["volume_sets"].dump(),
+              ::testing::HasSubstr("\"memory\""));
   EXPECT_EQ(small.blocks[0]["retry"], true);
   EXPECT_EQ(small.archive["retry"], true);
   ASSERT_OK_AND_ASSIGN(Surveyed large, Survey({zip.Bytes()}));

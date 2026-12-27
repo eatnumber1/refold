@@ -190,6 +190,21 @@ struct HeldVolumes {
   };
   std::vector<Volume> volumes;
   uint64_t bytes = 0;
+
+  void Add(Volume volume) {
+    bytes += volume.size;
+    volumes.push_back(std::move(volume));
+  }
+  // Takes out the volumes of these sets.
+  HeldVolumes Extract(absl::FunctionRef<bool(uint64_t set)> is_wanted) {
+    HeldVolumes taken;
+    HeldVolumes left;
+    for (Volume &volume : volumes) {
+      (is_wanted(volume.set) ? taken : left).Add(std::move(volume));
+    }
+    *this = std::move(left);
+    return taken;
+  }
 };
 
 // Adds the records of the archives that the volumes make to that of the block
@@ -230,10 +245,9 @@ absl::StatusOr<Json> MemberJson(MemberReport &member, int depth,
     } else if (member.volume_set != 0 && member.type.name == "rar" &&
                IsRarVolume(*file)) {
       json["in_volume_set"] = true;
-      held.bytes += member.size;
-      held.volumes.push_back({.set = member.volume_set,
-                              .size = member.size,
-                              .file = *std::move(file)});
+      held.Add({.set = member.volume_set,
+                .size = member.size,
+                .file = *std::move(file)});
     } else {
       ASSIGN_OR_RETURN(
           json["archive"],
@@ -699,19 +713,24 @@ absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
   return json;
 }
 
-// The rar archives whose volumes do not all lie in one block.
-absl::flat_hash_set<uint64_t> SetsInSeveralBlocks(const Archive7z &archive) {
-  absl::flat_hash_map<uint64_t, size_t> block_of;
-  absl::flat_hash_set<uint64_t> sets;
+// The rar archives whose volumes do not all lie in one block, and the last
+// block with a volume of each.
+absl::flat_hash_map<uint64_t, size_t> SetsInSeveralBlocks(
+    const Archive7z &archive) {
+  absl::flat_hash_map<uint64_t, size_t> last;
+  absl::flat_hash_set<uint64_t> spread;
   for (size_t i = 0; i < archive.blocks.size(); ++i) {
     if (!archive.blocks[i].ok()) continue;
     for (const Member &member : archive.blocks[i]->members) {
       if (member.volume_set == 0) continue;
-      auto [found, is_new] = block_of.try_emplace(member.volume_set, i);
-      if (!is_new && found->second != i) sets.insert(member.volume_set);
+      auto [found, is_new] = last.try_emplace(member.volume_set, i);
+      if (!is_new && found->second != i) spread.insert(member.volume_set);
+      found->second = i;
     }
   }
-  return sets;
+  absl::erase_if(last,
+                 [&](const auto &set) { return !spread.contains(set.first); });
+  return last;
 }
 
 absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
@@ -730,10 +749,21 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
   }
   bool solid = false;
   bool encrypted = false;
-  absl::flat_hash_set<uint64_t> spread = SetsInSeveralBlocks(*archive);
+  absl::flat_hash_map<uint64_t, size_t> spread = SetsInSeveralBlocks(*archive);
   HeldVolumes spread_volumes;
+  Json spread_sets = Json::object();
+  MemberAllowance spread_allowance = options.limits;
+  // Unpacks the sets that have no volume after block `last`.
+  auto survey_spread = [&](size_t last) -> absl::Status {
+    MeasureOptions one = options;
+    if (one.allowance == nullptr) one.allowance = &spread_allowance;
+    HeldVolumes ready = spread_volumes.Extract(
+        [&](uint64_t set) { return spread.at(set) <= last; });
+    return SurveyHeldVolumes(ready, depth, one, spread_sets);
+  };
   Blocks blocks(file, options, callbacks);
-  for (const absl::StatusOr<Block> &block : archive->blocks) {
+  for (size_t i = 0; i < archive->blocks.size(); ++i) {
+    const absl::StatusOr<Block> &block = archive->blocks[i];
     bool has_spread = false;
     if (block.ok()) {
       solid = solid || block->members.size() > 1;
@@ -758,31 +788,27 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
       one.spool.limit -= std::min(one.spool.limit, spread_volumes.bytes);
       HeldVolumes held;
       ASSIGN_OR_RETURN(Json json, SurveyBlock(file, block, depth, one, held));
-      auto others = std::ranges::stable_partition(
-          held.volumes, [&](const HeldVolumes::Volume &volume) {
-            return !spread.contains(volume.set);
-          });
-      for (HeldVolumes::Volume &volume : others) {
-        spread_volumes.bytes += volume.size;
-        spread_volumes.volumes.push_back(std::move(volume));
+      HeldVolumes others =
+          held.Extract([&](uint64_t set) { return spread.contains(set); });
+      for (HeldVolumes::Volume &volume : others.volumes) {
+        spread_volumes.Add(std::move(volume));
       }
-      held.volumes.erase(others.begin(), others.end());
       RETURN_IF_ERROR(SurveyHeldVolumes(held, depth, one, json));
       return json;
     };
     // An earlier run's copies of the volumes are gone.
     RETURN_IF_ERROR(
         (has_spread ? blocks.AddAnew(survey) : blocks.Add(survey)).status());
+    RETURN_IF_ERROR(survey_spread(i));
   }
   const ArchiveFacts &facts = archive->facts;
   Json json = ArchiveJson("7z", facts, archive->blocks.size(),
                           size - (facts.packed_end - facts.packed_begin));
   json["solid"] = solid;
   json["encrypted"] = encrypted;
-  MeasureOptions rest = options;
-  MemberAllowance allowance = options.limits;
-  if (rest.allowance == nullptr) rest.allowance = &allowance;
-  RETURN_IF_ERROR(SurveyHeldVolumes(spread_volumes, depth, rest, json));
+  // The last blocks may have been passed over.
+  RETURN_IF_ERROR(survey_spread(archive->blocks.size()));
+  json.update(spread_sets);
   RETURN_IF_ERROR(blocks.Finish(facts, size, json));
   return json;
 }
@@ -1202,7 +1228,10 @@ absl::StatusOr<Json> SurveyRar(Volumes given, uint64_t size, int depth,
   absl::StatusOr<RarArchive> archive =
       status.ok() ? ReadRarArchive(volumes) : status;
   if (!archive.ok()) {
-    return Failure(ReasonOf(archive.status()), archive.status());
+    return Failure(absl::IsNotFound(archive.status())
+                       ? kNotAllVolumes
+                       : ReasonOf(archive.status()),
+                   archive.status());
   }
   if (archive->is_volume &&
       (!archive->is_first_volume || archive->more_volumes)) {

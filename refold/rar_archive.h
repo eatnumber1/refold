@@ -74,7 +74,8 @@ struct RarArchive {
 absl::StatusOr<RarArchive> ReadRarVolume(const bedrock::FileDescriptor &file);
 
 // The archive that the volumes, in their order, make together. A volume that
-// does not follow the one before it is kDataLoss.
+// does not follow the one before it is kDataLoss, or kNotFound if one is
+// missing between them.
 absl::StatusOr<RarArchive> ReadRarArchive(
     std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes);
 

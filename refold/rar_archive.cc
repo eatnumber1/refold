@@ -389,6 +389,9 @@ absl::StatusOr<RarArchive> ReadRarArchive(
   for (const bedrock::FileDescriptor *volume : volumes.subspan(1)) {
     ASSIGN_OR_RETURN(RarArchive next, ReadRarVolume(*volume));
     ++number;
+    if (archive.more_volumes && next.volume_number.value_or(number) > number) {
+      return absl::NotFoundError("A volume between two others is missing");
+    }
     bool follows = archive.more_volumes && next.is_volume &&
                    next.format == archive.format &&
                    next.volume_number.value_or(number) == number &&

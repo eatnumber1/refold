@@ -269,6 +269,46 @@ TEST(Measure7zTest, KnowsTheVolumesOfASetWhereverItFindsThem) {
   EXPECT_GT(after, before);
 }
 
+TEST(Measure7zTest, OrdersVolumesByTheNumbersInTheirNames) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  FakeRar rar = {.format = 4,
+                 .members = {{.name = "a",
+                              .contents = std::string(11'000, 'a'),
+                              .version = 20}},
+                 .numbered = false};
+  std::vector<std::string> files = rar.Volumes(1'000);
+  ASSERT_EQ(files.size(), 11);
+  constexpr std::string_view kNul("\0", 1);
+  std::string sets;
+  std::string first_path;
+  for (size_t i = files.size(); i > 0; --i) {
+    // On two disks, of which the first has the later volumes.
+    std::string disk = absl::StrCat(directory, i % 2 == 0 ? "/1" : "/2");
+    if (i > files.size() - 2) {
+      ASSERT_THAT(bedrock::MakeDirectory(disk), IsOk());
+    }
+    first_path = absl::StrCat(disk, "/x.part", i, ".rar");
+    ASSERT_THAT(bedrock::WriteStringToFile(first_path, files[i - 1]), IsOk());
+    absl::StrAppend(&sets, first_path, kNul);
+  }
+  absl::StrAppend(&sets, kNul);
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({from, json}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0) << run.output;
+  // The first volume alone has a record beside the set's.
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun alone,
+                       Measure7z({json, first_path}));
+  EXPECT_THAT(alone.output,
+              AllOf(HasSubstr("2 archives, 1 blocks measured"),
+                    HasSubstr("| other volumes not given | 1 | 0 |")));
+}
+
 TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
   constexpr int kOpenFiles = RLIMIT_NOFILE;
   ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,

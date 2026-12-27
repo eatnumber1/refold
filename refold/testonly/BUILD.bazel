@@ -215,6 +215,11 @@ ARCHIVES = {
     "rar_volumes": ("-m0=LZMA2", RAR4_VOLUMES[::-1] + RAR5_VOLUMES),
     # Each volume in a block of its own.
     "rar_volumes_apart": ("-m0=LZMA2 -ms=off", RAR5_VOLUMES),
+    # Two sets, and an archive as long as the longer one that comes after both.
+    "rar_sets_apart": (
+        "-m0=Copy -ms=off",
+        RAR4_VOLUMES + RAR5_VOLUMES + ["test_read_format_rar_ppmd_lzss_conversion.rar"],
+    ),
     "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
     # 7-Zip stores what it cannot compress.
     "stored": ("-m0=LZMA2", ["noise.bin"]),

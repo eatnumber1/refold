@@ -29,6 +29,7 @@
 #include "absl/flags/usage.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
@@ -89,6 +90,31 @@ std::string_view BaseName(std::string_view path) {
   return path.substr(path.rfind('/') + 1);
 }
 
+// Whether `a` comes before `b`, with digits in them compared as numbers.
+bool IsBefore(std::string_view a, std::string_view b) {
+  auto take_number = [](std::string_view &text) {
+    size_t zeros = std::min(text.find_first_not_of('0'), text.size());
+    text.remove_prefix(zeros);
+    size_t size = std::min(text.find_first_not_of("0123456789"), text.size());
+    std::string_view number = text.substr(0, size);
+    text.remove_prefix(size);
+    return std::pair(number.size(), number);
+  };
+  while (!a.empty() && !b.empty()) {
+    if (absl::ascii_isdigit(static_cast<unsigned char>(a.front())) &&
+        absl::ascii_isdigit(static_cast<unsigned char>(b.front()))) {
+      auto number = take_number(a);
+      auto other = take_number(b);
+      if (number != other) return number < other;
+      continue;
+    }
+    if (a.front() != b.front()) return a.front() < b.front();
+    a.remove_prefix(1);
+    b.remove_prefix(1);
+  }
+  return a.size() < b.size();
+}
+
 absl::StatusOr<std::string> ReadText(const std::string &file) {
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor fd,
@@ -138,7 +164,7 @@ absl::StatusOr<Settings> ReadSettings(std::span<char *const> arguments) {
       // directories do not matter: they may be on different disks.
       absl::c_stable_sort(volumes,
                           [](const std::string &a, const std::string &b) {
-                            return BaseName(a) < BaseName(b);
+                            return IsBefore(BaseName(a), BaseName(b));
                           });
       settings.sets.push_back(std::move(volumes));
     }

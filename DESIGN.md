@@ -1077,13 +1077,17 @@ step, and holds for files of any length that 64 bits can count:
   container, whatever a splitter proposed.
 - `join_has`: objects put one after another read as their bytes, one
   after another.
-- `nothing_is_lost`: after any number of conversions, at any depth, every
-  object that could be rebuilt still can, with the same bytes. This is of
-  the design's store and not yet of its code. It asks that the
-  store checks, before a commit, that every input of a recipe is there,
-  that none leads back, and that each derived object that the plan adds
-  was itself rebuilt in full without an error: the gate does not see an
-  input that is never read.
+- `reaches_not`: if the search for a circle does not find an object, no
+  recipe under the new one needs it.
+- `commit_makes`: what a commit took, the store answers with the bytes
+  of the original that the gate compared.
+- `nothing_is_lost`: whatever is put, committed, restored and removed, in
+  any order and at any depth, the store still answers every object that
+  it answered before, with the same bytes. It takes for granted that the
+  disk keeps what was synced, so it says nothing of damage and its
+  repair; that a function stays in the program and gives the same bytes
+  each time; that two contents never have one id; and that there are
+  files and memory enough for all that lies under an object.
 
 Two things stay by hand: that a premise says what the check in C++ says,
 and that the model of a loop is that loop. A test fails if the code of

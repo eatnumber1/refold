@@ -13,6 +13,7 @@ exports_files(
         "gate.cc",
         "join.cc",
         "pieces.cc",
+        "reach.cc",
         "reach_step.h",
     ],
     visibility = ["//refold/core/proof:__subpackages__"],

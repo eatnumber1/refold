@@ -25,8 +25,8 @@ refold has no Integration session, history gate, lane or QEMU harness yet. Until
 it has, these stand in place of the dcfs rules that need them:
 
 - Landing: A thread pushes only branches of its own whose names begin with
-  `claude/`, and never by force over another's work. A change is a pull request
-  of one commit. After the one review of a code change, below, an agent puts the
+  `claude/`, and never by force over another's work. A change is one commit,
+  and a pull request may have several. After the one review of a code change, below, an agent puts the
   label `submit` on it, and Mergify's merge queue submits it
   ([README.md](/README.md#submitting-a-change)). Only russ may approve a merge
   that passes the queue by. When a pull request changes what the

@@ -256,6 +256,15 @@ void AddGameCubeFacts(const GameCubeFacts &facts, Json &line) {
   line["unplanned_discs"] = facts.unplanned;
 }
 
+void AddCdImageFacts(const CdImageFacts &facts, Json &line) {
+  if (facts.images + facts.unplanned == 0) return;
+  line["cd_images"] = facts.images;
+  line["cd_sectors"] = facts.sectors;
+  line["cd_audio_sectors"] = facts.audio_sectors;
+  line["cd_whole_sectors"] = facts.whole_sectors;
+  line["unplanned_cd_images"] = facts.unplanned;
+}
+
 // How many of those bytes the files before this one are made from too. CDs do
 // not count.
 uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
@@ -287,8 +296,10 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   }
   const ContainerFacts &facts = stored->facts;
   bool is_zip = facts.zips.archives != 0;
+  bool is_cd = facts.cds.images + facts.cds.unplanned != 0;
   bool is_disc = facts.gamecube.discs + facts.gamecube.unplanned != 0;
   Json line = {{is_zip    ? "zip"
+                : is_cd   ? "cd_image"
                 : is_disc ? "gamecube"
                           : "video",
                 bedrock::EscapeBytes(path)},
@@ -300,6 +311,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   if (is_zip) AddZipFacts(facts.zips, line);
   if (facts.rars.archives != 0) AddRarFacts(facts.rars, line["rars"]);
   AddGameCubeFacts(facts.gamecube, line);
+  AddCdImageFacts(facts.cds, line);
   AddVideoFacts(facts.videos, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
@@ -326,6 +338,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddRarFacts(rar->facts.rars, line);
   if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
   AddGameCubeFacts(rar->facts.gamecube, line);
+  AddCdImageFacts(rar->facts.cds, line);
   AddVideoFacts(rar->facts.videos, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);

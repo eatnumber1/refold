@@ -22,7 +22,7 @@
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
 #include "refold/hash.h"
-#include "refold/testonly/fake_tar.h"
+#include "refold/testonly/real_tar.h"
 #include "zlib.h"
 
 namespace refold {
@@ -156,12 +156,7 @@ TEST_P(UnpackingSourceTest, UnpacksWhatIsBeforeTheDamage) {
   EXPECT_TRUE(text.starts_with(cut.bytes));
 }
 
-// zstd's file has no checksum here.
-class ChecksumTest : public ::testing::TestWithParam<std::string> {};
-INSTANTIATE_TEST_SUITE_P(Programs, ChecksumTest,
-                         ::testing::Values("gzip", "bzip2", "xz"));
-
-TEST_P(ChecksumTest, FindsEachWrongByte) {
+TEST_P(UnpackingSourceTest, FindsEachWrongByte) {
   std::string text = "a text that is packed";
   std::string packed = Compressed(text, GetParam());
   for (size_t i = 0; i < packed.size(); ++i) {
@@ -170,11 +165,17 @@ TEST_P(ChecksumTest, FindsEachWrongByte) {
     ASSERT_OK_AND_ASSIGN(Unpacked unpacked, Unpack(GetParam(), damaged));
     // Some bits mean nothing, such as those of the time in gzip's header.
     if (unpacked.bytes == text) continue;
+    // One bit in the header of zstd asks for a dictionary.
+    if (GetParam() == "zstd" && i == 4) {
+      EXPECT_THAT(unpacked.status, StatusIs(absl::StatusCode::kUnimplemented));
+      continue;
+    }
     EXPECT_THAT(unpacked.status, StatusIs(absl::StatusCode::kDataLoss)) << i;
   }
 }
 
 TEST(UnpackingSourceTest, PassesOverAFrameOfZstd) {
+  // Made here, because the program writes no such frame.
   std::string skipped("\x5A\x2A\x4D\x18\3\0\0\0abc", 11);
   std::string packed = Compressed("text", "zstd");
   ASSERT_OK_AND_ASSIGN(Unpacked unpacked,
@@ -184,7 +185,8 @@ TEST(UnpackingSourceTest, PassesOverAFrameOfZstd) {
 }
 
 TEST(UnpackingSourceTest, RefusesADictionaryOfOver1GiB) {
-  // A window of 2 GiB, for a last block of 1 byte as it is.
+  // A window of 2 GiB, for a last block of 1 byte as it is. Made here, because
+  // the program would take gigabytes of memory to write one.
   std::string zstd("\x28\xB5\x2F\xFD\0\xA8\x09\0\0x", 10);
   ASSERT_OK_AND_ASSIGN(Unpacked big, Unpack("zstd", zstd));
   EXPECT_THAT(big.status, StatusIs(absl::StatusCode::kUnimplemented));
@@ -245,8 +247,8 @@ absl::StatusOr<bool> IsTarOf(std::string bytes) {
 }
 
 TEST(IsTarTest, ChecksTheFirstHeader) {
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = "text"}};
-  std::string tar = FakeTar(members);
+  std::vector<TarMember> members = {{.name = "a", .contents = "text"}};
+  std::string tar = Tar(members);
   EXPECT_THAT(IsTarOf(tar), IsOkAndHolds(true));
   EXPECT_THAT(IsTarOf(tar.substr(0, 511)), IsOkAndHolds(false));
   tar[0] = 'b';
@@ -274,8 +276,8 @@ TEST(IsTarTest, TakesOnlyZerosForAnEmptyOne) {
   EXPECT_THAT(IsTarOf(std::string((1 << 20) + 512, '\0')), IsOkAndHolds(false));
   // As in the image of a CD, whose first 32 KiB are often zeros. A tar archive
   // behind them would not be one that tar reads.
-  std::vector<FakeTarMember> members = {{.name = "a", .contents = "text"}};
-  EXPECT_THAT(IsTarOf(std::string(32'768, '\0') + FakeTar(members)),
+  std::vector<TarMember> members = {{.name = "a", .contents = "text"}};
+  EXPECT_THAT(IsTarOf(std::string(32'768, '\0') + Tar(members)),
               IsOkAndHolds(false));
 }
 

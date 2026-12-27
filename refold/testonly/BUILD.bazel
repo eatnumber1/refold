@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load(":programs.bzl", "program_directory")
 load(":zips.bzl", "zip_of")
 
 package(
@@ -468,13 +469,38 @@ cc_library(
     ],
 )
 
+# The programs that make tar archives, and the loader and the libraries that all
+# of them run with.
+program_directory(
+    name = "tar_programs",
+    programs = {
+        "@bzip2//:bzip2": "bzip2",
+        "@debian//:root/usr/bin/gzip": "gzip",
+        "@debian//:root/usr/bin/tar": "tar",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2": "ld-linux-x86-64.so.2",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libacl.so.1": "libacl.so.1",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libc.so.6": "libc.so.6",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libm.so.6": "libm.so.6",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0": "libpcre2-8.so.0",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libselinux.so.1": "libselinux.so.1",
+        "@xz//:xz": "xz",
+        "@zstd//:zstd_cli": "zstd",
+    },
+)
+
 cc_library(
-    name = "fake_tar",
-    srcs = ["fake_tar.cc"],
-    hdrs = ["fake_tar.h"],
+    name = "real_tar",
+    srcs = ["real_tar.cc"],
+    hdrs = ["real_tar.h"],
+    data = [":tar_programs"],
     deps = [
+        ":test_archives",
         "@absl//absl/log:absl_check",
-        "@absl//absl/strings:str_format",
-        "@libarchive//libarchive",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
     ],
 )

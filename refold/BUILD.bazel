@@ -1043,6 +1043,7 @@ cc_library(
 # The proofs plant breaks in them.
 exports_files(
     [
+        "cd_runs.cc",
         "gamecube_map.cc",
         "gcz_table.cc",
     ],
@@ -1083,6 +1084,35 @@ cc_library(
         "@absl//absl/synchronization",
         "@bedrock//bedrock:status",
         "@zlib",
+    ],
+)
+
+cc_library(
+    name = "cd_runs",
+    srcs = ["cd_runs.cc"],
+    hdrs = ["cd_runs.h"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
+    deps = ["//refold/core:encoding"],
+)
+
+cc_library(
+    name = "cd_image_split",
+    srcs = ["cd_image_split.cc"],
+    hdrs = ["cd_image_split.h"],
+    deps = [
+        ":cd_runs",
+        ":cd_sector",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -1315,6 +1345,7 @@ cc_library(
     hdrs = ["functions.h"],
     deps = [
         ":archive_functions",
+        ":cd_image_split",
         ":deflate_pack",
         ":disc_functions",
         ":gamecube_disc",
@@ -3384,6 +3415,43 @@ cc_test(
 )
 
 cc_test(
+    name = "cd_runs_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_runs_test.cc"],
+    deps = [
+        ":cd_runs",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "cd_image_split_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_image_split_test.cc"],
+    deps = [
+        ":cd_image_split",
+        ":cd_runs",
+        ":cd_sector",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_cd_image",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "gamecube_disc_test",
     size = "small",
     timeout = "short",
@@ -4335,6 +4403,8 @@ cc_test(
     srcs = ["function_outputs_test.cc"],
     data = ["//refold/testonly:gamecube_discs"],
     deps = [
+        ":cd_image_split",
+        "//refold/testonly:fake_cd_image",
         ":chunk_table",
         ":deflate_pack",
         ":xz_blocks",

@@ -296,6 +296,43 @@ core_proof(
 )
 
 core_proof(
+    name = "cd_runs",
+    src = "//refold:cd_runs.cc",
+    lib = "//refold:cd_runs",
+    parts = [
+        "reached_step",
+        "reached_code",
+    ],
+    plants = [
+        (
+            "a_frame_not_compared",
+            "step",
+            "next_frame != frame + count",
+            "next_frame < frame",
+        ),
+        (
+            "a_place_from_the_start",
+            "same",
+            "PlaceAt(expected, coded.distance)",
+            "PlaceAt(expected & 0, coded.distance)",
+        ),
+        (
+            "a_count_cut_short",
+            "same",
+            ".count = coded.count_and_kind >> kKindBits",
+            ".count = (coded.count_and_kind & 0xFFFFFFFF) >> kKindBits",
+        ),
+        (
+            "a_place_one_sector_on",
+            "places",
+            "places[i] += count * sector[i]",
+            "places[i] += (count | 1) * sector[i]",
+        ),
+    ],
+    source = "cd_runs_proof.cc",
+)
+
+core_proof(
     name = "gamecube_map",
     src = "//refold:gamecube_map.cc",
     lib = "//refold:gamecube_map",

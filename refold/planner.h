@@ -29,6 +29,11 @@ struct Making {
   std::vector<ObjectId> inputs;
 };
 
+// How the store is told so. `original` is what is to come out.
+Conversion ConversionOf(const ObjectId &object,
+                        std::shared_ptr<const Bytes> original,
+                        const Making &making);
+
 struct PlannedPiece {
   uint64_t size = 0;
   // Without one the piece's own bytes are stored.

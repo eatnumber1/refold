@@ -211,6 +211,21 @@ cc_library(
 )
 
 cc_library(
+    name = "scratch",
+    srcs = ["scratch.cc"],
+    hdrs = ["scratch.h"],
+    deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "xz_blocks",
     srcs = ["xz_blocks.cc"],
     hdrs = ["xz_blocks.h"],
@@ -1010,6 +1025,26 @@ cc_library(
 )
 
 cc_library(
+    name = "object_plan",
+    srcs = ["object_plan.cc"],
+    hdrs = ["object_plan.h"],
+    deps = [
+        ":scratch",
+        ":planner",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:gate",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "disc_forms",
     srcs = ["disc_forms.cc"],
     hdrs = ["disc_forms.h"],
@@ -1601,6 +1636,29 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "object_plan_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["object_plan_test.cc"],
+    deps = [
+        ":scratch",
+        ":archive_functions",
+        ":functions",
+        ":object_plan",
+        ":store",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

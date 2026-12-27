@@ -22,8 +22,6 @@
 
 namespace refold {
 
-namespace {
-
 Conversion ConversionOf(const ObjectId &object,
                         std::shared_ptr<const Bytes> original,
                         const Making &making) {
@@ -36,6 +34,8 @@ Conversion ConversionOf(const ObjectId &object,
                      .inputs = making.inputs},
           .original = std::move(original)};
 }
+
+namespace {
 
 absl::Status CheckCoverage(const Bytes &file,
                            std::span<const PlannedPiece> pieces) {

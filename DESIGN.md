@@ -982,7 +982,8 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is an
-   argument on paper, written beside the proof (question 16).
+   argument on paper, written beside the proof, until Lean checks it
+   (below).
 5. **Third-party decoders and encoders:** no access out of bounds, and
    decode(encode(x)) = x, for the units that the codec works in, up to a
    stated size. For an audio codec those are the predictor, the entropy
@@ -999,7 +1000,7 @@ Each proof states its bounds, and has a planted bug that it must find.
 | Not proven | Covered by |
 |---|---|
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
-| that the proven steps add up: the plain loop around a `Step`, and the chain of layers | the argument on paper; the full round trip of every conversion, before it commits |
+| that the proven steps add up: the plain loop around a `Step`, and the chain of layers | the argument on paper, later in Lean; the full round trip of every conversion, before it commits |
 | that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
 | the machine code: the proof reads LLVM bitcode, built with other flags than the program | the same round trip, made by the program that will serve the bytes; its tests |
 | crux-llvm, its model of memory, the solver and the stand-ins | the planted bugs; the round trip |
@@ -1012,18 +1013,19 @@ so cannot be fooled, and that a unit cannot be lost for some input that
 nobody has met yet. **Neither replaces the other: no proof lets a
 conversion skip its round trip.**
 
-**The argument on paper** could be checked by a program as well: a proof
-assistant such as Lean 4 would hold a model of the pieces, the recipes
-and the chain, and prove for files of any length that restoring gives
-back the original, from the facts that crux-llvm shows about each step.
-What would stay by hand is that the two say the same thing about a step.
+**The argument on paper is to be checked by Lean 4** (russ, 2026-12-26),
+once the first steps are proven with crux-llvm. Lean holds a model of the
+pieces, the recipes and the chain, and proves for files of any length
+that restoring gives back the original, from the facts that crux-llvm
+shows about each step. What stays by hand is that the two say the same
+thing about a step. Like crux-llvm, Lean is pinned and run by Bazel, and
+it is a tool of the tests only: nothing that refold ships depends on it.
 Whole codecs are proven this way:
 [lean-zip](https://github.com/kim-em/lean-zip) has a theorem that
 decompressing what it compressed gives back the data, at every level, for
 any input up to the size limit that it is given. That is a proof of Lean
 code and not of the C and C++ that refold runs, so it replaces nothing
-here. It shows that the tool is up to it. Whether to add it is open,
-question 16.
+here. It shows that the tool is up to it.
 
 Tools that were read about and left aside: CBMC proves loops of any length
 with loop contracts, but its documentation shows them for C only; the
@@ -1280,7 +1282,8 @@ command-line tool only; the daemon follows.
    which streams stayed stored; every kind of damage in section 6.7's
    table, made on purpose in generated files, comes back byte for byte
    with no more raw bytes than the table says; the proofs of section 7.1
-   pass for the codecs in use; a random read of a rebuilt
+   pass for the codecs in use, and Lean checks that the
+   steps add up; a random read of a rebuilt
    archive stays under the constant of section 6.0.
 5. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
    their indexes; `ingest --from-source`. *Accept:* fixtures made with
@@ -1356,9 +1359,9 @@ command-line tool only; the daemon follows.
    an amount that grows with the size (section 6.0). The strongest
    compressor is the default, and one of extreme cost is the owner's
    decision (section 6.5).
-16. **A proof assistant beside crux-llvm?** Lean 4, for the argument that
-   the proven steps add up to whole files (section 7.1). Recommended,
-   for that argument only and after the first steps are proven.
+16. *Settled 2026-12-26:* Lean 4 is added beside crux-llvm, for the
+   argument that the proven steps add up to whole files, after the first
+   steps are proven (section 7.1).
 
 ## 14. Related work
 

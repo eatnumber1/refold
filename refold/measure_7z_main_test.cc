@@ -274,11 +274,15 @@ TEST(Measure7zTest, OrdersVolumesByTheNumbersInTheirNames) {
       std::string directory,
       bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
   absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
-  FakeRar rar = {.format = 4,
-                 .members = {{.name = "a",
-                              .contents = std::string(11'000, 'a'),
-                              .version = 20}},
-                 .numbered = false};
+  // Each volume has other contents, so that no two can change places.
+  std::string contents;
+  for (int i = 0; i < 11'000; ++i) {
+    contents.push_back(static_cast<char>('a' + i / 1'000));
+  }
+  FakeRar rar = {
+      .format = 4,
+      .members = {{.name = "a", .contents = contents, .version = 20}},
+      .numbered = false};
   std::vector<std::string> files = rar.Volumes(1'000);
   ASSERT_EQ(files.size(), 11);
   constexpr std::string_view kNul("\0", 1);

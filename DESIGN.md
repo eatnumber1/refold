@@ -834,9 +834,10 @@ Interactions, each **to verify** by test before relying on it:
 
 ## 9. The daemon
 
-- libfuse 3, low-level API, read-only (`EROFS` for every modifying
-  operation), `default_permissions` with `allow_other`, as a union
-  branch needs.
+- Built on fusewire (section 11), which speaks the FUSE protocol to
+  `/dev/fuse` itself, without libfuse. Read-only (`EROFS` for every
+  modifying operation), `default_permissions` with `allow_other`, as a
+  union branch needs. Section 9.1 lists what fusewire still lacks.
 - Immutable content while a manifest version is live: long attribute and
   entry timeouts, `FOPEN_KEEP_CACHE`, so the kernel page cache does the
   work for repeated reads and the daemon is not asked twice.
@@ -864,6 +865,31 @@ Interactions, each **to verify** by test before relying on it:
   the daemon's own identity.
 - All locations (manifests, content store, index, block cache) and the
   caches' size limits are configuration, with no built-in paths.
+
+### 9.1 What fusewire still lacks
+
+fusewire was written for dcfs, a single-threaded daemon that runs as
+root. Read from its source on 2026-12-27 (dircachefs `6504d4e9c`), it
+needs the following before the daemon above can be built on it:
+
+- **Use from another project.** Its Bazel targets are visible only inside
+  the dircachefs repository, and its code is in the namespace `dcfs`.
+- **The mount type.** It is the constant `fuse.dcfs`; refold's is
+  `fuse.refold`.
+- **Serving more than one request at a time.** `SessionLoop` reads,
+  serves and answers on one thread, so a slow decode would hold up every
+  `stat` and `readdir`.
+- **Mounting without root.** It has the data for a direct `mount(2)`,
+  which needs root, and neither runs `fusermount3` nor takes a
+  `/dev/fuse` descriptor that a privileged parent has already mounted.
+- **`FOPEN_KEEP_CACHE`.** The reply to an open carries passthrough and no
+  other open flag.
+- **Birth time.** It answers `FUSE_STATX` with `ENOSYS`, so `statx`
+  reports no birth time (section 5.1).
+
+It serves FUSE protocol 7.41 (Linux 6.12) and later, so that is also the
+oldest kernel the daemon can run on. The library and the command-line
+tool do not use fusewire.
 
 ## 10. The command-line tool
 
@@ -922,12 +948,26 @@ Serving:
 
 ## 11. Implementation constraints
 
-- **Repository:** its own, with this document as the first file.
+- **Repository:** its own, `github.com/eatnumber1/refold`, with this
+  document as the first file. Each component (dcfs, bedrock, fusewire,
+  refold) is a separate GitHub project; the plan of one private monorepo
+  that exports them is dropped (decided 2026-12-26).
 - **Build:** a Bazel module, dependencies through Bazel, tests that run
   the real programs.
-- **Licence:** to be chosen by the owner before the first dependency is
-  vendored (section 13); until then use only permissively licensed
-  dependencies.
+- **Shared libraries:** refold depends on two sibling projects.
+  - *bedrock:* system calls with typed descriptors, `absl::Status`
+    helpers, child processes and `/proc`. Ready for use, but still in the
+    dircachefs repository. Until it has its own, `MODULE.bazel` pins a
+    dircachefs commit and gives that module the name `bedrock`
+    (`repo_name = "bedrock"`), so that targets are written
+    `@bedrock//bedrock:status`. If the new repository keeps its code in
+    `bedrock/`, the move should then change `MODULE.bazel` alone. dcfs's pinned
+    C++ toolchain comes from the same module, so it needs a home when
+    bedrock moves.
+  - *fusewire:* the FUSE protocol layer, for the daemon only. Not ready
+    (section 9.1).
+- **Licence:** PolyForm Noncommercial 1.0.0 (`LICENSE`), as dcfs and
+  bedrock have.
 - **Language:** C++; `-Wall -Werror`; two-space indentation; no trailing
   whitespace.
 - **Decoders:** do not write compression codecs or format parsers from
@@ -940,11 +980,11 @@ Serving:
   Joliet: good for ingest and the baseline, not for random access),
   libchdr (BSD) for CHD. Some formats have only copyleft reference
   implementations (RVZ/WIA in Dolphin, several image formats in libcdio
-  and libmirage): decide per format whether to link, reimplement from
-  the format's documentation, or leave the format out of a permissively
-  licensed build. Layers are plug-ins behind one interface so that such
-  a choice stays local. Checkpointing needs decoder
-  internals, so expect to vendor the LZMA decoder with a small, clearly
+  and libmirage). GPL code cannot be linked into refold, because the GPL
+  does not allow the noncommercial restriction to be added: for such a
+  format, reimplement from its documentation or leave it out. Layers are
+  plug-ins behind one interface so that such a choice stays local.
+  Checkpointing needs decoder internals, so expect to vendor the LZMA decoder with a small, clearly
   separated extension rather than patch a system library. Check each
   licence before vendoring; unrar's own source carries a restriction,
   prefer libarchive for rar.
@@ -972,8 +1012,9 @@ Serving:
    ingest then materialize unchanged, apart from what a real filesystem
    cannot be told to set.
 3. **Baseline daemon:** read-only FUSE over a manifest, every format via
-   whole-block decode and the disk cache. *Accept:* `diff -r` and a
-   comparison of everything in section 5.1 between the loose tree and
+   whole-block decode and the disk cache. Needs fusewire with the gaps of
+   section 9.1 closed; milestones 1 and 2 do not. *Accept:* `diff -r`
+   and a comparison of everything in section 5.1 between the loose tree and
    the mounted view show nothing, on fixtures and on one real archive; `rsync -aHAX -n --itemize-changes`
    from the loose tree to the view lists nothing; faults (archive
    removed, truncated, replaced; cache full; cache corrupted) give `EIO`
@@ -1043,8 +1084,8 @@ Serving:
 11. **Staging:** recompression is specified here as part of refold
    because it is the same object graph, but is it built after the
    read-only view works (proposed), or alongside?
-12. **Licence** of the project, which decides whether the copyleft-only
-   format implementations (section 11) can be linked.
+12. *Settled 2026-12-27:* the licence is PolyForm Noncommercial 1.0.0
+   (section 11).
 13. **The supported set** (section 6.2) follows one library. Is
    anything in section 6.6 wanted sooner, or anything in 6.2 too rare to
    carry in the first versions (the 8-bit and 16-bit disk images, `arj`,
@@ -1088,7 +1129,8 @@ So that the implementer knows what to trust:
 - **Checked against the Linux kernel source (7.0):** what a FUSE
   filesystem can present in section 5.1: `statx` with birth time, file
   attribute flags, `SEEK_HOLE`, POSIX ACLs, special inodes, and the
-  absence of `fiemap`. Not checked: which libfuse version exposes each.
+  absence of `fiemap`. Section 9.1 comes from reading fusewire's source;
+  fusewire has not been run with refold.
 - **Built and exercised as a prototype** (a script, not this design's
   code): matching loose files to archives by content, recording
   metadata including xattrs and ACLs, storing unmatched files by hash,

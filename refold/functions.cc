@@ -18,6 +18,7 @@
 #include "refold/deflate_pack.h"
 #include "refold/disc_functions.h"
 #include "refold/isolated.h"
+#include "refold/rar3_pack.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
 
@@ -47,11 +48,11 @@ std::shared_ptr<const Function> JoinFunction() {
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
   constexpr size_t kMostWaiting = 32;
-  Functions functions =
-      Isolated({ChdImageFunction(), UnpackFunction(scratch),
-                UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction(),
-                DeflatePackFunction(), SubchannelFunction()},
-               kMostWaiting);
+  Functions functions = Isolated(
+      {ChdImageFunction(), UnpackFunction(scratch), UnrarFunction(scratch),
+       Unrar4Function(scratch), UnxzFunction(), DeflatePackFunction(),
+       Rar4PackFunction(), SubchannelFunction()},
+      kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {
     functions.push_back(function);

@@ -474,7 +474,7 @@ void Rar3Encoder::Add(const Rar3Block &block) {
     filters.push_back(FilterCall(block, rest.size()).Bytes());
   }
   if (block.ppmd) {
-    AddPpmd(bytes, filters, block.keep_model);
+    AddPpmd(block, bytes, filters);
   } else {
     AddLz(bytes, filters);
   }
@@ -740,11 +740,10 @@ void Rar3Encoder::PpmdSymbol(uint8_t symbol) {
   Ppmd7a_EncodeSymbol(&model_, symbol);
 }
 
-void Rar3Encoder::AddPpmd(std::string_view bytes,
-                          const std::vector<std::string> &filters,
-                          bool keep_model) {
+void Rar3Encoder::AddPpmd(const Rar3Block &block, std::string_view bytes,
+                          const std::vector<std::string> &filters) {
   EndBlock();
-  keep_model = keep_model && has_model_;
+  bool keep_model = block.keep_model && has_model_;
   bool new_escape = Random(2) == 0;
   if (new_escape) escape_ = static_cast<uint8_t>(Random(256));
   uint32_t flags = 0x80 | (new_escape ? 0x40 : 0);
@@ -795,7 +794,7 @@ void Rar3Encoder::AddPpmd(std::string_view bytes,
       uint8_t byte = ByteAt(history_, place++);
       PpmdSymbol(byte);
       // Itself, not a command.
-      if (byte == escape_) PpmdSymbol(1);
+      if (byte == escape_) PpmdSymbol(block.itself);
     }
   }
   last_ = Last::kPpmd;

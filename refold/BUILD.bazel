@@ -1021,6 +1021,7 @@ cc_library(
     srcs = ["functions.cc"],
     hdrs = ["functions.h"],
     deps = [
+        ":rar3_pack",
         ":archive_functions",
         ":deflate_pack",
         ":disc_functions",
@@ -1680,6 +1681,50 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar3_raw",
+    srcs = ["rar3_raw.cc"],
+    hdrs = ["rar3_raw.h"],
+    deps = [
+        ":rar3_filter_calls",
+        ":rar3_filters",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar3_pack",
+    srcs = ["rar3_pack.cc"],
+    hdrs = ["rar3_pack.h"],
+    deps = [
+        ":byte_source",
+        ":chunk_table",
+        ":rar3_chunk_coder",
+        ":rar3_chunks",
+        ":rar3_decoder",
+        ":rar3_format",
+        ":rar3_raw",
+        ":rar3_steps",
+        ":rar3_writer",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -2948,6 +2993,48 @@ cc_test(
         ":choice_coder",
         ":coder_range",
         "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar3_raw_test",
+    size = "small",
+    srcs = ["rar3_raw_test.cc"],
+    deps = [
+        ":rar3_filters",
+        ":rar3_raw",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:rar3_encoder",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar3_pack_test",
+    size = "medium",
+    srcs = ["rar3_pack_test.cc"],
+    shard_count = 8,
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":rar3_chunk_coder",
+        ":rar3_chunks",
+        ":rar3_pack",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:rar3_encoder",
+        "//refold/testonly:rar3_files",
+        "//refold/testonly/rar:real_rars",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

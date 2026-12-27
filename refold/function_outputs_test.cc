@@ -200,6 +200,82 @@ absl::StatusOr<std::vector<Use>> UsesOfDeflatePack() {
       {.parameters = "", .inputs = {numbers, several}}};
 }
 
+// The records are what refold wrote on 2026-12-27, of archives that RARLAB's
+// rar 4.20 made.
+absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
+  // With PPMd in five chunks that go on with one model, over two files of which
+  // the second one is solid, and a filter.
+  std::string ppmd;
+  // With LZ, of two files.
+  std::string lz;
+  if (!absl::HexStringToBytes(
+          "1500000000000000ffffffeffffffffee2d5298e7008001c75986760cc6db581"
+          "00010000000000007ffff807ff63b7ffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffff77ffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffbf9bffffd9b7822ffffdef63fffe00214ce877fa03bcc04ab0015"
+          "f2612138899052aff0000000000000007ffff807fec777ffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffff77ffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffffffffffffffbf9bffffe0bc6280b28bfc4a579e00071d781"
+          "f0000000000000007ffff807fe2b37ffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffff77ffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffbf9bffffb9ae82ddd98feee987fe00071d7d9fa00000000000000"
+          "7ffff807fd8ef7ffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffff77ffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbf9bf"
+          "fff929c4fb76ffff5e0d7fe000f1ace877fa03bcc04ab0015f81400000000000"
+          "000001921300c61300c41300c41300f30802b81700010026b61d000820000848"
+          "e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271fbb800c93f"
+          "010000c413b00720c1c3b3d40500c4138d0b8802cedfaa850800c413dd07f801"
+          "db8cd2ef0b00c413fe07f801b696ccca0d00f108b9038202c3c9e7e60b830000"
+          "00000000005dba6275ee966cc99fe48357ce339341d75995b3df9de15f6f2025"
+          "5643f3aa6e",
+          &ppmd) ||
+      !absl::HexStringToBytes(
+          "0f00000000000000ffffffeffffffffee2d800c46a75f1d0815bb8fc3e870855"
+          "f297934ff3072226f87c890eebf8f1970f00000000000000ffffffeffffffffe"
+          "e580040d69d7c1f466c7ff1f029d18f251bcf98b540575fd110ab00dc44c2dcf"
+          "c6ebc9d69d5be85708f575bde7e30a716637c069b2c8bd96f711a3025490ef4e"
+          "aeee9c8c69b5cc22f48f11618bc52073fd131d2d13c9a077a6d01d21aa48cd31"
+          "7de940fb612354b475044a1724f7ac02b875318639a063c0932a31dd04fba933"
+          "beb205405318bd51af51730cb9cfbd7621c4192968bc826ceb32e2e278d8a134"
+          "1a513d769f01e37761b00d447f35000000000000000100000002b81700010026"
+          "b61d000820000848e9780cd20c07613a41784bb36e9f520adaca2740bae70b64"
+          "8a6271fbb800c93f000000b817940b30c3ac99f80d00c93f811dbd01fe98dd97"
+          "0654000000000000003c17364a91ed305ed768ee5caba2a86b81e15ec7f0dec0"
+          "ce1396192254b72ea4",
+          &lz)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  std::string contents;
+  for (uint32_t i = 0; i < 1500; ++i) {
+    uint32_t value = (i * i / 50 + i * 37) % 60'000;
+    contents += static_cast<char>(value & 0xFF);
+    contents += static_cast<char>(value >> 8);
+  }
+  for (uint64_t i = 0; i < 1200; ++i) absl::StrAppend(&contents, i * i, " ");
+  return std::vector<Use>{{.parameters = "", .inputs = {contents, ppmd}},
+                          {.parameters = "", .inputs = {contents, lz}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -214,6 +290,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
                        .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
+  ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -250,6 +327,7 @@ constexpr Pin kPins[] = {
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
+    {"rar4-pack 1", "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4", "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
     {"slice 1",
      "1f643f8b95ff1293071980598df72e8bbcebbf058ceeda2ea7598ab2cd667d93",
      "f8f73a3b9b0f5ac5630d038d9d44815f9d89e72e4b18939bfd0c099dd034f254"},

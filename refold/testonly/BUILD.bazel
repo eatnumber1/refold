@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
-load(":zips.bzl", "zip_of")
 
 package(
     default_testonly = True,
@@ -38,30 +40,35 @@ DISCS = {
 }
 
 [
-    genrule(
+    run_binary(
         name = name + "_disc",
         srcs = ["discs/" + name],
         outs = ["discs/" + file for file in files],
-        cmd = "$(execpath :make_disc) $< " + " ".join([
-            "{} $(execpath discs/{})".format(sectors, file)
+        args = ["$(execpath discs/%s)" % name] + [
+            argument
             for file, sectors in files.items()
-        ]),
-        tools = [":make_disc"],
+            for argument in [str(sectors), "$(execpath discs/%s)" % file]
+        ],
+        tool = ":make_disc",
     )
     for name, files in DISCS.items()
 ]
 
 # A CloneCD image, with its subchannel data.
-genrule(
+run_binary(
     name = "clone_disc",
     srcs = ["discs/clone.ccd"],
     outs = [
         "discs/clone.img",
         "discs/clone.sub",
     ],
-    cmd = "$(execpath :make_disc) $< 221 $(execpath discs/clone.img) " +
-          "$(execpath discs/clone.sub)",
-    tools = [":make_disc"],
+    args = [
+        "$(execpath discs/clone.ccd)",
+        "221",
+        "$(execpath discs/clone.img)",
+        "$(execpath discs/clone.sub)",
+    ],
+    tool = ":make_disc",
 )
 
 # The sheets and all their files.
@@ -127,34 +134,34 @@ cc_binary(
     ],
 )
 
-genrule(
+run_binary(
     name = "members",
     outs = [
         "code.bin",
         "long_noise.bin",
         "mixed.bin",
         "noise.bin",
+        "silence.bin",
         "text.txt",
     ],
-    cmd = "$(execpath :make_members) $(execpath text.txt) " +
-          "$(execpath code.bin) $(execpath noise.bin) $(execpath mixed.bin) " +
-          "$(execpath long_noise.bin)",
-    tools = [":make_members"],
+    args = [
+        "$(execpath text.txt)",
+        "$(execpath code.bin)",
+        "$(execpath noise.bin)",
+        "$(execpath mixed.bin)",
+        "$(execpath long_noise.bin)",
+        "$(execpath silence.bin)",
+    ],
+    tool = ":make_members",
 )
 
 # The same bytes under another name: a block with both has one long match.
-genrule(
+copy_file(
     name = "noise_again",
-    srcs = ["noise.bin"],
-    outs = ["noise_again.bin"],
-    cmd = "cp $< $@",
-)
-
-# An image of a CD: three sectors of silence.
-genrule(
-    name = "silence",
-    outs = ["silence.bin"],
-    cmd = "head -c 7056 /dev/zero > $@",
+    src = "noise.bin",
+    out = "noise_again.bin",
+    # Without this it runs cp.
+    allow_symlink = True,
 )
 
 # From libarchive's tests: compressed archives, which only WinRAR makes.
@@ -228,12 +235,15 @@ ARCHIVES = {
 }
 
 [
-    genrule(
+    run_binary(
         name = name + "_sample",
         srcs = ["@libarchive_samples//:libarchive/test/" + name + ".uu"],
         outs = [name],
-        cmd = "$(execpath :uudecode) $< $@",
-        tools = [":uudecode"],
+        args = [
+            "$(execpath @libarchive_samples//:libarchive/test/%s.uu)" % name,
+            "$(execpath %s)" % name,
+        ],
+        tool = ":uudecode",
     )
     for name in RAR_SAMPLES + RAR4_VOLUMES + RAR5_VOLUMES
 ]
@@ -253,13 +263,11 @@ cc_binary(
 )
 
 [
-    genrule(
+    seven_zip_of(
         name = name + "_archive",
-        srcs = members,
-        outs = [name + ".7z"],
-        cmd = "$(execpath @7zip//:7zzs_bin) a -bso0 -bsp0 -mmt=1 -mtm- " +
-              switches + " $@ $(SRCS)",
-        tools = ["@7zip//:7zzs_bin"],
+        out = name + ".7z",
+        members = members,
+        switches = switches.split(" "),
     )
     for name, (switches, members) in ARCHIVES.items()
 ]
@@ -287,91 +295,58 @@ ZIPS = {
     for name, (program, switches, members) in ZIPS.items()
 ]
 
-cc_binary(
-    name = "make_zip",
-    srcs = ["make_zip_main.cc"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
-    deps = [
-        "@absl//absl/status",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
-        "@bedrock//bedrock:span_of",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:subprocess",
-        "@bedrock//bedrock:syscalls",
-        "@bedrock//bedrock/testonly:files",
-    ],
-)
+_NAMES = ["dots..", "drive:", "other", "root", "same", "up"]
 
 # Names that 7-Zip only gives to a file that is in an archive already: one of
 # another file, and two outside the directory it is unpacked to.
-genrule(
+made_by_7zip(
     name = "names_archive",
-    outs = ["names.7z"],
-    cmd = """
-zip=$$PWD/$(execpath @7zip//:7zzs_bin)
-out=$$PWD/$@
-cd $$(mktemp -d)
-mkdir directory
-touch empty
-for name in drive: same other up root dots..; do echo $$name > $$name; done
-touch -d @1000000000 *
-$$zip a -bso0 -bsp0 -mmt=1 $$out *
-$$zip rn -bso0 -bsp0 $$out other same up ../up root /root
-""",
-    tools = ["@7zip//:7zzs_bin"],
+    out = "names.7z",
+    steps = [["mkdir", "directory"], ["write", "empty", ""]] + [
+        ["write", name, name + "\n"]
+        for name in _NAMES
+    ] + [
+        run_7zip("a", ["{out}", "directory", "empty"] + _NAMES),
+        run_7zip("rn", ["{out}", "other", "same", "up", "../up", "root", "/root"]),
+    ],
 )
 
 # Ten archives, each inside the next.
-genrule(
+made_by_7zip(
     name = "deep_archive",
     srcs = ["text.txt"],
-    outs = ["deep.7z"],
-    cmd = """
-zip=$$PWD/$(execpath @7zip//:7zzs_bin)
-out=$$PWD/$@
-cp $(execpath text.txt) $(@D)/deep.0
-cd $(@D)
-for i in 1 2 3 4 5 6 7 8 9 10; do
-  $$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=Copy deep.$$i.7z deep.$$((i - 1))*
-done
-mv deep.10.7z $$out
-""",
-    tools = ["@7zip//:7zzs_bin"],
+    out = "deep.7z",
+    steps = [["copy", "deep.0.7z", "$(execpath text.txt)"]] + [
+        run_7zip("a", [
+            "-mtm-",
+            "-m0=Copy",
+            "{out}" if depth == 10 else "deep.%d.7z" % depth,
+            "deep.%d.7z" % (depth - 1),
+        ])
+        for depth in range(1, 11)
+    ],
 )
 
 # A block of the two halves of an archive.
-genrule(
+made_by_7zip(
     name = "halves_archive",
     srcs = ["copy.7z"],
-    outs = ["halves.7z"],
-    cmd = """
-zip=$$PWD/$(execpath @7zip//:7zzs_bin)
-out=$$PWD/$@
-in=$$PWD/$<
-cd $$(mktemp -d)
-split -b 60000 $$in half.
-$$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=LZMA2 $$out half.*
-""",
-    tools = ["@7zip//:7zzs_bin"],
+    out = "halves.7z",
+    steps = [
+        ["split", "half.", "$(execpath copy.7z)", "60000"],
+        run_7zip("a", ["-mtm-", "-m0=LZMA2", "{out}", "half.*"]),
+    ],
 )
 
 # A block of 40 archives.
-genrule(
+made_by_7zip(
     name = "forty_archive",
     srcs = ["copy.7z"],
-    outs = ["forty.7z"],
-    cmd = """
-zip=$$PWD/$(execpath @7zip//:7zzs_bin)
-out=$$PWD/$@
-in=$$PWD/$<
-cd $$(mktemp -d)
-for i in $$(seq 10 49); do cp $$in $$i; done
-$$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=LZMA2 $$out *
-""",
-    tools = ["@7zip//:7zzs_bin"],
+    out = "forty.7z",
+    steps = [
+        ["copy", str(name), "$(execpath copy.7z)"]
+        for name in range(10, 50)
+    ] + [run_7zip("a", ["-mtm-", "-m0=LZMA2", "{out}", "*"])],
 )
 
 filegroup(

@@ -35,7 +35,7 @@ git_override(
 
 # The pinned clang and libc++ that bedrock is built with.
 llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
-use_repo(llvm, "llvm_toolchain")
+use_repo(llvm, "llvm_release", "llvm_toolchain")
 
 register_toolchains("@llvm_toolchain//:all")
 

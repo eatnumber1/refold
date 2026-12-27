@@ -155,7 +155,9 @@ absl::Status WriteAll(std::span<char *const> paths) {
   RETURN_IF_ERROR(Write(paths[1], Code(random)));
   RETURN_IF_ERROR(Write(paths[2], Noise(random)));
   RETURN_IF_ERROR(Write(paths[3], Mixed(random)));
-  return Write(paths[4], Noise(random, kLongNoiseBytes));
+  RETURN_IF_ERROR(Write(paths[4], Noise(random, kLongNoiseBytes)));
+  // Of a CD: three sectors.
+  return Write(paths[5], std::string(3 * 2352, '\0'));
 }
 
 }  // namespace
@@ -164,9 +166,10 @@ absl::Status WriteAll(std::span<char *const> paths) {
 int main(int argc, char *argv[]) {
   std::span<char *const> arguments =
       bedrock::SpanOf(argv, static_cast<size_t>(argc));
-  if (arguments.size() != 6) {
+  if (arguments.size() != 7) {
     absl::FPrintF(stderr,
-                  "usage: make_members TEXT CODE NOISE MIXED LONG_NOISE\n");
+                  "usage: make_members TEXT CODE NOISE MIXED LONG_NOISE "
+                  "SILENCE\n");
     return 2;
   }
   absl::Status status = refold::WriteAll(arguments.subspan(1));

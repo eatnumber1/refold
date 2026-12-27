@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("//tools:built_test.bzl", "built_test")
+load("//tools:commit_header.bzl", "commit_header")
 load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])
@@ -951,50 +952,58 @@ cc_library(
 
 # The commit, as tools/workspace_status.sh has it. Only the program has it, so
 # that no test of the library runs again for each commit.
-genrule(
+commit_header(
     name = "refold_commit",
-    outs = ["refold_commit.h"],
-    cmd = """
-commit=$$(sed -n 's/^STABLE_REFOLD_COMMIT //p' bazel-out/stable-status.txt)
-echo "inline constexpr char kRefoldCommit[] = \\"$${commit:-unknown}\\";" > $@
-""",
-    stamp = 1,
+    out = "refold_commit.h",
+    variable = "kRefoldCommit",
 )
 
-cc_binary(
-    name = "refold",
-    srcs = [
-        "refold_main.cc",
-        ":refold_commit.h",
-    ],
-    # No header of a library that it does not depend on itself.
-    features = ["layering_check"],
-    deps = [
-        "//refold/core:place",
-        ":file_bytes",
-        ":functions",
-        ":compare_trees",
-        ":ingest",
-        ":materialize",
-        ":recompress",
-        ":store",
-        "//refold/core:bytes",
-        "//refold/core:recipe",
-        "@absl//absl/algorithm:container",
-        "@absl//absl/container:flat_hash_set",
-        "@absl//absl/flags:flag",
-        "@absl//absl/flags:parse",
-        "@absl//absl/flags:usage",
-        "@absl//absl/status",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
-        "@bedrock//bedrock:escape",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
-        "@nlohmann_json//:json",
-    ],
-)
+# The program, and one for the tests, which must load nothing of the machine.
+# The program itself has to: to find a user's name, glibc loads the libraries
+# that /etc/nsswitch.conf names, and those crash a program that is linked
+# statically with another glibc.
+[
+    cc_binary(
+        name = name,
+        testonly = testonly,
+        visibility = ["//tools:__pkg__"],
+        srcs = [
+            "refold_main.cc",
+            ":refold_commit.h",
+        ],
+        # No header of a library that it does not depend on itself.
+        features = ["layering_check"] + link,
+        deps = [
+            "//refold/core:place",
+            ":file_bytes",
+            ":functions",
+            ":compare_trees",
+            ":ingest",
+            ":materialize",
+            ":recompress",
+            ":store",
+            "//refold/core:bytes",
+            "//refold/core:recipe",
+            "@absl//absl/algorithm:container",
+            "@absl//absl/container:flat_hash_set",
+            "@absl//absl/flags:flag",
+            "@absl//absl/flags:parse",
+            "@absl//absl/flags:usage",
+            "@absl//absl/status",
+            "@absl//absl/status:statusor",
+            "@absl//absl/strings",
+            "@absl//absl/strings:str_format",
+            "@bedrock//bedrock:escape",
+            "@bedrock//bedrock:status",
+            "@bedrock//bedrock:syscalls",
+            "@nlohmann_json//:json",
+        ],
+    )
+    for name, testonly, link in [
+        ("refold", False, ["-fully_static_link"]),
+        ("refold_for_tests", True, []),
+    ]
+]
 
 thin_test(
     name = "refold_goes_through_the_core_test",
@@ -1442,7 +1451,7 @@ cc_test(
     timeout = "short",
     srcs = ["refold_main_test.cc"],
     data = [
-        ":refold",
+        ":refold_for_tests",
         "//refold/testonly:discs",
     ],
     deps = [
@@ -2461,7 +2470,7 @@ cc_test(
     ],
 )
 
-build_test(
+built_test(
     name = "materialize_root_test_builds_test",
     targets = [":materialize_root_test"],
 )

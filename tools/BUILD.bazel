@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//:__subpackages__"],
+    features = ["layering_check"],
+)
+
+# What run_in_directory.bzl runs.
+cc_binary(
+    name = "run_in_directory",
+    srcs = ["run_in_directory_main.cc"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+# The main of a test that passes once its data is built (built_test.bzl).
+cc_library(
+    name = "built_main",
+    srcs = ["built_main.cc"],
+    alwayslink = True,
+)
+
+# The program of the tests whose rule finds out whether they pass (verdict.bzl).
+cc_binary(
+    name = "verdict",
+    srcs = ["verdict_main.cc"],
+    deps = ["@absl//absl/strings:str_format"],
+)
+
+# What commit_header.bzl runs.
+cc_binary(
+    name = "commit_header",
+    testonly = False,
+    srcs = ["commit_header_main.cc"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+# What the check of host_programs.bzl has to find. They are manual, because
+# with it they do not build.
+genrule(
+    name = "a_genrule",
+    outs = ["a_genrule.txt"],
+    cmd = "touch $@",
+    tags = ["manual"],
+)
+
+runs(
+    name = "a_shell",
+    program = "/bin/sh",
+    tags = ["manual"],
+)
+
+runs(
+    name = "a_name",
+    program = "python3",
+    tags = ["manual"],
+)
+
+run_binary(
+    name = "a_source",
+    outs = ["a_source.txt"],
+    args = ["$(execpath a_source.txt)"],
+    tags = ["manual"],
+    tool = "workspace_status.sh",
+)
+
+writes_script(
+    name = "a_script",
+    tags = ["manual"],
+)
+
+[
+    found_test(
+        name = name + "_found_test",
+        size = "small",
+        finds = finds,
+        target = name,
+    )
+    for name, finds in {
+        "a_genrule": ["a genrule runs its command in the host's shell"],
+        "a_script": ["a_script.sh is a script for /bin/sh"],
+        "a_name": ["Action runs python3 of the host"],
+        "a_shell": ["Action runs /bin/sh of the host"],
+        "a_source": ["workspace_status.sh is a script"],
+        "verdict": [],
+    }.items()
+]
+
+for_the_build(
+    name = "run_in_directory_of_the_build",
+    program = ":run_in_directory",
+)
+
+cc_test(
+    name = "interpreter_test",
+    size = "small",
+    srcs = ["interpreter_test.cc"],
+    data = [
+        ":run_in_directory_of_the_build",
+        ":verdict",
+        "//refold",
+        "//refold:refold_for_tests",
+    ],
+    deps = [
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "run_in_directory_test",
+    size = "small",
+    srcs = ["run_in_directory_test.cc"],
+    data = [
+        ":run_in_directory",
+        ":verdict",
+    ],
+    deps = [
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)

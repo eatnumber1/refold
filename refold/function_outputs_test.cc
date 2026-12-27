@@ -12,6 +12,9 @@
 //
 // - chd-image: ChdmanTest.RefoldReadsItsFile reads what chdman wrote.
 // - subchannel: SubchannelCodecTest.Version1IsStillRead has old bytes.
+//
+// An archive's input may also change where its members get other names or other
+// permissions, as when testonly/archives.bzl makes it in another way.
 #include <fcntl.h>
 
 #include <array>
@@ -200,7 +203,7 @@ constexpr Pin kPins[] = {
      "05f7d95ed545a784b2fdb28ac1ee7b68b97f21128e10043bf330d3dc3709d073",
      "d22db05974346b80e0f1524ae85195a692490763dfb7e3267e5bed49c7814816"},
     {"unpack 1",
-     "540e1027b4253333d2d7523a57f3fdb0f6e37d9bd639677080c0587c66ba587c",
+     "5e2e723504705136901667a2336bd1ef968a4e376ca508ffc28d5cda547d87d7",
      "983103d9ea7e081e0da175abe358a036b3437d5164aee6424160713eb687f00d"},
     {"unrar 1",
      "934531b58e5ebd67c69a01521a23199b7e5dd85dcba85f6c1a5e6f59191de3e6",

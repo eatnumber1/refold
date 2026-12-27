@@ -38,6 +38,10 @@ class ObjectPlan {
   // is not looked at before Try or Commit.
   absl::StatusOr<ObjectId> Make(Making making,
                                 std::shared_ptr<const Bytes> original);
+  // Plans an object of its own, packed if that makes it smaller. For `groups`
+  // see WriteXzBlocks; what was packed before keeps the groups that it had.
+  absl::StatusOr<ObjectId> Pack(std::shared_ptr<const Bytes> bytes,
+                                std::span<const uint64_t> groups);
   // Takes over all of another plan.
   void Add(ObjectPlan other);
 

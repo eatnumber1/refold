@@ -411,6 +411,27 @@ TEST_F(RefoldTest, SaysWhatTwoFormsOfAGameCubeDiscShare) {
             result.output.rfind("\"shared_size\":0,"));
 }
 
+TEST_F(RefoldTest, ADryRunPacksNothingAgainForTheNextFile) {
+  // A dry run makes no store.
+  ASSERT_THAT(Refold({"put", File("some bytes")}), IsOk());
+  const std::string kDisc = "refold/testonly/gamecube/padded.iso";
+  for (const std::string &file :
+       {kDisc, std::string("refold/testonly/rar/old_names/old_names.r00")}) {
+    SCOPED_TRACE(file);
+    ASSERT_OK_AND_ASSIGN(Result result,
+                         Refold({"--dry_run", "recompress", file, file}));
+    EXPECT_EQ(result.status, 0);
+    size_t second = result.output.find("\"packed_size\":0}");
+    ASSERT_NE(second, std::string::npos) << result.output;
+    // Of the first, something was packed, and all is shared by the second.
+    EXPECT_LT(result.output.find("\"packed_size\":"), second);
+    EXPECT_EQ(result.output.find("\"packed_size\":0}", second + 1),
+              std::string::npos);
+    EXPECT_EQ(result.output.rfind("\"shared_size\":0,"),
+              result.output.find("\"shared_size\":0,"));
+  }
+}
+
 TEST_F(RefoldTest, AFileThatIsGivenTwiceSharesAllThatIsStored) {
   ASSERT_OK_AND_ASSIGN(
       std::string gcz,

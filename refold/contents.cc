@@ -204,21 +204,7 @@ absl::Status ContentsPlanner::PackLoose(bool is_read_throughout) {
     sizes.push_back(end - begin);
   }
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(parts)));
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> packed,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
-        return WriteXzBlocks(*joined, sizes, out).status();
-      }));
-  ObjectId id;
-  if (packed->size() < joined->size()) {
-    ASSIGN_OR_RETURN(ObjectId packed_id, plan_.Keep(std::move(packed)));
-    ASSIGN_OR_RETURN(id, plan_.Make({.function = UnxzFunction(),
-                                     .parameters = "",
-                                     .inputs = {packed_id}},
-                                    std::move(joined)));
-  } else {
-    ASSIGN_OR_RETURN(id, plan_.Keep(std::move(joined)));
-  }
+  ASSIGN_OR_RETURN(ObjectId id, plan_.Pack(std::move(joined), sizes));
   for (Stretch *stretch : loose) stretch->object = id;
   return absl::OkStatus();
 }

@@ -23,6 +23,7 @@
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/archive_functions.h"
 #include "refold/container_plan.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
@@ -218,6 +219,30 @@ TEST_F(RecompressZipTest, WhateverIsDamagedItComesBack) {
     SCOPED_TRACE(size);
     ASSERT_NO_FATAL_FAILURE(comes_back(kZip.substr(0, size)));
   }
+}
+
+// Only what an .xz file was made for is packed already.
+TEST_F(RecompressZipTest, WhatTheStoreMakesInAnotherWayIsPacked) {
+  std::string half;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&half, i, " ");
+  {
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                         Scratch::Make(root_, 0));
+    ObjectPlan plan(scratch);
+    ASSERT_OK_AND_ASSIGN(ObjectId id, plan.Keep(InMemory(half)));
+    const std::array kParts = {
+        GatheredPart{.input = 0, .offset = 0, .size = half.size()},
+        GatheredPart{.input = 0, .offset = 0, .size = half.size()}};
+    ASSERT_THAT(plan.Make({.function = ShortGatherFunction(),
+                           .parameters = ShortGatherParameters(kParts),
+                           .inputs = {id}},
+                          InMemory(half + half)),
+                IsOk());
+    ASSERT_THAT(plan.Commit(*store_), IsOk());
+  }
+  StoredContainer stored;
+  StoreAndRead(ZipOf("a.txt", half + half), stored);
+  EXPECT_GE(stored.packed_bytes, 2 * half.size());
 }
 
 // Members without a byte, bytes in front of the archive, and none of its

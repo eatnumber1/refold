@@ -259,11 +259,17 @@ uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
   return shared;
 }
 
+RecompressOptions OptionsForFile() {
+  bool dry_run = absl::GetFlag(FLAGS_dry_run);
+  static const absl::NoDestructor packed(NewPackedObjects());
+  return {.scratch = absl::GetFlag(FLAGS_store),
+          .dry_run = dry_run,
+          .packed = dry_run ? *packed : nullptr};
+}
+
 absl::Status RecompressFile(Store &store, std::string_view path) {
   absl::StatusOr<StoredContainer> stored =
-      RecompressContainer(store, std::string(path),
-                          {.scratch = absl::GetFlag(FLAGS_store),
-                           .dry_run = absl::GetFlag(FLAGS_dry_run)});
+      RecompressContainer(store, std::string(path), OptionsForFile());
   if (!stored.ok()) {
     RETURN_IF_ERROR(WriteLine(
         {{"file", bedrock::EscapeBytes(path)},
@@ -283,14 +289,13 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
     AddRarFacts(stored->facts.rars, line["rars"]);
   }
   AddGameCubeFacts(stored->facts.gamecube, line);
+  line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
 }
 
 absl::Status RecompressRarFile(Store &store, std::string_view path) {
   absl::StatusOr<StoredRar> rar =
-      RecompressRar(store, std::string(path),
-                    {.scratch = absl::GetFlag(FLAGS_store),
-                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
+      RecompressRar(store, std::string(path), OptionsForFile());
   Json line = {{"rar", bedrock::EscapeBytes(path)}, {"ok", rar.ok()}};
   if (!rar.ok()) {
     line["error"] = bedrock::EscapeBytes(rar.status().ToString());
@@ -309,6 +314,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddRarFacts(rar->facts.rars, line);
   if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
   AddGameCubeFacts(rar->facts.gamecube, line);
+  line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);
 }
 

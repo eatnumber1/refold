@@ -2,12 +2,16 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -21,6 +25,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/packed_objects.h"
 #include "refold/recompress.h"
 #include "refold/store.h"
 #include "refold/testonly/fake_zip.h"
@@ -52,12 +57,14 @@ class RecompressGameCubeTest : public testing::Test {
                          Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
-  absl::StatusOr<StoredContainer> Recompress(std::string_view bytes,
-                                             bool dry_run = false) {
+  absl::StatusOr<StoredContainer> Recompress(
+      std::string_view bytes, bool dry_run = false,
+      std::shared_ptr<PackedObjects> packed = nullptr) {
     std::string path = root_ + "/file";
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
-    return RecompressContainer(*store_, path,
-                               {.scratch = root_, .dry_run = dry_run});
+    return RecompressContainer(
+        *store_, path,
+        {.scratch = root_, .dry_run = dry_run, .packed = std::move(packed)});
   }
 
   // Fails unless the store gives the file back from what it was stored as.
@@ -99,9 +106,12 @@ TEST_F(RecompressGameCubeTest, EveryFormOfADiscComesBackFromOneCopy) {
       first = added;
       // Half of the 1.2 MB in the files is noise.
       EXPECT_LT(first, 800'000U);
+      EXPECT_GT(stored.packed_bytes, 1'000'000U);
     } else {
       // The header, the table, the map, and 8 bytes for each block of a GCZ.
       EXPECT_LT(added, 4'000U);
+      // The files are not packed again.
+      EXPECT_LT(stored.packed_bytes, 50'000U);
     }
   }
 }
@@ -128,6 +138,64 @@ TEST_F(RecompressGameCubeTest, ADryRunSaysTheSameAndStoresNothing) {
   ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(gcz));
   EXPECT_EQ(dry.id, stored.id);
   EXPECT_EQ(dry.stored_bytes, stored.stored_bytes);
+}
+
+TEST_F(RecompressGameCubeTest, ADryRunPacksADiscOnceForTwoFiles) {
+  std::shared_ptr<PackedObjects> packed = NewPackedObjects();
+  ASSERT_OK_AND_ASSIGN(
+      StoredContainer iso,
+      Recompress(ReadDisc("padded.iso"), /*dry_run=*/true, packed));
+  EXPECT_GT(iso.packed_bytes, 1'000'000U);
+  ASSERT_OK_AND_ASSIGN(
+      StoredContainer gcz,
+      Recompress(ReadDisc("moved.gcz"), /*dry_run=*/true, packed));
+  EXPECT_LT(gcz.packed_bytes, 50'000U);
+  EXPECT_THAT(store_->List(), absl_testing::IsOkAndHolds(IsEmpty()));
+}
+
+// The files of scratch have no name, so one that is left open is lost room on
+// the disk.
+TEST_F(RecompressGameCubeTest, KeepsNoScratchFromBeforeTheLastFile) {
+  auto open_files = [] {
+    return std::distance(std::filesystem::directory_iterator("/proc/self/fd"),
+                         std::filesystem::directory_iterator());
+  };
+  std::string iso = ReadDisc("padded.iso");
+  ASSERT_THAT(Recompress(iso, /*dry_run=*/true), IsOk());
+  auto before = open_files();
+  ASSERT_THAT(Recompress(iso, /*dry_run=*/true), IsOk());
+  EXPECT_EQ(open_files(), before);
+
+  // All of them share the files on the disc, and not the map. What the file
+  // before was packed to stays until the next one begins.
+  std::shared_ptr<PackedObjects> packed = NewPackedObjects();
+  for (std::string_view name :
+       {"padded.iso", "wiped.iso", "moved.iso", "moved.gcz"}) {
+    ASSERT_THAT(Recompress(ReadDisc(name), /*dry_run=*/true, packed), IsOk());
+    EXPECT_LE(open_files(), before + 2) << name;
+  }
+}
+
+TEST_F(RecompressGameCubeTest, WhatIsDamagedInTheStoreIsPackedAgain) {
+  std::string iso = ReadDisc("padded.iso");
+  StoredContainer stored;
+  StoreAndRead(iso, stored);
+  auto largest = absl::c_max_element(
+      stored.kept,
+      [](const auto &a, const auto &b) { return a.second < b.second; });
+  ASSERT_NE(largest, stored.kept.end());
+  std::string hex = largest->first.Hex();
+  std::string path = absl::StrCat(root_, "/store/objects/", hex.substr(0, 2),
+                                  "/", hex.substr(2));
+  ASSERT_OK_AND_ASSIGN(std::string object, bedrock::ReadFileToString(path));
+  object[object.size() / 2] ^= 1;
+  std::filesystem::permissions(path, std::filesystem::perms::owner_write,
+                               std::filesystem::perm_options::add);
+  ASSERT_THAT(bedrock::WriteStringToFile(path, object), IsOk());
+
+  // It comes back, so the store has a good one again.
+  StoreAndRead(iso, stored);
+  EXPECT_GT(stored.packed_bytes, 1'000'000U);
 }
 
 TEST_F(RecompressGameCubeTest, AnUpgradeFindsADiscThatIsStoredWhole) {

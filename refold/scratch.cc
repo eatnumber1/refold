@@ -50,11 +50,12 @@ class ScratchBytes : public Bytes {
 }  // namespace
 
 absl::StatusOr<std::shared_ptr<Scratch>> Scratch::Make(std::string directory,
-                                                       uint64_t most_unpacked) {
+                                                       uint64_t most_unpacked,
+                                                       PackedObjects *packed) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file, OpenNameless(directory));
   // The constructor is private.
-  return std::shared_ptr<Scratch>(
-      new Scratch(std::move(directory), most_unpacked, std::move(file)));
+  return std::shared_ptr<Scratch>(new Scratch(
+      std::move(directory), most_unpacked, packed, std::move(file)));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Scratch::MakeFile(

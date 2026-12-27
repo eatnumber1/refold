@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/packed_objects.h"
 
 namespace refold {
 
@@ -27,9 +28,12 @@ constexpr uint64_t MostUnpacked(uint64_t size) {
 // things take one descriptor. It is for one thread.
 class Scratch : public std::enable_shared_from_this<Scratch> {
  public:
-  // The file is in `directory`. `most_unpacked` is for TakeUnpacked.
-  static absl::StatusOr<std::shared_ptr<Scratch>> Make(std::string directory,
-                                                       uint64_t most_unpacked);
+  // The file is in `directory`. `most_unpacked` is for TakeUnpacked. Without
+  // `packed`, everything is packed anew. It has bytes that keep the scratch, so
+  // the scratch does not keep it: it has to be there while anything is planned.
+  static absl::StatusOr<std::shared_ptr<Scratch>> Make(
+      std::string directory, uint64_t most_unpacked,
+      PackedObjects *packed = nullptr);
 
   // What `write` makes in the empty file that it gets. The bytes stay as long
   // as something has them, or this.
@@ -41,15 +45,20 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   // any disk has, and archives inside it are unpacked too.
   bool TakeUnpacked(uint64_t bytes);
 
+  // What was packed before, or nullptr.
+  PackedObjects *packed() const { return packed_; }
+
  private:
-  Scratch(std::string directory, uint64_t most_unpacked,
+  Scratch(std::string directory, uint64_t most_unpacked, PackedObjects *packed,
           bedrock::FileDescriptor file)
       : directory_(std::move(directory)),
         unpacked_left_(most_unpacked),
+        packed_(packed),
         file_(std::move(file)) {}
 
   const std::string directory_;
   uint64_t unpacked_left_;
+  PackedObjects *packed_;
   bedrock::FileDescriptor file_;
   uint64_t size_ = 0;
 };

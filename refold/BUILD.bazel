@@ -247,16 +247,13 @@ cc_library(
         ":gamecube_disc",
         ":gcz",
         ":object_plan",
-        ":planner",
         ":scratch",
-        ":xz_blocks",
         "//refold/core:bytes",
         "//refold/core:recipe",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -315,10 +312,38 @@ cc_library(
 )
 
 cc_library(
+    name = "packed_objects",
+    srcs = ["packed_objects.cc"],
+    hdrs = ["packed_objects.h"],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "packed_objects_test",
+    size = "small",
+    srcs = ["packed_objects_test.cc"],
+    deps = [
+        ":packed_objects",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "scratch",
     srcs = ["scratch.cc"],
     hdrs = ["scratch.h"],
     deps = [
+        ":packed_objects",
         ":file_bytes",
         "//refold/core:bytes",
         "@absl//absl/functional:function_ref",
@@ -1336,6 +1361,9 @@ cc_library(
     srcs = ["object_plan.cc"],
     hdrs = ["object_plan.h"],
     deps = [
+        ":packed_objects",
+        ":xz_blocks",
+        "@bedrock//bedrock:syscalls",
         ":scratch",
         ":planner",
         ":store",
@@ -1433,6 +1461,8 @@ cc_library(
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
     deps = [
+        ":packed_objects",
+        ":xz_blocks",
         ":scratch",
         ":container_plan",
         ":contents",
@@ -2170,6 +2200,7 @@ cc_test(
     data = ["//refold/testonly:gamecube_discs"],
     deps = [
         ":functions",
+        ":packed_objects",
         ":recompress",
         ":store",
         ":upgrade",
@@ -2178,6 +2209,7 @@ cc_test(
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_zip",
         "//refold/testonly:real_zip",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -2196,6 +2228,7 @@ cc_test(
     srcs = ["recompress_zip_test.cc"],
     data = ["//refold/testonly:discs"],
     deps = [
+        ":archive_functions",
         "@bedrock//bedrock:syscalls",
         ":xz_blocks",
         ":functions",

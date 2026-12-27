@@ -337,11 +337,14 @@ damaged so that its headers cannot be read, all are stored as they are. With `--
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
 Of those, `shared_size` counts what the archives and GameCube discs named before it
-on the same command line are made from too. A GameCube disc that no plan can be made
+on the same command line are made from too. `packed_size` is how many bytes had to be
+packed, which takes most of the time: what the store has packed already is taken from
+it, and in a dry run what the file just before was packed to. So name the forms of one
+disc one after the other. A GameCube disc that no plan can be made
 for, such as a GCZ that is cut short, counts in `unplanned_discs` and is stored as it
 is.
 DIR has to be a store, and needs room for about three times what the file unpacks
-to:
+to, and in a dry run for the same of the file before it:
 
 ```bash
 bazel run //refold -- --store=DIR put FILE...

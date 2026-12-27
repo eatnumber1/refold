@@ -285,12 +285,9 @@ class Upgrader {
   }
   absl::StatusOr<std::optional<ObjectPlan>> PlanOf(
       const Candidate &candidate, const std::shared_ptr<const Bytes> &bytes) {
-    // As for RecompressZip.
-    constexpr uint64_t kLeast = uint64_t{1} << 30;
-    constexpr uint64_t kTimes = 100;
     ASSIGN_OR_RETURN(
         std::shared_ptr<Scratch> scratch,
-        Scratch::Make(options_.scratch, kLeast + kTimes * bytes->size()));
+        Scratch::Make(options_.scratch, MostUnpacked(bytes->size())));
     return candidate.plan(bytes, scratch);
   }
 
@@ -318,7 +315,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 2, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 3, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

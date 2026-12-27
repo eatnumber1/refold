@@ -46,7 +46,7 @@ void Prove() {
                 .byte = AnyByte(),
                 .is_padding = AnyBool(),
                 .is_fill = AnyBool()};
-  Assume(run.size < kMaxDiscBytes);
+  Assume(run.size < kMaxGameCubeBytes);
   Assume(Invariant(run, place));
   GapRun before = run;
   bool is_k = place.k == run.size;

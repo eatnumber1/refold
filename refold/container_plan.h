@@ -11,6 +11,7 @@
 #include "absl/status/statusor.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
+#include "refold/gamecube_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/scratch.h"
@@ -22,6 +23,7 @@ namespace refold {
 struct ContainerFacts {
   ZipFacts zips;
   RarFacts rars;
+  GameCubeFacts gamecube;
 };
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes

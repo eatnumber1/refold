@@ -211,10 +211,8 @@ namespace {
 
 absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
     const RecompressOptions &options, uint64_t size) {
-  constexpr uint64_t kLeast = uint64_t{1} << 30;
-  constexpr uint64_t kTimes = 100;
   return Scratch::Make(options.scratch,
-                       options.most_unpacked.value_or(kLeast + kTimes * size));
+                       options.most_unpacked.value_or(MostUnpacked(size)));
 }
 
 struct Archive {
@@ -222,13 +220,17 @@ struct Archive {
   ObjectId id;
 };
 
-// Stores `files` by `plan`, or as they are if that takes no more. Returns how
-// many bytes that takes.
-absl::StatusOr<uint64_t> StoreByPlan(Store &store,
-                                     std::span<const Archive> files,
-                                     std::optional<ObjectPlan> plan,
-                                     const std::shared_ptr<Scratch> &scratch,
-                                     const RecompressOptions &options) {
+struct StoredObjects {
+  uint64_t bytes = 0;
+  std::vector<std::pair<ObjectId, uint64_t>> kept;
+};
+
+// Stores `files` by `plan`, or as they are if that takes no more. Returns what
+// is stored.
+absl::StatusOr<StoredObjects> StoreByPlan(
+    Store &store, std::span<const Archive> files,
+    std::optional<ObjectPlan> plan, const std::shared_ptr<Scratch> &scratch,
+    const RecompressOptions &options) {
   ObjectPlan as_they_are(scratch);
   for (const Archive &file : files) {
     RETURN_IF_ERROR(as_they_are.Keep(file.bytes).status());
@@ -238,7 +240,7 @@ absl::StatusOr<uint64_t> StoreByPlan(Store &store,
   }
   for (const Archive &file : files) {
     if (!plan->Has(file.id)) {
-      return absl::AbortedError("the archive changed as it was read");
+      return absl::AbortedError("the file changed as it was read");
     }
   }
   if (options.dry_run) {
@@ -249,7 +251,11 @@ absl::StatusOr<uint64_t> StoreByPlan(Store &store,
       RETURN_IF_ERROR(store.AddRoot(file.id));
     }
   }
-  return plan->stored_bytes();
+  StoredObjects stored = {.bytes = plan->stored_bytes(), .kept = {}};
+  for (const ObjectPlan::Part &part : plan->Parts()) {
+    if (!part.is_made) stored.kept.emplace_back(part.id, part.size);
+  }
+  return stored;
 }
 
 absl::StatusOr<Archive> OpenArchive(const std::string &path) {
@@ -289,21 +295,26 @@ absl::StatusOr<std::vector<std::string>> VolumesBeside(
 
 }  // namespace
 
-absl::StatusOr<StoredZip> RecompressZip(Store &store, const std::string &path,
-                                        const RecompressOptions &options) {
-  ASSIGN_OR_RETURN(Archive zip, OpenArchive(path));
-  StoredZip stored = {.id = zip.id, .size = zip.bytes->size(), .facts = {}};
+absl::StatusOr<StoredContainer> RecompressContainer(
+    Store &store, const std::string &path, const RecompressOptions &options) {
+  ASSIGN_OR_RETURN(Archive file, OpenArchive(path));
+  StoredContainer stored = {
+      .id = file.id, .size = file.bytes->size(), .kept = {}, .facts = {}};
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
                    MakeScratch(options, stored.size));
-  ASSIGN_OR_RETURN(
-      std::optional<ObjectPlan> plan,
-      PlanContainer({.name = path, .bytes = zip.bytes}, scratch, stored.facts));
-  if (!plan.has_value() && stored.facts.zips.archives == 0) {
-    return absl::InvalidArgumentError("not a zip archive");
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
+                   PlanContainer({.name = path, .bytes = file.bytes}, scratch,
+                                 stored.facts));
+  if (!plan.has_value() && stored.facts.zips.archives == 0 &&
+      stored.facts.gamecube.unplanned == 0) {
+    return absl::InvalidArgumentError(
+        "neither a zip archive nor a GameCube disc");
   }
-  ASSIGN_OR_RETURN(stored.stored_bytes,
-                   StoreByPlan(store, std::span(&zip, 1), std::move(plan),
+  ASSIGN_OR_RETURN(StoredObjects objects,
+                   StoreByPlan(store, std::span(&file, 1), std::move(plan),
                                scratch, options));
+  stored.stored_bytes = objects.bytes;
+  stored.kept = std::move(objects.kept);
   return stored;
 }
 
@@ -370,8 +381,10 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
     ++stored.facts.rars.unreadable_archives;
   }
   ASSIGN_OR_RETURN(
-      stored.stored_bytes,
+      StoredObjects objects,
       StoreByPlan(store, volumes, std::move(plan), scratch, options));
+  stored.stored_bytes = objects.bytes;
+  stored.kept = std::move(objects.kept);
   return stored;
 }
 

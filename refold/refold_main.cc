@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/no_destructor.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
@@ -236,22 +237,52 @@ void AddRarFacts(const RarFacts &facts, Json &line) {
   line["record_size"] = facts.record_bytes;
 }
 
-absl::Status RecompressZipFile(Store &store, std::string_view path) {
-  absl::StatusOr<StoredZip> zip =
-      RecompressZip(store, std::string(path),
-                    {.scratch = absl::GetFlag(FLAGS_store),
-                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
-  Json line = {{"zip", bedrock::EscapeBytes(path)}, {"ok", zip.ok()}};
-  if (!zip.ok()) {
-    line["error"] = bedrock::EscapeBytes(zip.status().ToString());
-    RETURN_IF_ERROR(WriteLine(line));
-    return zip.status();
+void AddGameCubeFacts(const GameCubeFacts &facts, Json &line) {
+  if (facts.discs + facts.unplanned == 0) return;
+  line["gamecube_discs"] = facts.discs;
+  line["gczs"] = facts.gczs;
+  line["padding_size"] = facts.padding_bytes;
+  line["filled_size"] = facts.filled_bytes;
+  line["gcz_blocks"] = facts.gcz_blocks;
+  line["kept_gcz_blocks"] = facts.kept_gcz_blocks;
+  line["unplanned_discs"] = facts.unplanned;
+}
+
+// How many of those bytes the files before this one are made from too. CDs do
+// not count.
+uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
+  static absl::NoDestructor<absl::flat_hash_set<ObjectId>> kept_before;
+  uint64_t shared = 0;
+  for (const auto &[id, size] : kept) {
+    if (!kept_before->insert(id).second) shared += size;
   }
-  line["object"] = zip->id.Hex();
-  line["size"] = zip->size;
-  line["stored_size"] = zip->stored_bytes;
-  AddZipFacts(zip->facts.zips, line);
-  if (zip->facts.rars.archives != 0) AddRarFacts(zip->facts.rars, line["rars"]);
+  return shared;
+}
+
+absl::Status RecompressFile(Store &store, std::string_view path) {
+  absl::StatusOr<StoredContainer> stored =
+      RecompressContainer(store, std::string(path),
+                          {.scratch = absl::GetFlag(FLAGS_store),
+                           .dry_run = absl::GetFlag(FLAGS_dry_run)});
+  if (!stored.ok()) {
+    RETURN_IF_ERROR(WriteLine(
+        {{"file", bedrock::EscapeBytes(path)},
+         {"ok", false},
+         {"error", bedrock::EscapeBytes(stored.status().ToString())}}));
+    return stored.status();
+  }
+  bool is_zip = stored->facts.zips.archives != 0;
+  Json line = {{is_zip ? "zip" : "gamecube", bedrock::EscapeBytes(path)},
+               {"ok", true},
+               {"object", stored->id.Hex()},
+               {"size", stored->size},
+               {"stored_size", stored->stored_bytes}};
+  line["shared_size"] = SharedBytes(stored->kept);
+  if (is_zip) AddZipFacts(stored->facts.zips, line);
+  if (stored->facts.rars.archives != 0) {
+    AddRarFacts(stored->facts.rars, line["rars"]);
+  }
+  AddGameCubeFacts(stored->facts.gamecube, line);
   return WriteLine(line);
 }
 
@@ -274,19 +305,21 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   line["volumes"] = rar->volumes.size();
   line["size"] = rar->size;
   line["stored_size"] = rar->stored_bytes;
+  line["shared_size"] = SharedBytes(rar->kept);
   AddRarFacts(rar->facts.rars, line);
   if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
+  AddGameCubeFacts(rar->facts.gamecube, line);
   return WriteLine(line);
 }
 
 // A disc is named by its sheet, and a rar archive by any of its volumes.
-// Anything else has to be a zip archive.
+// Anything else says itself what it is.
 absl::Status Recompress(Store &store, std::string_view path) {
   if (NamesDisc(path)) return RecompressSheet(store, path);
   // A file that cannot be read fails there again.
   absl::StatusOr<bool> is_rar = IsRar(std::string(path));
   return is_rar.ok() && *is_rar ? RecompressRarFile(store, path)
-                                : RecompressZipFile(store, path);
+                                : RecompressFile(store, path);
 }
 
 absl::Status Cat(Store &store, std::string_view text) {
@@ -592,7 +625,7 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR locate FILE...\n"
       "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
-      "       refold --store=DIR recompress SHEET|ZIP|RAR...\n"
+      "       refold --store=DIR recompress SHEET|FILE...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"
       "       refold --store=DIR verify [OBJECT...]\n"

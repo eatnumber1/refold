@@ -1028,7 +1028,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    rebuild(split(x)) = x for every x, and split(rebuild(y)) = y for
    every y that split can produce. A CD sector, for example, has a fixed
    size and depends on no other sector, so a proof of one is a proof of
-   an image of any length.
+   an image of any length. That proof is
+   `refold/core/proof/cd_sector_proof.cc`: every sector comes back,
+   whatever its codes are computed to be.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

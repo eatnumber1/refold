@@ -6,7 +6,7 @@ load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-def _run(name, source, lib, defines = [], plants = [], header = None):
+def _run(name, source, lib, stand_ins, defines = [], plants = [], header = None):
     """`header` is the planted one that the harness reads for the real one."""
     if header:
         defines = defines + ["PROVED_HEADER=\\\"%s/%s.h\\\"" %
@@ -25,7 +25,7 @@ def _run(name, source, lib, defines = [], plants = [], header = None):
         name = name + "_bc",
         dep = ":" + name + "_lib",
         only_needed = True,
-        overrides = ["@bedrock//bedrock/proof:stubs"],
+        overrides = ["@bedrock//bedrock/proof:stubs"] + stand_ins,
         plants = plants,
     )
     crux_module(name + "_module", ":" + name + "_bc", extract = False)
@@ -36,7 +36,8 @@ def core_proof(
         source,
         lib,
         src,
-        plants):
+        plants,
+        stand_ins = []):
     """The proof of `source` over `lib`, for every input that `source` allows.
 
     Tests: `NAME_proof_test`; `NAME_vacuity_test`, green only if crux gets past
@@ -47,15 +48,18 @@ def core_proof(
 
     If `src` is a header, `source` includes it as PROVED_HEADER where that is
     defined.
+
+    `stand_ins` are libraries whose functions take the place of those that `lib`
+    calls.
     """
-    _run(name, source, lib)
+    _run(name, source, lib, stand_ins)
     verdict_test(
         name + "_proof_test",
         name,
         ["valid"],
     )
     vacuity = name + "_vacuity"
-    _run(vacuity, source, lib, ["VACUITY"])
+    _run(vacuity, source, lib, stand_ins, ["VACUITY"])
     verdict_test(vacuity + "_test", vacuity, ["found", "vacuity"])
     for plant, what, old, new in plants:
         run = "%s_plant_%s" % (name, plant)
@@ -71,7 +75,7 @@ def core_proof(
                 outs = [run + ".h"],
                 cmd = "cp $< $@",
             )
-            _run(run, source, lib, header = run)
+            _run(run, source, lib, stand_ins, header = run)
             verdict_test(run + "_canary_test", run, ["found", what])
             continue
         cc_library(
@@ -83,6 +87,7 @@ def core_proof(
             run,
             source,
             lib,
+            stand_ins,
             plants = [":" + run + "_plant_lib"],
         )
         verdict_test(run + "_canary_test", run, ["found", what])

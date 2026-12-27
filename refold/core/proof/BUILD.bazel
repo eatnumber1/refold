@@ -28,6 +28,80 @@ cc_library(
     deps = ["@bedrock//bedrock/proof:crucible"],
 )
 
+cc_library(
+    name = "bcmp",
+    srcs = ["bcmp.cc"],
+    deps = [
+        "@absl//absl/base:nullability",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "any_cd_codes",
+    srcs = ["any_cd_codes.cc"],
+    deps = [
+        ":harness",
+        "//refold:cd_codes",
+        "//refold:cd_sector",
+    ],
+)
+
+core_proof(
+    name = "cd_sector",
+    src = "//refold:cd_sector.cc",
+    lib = "//refold:cd_sector",
+    plants = [
+        (
+            "zeros_not_looked_at",
+            "same",
+            "if (check.edc_ok && check.zeros_ok && check.ecc_ok)",
+            "if (check.edc_ok && check.ecc_ok)",
+        ),
+        (
+            "an_edc_not_looked_at",
+            "same",
+            "if (check.edc_ok && check.zeros_ok && check.ecc_ok)",
+            "if (check.zeros_ok && check.ecc_ok)",
+        ),
+        (
+            "an_ecc_not_looked_at",
+            "same",
+            "if (check.edc_ok && check.zeros_ok && check.ecc_ok)",
+            "if (check.edc_ok && check.zeros_ok)",
+        ),
+        (
+            "an_ecc_over_the_header",
+            "same",
+            "check.ecc_ok = EccMatchesWithoutHeader(sector);",
+            "check.ecc_ok = EccMatchesWithoutHeader(sector) || EccMatches(sector);",
+        ),
+        (
+            "subheaders_that_differ",
+            "same",
+            "return CdSectorKind::kMode2;\n  }\n  return (sector",
+            "return CdSectorKind::kMode2Form1;\n  }\n  return (sector",
+        ),
+        (
+            "a_byte_of_form_2_not_looked_at",
+            "same",
+            "AllZero(sector.subspan<kForm2Edc>())",
+            "AllZero(sector.subspan<kForm2Edc + 1>())",
+        ),
+        (
+            "an_address_cut_short",
+            "same",
+            "absl::c_copy(address, ",
+            "absl::c_copy(std::span(address).first<2>(), ",
+        ),
+    ],
+    source = "cd_sector_proof.cc",
+    stand_ins = [
+        ":any_cd_codes",
+        ":bcmp",
+    ],
+)
+
 core_proof(
     name = "coverage",
     src = "//refold/core:pieces.cc",

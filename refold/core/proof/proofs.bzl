@@ -18,6 +18,7 @@ def _run(name, source, lib, stand_ins, defines = [], plants = [], header = None)
         hdrs = [header + ".h"] if header else [],
         local_defines = defines,
         deps = [
+            ":any_function",
             ":harness",
             lib,
         ],

@@ -1227,6 +1227,12 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    `any_bytes_proof.cc`).
    So are the map of a GameCube disc and the table of blocks in a GCZ
    (`gamecube_map_proof.cc`, `gap_run_proof.cc`, `gcz_table_proof.cc`).
+   Of the record that makes a rar again, the arithmetic coder's step
+   (`coder_range_proof.cc`) and the steps of RAR's filters
+   (`rar3_filter_proof.cc` and `rar3_bundle_proof.cc`) are proven. The
+   choices of RAR's packer are written and read by the same lines of
+   code. That these give the packed bytes again is tested and not
+   proven; the round trip of each rar covers it.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

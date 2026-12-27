@@ -41,8 +41,10 @@ struct Rar3FilterUse {
 // file.
 void UndoRarFilter(const Rar3FilterUse &filter, uint32_t offset,
                    std::vector<uint8_t> &data);
-// What RAR packs for `data`. Undone, it gives `data` again, but it need not be
-// the only one that does: a packer can write others.
+// What RAR packs for `data`. Undone, it gives `data` again, but not where a
+// call is at 2^31 or behind it in the file, nor for no channels, which make
+// zeros of anything. It need not be the only one that does: a packer can write
+// others. So whoever needs what was packed has to compare.
 void ApplyRarFilter(const Rar3FilterUse &filter, uint32_t offset,
                     std::vector<uint8_t> &data);
 

@@ -105,6 +105,7 @@ struct Archive7z {
   std::vector<absl::StatusOr<Block>> blocks;
 };
 
+// kOutOfRange stands for a header larger than any that is read.
 // Memory grows with the archive's own header: about 100 bytes a file.
 absl::StatusOr<Archive7z> ReadArchive7z(const Bytes &file);
 absl::StatusOr<Archive7z> ReadArchive7z(const bedrock::FileDescriptor &file);

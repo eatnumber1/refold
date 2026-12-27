@@ -1,2 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-exports_files(["rar5_reader.patch"])
+exports_files([
+    "rar5_reader.patch",
+    "tar_limits.patch",
+])

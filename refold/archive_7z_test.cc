@@ -32,6 +32,7 @@ namespace {
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::Field;
+using ::testing::HasSubstr;
 using ::testing::Ne;
 using ::testing::SizeIs;
 
@@ -151,7 +152,7 @@ TEST(ReadArchive7zTest, AFailedReadIsReportedAsItself) {
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, ::testing::TempDir(),
                                 O_RDONLY | O_DIRECTORY));
   absl::Status status = ReadArchive7z(directory).status();
-  EXPECT_THAT(status.message(), ::testing::HasSubstr("pread"));
+  EXPECT_THAT(status.message(), HasSubstr("pread"));
 }
 
 std::string LittleEndian(uint64_t value, size_t bytes) {
@@ -168,6 +169,21 @@ uint32_t CrcOf(std::string_view bytes) {
   return crc.value();
 }
 
+std::string ArchiveWithHeader(std::string_view header,
+                              std::string_view packed) {
+  using namespace std::string_view_literals;
+  std::string start = absl::StrCat(LittleEndian(packed.size(), 8),
+                                   LittleEndian(header.size(), 8),
+                                   LittleEndian(CrcOf(header), 4));
+  return absl::StrCat("7z\xBC\xAF\x27\x1C\x00\x04"sv,
+                      LittleEndian(CrcOf(start), 4), start, packed, header);
+}
+
+// The longest form of a number in a header.
+std::string NumberInHeader(uint64_t value) {
+  return absl::StrCat("\xFF", LittleEndian(value, 8));
+}
+
 // An archive with one block of `coders` coders, described by `folder`, over
 // one packed byte (7-Zip's DOC/7zFormat.txt).
 std::string ArchiveWithFolder(std::string_view folder, size_t coders) {
@@ -179,11 +195,44 @@ std::string ArchiveWithFolder(std::string_view folder, size_t coders) {
       "\x07\x0B\x01\x00"sv, folder, "\x0C"sv, std::string(coders, '\x01'),
       // The ends of UnpackInfo, MainStreamsInfo and Header.
       "\x00\x00\x00"sv);
-  std::string start =
-      absl::StrCat(LittleEndian(1, 8), LittleEndian(header.size(), 8),
-                   LittleEndian(CrcOf(header), 4));
-  return absl::StrCat("7z\xBC\xAF\x27\x1C\x00\x04"sv,
-                      LittleEndian(CrcOf(start), 4), start, "x", header);
+  return ArchiveWithHeader(header, "x");
+}
+
+// Compressed, such a header takes a few KiB.
+TEST(ReadArchive7zTest, RefusesTooManyBlocks) {
+  using namespace std::string_view_literals;
+  constexpr size_t kBlocks = 1'000'001;
+  std::string folders;
+  for (size_t i = 0; i < kBlocks; ++i) folders += "\x01\x01\x00"sv;
+  std::string number = NumberInHeader(kBlocks);
+  std::string nothing(kBlocks, '\0');
+  std::string header = absl::StrCat(
+      // Header, MainStreamsInfo, PackInfo: empty streams at 0.
+      "\x01\x04\x06\x00"sv, number, "\x09"sv, nothing, "\x00"sv,
+      // UnpackInfo, Folder: here, one Copy coder in each.
+      "\x07\x0B"sv, number, "\x00"sv, folders, "\x0C"sv, nothing,
+      // The ends of UnpackInfo, MainStreamsInfo and Header.
+      "\x00\x00\x00"sv);
+  EXPECT_THAT(ReadBytes(ArchiveWithHeader(header, "")),
+              StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(ReadArchive7zTest, RefusesTooManyFiles) {
+  using namespace std::string_view_literals;
+  // The second fails before all its files are in memory.
+  for (auto [files, message] : {std::pair(size_t{10'000'001}, "ten million"),
+                                std::pair(size_t{1} << 28, "a GiB")}) {
+    std::string empty((files + 7) / 8, '\xFF');
+    std::string header = absl::StrCat(
+        // Header, FilesInfo, EmptyStream: all of them.
+        "\x01\x05"sv, NumberInHeader(files), "\x0E"sv,
+        NumberInHeader(empty.size()), empty,
+        // The ends of FilesInfo and Header.
+        "\x00\x00"sv);
+    EXPECT_THAT(ReadBytes(ArchiveWithHeader(header, "")),
+                StatusIs(absl::StatusCode::kOutOfRange, HasSubstr(message)))
+        << files;
+  }
 }
 
 TEST(ReadArchive7zTest, RefusesCodersLinkedInACircle) {

@@ -748,6 +748,7 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
     }
     // Encryption is the one coder of a header that the SDK does not know.
     if (reason == "unsupported") reason = "encrypted header";
+    if (absl::IsOutOfRange(archive.status())) reason = "header too large";
     return Failure(reason, archive.status());
   }
   bool solid = false;

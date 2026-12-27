@@ -21,6 +21,7 @@
 #include "bedrock/status.h"
 #include "bzlib.h"
 #include "lzma.h"
+#include "refold/content_type.h"
 #include "zlib.h"
 #include "zstd.h"
 #include "zstd_errors.h"
@@ -356,12 +357,9 @@ absl::StatusOr<std::string> UnpackingSource::HashPacked() {
 }
 
 absl::StatusOr<bool> IsTar(ByteSource &source) {
-  constexpr size_t kBlockBytes = 512;
   // More than any program writes for an archive of nothing.
   constexpr size_t kMostZeros = size_t{1} << 20;
-  constexpr size_t kChecksum = 148;
-  constexpr size_t kChecksumBytes = 8;
-  std::array<uint8_t, kBlockBytes> block{};
+  std::array<uint8_t, kTarHeaderBytes> block{};
   auto is_zero = [](uint8_t byte) { return byte == 0; };
   size_t zeros = 0;
   while (true) {
@@ -373,27 +371,7 @@ absl::StatusOr<bool> IsTar(ByteSource &source) {
     if (zeros > kMostZeros) return false;
   }
   if (zeros > 0) return false;
-  // Its own bytes count as spaces. Some old programs added up signed ones.
-  int64_t sum = 0;
-  int64_t signed_sum = 0;
-  uint64_t expected = 0;
-  bool has_digits = false;
-  for (size_t i = 0; i < block.size(); ++i) {
-    bool is_own = i >= kChecksum && i < kChecksum + kChecksumBytes;
-    uint8_t byte = is_own ? uint8_t{' '} : block[i];
-    sum += byte;
-    signed_sum += static_cast<int8_t>(byte);
-  }
-  for (uint8_t byte : std::span(block).subspan<kChecksum, kChecksumBytes>()) {
-    if (byte >= '0' && byte <= '7') {
-      expected = expected * 8 + (byte - '0');
-      has_digits = true;
-    } else if (has_digits || byte != ' ') {
-      break;
-    }
-  }
-  int64_t written = static_cast<int64_t>(expected);
-  return has_digits && (written == sum || written == signed_sum);
+  return IsTarHeader(block);
 }
 
 }  // namespace refold

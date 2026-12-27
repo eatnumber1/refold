@@ -72,6 +72,15 @@ absl::Status MemberScanner::Update(std::span<const uint8_t> data) {
   return absl::OkStatus();
 }
 
+bool MemberScanner::MayOpen() {
+  if (allowance_.opened == 0) {
+    ++unopened_;
+    return false;
+  }
+  --allowance_.opened;
+  return true;
+}
+
 void MemberScanner::Copy(std::span<const uint8_t> data) {
   if (!copy_.has_value()) {
     // The first call with the whole signature decides. All that came before
@@ -80,8 +89,7 @@ void MemberScanner::Copy(std::span<const uint8_t> data) {
         ContentTypeOf(std::span(front_).first(kSignature)).name != "7z") {
       return;
     }
-    if (opened_ == kMostOpenedMembers) return;
-    ++opened_;
+    if (!MayOpen()) return;
     uint64_t size = members_.front().size;
     if (size > spool_left_) {
       copy_ = absl::OutOfRangeError("The archive is too large to copy");
@@ -107,12 +115,11 @@ void MemberScanner::ScanCdImage(std::span<const uint8_t> data) {
   if (!cd_scanner_.has_value()) {
     // As in Copy, all that came before `data` is in front_.
     if (front_.size() < std::min<uint64_t>(member.size, kCdFront)) return;
-    if (member.size < kCdSectorBytes || opened_ == kMostOpenedMembers ||
-        !MayBeRawCdImage(front_, member.size, member.name_end)) {
+    if (member.size < kCdSectorBytes ||
+        !MayBeRawCdImage(front_, member.size, member.name_end) || !MayOpen()) {
       cd_scanner_ = nullptr;
       return;
     }
-    ++opened_;
     cd_scanner_ = std::make_unique<CdImageScanner>();
     cd_status_ = (*cd_scanner_)->Update(std::span(front_).first(done_));
   }
@@ -142,8 +149,9 @@ absl::Status MemberScanner::Complete() {
   bool may_have_subchannels = !cd_image.has_value() && member.size > 0 &&
                               member.size % kSectorWithSubchannels == 0 &&
                               IsNamedLikeAnImage(member.name_end);
-  if (reports_.size() < kMostListedMembers || copy_.has_value() ||
-      cd_image.has_value()) {
+  bool opened = copy_.has_value() || cd_image.has_value();
+  if (opened || allowance_.listed > 0) {
+    if (!opened) --allowance_.listed;
     reports_.push_back({.size = member.size,
                         .crc32 = member.crc32,
                         .blake3 = blake3_.Hex(),

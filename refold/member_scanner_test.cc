@@ -42,7 +42,8 @@ absl::StatusOr<std::vector<MemberReport>> Scan(
     const std::string &data, const std::vector<Member> &members, size_t piece,
     uint64_t limit = uint64_t{1} << 20) {
   Spool spool = {.directory = ::testing::TempDir(), .limit = limit};
-  MemberScanner scanner(members, spool);
+  MemberAllowance allowance;
+  MemberScanner scanner(members, spool, allowance);
   std::span<const uint8_t> rest = bedrock::BlobOf(data);
   while (!rest.empty()) {
     size_t count = std::min(piece, rest.size());
@@ -145,21 +146,25 @@ TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
   }
 }
 
-TEST(MemberScannerTest, LooksIntoALimitedNumberOfArchives) {
+TEST(MemberScannerTest, LooksIntoNoMoreThanItIsAllowed) {
   std::string archive = "7z\xBC\xAF\x27\x1C";
-  std::vector<Member> members(
-      kMostListedMembers + kMostOpenedMembers,
-      {.size = archive.size(), .crc32 = {}, .name_end = {}});
-  std::string data;
-  for (size_t i = 0; i < members.size(); ++i) data += archive;
-  // None fits the spool, which costs the test no open file.
-  Spool spool = {.directory = ::testing::TempDir(), .limit = 1};
-  MemberScanner scanner(members, spool);
-  ASSERT_THAT(scanner.Update(bedrock::BlobOf(data)), IsOk());
-  std::vector<MemberReport> reports = scanner.TakeReports();
-  ASSERT_THAT(reports, SizeIs(kMostListedMembers));
-  EXPECT_TRUE(reports[kMostOpenedMembers - 1].archive.has_value());
-  EXPECT_FALSE(reports[kMostOpenedMembers].archive.has_value());
+  std::string image(kCdSectorBytes, '\0');
+  Member an_archive = {.size = archive.size(), .crc32 = {}, .name_end = {}};
+  Member an_image = {.size = image.size(), .crc32 = {}, .name_end = ".bin"};
+  std::vector<Member> members = {an_archive, an_image, an_archive, an_image};
+  std::string data = archive + image + archive + image;
+  Spool spool = {.directory = ::testing::TempDir(), .limit = 100};
+  // Shared by two scanners: four for the first, and one for the second.
+  MemberAllowance allowance = {.listed = 0, .opened = 5};
+  MemberScanner first(members, spool, allowance);
+  ASSERT_THAT(first.Update(bedrock::BlobOf(data)), IsOk());
+  EXPECT_THAT(first.TakeReports(), SizeIs(4));
+  EXPECT_EQ(first.unopened(), 0);
+  MemberScanner second(members, spool, allowance);
+  ASSERT_THAT(second.Update(bedrock::BlobOf(data)), IsOk());
+  EXPECT_THAT(second.TakeReports(), SizeIs(1));
+  EXPECT_EQ(second.unopened(), 3);
+  EXPECT_THAT(second.TakeMoreMembers(), SizeIs(2));
 }
 
 TEST(MemberScannerTest, AnImageHasAtLeastOneSector) {
@@ -171,18 +176,18 @@ TEST(MemberScannerTest, AnImageHasAtLeastOneSector) {
 }
 
 TEST(MemberScannerTest, CountsMembersPastThoseItLists) {
-  std::vector<Member> members(kMostListedMembers + 2,
-                              {.size = 1, .crc32 = {}, .name_end = {}});
+  std::vector<Member> members(5, {.size = 1, .crc32 = {}, .name_end = {}});
   std::string data(members.size(), 'x');
   std::string archive = "7z\xBC\xAF\x27\x1C";
   members.push_back({.size = archive.size(), .crc32 = {}, .name_end = {}});
   data += archive;
   Spool spool = {.directory = ::testing::TempDir(), .limit = 100};
-  MemberScanner scanner(members, spool);
+  MemberAllowance allowance = {.listed = 3, .opened = 1};
+  MemberScanner scanner(members, spool, allowance);
   ASSERT_THAT(scanner.Update(bedrock::BlobOf(data)), IsOk());
   std::vector<MemberReport> reports = scanner.TakeReports();
   // The archive is listed all the same.
-  ASSERT_THAT(reports, SizeIs(kMostListedMembers + 1));
+  ASSERT_THAT(reports, SizeIs(4));
   EXPECT_TRUE(reports.back().archive.has_value());
   std::vector<MemberCount> more = scanner.TakeMoreMembers();
   ASSERT_THAT(more, SizeIs(1));

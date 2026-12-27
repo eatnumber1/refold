@@ -112,6 +112,9 @@ void Summary::AddBlockTo(Totals &totals, const Json &block) {
     ++totals.failures[reason].second;
     return;
   }
+  if (NumberIn(block, "unopened_members") > 0) {
+    ++totals.failures["too many archives and CD images inside"].second;
+  }
   uint64_t unpacked = NumberIn(block, "unpacked");
   ++totals.blocks;
   totals.packed += NumberIn(block, "packed");

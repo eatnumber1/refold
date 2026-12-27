@@ -51,6 +51,8 @@ struct BlockReport {
   // Of the members that are not in `members`, as a list of them all would take
   // too much memory.
   std::vector<MemberCount> more_members;
+  // Archives and CD images among those that were too many to look into.
+  uint64_t unopened_members = 0;
   // The BLAKE3 of each packed stream, in the order of Block::inputs.
   std::vector<std::string> packed_hashes;
 };
@@ -60,6 +62,8 @@ struct MeasureOptions {
   Spool spool;
   // Must outlive the measuring.
   MemoryBudget *absl_nonnull memory;
+  // Of the block and those inside it; null for one of the block's own.
+  MemberAllowance *absl_nullable allowance = nullptr;
   const bedrock::TerminationFlag *absl_nonnull stop;
 };
 

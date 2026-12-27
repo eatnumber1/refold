@@ -175,7 +175,10 @@ absl::StatusOr<Json> MemberJson(const MemberReport &member, int depth,
 
 absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
                                  const absl::StatusOr<Block> &block, int depth,
-                                 const MeasureOptions &options) {
+                                 MeasureOptions options) {
+  // One for all that is inside the outermost block.
+  MemberAllowance allowance;
+  if (options.allowance == nullptr) options.allowance = &allowance;
   if (!block.ok()) return Failure(ReasonOf(block.status()), block.status());
   Json coders = Json::array();
   for (const Coder &coder : block->coders) coders.push_back(CoderJson(coder));
@@ -214,6 +217,9 @@ absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
       json["retry"] = true;
     }
     json["members"].push_back(std::move(one));
+  }
+  if (report->unopened_members > 0) {
+    json["unopened_members"] = report->unopened_members;
   }
   if (report->more_members.empty()) return json;
   json["more_members"] = Json::array();

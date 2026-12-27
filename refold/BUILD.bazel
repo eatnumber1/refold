@@ -644,6 +644,7 @@ cc_test(
         ":archive_7z",
         ":checkpoint_meter",
         ":measure",
+        ":member_scanner",
         ":memory_budget",
         ":survey",
         "//refold/testonly:test_archives",

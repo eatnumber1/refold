@@ -291,7 +291,10 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
 
   // The meters go on whenever the file has been read further for the decoder,
   // so that little of it is kept, and after the decoder's end.
-  MemberScanner scanner(block.members, options.spool);
+  MemberAllowance own_allowance;
+  MemberScanner scanner(
+      block.members, options.spool,
+      options.allowance == nullptr ? own_allowance : *options.allowance);
   std::vector<uint8_t> buffer(kStep);
   std::vector<absl::Duration> time_up_to = {absl::ZeroDuration()};
   uint64_t unpacked = 0;
@@ -334,6 +337,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
   }
   report.members = scanner.TakeReports();
   report.more_members = scanner.TakeMoreMembers();
+  report.unopened_members = scanner.unopened();
   report.checked_bytes = scanner.checked_bytes();
   // The readers go first: what they left unread is then not kept.
   metered.clear();

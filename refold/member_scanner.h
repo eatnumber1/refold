@@ -56,40 +56,52 @@ struct Spool {
   uint64_t limit = 0;
 };
 
-// The members of a block that are reported one by one. The others are only
-// counted, but for so many archives and CD images as are looked into: a hostile
-// archive could hold millions of things that begin like one.
-inline constexpr size_t kMostListedMembers = 100'000;
-inline constexpr size_t kMostOpenedMembers = 20'000;
+// How many more members are reported one by one, and how many more archives and
+// CD images are looked into, whose reports come on top. All else is only
+// counted: the reports of a block and of all the archives inside it are in
+// memory together, and a hostile archive could hold millions.
+struct MemberAllowance {
+  size_t listed = 100'000;
+  size_t opened = 20'000;
+};
 
 class MemberScanner {
  public:
-  // `members` and `spool` must outlive the scanner.
-  MemberScanner(std::span<const Member> members, const Spool &spool)
-      : members_(members), spool_(spool), spool_left_(spool.limit) {}
+  // All of them must outlive the scanner, which takes from the allowance.
+  MemberScanner(std::span<const Member> members, const Spool &spool,
+                MemberAllowance &allowance)
+      : members_(members),
+        spool_(spool),
+        allowance_(allowance),
+        spool_left_(spool.limit) {}
 
   // The next bytes of the block. kDataLoss if a member does not match.
   absl::Status Update(std::span<const uint8_t> data);
 
   // The bytes of the complete members that have a CRC-32.
   uint64_t checked_bytes() const { return checked_bytes_; }
+  // The archives and CD images that the allowance was too small for.
+  uint64_t unopened() const { return unopened_; }
   std::vector<MemberCount> TakeMoreMembers();
   // Of the members that are complete.
   std::vector<MemberReport> TakeReports() { return std::move(reports_); }
 
  private:
+  // Whether one more may be looked into.
+  bool MayOpen();
   void Copy(std::span<const uint8_t> data);
   void ScanCdImage(std::span<const uint8_t> data);
   absl::Status Complete();
 
   std::span<const Member> members_;
   const Spool &spool_;
+  MemberAllowance &allowance_;
   uint64_t spool_left_;
   std::vector<MemberReport> reports_;
   // By the type's name and the size's bits.
   absl::btree_map<std::pair<std::string_view, int>, MemberCount> more_;
   uint64_t checked_bytes_ = 0;
-  size_t opened_ = 0;
+  uint64_t unopened_ = 0;
   // Of the member that is not complete.
   uint64_t done_ = 0;
   Crc32 crc32_;

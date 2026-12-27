@@ -128,6 +128,17 @@ TEST(SummaryTest, CountsTheMembersThatHaveNoRecordOfTheirOwn) {
   EXPECT_THAT(text, HasSubstr("| 4 KiB | 5 | 2.0 |\n"));
 }
 
+TEST(SummaryTest, SaysThatNotAllMembersWereLookedInto) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  Json block = Block("Copy", kMebi);
+  block["unopened_members"] = 3;
+  summary.AddBlock(block);
+  EXPECT_THAT(
+      summary.Markdown(),
+      HasSubstr("| too many archives and CD images inside | 0 | 1 |\n"));
+  EXPECT_FALSE(summary.is_complete());
+}
+
 TEST(SummaryTest, AddsUpTheImagesOfCds) {
   Summary summary(std::vector<uint64_t>{kMebi});
   Json block = Block("Copy", 2 * kMebi);

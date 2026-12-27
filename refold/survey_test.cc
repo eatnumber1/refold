@@ -26,6 +26,7 @@
 #include "refold/cd_image_scanner.h"
 #include "refold/checkpoint_meter.h"
 #include "refold/measure.h"
+#include "refold/member_scanner.h"
 #include "refold/memory_budget.h"
 #include "refold/testonly/test_archives.h"
 
@@ -210,6 +211,36 @@ TEST(CdImageJsonTest, HasEachCountUnderItsName) {
       R"("unknown_mode_sectors":22,"addresses_in_place":23,)"
       R"("addresses_elsewhere":24,"addresses_not_bcd":25,)"
       R"("address_jumps":26,"empty_subchannels":27})");
+}
+
+TEST(SurveyArchiveTest, SharesTheAllowanceWithTheArchivesInside) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("nested.7z"));
+  MemoryBudget memory(uint64_t{1} << 30);
+  bedrock::TerminationFlag stop;
+  // copy.7z and separate.7z are opened. Of what is left, text.txt is listed,
+  // and then the one member of copy.7z.
+  MemberAllowance allowance = {.listed = 2, .opened = 2};
+  Json block;
+  ASSERT_THAT(SurveyArchive(file,
+                            {.spacings = {100'000},
+                             .spool = {.directory = ::testing::TempDir(),
+                                       .limit = uint64_t{1} << 30},
+                             .memory = &memory,
+                             .allowance = &allowance,
+                             .stop = &stop},
+                            {.find_block = [](size_t) { return Json(); },
+                             .on_block =
+                                 [&](size_t, const Json &record) {
+                                   block = record;
+                                   return absl::OkStatus();
+                                 }}),
+              ::absl_testing::IsOk());
+  ASSERT_THAT(block["members"], SizeIs(3));
+  EXPECT_THAT(block["members"][0]["archive"]["block_records"][0]["members"],
+              SizeIs(1));
+  const Json &separate = block["members"][1]["archive"]["block_records"];
+  EXPECT_THAT(separate[0]["members"], SizeIs(0));
+  EXPECT_THAT(separate[0]["more_members"], SizeIs(1));
 }
 
 TEST(SurveyArchiveTest, GoesNoDeeperThanEightArchives) {

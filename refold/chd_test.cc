@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <sys/types.h>
 
@@ -119,6 +120,16 @@ TEST(ChdTest, AMixedDiscSurvives) {
   Image read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
   EXPECT_TRUE(read == disc.image);
+}
+
+// A disc has 40,000 hunks and more, so that a little for each is a lot.
+TEST(ChdTest, TheWriterKeepsNoMemory) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
+  // What is made once and kept, such as tables, is there after the first.
+  ASSERT_THAT(Write(disc.tracks, disc.image), IsOk());
+  size_t before = mallinfo2().uordblks;
+  ASSERT_THAT(Write(disc.tracks, disc.image), IsOk());
+  EXPECT_LT(mallinfo2().uordblks, before + 16 * 1024);
 }
 
 TEST(ChdTest, ReadsAtAnyPlace) {

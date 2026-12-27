@@ -29,12 +29,16 @@ struct StoredDisc {
   // How many bytes the stored objects have that the files are made from. Those
   // that the store had before are counted too.
   uint64_t stored_bytes = 0;
+  // How many bytes of the files were made again from those objects and found to
+  // be the same. The others are stored as they are.
+  uint64_t rebuilt_bytes = 0;
 };
 
 struct RecompressOptions {
   // A directory with room for the disc's CHD, in a file without a name.
   std::string scratch;
-  // Whether to only say what would be stored.
+  // Whether to only say what would be stored. The files are made again and
+  // compared all the same, from what is in `scratch`.
   bool dry_run = false;
 };
 

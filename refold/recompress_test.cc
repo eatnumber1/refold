@@ -147,6 +147,9 @@ TEST_F(RecompressTest, ADryRunSaysTheSameAndStoresNothing) {
   EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
   ASSERT_OK_AND_ASSIGN(StoredDisc disc, Recompress("clone.ccd"));
   EXPECT_EQ(dry.stored_bytes, disc.stored_bytes);
+  // All but the sheet was made again.
+  EXPECT_EQ(dry.rebuilt_bytes, dry.files[1].size + dry.files[2].size);
+  EXPECT_EQ(dry.rebuilt_bytes, disc.rebuilt_bytes);
   EXPECT_EQ(NamesOf(dry), NamesOf(disc));
   for (size_t i = 0; i < disc.files.size(); ++i) {
     EXPECT_EQ(dry.files[i].id, disc.files[i].id);

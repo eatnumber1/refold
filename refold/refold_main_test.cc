@@ -183,7 +183,8 @@ TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {
                 "\",\"name\":\"full.bin\",\"size\":", image.size(), "}\n")),
             HasSubstr(absl::StrCat("{\"disc\":\"", kDiscs,
                                    "full.cue\",\"ok\":true,\"size\":")),
-            testing::EndsWith(",\"missing\":[]}\n")));
+            testing::EndsWith(absl::StrCat(",\"rebuilt_size\":", image.size(),
+                                           ",\"missing\":[]}\n"))));
   ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
   EXPECT_TRUE(cat.output == image);
   ASSERT_OK_AND_ASSIGN(cat, Refold({"--range=100000-100010", "cat", id.Hex()}));

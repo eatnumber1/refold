@@ -209,7 +209,9 @@ are.
 `refold/refold_main.cc` is the `refold` command, which so far puts files and discs
 into a store, gives their files back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file. With `--dry_run`,
-`recompress` only says how many bytes it would take:
+`recompress` stores nothing: it makes the CHD in a file without a name in DIR,
+compares what comes out of it with the files byte for byte, and says how many
+bytes it would take:
 
 ```bash
 bazel run //refold -- --store=DIR put FILE...

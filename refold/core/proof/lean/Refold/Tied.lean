@@ -1,0 +1,79 @@
+-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import Refold.Gate
+import Refold.Pieces
+import Refold.Join
+import Refold.Store
+/-!
+What the theorems rest on. This file does not compile if
+
+- a theorem uses an axiom that is not Lean's own, as one with a `sorry` does;
+- a file of C++ that a `Facts` or a model was written from has changed, other
+  than in lines that are only a comment.
+
+The last is a reminder, not a proof: compare the change with what is named beside
+the file, mend that, and then put in the hash that the error shows.
+-/
+namespace Refold
+
+/-! ### Axioms -/
+
+/-- info: 'Refold.compare_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms compare_same
+/-- info: 'Refold.compare_passes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms compare_passes
+/-- info: 'Refold.compare_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms compare_ends
+/-- info: 'Refold.checkPieces_together' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms checkPieces_together
+/-- info: 'Refold.join_has' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms join_has
+/-- info: 'Refold.nothing_is_lost' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms nothing_is_lost
+/-- info: 'Refold.no_circle' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms no_circle
+/-- info: 'Refold.removal_spares' depends on axioms: [propext] -/
+#guard_msgs in #print axioms removal_spares
+
+/-! A planted hole is seen, by the compiler and in the axioms. -/
+
+/-- error: declaration uses `sorry` -/
+#guard_msgs in theorem planted : False := sorry
+/-- info: 'Refold.planted' depends on axioms: [sorryAx] -/
+#guard_msgs in #print axioms planted
+
+/-! ### The code -/
+
+/-- Stands for the code of a file, without the lines that are only a comment. -/
+def mark (file : String) : UInt64 :=
+  let isCode (line : String) := !line.trimAsciiStart.copy.startsWith "//"
+  ("\n".intercalate ((file.splitOn "\n").filter isCode)).hash
+
+/-! What all premises rest on: the numbers and bytes that a harness calls any. -/
+/-- info: 11421760915211892953 -/
+#guard_msgs in #eval mark (include_str "../../harness.h")
+/-! `GateInvariant` and `GateCode.Facts` -/
+/-- info: 16818385068860419816 -/
+#guard_msgs in #eval mark (include_str "../../gate_proof.cc")
+/-! `CoverageInvariant` and `CoverageCode.Facts` -/
+/-- info: 17597147680307761791 -/
+#guard_msgs in #eval mark (include_str "../../coverage_proof.cc")
+/-! `ReadInvariant`, `ReadCode.Facts` and `EndFacts` -/
+/-- info: 10796639449005194553 -/
+#guard_msgs in #eval mark (include_str "../../join_proof.cc")
+/-! `SearchInvariant` and `SearchCode.Facts` -/
+/-- info: 10761707180730643656 -/
+#guard_msgs in #eval mark (include_str "../../find_part_proof.cc")
+/-! `slice` -/
+/-- info: 18160757828276128592 -/
+#guard_msgs in #eval mark (include_str "../../../bytes.cc")
+/-! `GateCode.compare` -/
+/-- info: 7436316613714818397 -/
+#guard_msgs in #eval mark (include_str "../../../gate.cc")
+/-! `appendRaw`, `keeps` and `checkPieces` -/
+/-- info: 783931561323571355 -/
+#guard_msgs in #eval mark (include_str "../../../pieces.cc")
+/-! `readParts`, `SearchCode.findPart` and `join` -/
+/-- info: 10309556955381245640 -/
+#guard_msgs in #eval mark (include_str "../../../join.cc")
+
+end Refold

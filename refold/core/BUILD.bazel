@@ -6,7 +6,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_visibility = ["//refold:__subpackages__"])
 
-# What the planted breaks of the proofs change.
+# What the planted breaks of the proofs change, and what Lean compares.
 exports_files(
     [
         "bytes.cc",
@@ -15,7 +15,7 @@ exports_files(
         "pieces.cc",
         "reach_step.h",
     ],
-    visibility = ["//refold/core/proof:__pkg__"],
+    visibility = ["//refold/core/proof:__subpackages__"],
 )
 
 cc_library(

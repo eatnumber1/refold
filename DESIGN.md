@@ -1028,9 +1028,8 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    an image of any length.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
-   file, and that layer upon layer adds up to the whole chain, is an
-   argument on paper, written beside the proof, until Lean checks it
-   (below).
+   file, and that layer upon layer adds up to the whole chain, is for
+   Lean (below).
 5. **The graph** (section 6.5, "Recursion"): a commit never makes a
    circle, so rebuilding ends; and replacing a stored object by a recipe
    that gives the same bytes changes no object over it. By induction over
@@ -1053,7 +1052,8 @@ Each proof states its bounds, and has a planted bug that it must find.
 | Not proven | Covered by |
 |---|---|
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
-| that the proven steps add up: the plain loop around a `Step`, and the chain of layers | the argument on paper, later in Lean; the full round trip of every conversion, before it commits |
+| that the premises and the models in Lean say what the C++ does | reading them beside each other; the full round trip of every conversion, before it commits |
+| that the bytes a `Bytes` reads are the same each time, and those of the file | the full round trip; the hash |
 | that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
 | the machine code: the proof reads LLVM bitcode, built with other flags than the program | the same round trip, made by the program that will serve the bytes; its tests |
 | crux-llvm, its model of memory, the solver and the stand-ins | the planted bugs; the round trip |
@@ -1066,13 +1066,29 @@ so cannot be fooled, and that a unit cannot be lost for some input that
 nobody has met yet. **Neither replaces the other: no proof lets a
 conversion skip its round trip.**
 
-**The argument on paper is to be checked by Lean 4** (russ, 2026-12-26),
-once the first steps are proven with crux-llvm. Lean holds a model of the
-pieces, the recipes and the chain, and proves for files of any length
-that restoring gives back the original, from the facts that crux-llvm
-shows about each step. What stays by hand is that the two say the same
-thing about a step. Like crux-llvm, Lean is pinned and run by Bazel, and
-it is a tool of the tests only: nothing that refold ships depends on it.
+**Lean 4 puts the steps together** (russ, 2026-12-26), in
+`refold/core/proof/lean`. A theorem there takes what crux-llvm shows of a
+step as its premises, check by check, and a model of the loop around the
+step, and holds for files of any length that 64 bits can count:
+
+- `compare_same`: only the same bytes pass the commit gate.
+  `compare_passes`: the same bytes do pass, if no read fails.
+- `checkPieces_together`: the pieces that are kept of a container are the
+  container, whatever a splitter proposed.
+- `join_has`: objects put one after another read as their bytes, one
+  after another.
+- `nothing_is_lost`: after any number of conversions, at any depth, every
+  object that could be rebuilt still can, with the same bytes. This is of
+  the design's store and not yet of its code. It asks that the
+  store checks, before a commit, that every input of a recipe is there,
+  that none leads back, and that each derived object that the plan adds
+  was itself rebuilt in full without an error: the gate does not see an
+  input that is never read.
+
+Two things stay by hand: that a premise says what the check in C++ says,
+and that the model of a loop is that loop. A test fails if the code of
+the files that they were written from changes, so that somebody looks. Like crux-llvm, Lean is pinned and run by Bazel, and it is
+a tool of the tests only: nothing that refold ships depends on it.
 Whole codecs are proven this way:
 [lean-zip](https://github.com/kim-em/lean-zip) has a theorem that
 decompressing what it compressed gives back the data, at every level, for

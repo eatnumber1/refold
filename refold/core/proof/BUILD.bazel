@@ -1,12 +1,24 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs of the core by crux-llvm (DESIGN.md, "What is proven"). Each source
-# says what it proves and what it leaves to an argument on paper.
+# says what it proves and what it leaves to Lean (lean/).
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load(":proofs.bzl", "core_proof")
 
 package(
     default_testonly = True,
     default_visibility = ["//visibility:private"],
+)
+
+# Lean's premises were written from these (lean/Refold/Tied.lean).
+exports_files(
+    [
+        "coverage_proof.cc",
+        "find_part_proof.cc",
+        "gate_proof.cc",
+        "harness.h",
+        "join_proof.cc",
+    ],
+    visibility = ["//refold/core/proof/lean:__pkg__"],
 )
 
 cc_library(

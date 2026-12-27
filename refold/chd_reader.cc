@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/chd_reader.h"
 
-#include <sys/stat.h>
-#include <sys/types.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <limits>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -22,11 +18,11 @@
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
-#include "bedrock/syscalls.h"
 #include "libchdr/chd.h"
 #include "libchdr/coretypes.h"
 #include "refold/cd_sheet.h"
 #include "refold/chd_track.h"
+#include "refold/core/bytes.h"
 #include "refold/sdk.h"
 
 namespace refold {
@@ -73,22 +69,16 @@ std::string_view TextOf(std::span<const uint8_t> bytes) {
 }
 
 // How much of `out` the file has from `offset`.
-absl::StatusOr<size_t> ReadUpTo(const bedrock::FileDescriptor &file,
-                                uint64_t offset, std::span<uint8_t> out) {
-  size_t done = 0;
-  // No file has a byte past this.
-  if (offset > std::numeric_limits<int64_t>::max() - out.size()) return done;
-  while (done < out.size()) {
-    ASSIGN_OR_RETURN(size_t count, bedrock::syscalls::pread(
-                                       file, &out[done], out.size() - done,
-                                       static_cast<off_t>(offset + done)));
-    if (count == 0) break;
-    done += count;
-  }
-  return done;
+absl::StatusOr<size_t> ReadUpTo(const Bytes &file, uint64_t offset,
+                                std::span<uint8_t> out) {
+  if (offset >= file.size()) return 0;
+  size_t count =
+      static_cast<size_t>(std::min<uint64_t>(out.size(), file.size() - offset));
+  RETURN_IF_ERROR(file.ReadAt(offset, out.first(count)));
+  return count;
 }
 
-absl::Status ReadAll(const bedrock::FileDescriptor &file, uint64_t offset,
+absl::Status ReadAll(const Bytes &file, uint64_t offset,
                      std::span<uint8_t> out) {
   ASSIGN_OR_RETURN(size_t count, ReadUpTo(file, offset, out));
   if (count == out.size()) return absl::OkStatus();
@@ -121,17 +111,13 @@ void CopyPart(std::span<const uint8_t> unit, uint64_t &offset,
 
 const core_file_callbacks ChdReader::kCallbacks = {
     .fsize = [](void *input) -> uint64_t {
-      Input &in = *static_cast<Input *>(input);
-      absl::StatusOr<struct stat> stat = bedrock::syscalls::fstat(in.file);
-      if (stat.ok()) return static_cast<uint64_t>(stat->st_size);
-      in.status.Update(stat.status());
-      return static_cast<uint64_t>(-1);
+      return static_cast<Input *>(input)->file->size();
     },
     .fread = [](void *out, size_t size, size_t count, void *input) -> size_t {
       Input &in = *static_cast<Input *>(input);
       if (size == 0) return 0;
       absl::StatusOr<size_t> got =
-          ReadUpTo(in.file, in.position,
+          ReadUpTo(*in.file, in.position,
                    bedrock::SpanOf(static_cast<uint8_t *>(out), size * count));
       if (!got.ok()) {
         in.status.Update(got.status());
@@ -168,8 +154,8 @@ absl::Status ChdReader::ErrorOf(chd_error error, std::string_view operation) {
   return absl::DataLossError(message);
 }
 
-absl::StatusOr<ChdReader> ChdReader::Open(const bedrock::FileDescriptor &file) {
-  ChdReader reader(std::make_unique<Input>(Input{.file = file}));
+absl::StatusOr<ChdReader> ChdReader::Open(std::shared_ptr<const Bytes> file) {
+  ChdReader reader(std::make_unique<Input>(Input{.file = std::move(file)}));
   // libchdr trusts much of what it reads, so the rest is checked here.
   std::array<uint8_t, kHeaderBytes> header;
   RETURN_IF_ERROR(reader.ReadHeader(header));
@@ -186,7 +172,7 @@ absl::StatusOr<ChdReader> ChdReader::Open(const bedrock::FileDescriptor &file) {
 }
 
 absl::Status ChdReader::ReadHeader(std::span<uint8_t, kHeaderBytes> header) {
-  ASSIGN_OR_RETURN(size_t size, ReadUpTo(input_->file, 0, header));
+  ASSIGN_OR_RETURN(size_t size, ReadUpTo(*input_->file, 0, header));
   if (!absl::StartsWith(TextOf(header.first(size)), kMagic)) {
     return absl::InvalidArgumentError("not a CHD");
   }
@@ -221,8 +207,8 @@ absl::Status ChdReader::ReadHeader(std::span<uint8_t, kHeaderBytes> header) {
   std::array<uint8_t, 3> bits;
   uint64_t map_offset = NumberAt(header, kMapAt, 8);
   constexpr uint64_t kBitsAt = 12;
-  RETURN_IF_ERROR(
-      ReadAll(input_->file, map_offset + std::min(kBitsAt, ~map_offset), bits));
+  RETURN_IF_ERROR(ReadAll(*input_->file,
+                          map_offset + std::min(kBitsAt, ~map_offset), bits));
   if (absl::c_any_of(bits, [](uint8_t count) { return count > 32; })) {
     return absl::DataLossError("the map of the CHD is damaged");
   }
@@ -239,14 +225,14 @@ absl::Status ChdReader::ReadTracks(
   uint64_t offset = NumberAt(header, kMetadataAt, 8);
   while (offset != 0) {
     std::array<uint8_t, kMetadataHeaderBytes> entry;
-    RETURN_IF_ERROR(ReadAll(input_->file, offset, entry));
+    RETURN_IF_ERROR(ReadAll(*input_->file, offset, entry));
     uint64_t size = NumberAt(entry, 5, 3);
     total_bytes += size;
     if (++count > kMaxMetadata || total_bytes > kMaxMetadataBytes) {
       return absl::DataLossError("the CHD has too much metadata");
     }
     std::vector<uint8_t> data(size);
-    RETURN_IF_ERROR(ReadAll(input_->file, offset + entry.size(), data));
+    RETURN_IF_ERROR(ReadAll(*input_->file, offset + entry.size(), data));
     if ((entry[4] & kMetadataChecked) != 0) {
       std::vector<uint8_t> &both = checked.emplace_back(&entry[0], &entry[4]);
       Sha1Digest digest = Sha1Of(data);

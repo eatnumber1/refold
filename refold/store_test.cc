@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/store.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "refold/core/bytes.h"
+#include "refold/core/join.h"
+#include "refold/core/pieces.h"
+#include "refold/core/recipe.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/hash.h"
+
+namespace refold {
+namespace {
+
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+
+// Its inputs one after another, and then its parameters. `broken` makes it
+// change the last byte, as a later version by mistake would.
+class Append : public Function {
+ public:
+  explicit Append(const bool &broken) : broken_(broken) {}
+  std::string_view name() const override { return "append"; }
+  uint32_t version() const override { return 1; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    std::string last(parameters);
+    if (broken_ && !last.empty()) last.back() ^= 1;
+    inputs.push_back(InMemory(last));
+    return Join(std::move(inputs));
+  }
+
+ private:
+  const bool &broken_;
+};
+
+// Says that it has read what it has not.
+class Unread : public Bytes {
+ public:
+  uint64_t size() const override { return 3; }
+  absl::Status ReadAt(uint64_t /*offset*/,
+                      std::span<uint8_t> /*out*/) const override {
+    return absl::OkStatus();
+  }
+};
+class MakeUnread : public Function {
+ public:
+  std::string_view name() const override { return "unread"; }
+  uint32_t version() const override { return 1; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/,
+      std::vector<std::shared_ptr<const Bytes>> /*inputs*/) const override {
+    return std::make_shared<Unread>();
+  }
+};
+
+ObjectId IdOf(std::string_view text) {
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(text));
+  return {.hash = hash.Digest()};
+}
+
+// The recipe of `whole`: `inputs`, and then `end`.
+Recipe Appended(std::string_view whole, std::vector<ObjectId> inputs,
+                std::string_view end) {
+  return {.object = IdOf(whole),
+          .size = whole.size(),
+          .function = "append",
+          .version = 1,
+          .parameters = std::string(end),
+          .inputs = std::move(inputs)};
+}
+
+class StoreTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(std::string root, bedrock::MakeTempDirectory(
+                                               testing::TempDir(), "refold"));
+    path_ = root + "/store";
+    ASSERT_THAT(Reopen(), IsOk());
+  }
+
+  absl::Status Reopen() {
+    store_ = nullptr;
+    ASSIGN_OR_RETURN(store_, Store::Open(path_, OurFunctions()));
+    return absl::OkStatus();
+  }
+  Functions OurFunctions() {
+    return {std::make_shared<Append>(broken_), std::make_shared<MakeUnread>()};
+  }
+
+  std::string FileOf(std::string_view kind, std::string_view object) {
+    std::string hex = IdOf(object).Hex();
+    return absl::StrCat(path_, "/", kind, "/", hex.substr(0, 2), "/",
+                        hex.substr(2));
+  }
+  // As a disk that goes bad would.
+  void Damage(const std::string &file) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(file));
+    bytes.back() ^= 1;
+    ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+    ASSERT_THAT(bedrock::WriteStringToFile(file, bytes), IsOk());
+  }
+
+  // Past the checks of Commit.
+  void WriteRecipe(std::string_view object, const Recipe &recipe) {
+    std::string file = FileOf("recipes", object);
+    ASSERT_THAT(bedrock::syscalls::mkdir(file.substr(0, file.rfind('/')), 0777),
+                IsOk());
+    ASSERT_THAT(bedrock::WriteStringToFile(file, EncodeRecipe(recipe)), IsOk());
+  }
+
+  absl::StatusOr<std::string> Read(std::string_view object) {
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                     store_->Get(IdOf(object)));
+    return ReadAll(*bytes);
+  }
+  absl::Status CommitOne(Recipe recipe,
+                         std::shared_ptr<const Bytes> original = nullptr) {
+    std::vector<Conversion> plan = {
+        {.recipe = std::move(recipe), .original = std::move(original)}};
+    return store_->Commit(plan);
+  }
+
+  bool broken_ = false;
+  std::string path_;
+  std::unique_ptr<Store> store_;
+};
+
+TEST_F(StoreTest, KeepsObjectsByTheHashOfTheirBytes) {
+  // More than one block of a copy, and not whole pages.
+  std::string large;
+  for (int i = 0; large.size() < 2'100'001; ++i) absl::StrAppend(&large, i);
+  for (std::string_view object : {std::string_view("abc"), std::string_view(""),
+                                  std::string_view(large)}) {
+    EXPECT_THAT(store_->Put(*InMemory(object)), IsOkAndHolds(IdOf(object)));
+    EXPECT_THAT(store_->Put(*InMemory(object)), IsOkAndHolds(IdOf(object)));
+    ASSERT_THAT(Reopen(), IsOk());
+    EXPECT_THAT(Read(object), IsOkAndHolds(object));
+    EXPECT_THAT(store_->IsStored(IdOf(object)), IsOkAndHolds(true));
+    EXPECT_THAT(store_->Verify(IdOf(object)), IsOk());
+  }
+  EXPECT_THAT(bedrock::ReadFileToString(FileOf("objects", "abc")),
+              IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, SaysWhatItDoesNotHave) {
+  EXPECT_THAT(Read("abc"), StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(std::nullopt));
+}
+
+TEST_F(StoreTest, IsOpenOnlyOnce) {
+  EXPECT_THAT(Store::Open(path_, OurFunctions()),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+}
+
+TEST_F(StoreTest, AnObjectThatCannotBeReadLeavesNothing) {
+  EXPECT_THAT(store_->Put(MemoryBytes("abc", /*bad=*/2)),
+              StatusIs(absl::StatusCode::kUnavailable));
+  EXPECT_THAT(bedrock::ListDirectory(path_ + "/objects"),
+              IsOkAndHolds(ElementsAre()));
+  // What it left half written is in nobody's way.
+  EXPECT_THAT(store_->Put(*InMemory("abc")), IsOk());
+}
+
+TEST_F(StoreTest, VerifyFindsDamageAndPutRepairsIt) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  Damage(FileOf("objects", "abc"));
+  EXPECT_THAT(store_->Verify(IdOf("abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  EXPECT_THAT(store_->Verify(IdOf("abc")), IsOk());
+}
+
+TEST_F(StoreTest, MakesAnObjectByItsRecipe) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  Recipe recipe = Appended("abc", {IdOf("ab")}, "c");
+  ASSERT_THAT(CommitOne(recipe, InMemory("abc")), IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+  EXPECT_THAT(store_->Verify(IdOf("abc")), IsOk());
+}
+
+TEST_F(StoreTest, ARecipeWithOneInputTwiceIsNoCircle) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abab", {IdOf("ab"), IdOf("ab")}, "")),
+              IsOk());
+  EXPECT_THAT(Read("abab"), IsOkAndHolds("abab"));
+}
+
+TEST_F(StoreTest, RefusesARecipeThatMakesOtherBytes) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  // Another byte, another size than it says, and right by its id, but not what
+  // the original is.
+  EXPECT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "x")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "cd")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c"), InMemory("abd")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(std::nullopt));
+}
+
+TEST_F(StoreTest, RefusesARecipeOfAnotherSize) {
+  Recipe recipe = Appended("abc", {}, "abc");
+  recipe.size = 4;
+  EXPECT_THAT(CommitOne(recipe), StatusIs(absl::StatusCode::kDataLoss,
+                                          HasSubstr("3 bytes, not 4")));
+}
+
+TEST_F(StoreTest, RefusesAFunctionThatLeavesABlockUnread) {
+  // Three zeros, as a new block has them.
+  Recipe recipe = Appended(std::string(3, '\0'), {}, "");
+  recipe.function = "unread";
+  EXPECT_THAT(CommitOne(recipe), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, RefusesARecipeThatFitsOnlyADamagedInput) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  Damage(FileOf("objects", "ab"));
+  ASSERT_THAT(Read("ab"), IsOkAndHolds("ac"));
+  EXPECT_THAT(CommitOne(Appended("acd", {IdOf("ab")}, "d"), InMemory("acd")),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, RefusesARecipeOfAnObjectWhoseStoredBytesDiffer) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  Damage(FileOf("objects", "abc"));
+  EXPECT_THAT(CommitOne(Appended("abc", {}, "abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, ANewRecipeTakesThePlaceOfTheOld) {
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  Recipe recipe = Appended("abc", {IdOf("ab")}, "c");
+  ASSERT_THAT(CommitOne(recipe), IsOk());
+  EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, ACircleThatWasPutThereIsAnError) {
+  WriteRecipe("a", Appended("a", {IdOf("b")}, ""));
+  WriteRecipe("b", Appended("b", {IdOf("a")}, ""));
+  EXPECT_THAT(Read("a"),
+              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
+  ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
+  EXPECT_THAT(store_->RemoveStored(IdOf("a")),
+              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
+  EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
+}
+
+TEST_F(StoreTest, RefusesARecipeWithoutItsInputsOrItsFunction) {
+  EXPECT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")),
+              StatusIs(absl::StatusCode::kNotFound));
+  Recipe recipe = Appended("abc", {}, "abc");
+  recipe.version = 2;
+  EXPECT_THAT(CommitOne(recipe), StatusIs(absl::StatusCode::kUnimplemented));
+}
+
+TEST_F(StoreTest, TakesAPlanAsAWholeOrNotAtAll) {
+  ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
+  std::vector<Conversion> plan = {
+      {.recipe = Appended("ab", {IdOf("a")}, "b"), .original = nullptr},
+      {.recipe = Appended("abc", {IdOf("ab")}, "c"),
+       .original = InMemory("abd")}};
+  EXPECT_THAT(store_->Commit(plan), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->FindRecipe(IdOf("ab")), IsOkAndHolds(std::nullopt));
+
+  plan[1].original = InMemory("abc");
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, RefusesARecipeThatNeedsWhatItMakes) {
+  ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("a", {IdOf("a")}, "")),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  ASSERT_THAT(store_->Put(*InMemory("")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("a", {IdOf("")}, "a")), IsOk());
+  EXPECT_THAT(CommitOne(Appended("", {IdOf("a")}, "")),
+              StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("needs")));
+  // A plan is checked with what it has taken so far.
+  std::vector<Conversion> plan = {
+      {.recipe = Appended("x", {IdOf("")}, "x"), .original = nullptr},
+      {.recipe = Appended("", {IdOf("x")}, ""), .original = nullptr}};
+  EXPECT_THAT(store_->Commit(plan),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_F(StoreTest, RefusesAPlanWithTwoRecipesOfOneObject) {
+  std::vector<Conversion> plan = {
+      {.recipe = Appended("x", {}, "x"), .original = nullptr},
+      {.recipe = Appended("x", {}, "x"), .original = nullptr}};
+  EXPECT_THAT(store_->Commit(plan),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_F(StoreTest, RemovesBytesThatTheRecipeMakesAndRestoresThem) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+
+  ASSERT_THAT(store_->RemoveStored(IdOf("abc")), IsOk());
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+
+  ASSERT_THAT(store_->Restore(IdOf("abc")), IsOk());
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+  EXPECT_THAT(bedrock::ReadFileToString(FileOf("objects", "abc")),
+              IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, KeepsTheBytesThatTheRecipeNoLongerMakes) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  broken_ = true;
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  broken_ = false;
+  Damage(FileOf("objects", "ab"));
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, KeepsTheBytesThatDifferFromWhatTheRecipeMakes) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  Damage(FileOf("objects", "abc"));
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+}
+
+TEST_F(StoreTest, RestoreReplacesDamagedBytes) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  EXPECT_THAT(store_->Restore(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  Damage(FileOf("objects", "abc"));
+  ASSERT_THAT(store_->Restore(IdOf("abc")), IsOk());
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, HasNoBytesToRemoveOfAnObjectThatIsNotStored) {
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, DoesNotRestoreOtherBytesUnderTheName) {
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  broken_ = true;
+  EXPECT_THAT(store_->Restore(IdOf("abc")),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+}
+
+TEST_F(StoreTest, ADamagedOrMisplacedRecipeIsAnError) {
+  ASSERT_THAT(CommitOne(Appended("abc", {}, "abc")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("xyz", {}, "xyz")), IsOk());
+  ASSERT_THAT(bedrock::syscalls::rename(FileOf("recipes", "abc"),
+                                        FileOf("recipes", "xyz")),
+              IsOk());
+  EXPECT_THAT(Read("xyz"), StatusIs(absl::StatusCode::kDataLoss));
+  Damage(FileOf("recipes", "xyz"));
+  EXPECT_THAT(Read("xyz"), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+}  // namespace
+}  // namespace refold

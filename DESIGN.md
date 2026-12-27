@@ -250,7 +250,10 @@ derivable from stored ones:
   derived, byte for byte, so the archive can keep seeding while only the
   smaller encoding occupies the disk.
 
-Both are the same graph with different leaves. `restore` (section 10)
+Both are the same graph with different leaves, and the graph may be of any
+depth: an object that refold made is an object like any other, and can be
+derived from smaller ones in its turn (section 6.5, "Recursion").
+`restore` (section 10)
 moves between them.
 
 ### 4.1 Sources of a file
@@ -416,10 +419,11 @@ restarts (NFS exports of the union depend on stable file handles).
 
 ### 6.0 Constant cost
 
-To read k bytes at offset x, refold may decode at most C + k bytes, where
-C is a constant of the encoding and not of the object's size n. Finding
-the place in an index may take O(log n), and each layer of a chain
-(section 6.1) adds its own constant. This holds for the first read of a
+To read k bytes at offset x, refold may decode at most C + c·k bytes,
+where C and c are constants of the encoding and not of the object's size
+n. Finding the place in an index may take O(log n). Layers on layers
+(sections 6.1 and 6.5) have constants of their own, which section 6.5
+says how to add up and limit. This holds for the first read of a
 cold object, so the block cache does not count as a way to meet it: a
 cache makes the second read cheap, not the first.
 
@@ -746,7 +750,9 @@ by hunk (section 6.0). Within it the default holds: the strongest of
 CHD's own codecs and settings, by measurement. What a CHD does not carry,
 such as the text of the cue sheet and how the tracks were split into
 files, is stored beside it, so that the original files come back byte for
-byte. An image for which that fails the round trip stays stored. The
+byte. So is what it carries badly: subchannel data is much smaller in an
+encoding of its own. The CHD that has it inside, which chdman can read,
+is then derived from the two (see "Recursion"). An image for which that fails the round trip stays stored. The
 encoding is a recipe like any other, so a later one can replace it.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
@@ -808,6 +814,47 @@ can end up living in it, and then recompressing it saved nothing:
 `status` reports, per archive, how much the cache holds against how much
 recompression saved, so the operator can `restore` the busy ones. Whether
 a torrent client tolerates the constant is to be measured (section 13).
+
+**Recursion** (russ, 2026-12-26: "refold should support recursion"). The
+input of a recipe is an object, never "a file on disk", so each stored
+object can be converted again, whoever made it and however many layers
+are above it: a zip becomes a skeleton and a disc image, the image a CHD,
+the CHD a smaller CHD and its subchannel data. That another tool can read
+an intermediate form is no reason to store it: refold can always derive
+it, and `restore` makes it a file.
+
+- **What is compared is the whole plan.** Opening a container or a codec
+  makes the bytes more before the next step makes them fewer. So a
+  candidate is a tree of recipes down to the objects it would store, and
+  what counts is the size of everything it adds to the store, indexes
+  and corrections included, less what it makes needless. An object that
+  others use too is counted once.
+- **It ends**, for two reasons. A plan is taken only if the store gets
+  smaller by at least the threshold (question 10), and a size cannot
+  shrink for ever. And refold records which version of its candidates an
+  object was tried with, so it is not tried again until there is a new
+  one.
+- **No circles.** A commit is refused if a new recipe reaches, through
+  its inputs, the object that it is to derive.
+- **Reads stay constant.** Each recipe states its worst case: to make any
+  k bytes it reads at most p ranges of its inputs, of u + v·k bytes
+  together. The numbers of a chain follow from those of its layers. They
+  do not just add up: each of the p ranges pays the constant of the layer
+  below, and an encoder needs more bytes than it gives (v is up to about
+  1032 for deflate). So there is no limit on the depth but one on the
+  result: a plan is refused if it takes any object that is derived from
+  it over the limit, for bytes decoded or for memory held by all the
+  layers at once. The default is set from measurements, and a plan that
+  is much smaller but over it goes to the owner, as an extreme cost.
+- **Each layer has its own commit.** The object that is replaced is
+  rebuilt from the new stored objects and compared with its old bytes, as
+  above. Everything over it is a pure function of the same bytes, so it
+  stays right. That is the argument to prove (section 7.1). The code is
+  checked too: what was replaced becomes removable only after every
+  object over it that a manifest names was rebuilt through the whole
+  chain and verified.
+- **A damaged stored object harms everything over it.** `status` says for
+  each stored object how much that is.
 
 Other transformations the same model carries, each a recipe with the
 same proof obligation: a binary patch applied to a base file (IPS, BPS,
@@ -984,7 +1031,13 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    file, and that layer upon layer adds up to the whole chain, is an
    argument on paper, written beside the proof, until Lean checks it
    (below).
-5. **Third-party decoders and encoders:** no access out of bounds, and
+5. **The graph** (section 6.5, "Recursion"): a commit never makes a
+   circle, so rebuilding ends; and replacing a stored object by a recipe
+   that gives the same bytes changes no object over it. By induction over
+   the graph, this carries the commit gate's promise to any depth. The
+   check for circles is proven with crux-llvm, up to a stated size of
+   graph; the induction is for Lean.
+6. **Third-party decoders and encoders:** no access out of bounds, and
    decode(encode(x)) = x, for the units that the codec works in, up to a
    stated size. For an audio codec those are the predictor, the entropy
    code of the residual, and one short frame. The proof is of the
@@ -1283,7 +1336,10 @@ command-line tool only; the daemon follows.
    table, made on purpose in generated files, comes back byte for byte
    with no more raw bytes than the table says; the proofs of section 7.1
    pass for the codecs in use, and Lean checks that the
-   steps add up; a random read of a rebuilt
+   steps add up; a generated zip of a disc
+   image with subchannel data comes back through at least three layers
+   of recipes, and `restore` of the CHD between gives one that chdman
+   verifies; a random read of a rebuilt
    archive stays under the constant of section 6.0.
 5. **tar and stream codecs:** tar, cpio, ar; gzip, bzip2, xz, zstd with
    their indexes; `ingest --from-source`. *Accept:* fixtures made with

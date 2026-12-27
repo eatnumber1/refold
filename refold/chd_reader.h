@@ -15,19 +15,19 @@
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "bedrock/syscalls.h"
 #include "libchdr/chd.h"
 #include "refold/chd_track.h"
+#include "refold/core/bytes.h"
 #include "refold/sdk.h"
 
 namespace refold {
 
+// For one thread at a time.
 class ChdReader {
  public:
-  // `file` must outlive the reader. kInvalidArgument if it is not a CHD of a
-  // CD, kUnimplemented for one that needs a parent or is not compressed, for a
-  // version before 5.
-  static absl::StatusOr<ChdReader> Open(const bedrock::FileDescriptor &file);
+  // kInvalidArgument if `file` is not a CHD of a CD, kUnimplemented for one
+  // that needs a parent or is not compressed, and for a version before 5.
+  static absl::StatusOr<ChdReader> Open(std::shared_ptr<const Bytes> file);
 
   std::span<const ChdTrack> tracks() const { return tracks_; }
   uint64_t image_bytes() const { return image_bytes_; }
@@ -54,7 +54,7 @@ class ChdReader {
  private:
   // What libchdr reads the file through.
   struct Input {
-    const bedrock::FileDescriptor &file;
+    std::shared_ptr<const Bytes> file;
     uint64_t position = 0;
     // The first error that libchdr only sees as a short read.
     absl::Status status = absl::OkStatus();

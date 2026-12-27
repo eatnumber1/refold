@@ -169,8 +169,40 @@ libraries that no program uses yet:
   with MAME's own tool, chdman. It is how refold stores discs, for now.
   Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
   A GD-ROM (`.gdi`) is written as chdman writes one.
-- `refold/disc_set.h` puts all files of a cue sheet, a GDI or a CloneCD image
-  into one CHD and reads each of them back from it. The sheet itself is not in it.
+- `refold/disc_set.h` puts the files of a cue sheet, a GDI or a CloneCD image
+  into one CHD and says where each piece of them is in it. Of WAVE files it takes
+  the samples. Other audio files, the sheet and subchannel data are not in it.
+  If some of the files are missing, it takes the rest.
+- `refold/subchannel_codec.h` stores subchannel data (a CloneCD `.sub` file): it
+  predicts each sector from the one before and keeps the differences.
+- `refold/disc_functions.h` has librefold's functions that make a disc's files
+  again from the CHD and from the stored subchannel data.
+
+## The core library
+
+librefold ([the design](DESIGN.md), section 4.4) begins in `refold/core`:
+
+- `bytes.h`: `Bytes`, what everything is read through, stored or derived, and
+  `Slice`, a range of one.
+- `join.h`: `Join`, objects one after another.
+- `pieces.h`: what a format provides so that its containers can be stored in a
+  better form (`Splitter`, `Function`), and `CheckPieces`, which reads each
+  proposed piece back and keeps as raw bytes what did not come back right.
+- `gate.h`: `Compare`, the only maker of the evidence that a commit needs.
+- `recipe.h` and `reach.h`: how an object is made of others, and the search that
+  keeps an object from being needed to make itself.
+
+`refold/store.h` keeps objects and recipes in a directory. An object's name is
+the BLAKE3 of its bytes. A recipe is taken only after the object was made by it,
+from what the disk has, and is byte for byte the original. Only `RemoveStored`
+removes an object's bytes, and only after the recipe made them once more.
+
+Each loop in them is made of small steps, which crux-llvm proves for objects of
+any size in `refold/core/proof`, as tests of the ordinary build. That a loop
+around its step does what the proof takes for granted is an argument in the
+proof's comment, and is tested. Each proof has planted bugs that the tool has to
+find. The first run of all of them takes a few minutes; after that they come
+from the cache.
 
 ## BuildBuddy
 

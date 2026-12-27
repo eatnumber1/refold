@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/core/bytes.h"
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <utility>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/status.h"
+
+namespace refold {
+namespace {
+
+class SliceBytes : public Bytes {
+ public:
+  SliceBytes(std::shared_ptr<const Bytes> whole, uint64_t offset, uint64_t size)
+      : whole_(std::move(whole)), offset_(offset), size_(size) {}
+
+  uint64_t size() const override { return size_; }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    RETURN_IF_ERROR(CheckRange(size_, offset, out.size()));
+    return whole_->ReadAt(offset_ + offset, out);
+  }
+
+ private:
+  std::shared_ptr<const Bytes> whole_;
+  uint64_t offset_;
+  uint64_t size_;
+};
+
+}  // namespace
+
+Bytes::~Bytes() = default;
+
+bool InRange(uint64_t size, uint64_t offset, uint64_t count) {
+  return offset <= size && count <= size - offset;
+}
+
+absl::Status CheckRange(uint64_t size, uint64_t offset, uint64_t count) {
+  if (InRange(size, offset, count)) return absl::OkStatus();
+  return absl::OutOfRangeError(absl::StrCat(count, " bytes at offset ", offset,
+                                            " of an object of ", size));
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> Slice(
+    std::shared_ptr<const Bytes> whole, uint64_t offset, uint64_t size) {
+  RETURN_IF_ERROR(CheckRange(whole->size(), offset, size));
+  return std::make_shared<SliceBytes>(std::move(whole), offset, size);
+}
+
+}  // namespace refold

@@ -11,6 +11,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -40,6 +41,20 @@ TEST(FileSourceTest, AFileThatEndsTooEarlyIsAnError) {
   std::array<uint8_t, 8> bytes{};
   FileSource source(file, kNoiseBytes - 3, 5);
   EXPECT_THAT(ReadUpTo(source, bytes), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(BytesSourceTest, ReadsItsStretchAndEnds) {
+  MemoryBytes bytes("abcdefgh");
+  std::array<uint8_t, 8> out{};
+  BytesSource middle(bytes, 2, 3);
+  EXPECT_THAT(ReadUpTo(middle, out), IsOkAndHolds(3));
+  EXPECT_THAT(std::span(out).first(3), ::testing::ElementsAre('c', 'd', 'e'));
+  EXPECT_THAT(middle.Read(out), IsOkAndHolds(0));
+  // More than there is.
+  BytesSource tail(bytes, 6, 5);
+  EXPECT_THAT(ReadUpTo(tail, out), IsOkAndHolds(2));
+  BytesSource past(bytes, 9);
+  EXPECT_THAT(ReadUpTo(past, out), IsOkAndHolds(0));
 }
 
 }  // namespace

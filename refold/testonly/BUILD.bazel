@@ -27,6 +27,12 @@ DISCS = {
     },
     "hidden_track.cue": {"hidden_track.bin": 310},
     "mixed.cue": {"mixed.bin": 156},
+    # The lengths are of the sectors alone.
+    "waves.cue": {
+        "waves_1.iso": 45,
+        "waves_2.wav": 97,
+        "waves_3.wav": 30,
+    },
 }
 
 [
@@ -70,6 +76,7 @@ cc_binary(
     name = "make_disc",
     srcs = ["make_disc_main.cc"],
     deps = [
+        ":fake_subchannel",
         "//refold:cd_sector",
         "//refold:cd_sheet",
         "@absl//absl/status",
@@ -80,6 +87,13 @@ cc_binary(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:files",
     ],
+)
+
+cc_library(
+    name = "fake_subchannel",
+    srcs = ["fake_subchannel.cc"],
+    hdrs = ["fake_subchannel.h"],
+    deps = ["//refold:cd_sheet"],
 )
 
 cc_library(
@@ -311,5 +325,19 @@ cc_library(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@zlib",
+    ],
+)
+
+cc_library(
+    name = "file_bytes",
+    srcs = ["file_bytes.cc"],
+    hdrs = ["file_bytes.h"],
+    deps = [
+        "//refold:byte_source",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )

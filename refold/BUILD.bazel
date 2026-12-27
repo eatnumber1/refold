@@ -124,7 +124,9 @@ cc_library(
     name = "byte_source",
     srcs = ["byte_source.cc"],
     hdrs = ["byte_source.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        "//refold/core:bytes",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -181,6 +183,7 @@ cc_library(
     srcs = ["chd_reader.cc"],
     hdrs = ["chd_reader.h"],
     deps = [
+        "//refold/core:bytes",
         ":cd_sheet",
         ":chd_track",
         ":sdk",
@@ -191,7 +194,6 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
         "@libchdr",
     ],
 )
@@ -343,17 +345,35 @@ cc_library(
 )
 
 cc_library(
+    name = "disc_functions",
+    srcs = ["disc_functions.cc"],
+    hdrs = ["disc_functions.h"],
+    deps = [
+        ":chd_reader",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "disc_set",
     srcs = ["disc_set.cc"],
     hdrs = ["disc_set.h"],
     deps = [
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sheet",
-        ":chd_reader",
         ":chd_track",
         ":chd_writer",
+        ":wave_file",
         "@absl//absl/algorithm:container",
-        "@absl//absl/base:nullability",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -364,9 +384,61 @@ cc_library(
 )
 
 cc_library(
+    name = "file_bytes",
+    srcs = ["file_bytes.cc"],
+    hdrs = ["file_bytes.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "file_lock",
+    srcs = ["file_lock.cc"],
+    hdrs = ["file_lock.h"],
+    deps = [
+        "@absl//absl/status",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "store",
+    srcs = ["store.cc"],
+    hdrs = ["store.h"],
+    deps = [
+        ":file_bytes",
+        ":file_lock",
+        ":hash",
+        "//refold/core:bytes",
+        "//refold/core:gate",
+        "//refold/core:pieces",
+        "//refold/core:reach",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "hash",
     srcs = ["hash.cc"],
     hdrs = ["hash.h"],
+    visibility = ["//refold:__subpackages__"],
     deps = [
         "@blake3",
     ],
@@ -466,8 +538,8 @@ cc_library(
     srcs = ["journal.cc"],
     hdrs = ["journal.h"],
     deps = [
-        "@bedrock//bedrock:fd_raw",
         ":byte_source",
+        ":file_lock",
         ":survey",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -485,6 +557,30 @@ cc_library(
 )
 
 cc_library(
+    name = "subchannel_codec",
+    srcs = ["subchannel_codec.cc"],
+    hdrs = ["subchannel_codec.h"],
+    deps = [
+        "//refold/core:bytes",
+        ":byte_source",
+        ":sdk",
+        ":subchannel_predictor",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "subchannel_predictor",
+    srcs = ["subchannel_predictor.cc"],
+    hdrs = ["subchannel_predictor.h"],
+)
+
+cc_library(
     name = "summary",
     srcs = ["summary.cc"],
     hdrs = ["summary.h"],
@@ -494,6 +590,63 @@ cc_library(
         "@absl//absl/container:btree",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
+    ],
+)
+
+cc_library(
+    name = "wave_file",
+    srcs = ["wave_file.cc"],
+    hdrs = ["wave_file.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "file_bytes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["file_bytes_test.cc"],
+    deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "store_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["store_test.cc"],
+    deps = [
+        ":hash",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -568,6 +721,7 @@ cc_test(
     srcs = ["byte_source_test.cc"],
     deps = [
         ":byte_source",
+        "//refold/core/testonly:memory_bytes",
         "//refold/testonly:test_archives",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -630,6 +784,8 @@ cc_test(
     timeout = "short",
     srcs = ["chd_test.cc"],
     deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sector",
         ":cd_sheet",
@@ -661,6 +817,9 @@ cc_test(
     data = ["@mame//:chdman"],
     env = {"CHDMAN": "$(rootpath @mame//:chdman)"},
     deps = [
+        "@absl//absl/status:statusor",
+        "//refold/testonly:file_bytes",
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sheet",
         ":chd_reader",
@@ -885,12 +1044,41 @@ cc_test(
 )
 
 cc_test(
+    name = "disc_functions_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["disc_functions_test.cc"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":chd_track",
+        ":chd_writer",
+        ":disc_functions",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:file_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "disc_set_test",
     size = "small",
     timeout = "short",
     srcs = ["disc_set_test.cc"],
     data = ["//refold/testonly:discs"],
     deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/core:bytes",
         ":cd_sheet",
         ":chd_reader",
         ":chd_track",
@@ -922,6 +1110,43 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "subchannel_codec_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["subchannel_codec_test.cc"],
+    deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/core:bytes",
+        ":byte_source",
+        ":cd_sheet",
+        ":subchannel_codec",
+        "//refold/testonly:fake_subchannel",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "subchannel_predictor_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["subchannel_predictor_test.cc"],
+    deps = [
+        ":sdk",
+        ":subchannel_predictor",
+        "@absl//absl/strings",
         "@googletest//:gtest_main",
     ],
 )
@@ -1048,6 +1273,23 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "wave_file_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["wave_file_test.cc"],
+    deps = [
+        "//refold/core/testonly:memory_bytes",
+        ":wave_file",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

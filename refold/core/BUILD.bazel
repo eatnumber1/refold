@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The pure core of librefold (DESIGN.md, "The core library, librefold"): it
+# opens no file, starts no thread and reads no clock. New code here comes with
+# its proof in proof/, or with the reason why it has none.
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//refold:__subpackages__"])
+
+# What the planted breaks of the proofs change.
+exports_files(
+    [
+        "bytes.cc",
+        "gate.cc",
+        "join.cc",
+        "pieces.cc",
+        "reach_step.h",
+    ],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "bytes",
+    srcs = ["bytes.cc"],
+    hdrs = ["bytes.h"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "gate",
+    srcs = ["gate.cc"],
+    hdrs = ["gate.h"],
+    deps = [
+        ":bytes",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "join",
+    srcs = ["join.cc"],
+    hdrs = ["join.h"],
+    deps = [
+        ":bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "pieces",
+    srcs = ["pieces.cc"],
+    hdrs = ["pieces.h"],
+    deps = [
+        ":bytes",
+        ":gate",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "reach",
+    srcs = ["reach.cc"],
+    hdrs = ["reach.h"],
+    deps = [
+        ":reach_step",
+        ":recipe",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "reach_step",
+    hdrs = ["reach_step.h"],
+)
+
+cc_library(
+    name = "recipe",
+    srcs = ["recipe.cc"],
+    hdrs = ["recipe.h"],
+    deps = [
+        "//refold:hash",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_test(
+    name = "reach_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["reach_test.cc"],
+    deps = [
+        ":reach",
+        ":recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "recipe_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["recipe_test.cc"],
+    deps = [
+        ":recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "bytes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["bytes_test.cc"],
+    deps = [
+        ":bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "gate_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["gate_test.cc"],
+    deps = [
+        ":bytes",
+        ":gate",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "join_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["join_test.cc"],
+    deps = [
+        ":bytes",
+        ":join",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "pieces_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["pieces_test.cc"],
+    deps = [
+        ":bytes",
+        ":pieces",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)

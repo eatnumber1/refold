@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Proofs of the core by crux-llvm (DESIGN.md, "What is proven"). Each source
+# says what it proves and what it leaves to an argument on paper.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load(":proofs.bzl", "core_proof")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "harness",
+    hdrs = ["harness.h"],
+    deps = ["@bedrock//bedrock/proof:crucible"],
+)
+
+core_proof(
+    name = "coverage",
+    src = "//refold/core:pieces.cc",
+    lib = "//refold/core:pieces",
+    plants = [
+        (
+            "an_empty_piece",
+            "empty",
+            "piece == 0 || piece > size - covered",
+            "piece > size - covered",
+        ),
+        (
+            "a_piece_beyond_the_end",
+            "step",
+            "piece > size - covered",
+            "piece > size",
+        ),
+        (
+            "a_gap",
+            "step",
+            "covered += piece;",
+            "covered += piece + 1;",
+        ),
+    ],
+    source = "coverage_proof.cc",
+)
+
+core_proof(
+    name = "find_part",
+    src = "//refold/core:join.cc",
+    lib = "//refold/core:join",
+    plants = [
+        (
+            "the_middle_part_left_out",
+            "step",
+            ".last = middle}",
+            ".last = middle - 1}",
+        ),
+        (
+            "the_middle_part_kept",
+            "shorter",
+            "middle + 1",
+            "middle",
+        ),
+        (
+            "a_sum_that_overflows",
+            "middle",
+            "range.first + ((range.last - range.first) / 2)",
+            "(range.first + range.last) / 2",
+        ),
+    ],
+    source = "find_part_proof.cc",
+)
+
+core_proof(
+    name = "gate",
+    src = "//refold/core:gate.cc",
+    lib = "//refold/core:gate",
+    plants = [
+        (
+            "a_difference_forgotten",
+            "step",
+            "same &= original == rebuilt;",
+            "same = original == rebuilt;",
+        ),
+        (
+            "a_byte_not_compared",
+            "step",
+            "same &= original == rebuilt;",
+            "same &= original == rebuilt || compared == 77;",
+        ),
+        (
+            "a_bit_not_compared",
+            "step",
+            "same &= original == rebuilt;",
+            "same &= (original | 1) == (rebuilt | 1);",
+        ),
+        (
+            "sizes_not_compared",
+            "sizes",
+            "original_size == rebuilt_size",
+            "original_size >= rebuilt_size",
+        ),
+        (
+            "an_empty_original_that_is_like_any",
+            "sizes",
+            "original_size == rebuilt_size",
+            "(original_size == 0 || original_size == rebuilt_size)",
+        ),
+        (
+            "the_end_not_reached",
+            "bytes",
+            " && compared == original_size;",
+            ";",
+        ),
+    ],
+    source = "gate_proof.cc",
+)
+
+core_proof(
+    name = "join",
+    src = "//refold/core:join.cc",
+    lib = "//refold/core:join",
+    plants = [
+        (
+            "beyond_the_part",
+            "in-the-part",
+            "std::min(left, end - offset)",
+            "std::min(left, end)",
+        ),
+        (
+            "from_the_first_byte",
+            "in-the-part",
+            ".from = offset - begin",
+            ".from = begin - begin",
+        ),
+        (
+            "an_offset_that_stays",
+            "step",
+            "offset += turn.count;",
+            "",
+        ),
+        (
+            "an_end_that_overflows",
+            "end-of-a-part",
+            "size > std::numeric_limits<uint64_t>::max() - begin",
+            "size > std::numeric_limits<uint64_t>::max() - begin / 2",
+        ),
+    ],
+    source = "join_proof.cc",
+)
+
+core_proof(
+    name = "range",
+    src = "//refold/core:bytes.cc",
+    lib = "//refold/core:bytes",
+    plants = [
+        (
+            "a_sum_that_overflows",
+            "range",
+            "offset <= size && count <= size - offset",
+            "offset + count <= size",
+        ),
+        (
+            "an_offset_beyond_the_end",
+            "range",
+            "offset <= size && count <= size - offset",
+            "count <= size - offset",
+        ),
+    ],
+    source = "range_proof.cc",
+)
+
+core_proof(
+    name = "reach",
+    src = "//refold/core:reach_step.h",
+    lib = "//refold/core:reach_step",
+    plants = [
+        (
+            "the_target_passed_over",
+            "target",
+            "if (id == target) return true;",
+            "if (id == target) return false;",
+        ),
+        (
+            "a_new_object_not_looked_at",
+            "step",
+            "if (nodes.Add(id)) nodes.LookAtLater(id);",
+            "if (!nodes.Add(id)) nodes.LookAtLater(id);",
+        ),
+        (
+            "an_object_looked_at_again",
+            "once",
+            "if (nodes.Add(id)) nodes.LookAtLater(id);",
+            "nodes.Add(id); nodes.LookAtLater(id);",
+        ),
+    ],
+    source = "reach_proof.cc",
+)

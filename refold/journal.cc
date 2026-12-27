@@ -2,9 +2,7 @@
 #include "refold/journal.h"
 
 #include <fcntl.h>
-#include <sys/file.h>
 
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -20,11 +18,11 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
-#include "bedrock/fd_raw.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
 #include "refold/byte_source.h"
+#include "refold/file_lock.h"
 #include "refold/survey.h"
 
 namespace refold {
@@ -38,17 +36,6 @@ constexpr uint64_t kVersion = 1;
 Json Parse(std::string_view text) {
   Json json = Json::parse(text, nullptr, /*allow_exceptions=*/false);
   return json.is_object() ? json : Json();
-}
-
-// Until the file is closed, by a crash too. bedrock has no flock(2).
-absl::Status LockWhole(const bedrock::FileDescriptor &file) {
-  if (flock(bedrock::FdAccess::Get(file), LOCK_EX | LOCK_NB) == 0) {
-    return absl::OkStatus();
-  }
-  if (errno == EWOULDBLOCK) {
-    return absl::FailedPreconditionError("Another run is writing the file");
-  }
-  return bedrock::ErrnoToStatus(errno, "flock");
 }
 
 Json LineOf(const FileVersion &file) {

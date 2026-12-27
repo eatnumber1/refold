@@ -62,15 +62,11 @@ of it more for each spacing, and the list of files in the archive's header.
 
 ## The bedrock pin
 
-bedrock is still a directory of
-[dircachefs](https://github.com/eatnumber1/dircachefs), so `MODULE.bazel` pins a
-commit of that repository under the name `bedrock`, and every label here is
-`@bedrock//bedrock:TARGET`. To move the pin, change the commit in the
-`archive_override` (its `urls` and `strip_prefix`) and the `sha256`, then run
-`bazel mod deps --lockfile_mode=update`. When bedrock has a repository of its
-own with the same `bedrock/` directory, change the `bazel_dep` and the override
-to it. The compiler comes from the same pin, so the `llvm` lines need a new
-home then too.
+[bedrock](https://github.com/eatnumber1/bedrock) is in no registry, so
+`MODULE.bazel` pins a commit of it. The compiler comes from the same pin. To
+move it, change the commit in the `archive_override` (its `urls` and
+`strip_prefix`) and the `sha256`, then run
+`bazel mod deps --lockfile_mode=update`.
 
 ## Tests
 

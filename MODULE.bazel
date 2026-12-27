@@ -5,19 +5,17 @@ bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "rules_cc", version = "0.2.25")
 
-# bedrock: system calls, Status helpers and escaping. It still lives in the
-# dircachefs repository. Every label here says @bedrock//bedrock:TARGET, so
-# when bedrock has a repository of its own only this pin and the toolchain
-# below change (README.md, "The bedrock pin").
-bazel_dep(name = "dircachefs", repo_name = "bedrock")
+# bedrock: system calls, Status helpers and escaping, and the compiler
+# (README.md, "The bedrock pin").
+bazel_dep(name = "bedrock")
 archive_override(
-    module_name = "dircachefs",
-    sha256 = "31eab659d0adf5b3806255ef1d9f864f60043a1302f77ce265e0b08798cf9294",
-    strip_prefix = "dircachefs-6504d4e9cdd01929405743aef15e549bf70097d6",
-    urls = ["https://github.com/eatnumber1/dircachefs/archive/6504d4e9cdd01929405743aef15e549bf70097d6.tar.gz"],
+    module_name = "bedrock",
+    sha256 = "f2db99f2e9efd180975efc091dcebf73999e029bb1d95992a3639593228d50aa",
+    strip_prefix = "bedrock-d92fdffeffd6706e0e9b7185cf27b884c2c8b825",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/d92fdffeffd6706e0e9b7185cf27b884c2c8b825.tar.gz"],
 )
 
-# The pinned clang and libc++ that dircachefs builds bedrock with.
+# The pinned clang and libc++ that bedrock is built with.
 llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
 use_repo(llvm, "llvm_toolchain")
 

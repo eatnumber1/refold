@@ -1444,6 +1444,26 @@ cc_library(
     ],
 )
 
+exports_files(
+    ["coder_range.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "coder_range",
+    hdrs = ["coder_range.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "choice_coder",
+    srcs = ["choice_coder.cc"],
+    hdrs = ["choice_coder.h"],
+    deps = [
+        ":coder_range",
+    ],
+)
+
 cc_library(
     name = "rar3_decoder",
     srcs = ["rar3_decoder.cc"],
@@ -2583,6 +2603,19 @@ cc_test(
         "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
         "@zlib",
+    ],
+)
+
+cc_test(
+    name = "choice_coder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["choice_coder_test.cc"],
+    deps = [
+        ":choice_coder",
+        ":coder_range",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
     ],
 )
 

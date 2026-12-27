@@ -6,67 +6,30 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <utility>
 #include <vector>
 
+#include "refold/bit_coder.h"
 #include "refold/choice_number.h"
+#include "refold/logits.h"
 
 namespace refold {
 namespace {
 
-// Chances are of 65,536. A logit is the logarithm of how much likelier a 1 is
-// than a 0, times 256, and between -2048 and 2047.
-constexpr int kLogits = 4096;
-constexpr int kMostLogit = kLogits / 2 - 1;
 constexpr uint32_t kFirstWeight = 19'661;
 constexpr int kWeightBits = 16;
 constexpr uint16_t kMostCount = 120;
 constexpr uint16_t kSureCount = 30;
 
-// 65,536 / (1 + e^-x) for x from -8 to 8 in steps of a half.
-constexpr std::array<uint16_t, 33> kSigmoid = {
-    22,    36,    60,    98,    162,   267,   439,   720,   1179,
-    1921,  3108,  4971,  7812,  11955, 17625, 24743, 32768, 40793,
-    47911, 53581, 57724, 60565, 62428, 63615, 64357, 64816, 65097,
-    65269, 65374, 65438, 65476, 65500, 65514};
-
-constexpr uint16_t ComputeChance(int logit) {
-  int place = logit + kLogits / 2;
-  auto step = static_cast<size_t>(place >> 7);
-  int rest = place & 127;
-  return static_cast<uint16_t>(
-      (kSigmoid[step] * (128 - rest) + kSigmoid[step + 1] * rest) >> 7);
-}
-
-struct Tables {
-  std::array<uint16_t, kLogits> chances = {};
-  // Of the chance's highest 12 bits.
-  std::array<int16_t, kLogits> logits = {};
-  // 65,536 / (n + 1.6), by how often a context was seen.
-  std::array<uint16_t, kMostCount + 1> rates = {};
-};
-
-constexpr Tables MakeTables() {
-  Tables tables;
-  for (int i = 0; i < kLogits; ++i) {
-    tables.chances[static_cast<size_t>(i)] = ComputeChance(i - kLogits / 2);
-  }
-  // The first logit whose chance is as large.
-  int logit = 0;
-  for (size_t i = 0; i < kLogits; ++i) {
-    while (logit < kLogits - 1 &&
-           tables.chances[static_cast<size_t>(logit)] < i * 16 + 8) {
-      ++logit;
-    }
-    tables.logits[i] = static_cast<int16_t>(logit - kLogits / 2);
-  }
+// 65,536 / (n + 1.6), by how often a context was seen.
+constexpr std::array<uint16_t, kMostCount + 1> MakeRates() {
+  std::array<uint16_t, kMostCount + 1> rates;
   for (uint32_t i = 0; i <= kMostCount; ++i) {
-    tables.rates[i] = static_cast<uint16_t>(655'360 / (10 * i + 16));
+    rates[i] = static_cast<uint16_t>(655'360 / (10 * i + 16));
   }
-  return tables;
+  return rates;
 }
 
-constexpr Tables kTables = MakeTables();
+constexpr std::array<uint16_t, kMostCount + 1> kRates = MakeRates();
 
 uint32_t HashOf(uint32_t kind, uint32_t place, uint32_t context) {
   uint32_t hash = context * 0x9E37'79B1U ^ (kind * 8 + place) * 0x85EB'CA6BU;
@@ -78,8 +41,7 @@ uint32_t HashOf(uint32_t kind, uint32_t place, uint32_t context) {
 }  // namespace
 
 ChoiceCoder::ChoiceCoder(uint32_t table_bits)
-    : reads_(false),
-      table_bits_(table_bits),
+    : table_bits_(table_bits),
       table_(size_t{1} << table_bits),
       weights_(kKinds) {
   for (Weights &weights : weights_) weights.fill(kFirstWeight);
@@ -87,31 +49,7 @@ ChoiceCoder::ChoiceCoder(uint32_t table_bits)
 
 ChoiceCoder::ChoiceCoder(uint32_t table_bits, std::span<const uint8_t> bytes)
     : ChoiceCoder(table_bits) {
-  reads_ = true;
-  in_ = bytes;
-  for (int i = 0; i < 4; ++i) number_ = number_ << 8 | Next();
-}
-
-uint8_t ChoiceCoder::Next() {
-  if (in_.empty()) return 0;
-  uint8_t byte = in_.front();
-  in_ = in_.subspan(1);
-  return byte;
-}
-
-bool ChoiceCoder::Code(bool bit, uint16_t chance) {
-  uint32_t split = range_.Split(range_.Part(chance));
-  if (reads_) bit = number_ <= split;
-  range_.Take(bit, split);
-  while (range_.HasByte()) {
-    if (reads_) {
-      number_ = number_ << 8 | Next();
-    } else {
-      out_.push_back(static_cast<uint8_t>(range_.high >> 24));
-    }
-    range_.Shift();
-  }
-  return bit;
+  coder_ = BitCoder(bytes);
 }
 
 bool ChoiceCoder::Bit(bool bit, uint32_t kind,
@@ -129,15 +67,13 @@ bool ChoiceCoder::Bit(bool bit, uint32_t kind,
     // What it was before, and the same with less said by the rare extremes and
     // by contexts that were seldom seen.
     opinions[2 * i] =
-        count == 0 ? 0 : kTables.logits[static_cast<size_t>(chance)];
+        count == 0 ? 0 : kLogitTables.logits[static_cast<size_t>(chance)];
     opinions[2 * i + 1] = (chance - kLogits / 2) * count / (4 * kSureCount);
     sum += int64_t{weights[2 * i]} * opinions[2 * i] +
            int64_t{weights[2 * i + 1]} * opinions[2 * i + 1];
   }
-  int logit = static_cast<int>(
-      std::clamp<int64_t>(sum >> kWeightBits, -kMostLogit - 1, kMostLogit));
-  uint16_t chance = kTables.chances[static_cast<size_t>(logit + kLogits / 2)];
-  bit = Code(bit, chance);
+  uint16_t chance = kLogitTables.ChanceOf(sum >> kWeightBits);
+  bit = coder_.Code(bit, chance);
 
   int32_t error = (bit ? 65'535 : 0) - chance;
   for (size_t i = 0; i < contexts.size(); ++i) {
@@ -148,15 +84,14 @@ bool ChoiceCoder::Bit(bool bit, uint32_t kind,
     Counter &counter = *counters[i];
     int32_t missing = (bit ? 65'535 : 0) - counter.chance;
     counter.chance = static_cast<uint16_t>(
-        counter.chance +
-        static_cast<int32_t>(int64_t{missing} * kTables.rates[counter.count] /
-                             65'536));
+        counter.chance + static_cast<int32_t>(int64_t{missing} *
+                                              kRates[counter.count] / 65'536));
     if (counter.count < kMostCount) ++counter.count;
   }
   return bit;
 }
 
-bool ChoiceCoder::PlainBit(bool bit) { return Code(bit, 1U << 15); }
+bool ChoiceCoder::PlainBit(bool bit) { return coder_.Code(bit, 1U << 15); }
 
 uint32_t ChoiceCoder::Bits(uint32_t value, uint32_t count) {
   return CodeBits(*this, value, count);
@@ -166,10 +101,6 @@ uint32_t ChoiceCoder::Number(uint32_t value, uint32_t kind, uint32_t context) {
   return CodeNumber(*this, value, kind, context);
 }
 
-std::vector<uint8_t> ChoiceCoder::Finish() {
-  uint8_t last = range_.LastByte();
-  if (last != 0) out_.push_back(last);
-  return std::exchange(out_, {});
-}
+std::vector<uint8_t> ChoiceCoder::Finish() { return coder_.Finish(); }
 
 }  // namespace refold

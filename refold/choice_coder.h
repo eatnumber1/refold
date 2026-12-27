@@ -19,7 +19,7 @@
 #include <span>
 #include <vector>
 
-#include "refold/coder_range.h"
+#include "refold/bit_coder.h"
 
 namespace refold {
 
@@ -35,7 +35,7 @@ class ChoiceCoder {
   // anything can be read, damaged or not.
   ChoiceCoder(uint32_t table_bits, std::span<const uint8_t> bytes);
 
-  bool reads() const { return reads_; }
+  bool reads() const { return coder_.reads(); }
 
   // `kind` says what is chosen, and each of `contexts` something that the
   // choice may hang on.
@@ -59,14 +59,7 @@ class ChoiceCoder {
   // Each context gives two opinions.
   using Weights = std::array<int32_t, 2 * kMostContexts>;
 
-  bool Code(bool bit, uint16_t chance);
-  uint8_t Next();
-
-  bool reads_;
-  std::vector<uint8_t> out_;
-  std::span<const uint8_t> in_;
-  CoderRange range_;
-  uint32_t number_ = 0;
+  BitCoder coder_;
   uint32_t table_bits_;
   std::vector<Counter> table_;
   std::vector<Weights> weights_;

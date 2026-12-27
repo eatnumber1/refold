@@ -519,25 +519,14 @@ move it, change the commit in the `archive_override` (its `urls` and
 bazel test //...
 ```
 
-The tests run on the host without root, but for one that `bazel test //...` leaves
-out. `materialize_root_test` makes devices, files of other owners, attributes that
-only root may set and files that are locked. It will run in a QEMU guest once there
-is one that refold can use. Until then run it by hand after a change of what is
-recorded or restored, as root on a machine that may be thrown away, with a
-directory on each file system. `materialize_test` too has tests that btrfs and XFS
-alone can run, of shared extents. If a run is killed, `chattr -R -i -a` lets go of
-the locked files that it leaves behind:
+Most tests run on the host, without root. Those of `guest_test`
+(`refold/testonly/guest.bzl`) run as root in QEMU guests, on disks of btrfs, ext4 and
+XFS: devices, files of other owners, attributes that only root may set, locked files,
+project ids, fs-verity and shared extents. The guests are bedrock's
+(`test/qemu` there). They need no KVM, and
+BuildBuddy has none: a guest then takes some seconds longer.
 
-```bash
-bazel build //refold:materialize_root_test //refold:materialize_test
-for test in materialize_root_test materialize_test; do
-  for directory in /mnt/ext4 /mnt/btrfs /mnt/xfs; do
-    TEST_TMPDIR=$directory bazel-bin/refold/$test
-  done
-done
-```
-
- The archives that they read are made
+The archives that they read are made
 during the build by [7-Zip's own program](third_party/7zip/README.md) and
 [RARLAB's](third_party/rar/README.md), and the video by
 [x264](third_party/x264/README.md). [FFmpeg](third_party/ffmpeg/README.md) makes the

@@ -13,6 +13,35 @@
 
 namespace refold {
 
+struct IngestOptions {
+  // Where the store is.
+  std::string store_path;
+  // Archives, and directories with archives in them at any depth. Those that
+  // are not archives are passed over, and so are symbolic links in them.
+  std::vector<std::string> archives = {};
+  // Reads everything and stores nothing.
+  bool dry_run = false;
+};
+
+// An archive that was looked through for the files of the tree.
+struct SearchedArchive {
+  std::string path;
+  ObjectId id;
+  // How many different contents are made from it, and whether it is kept in the
+  // store for that.
+  uint64_t files = 0;
+  bool is_stored = false;
+  // As in ArchiveIndex.
+  std::vector<std::string> problems;
+};
+
+// A file of the tree whose bytes are stored as they are.
+struct LooseFile {
+  std::string path;
+  uint64_t size = 0;
+  std::string reason;
+};
+
 struct IngestedTree {
   // An object too: the description of the tree (refold/core/manifest.h), which
   // has the ids of the contents.
@@ -22,15 +51,20 @@ struct IngestedTree {
   uint64_t bytes = 0;
   // As in ManifestInfo.
   std::vector<std::string> not_looked_for;
+  // Of `bytes`, how many are made from archives. The rest is stored.
+  uint64_t from_archives = 0;
+  // In the order of their paths; none if no archives were given.
+  std::vector<SearchedArchive> archives;
+  std::vector<LooseFile> loose;
 };
 
-// Stores the contents of every regular file in the tree at `path`, and then its
-// manifest. The files stay where they are. Fails as RecordTree does, and what
-// was stored until then is left over. `store_path` is where `store` is. A dry
-// run reads everything and stores nothing.
-absl::StatusOr<IngestedTree> IngestTree(Store &store,
-                                        const std::string &store_path,
-                                        const std::string &path, bool dry_run);
+// Stores what is needed to make the contents of every regular file in the tree
+// at `path`, and then its manifest. A file that an archive has is made from
+// that archive, which is stored; any other is stored itself. The files and the
+// archives stay where they are. Fails as RecordTree does, and what was stored
+// until then is left over.
+absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
+                                        const IngestOptions &options);
 
 }  // namespace refold
 

@@ -28,6 +28,7 @@
 #include "refold/functions.h"
 #include "refold/planner.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_zip.h"
 
 namespace refold {
 namespace {
@@ -160,6 +161,27 @@ TEST_F(RefoldTest, IngestsATree) {
   ASSERT_TRUE(found.inode.content.has_value());
   ASSERT_OK_AND_ASSIGN(bytes, store->Get(*found.inode.content));
   EXPECT_THAT(ReadAll(*bytes), absl_testing::IsOkAndHolds("some bytes"));
+}
+
+TEST_F(RefoldTest, IngestsATreeFromItsArchives) {
+  std::string tree = absl::StrCat(root_, "/tree");
+  std::string archive = absl::StrCat(root_, "/a.zip");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/a", "some bytes"), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/b", "others"), IsOk());
+  FakeZip zip = {.members = {{.name = "x", .contents = "some bytes"}}};
+  ASSERT_THAT(bedrock::WriteStringToFile(archive, zip.Bytes()), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      Result ingest,
+      Refold({absl::StrCat("--archives=", archive), "ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+  EXPECT_THAT(ingest.output,
+              AllOf(testing::StartsWith(absl::StrCat("{\"archive\":\"", archive,
+                                                     "\",\"object\":")),
+                    HasSubstr("\"files\":1,\"stored\":true,\"problems\":[]}\n"
+                              "{\"path\":\"./b\",\"size\":6,"
+                              "\"loose\":\"no archive has it\"}\n{\"tree\":"),
+                    HasSubstr("\"size_from_archives\":10}")));
 }
 
 TEST_F(RefoldTest, MaterializesATree) {

@@ -292,9 +292,9 @@ argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
 [Mergify](https://docs.mergify.com/merge-queue/)'s merge queue (`.mergify.yml`)
 submits pull requests to `master`. When one is reviewed and its check
 `//:presubmit` passes, put the label `submit` on it. The queue tests it on top of
-`master` and of the pull requests ahead of it, and submits it as one commit. The
-message is that of the pull request's commit, so amend it to one commit first:
-of several, GitHub joins the messages.
+`master` and of the pull requests ahead of it, and submits its commits by a
+rebase: each keeps its message, but its id changes. So amend the change to one
+commit first, rebased on `master`: the check fails for a pull request of several.
 
 - A push takes the label off, and so does reopening the pull request
   (`.github/workflows/submit-label.yml`). Set it again once the new commit is

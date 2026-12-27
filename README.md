@@ -395,14 +395,16 @@ It only sees that there is a reason: the reviewer judges it. `weakens.conf` says
 which files of refold are tests. It is read where the branch left `master`, so a
 branch that is older than the file fails with `NOT_FOUND`: rebase it.
 
-Of a proof (`refold/core/proof/`) it sees that a whole target is gone or that a
-text in quotes changed that has a line to itself, such as a planted bug's: that
-needs a `Weakens` line too, also when nothing is weaker. A reviewer looks for what it does not see:
+Of a proof (`refold/core/proof/`) it sees that a whole target, a `Check` of a
+harness for crux-llvm or a planted bug is gone. It also sees that a `Check`
+changed, or a text in quotes that has a line to itself, such as a planted bug's:
+that needs a `Weakens` line too, also when nothing is weaker. A reviewer looks for
+what it does not see:
 
 - a theorem in Lean that says less;
-- a `Check` of a harness for crux-llvm that is gone or says less, or an `Assume`
-  that says more;
-- a planted bug that is gone from `BUILD.bazel`;
+- an `Assume` of a harness that says more, or an input or a stand-in that is no
+  longer any value;
+- a function that says less: `Check` itself, or one that a `Check` calls;
 - a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
   that expects less.
 

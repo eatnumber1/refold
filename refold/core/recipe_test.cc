@@ -8,8 +8,10 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "bedrock/span_of.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/hash.h"
 
 namespace refold {
 namespace {
@@ -47,6 +49,15 @@ TEST(ObjectIdTest, IsReadBackFromHexadecimalAndFromNothingElse) {
 TEST(RecipeTest, ComesBackFromItsBytes) {
   EXPECT_THAT(DecodeRecipe(EncodeRecipe(ARecipe())), IsOkAndHolds(ARecipe()));
   EXPECT_THAT(DecodeRecipe(EncodeRecipe(Recipe())), IsOkAndHolds(Recipe()));
+}
+
+TEST(RecipeTest, ItsFormStaysAsItIs) {
+  // If this fails, no store that there is can be read any more: a change needs
+  // a new number in the magic, and code that reads the old form too.
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(EncodeRecipe(ARecipe())));
+  EXPECT_EQ(ObjectId{.hash = hash.Digest()}.Hex(),
+            "6643796c2c1607483d8fa9f13261d8143eb43dfc22772a4e2c40cf7f1b80d397");
 }
 
 TEST(RecipeTest, AnyDamageIsFound) {

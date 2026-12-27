@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The objects that refold keeps, and the recipes of those that it can make from
-// them. A directory of three:
+// them. A directory of four:
 //
+//   refold-store        says that it is a store, and in which form
 //   objects/ab/cdef...  the bytes of a stored object, by its id
 //   recipes/ab/cdef...  the recipe of a derived one, by the id of what it makes
 //   new                 what is being written, until it is whole and synced
@@ -9,9 +10,9 @@
 // An object may have both. What a crash leaves is whole: a file gets its name
 // only when it is on the disk.
 //
-// There is no limit yet on how many recipes lie under one object, nor on how
-// many files it opens. RemoveStored makes only the object that it removes once
-// more, not those above it.
+// An object may be made of any number of files: few of them are open at a time.
+// There is no limit yet on how many recipes lie under one object. RemoveStored
+// makes only the object that it removes once more, not those above it.
 #ifndef REFOLD_STORE_H_
 #define REFOLD_STORE_H_
 
@@ -33,6 +34,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/file_pool.h"
 
 namespace refold {
 
@@ -65,8 +67,9 @@ class Store {
  public:
   enum class IfMissing : uint8_t { kMake, kFail };
   // The store in the directory at `path`. kFailedPrecondition while another
-  // process has it open. With kFail, kNotFound for a directory that is not
-  // there or is not a store, and nothing is made in it.
+  // process has it open, and for a directory that holds other files. With
+  // kFail, kNotFound for a directory that is not there or is not a store, and
+  // nothing is made in it.
   static absl::StatusOr<std::unique_ptr<Store>> Open(
       const std::string &path, Functions functions,
       IfMissing if_missing = IfMissing::kMake);
@@ -74,6 +77,10 @@ class Store {
   // Stores the bytes, reads them back from the disk, and returns their id.
   absl::StatusOr<ObjectId> Put(const Bytes &bytes);
 
+  // What Get gives may be kept as long as it is wanted. But after RemoveStored
+  // a read of it may fail with kNotFound, if it had the removed bytes: Get then
+  // gives the object again.
+  //
   // The object, from its own bytes if they are stored and otherwise by its
   // recipe. kNotFound if the store has neither. Reading it does not find
   // damage: that is for Verify.
@@ -123,8 +130,11 @@ class Store {
     absl::flat_hash_set<ObjectId> &proved;
   };
 
-  Store(bedrock::FileDescriptor directory, Functions functions)
-      : directory_(std::move(directory)), functions_(std::move(functions)) {}
+  Store(bedrock::FileDescriptor directory, std::shared_ptr<FilePool> files,
+        Functions functions)
+      : directory_(std::move(directory)),
+        files_(std::move(files)),
+        functions_(std::move(functions)) {}
 
   // As above, with the recipes of a plan `before` those of the store.
   absl::StatusOr<std::optional<Recipe>> FindRecipe(const ObjectId &id,
@@ -152,8 +162,9 @@ class Store {
   // Gives it its name, and syncs that.
   absl::Status NameNew(std::string_view directory, const ObjectId &id);
 
-  // Locked as long as the store is open.
+  // Locked as long as the store is open, or an object that Get gave is kept.
   bedrock::FileDescriptor directory_;
+  std::shared_ptr<FilePool> files_;
   Functions functions_;
 };
 

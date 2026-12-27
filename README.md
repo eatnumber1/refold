@@ -221,6 +221,8 @@ librefold ([the design](DESIGN.md), section 4.4) begins in `refold/core`:
 - `gate.h`: `Compare`, the only maker of the evidence that a commit needs.
 - `recipe.h` and `reach.h`: how an object is made of others, and the search that
   keeps an object from being needed to make itself.
+- `manifest.h`: a tree of files with all their metadata, in which a file's bytes
+  are an object.
 
 `refold/store.h` keeps objects and recipes in a directory. An object's name is
 the BLAKE3 of its bytes. A recipe is taken only after the object was made by it,

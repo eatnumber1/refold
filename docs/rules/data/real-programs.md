@@ -44,7 +44,8 @@ Like every program here it is a pinned Bazel external and is not checked in.
 there GNU tar and its compressors for the members that a test gives. `real_zip`
 does the same with Info-ZIP, 7-Zip and TorrentZip.
 `third_party/mame` has chdman for CHD.
-`fake_zip` is for zips that no program writes. `fake_rar` is a stand-in from
-before this rule.
+`real_rar` runs RARLAB's rar 6.20 (`third_party/rar_6`), which writes
+both RAR 4 and RAR 5.
+`fake_zip` and `fake_rar` are for archives that no program at hand writes.
 Whoever changes a test that uses one moves it to the real program, or states the
 reason.

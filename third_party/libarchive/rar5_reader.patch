@@ -1,0 +1,232 @@
+--- a/libarchive/archive_read_support_format_rar5.c
++++ b/libarchive/archive_read_support_format_rar5.c
+@@ -1675,6 +1675,8 @@
+ 				if (ARCHIVE_OK != consume(a, extra_field_size)) {
+ 					return ARCHIVE_EOF;
+ 				}
++				/* As a recovery record has, alone. */
++				ret = ARCHIVE_OK;
+ 		}
+ 	}
+ 
+@@ -2025,9 +2027,9 @@
+ 	/* But skip the data part automatically. It's no use for the user
+ 	 * anyway.  It contains only service data, not even needed to
+ 	 * properly unpack the file. */
+-	ret = rar5_read_data_skip(a);
+-	if(ret != ARCHIVE_OK)
+-		return ret;
++	if(ARCHIVE_OK != consume(a, rar->file.bytes_remaining))
++		return ARCHIVE_EOF;
++	rar->file.bytes_remaining = 0;
+ 
+ 	/* After skipping, try parsing another block automatically. */
+ 	return ARCHIVE_RETRY;
+@@ -3303,8 +3305,7 @@
+ /* Binary search for the RARv5 signature. */
+ static int scan_for_signature(struct archive_read* a) {
+ 	const uint8_t* p;
+-	const int chunk_size = 512;
+-	ssize_t i;
++	ssize_t i, avail;
+ 	char signature[sizeof(rar5_signature_xor)];
+ 
+ 	/* If we're here, it means we're on an 'unknown territory' data.
+@@ -3322,10 +3323,11 @@
+ 	rar5_signature(signature);
+ 
+ 	while(1) {
+-		if(!read_ahead(a, chunk_size, &p))
++		p = __archive_read_ahead(a, sizeof(rar5_signature_xor), &avail);
++		if(p == NULL)
+ 			return ARCHIVE_EOF;
+ 
+-		for(i = 0; i < chunk_size - (int)sizeof(rar5_signature_xor);
++		for(i = 0; i <= avail - (int)sizeof(rar5_signature_xor);
+ 		    i++) {
+ 			if(memcmp(&p[i], signature,
+ 			    sizeof(rar5_signature_xor)) == 0) {
+@@ -3340,7 +3342,8 @@
+ 			}
+ 		}
+ 
+-		consume(a, chunk_size);
++		/* The signature may begin in the last bytes. */
++		(void) consume(a, i);
+ 	}
+ 
+ 	return ARCHIVE_FATAL;
+@@ -3465,6 +3468,17 @@
+ 	 * archive files until the whole block is read. */
+ 
+ 	while(1) {
++		/* If we don't have any bytes to read, even of the first chunk, this
++		 * means we should switch to another multivolume archive file. */
++		if(rar->file.bytes_remaining == 0) {
++			rar->merge_mode++;
++			ret = advance_multivolume(a);
++			rar->merge_mode--;
++			if(ret != ARCHIVE_OK) {
++				return ret;
++			}
++		}
++
+ 		/* Get the size of current block chunk in this multivolume
+ 		 * archive file and read it. */
+ 		cur_block_size = rar5_min(rar->file.bytes_remaining,
+@@ -3509,23 +3523,57 @@
+ 		if(partial_offset == block_size) {
+ 			break;
+ 		}
++	}
++
++	*p = rar->vol.push_buf;
++
++	/* If we're here, we can resume unpacking by processing the block
++	 * pointed to by the `*p` memory pointer. */
++
++	return ARCHIVE_OK;
++}
+ 
+-		/* If we don't have any bytes to read, this means we should
+-		 * switch to another multivolume archive file. */
++/* Reads a block header of which a part may be in the next volume. Leaves the
++ * stream behind it. `hdr` has room for the longest header, of 6 bytes. */
++static int read_split_block_header(struct archive_read* a, uint8_t* hdr) {
++	struct rar5* rar = get_context(a);
++	const uint8_t* p;
++	ssize_t have = 0, want = 1;
++	int ret;
++
++	while(have < want) {
+ 		if(rar->file.bytes_remaining == 0) {
++			rar->cstate.switch_multivolume = 1;
+ 			rar->merge_mode++;
+ 			ret = advance_multivolume(a);
+ 			rar->merge_mode--;
+-			if(ret != ARCHIVE_OK) {
++			if(ret != ARCHIVE_OK)
+ 				return ret;
++			/* An empty part, which only a bad archive has. */
++			if(rar->file.bytes_remaining == 0) {
++				archive_set_error(&a->archive,
++				    ARCHIVE_ERRNO_FILE_FORMAT,
++				    "Empty part of a file in a volume");
++				return ARCHIVE_FATAL;
+ 			}
+ 		}
+-	}
+ 
+-	*p = rar->vol.push_buf;
++		if(!read_ahead(a, 1, &p))
++			return ARCHIVE_EOF;
+ 
+-	/* If we're here, we can resume unpacking by processing the block
+-	 * pointed to by the `*p` memory pointer. */
++		hdr[have++] = *p;
++		if(ARCHIVE_OK != consume(a, 1))
++			return ARCHIVE_EOF;
++
++		rar->file.bytes_remaining--;
++
++		/* The first byte says how long the header is. */
++		if(have == 1)
++			want = sizeof(struct compressed_block_header) +
++			    ((hdr[0] >> 3) & 7) + 1;
++		if(want > 6)
++			want = 6;
++	}
+ 
+ 	return ARCHIVE_OK;
+ }
+@@ -3535,21 +3583,27 @@
+ 	struct rar5* rar = get_context(a);
+ 	int ret;
+ 
+-	/* If we don't have any data to be processed, this most probably means
+-	 * we need to switch to the next volume. */
+-	if(rar->main.volume && rar->file.bytes_remaining == 0) {
+-		ret = advance_multivolume(a);
+-		if(ret != ARCHIVE_OK)
+-			return ret;
+-	}
++	/* Nothing is behind the last block of a file. The caller may ask again
++	 * when the block ended without any bytes of its own. */
++	if(rar->cstate.block_parsing_finished &&
++	    rar->file.bytes_remaining == 0 && !rar->generic.split_after)
++		return ARCHIVE_EOF;
+ 
+ 	if(rar->cstate.block_parsing_finished) {
+ 		ssize_t block_size;
+ 		ssize_t to_skip;
+ 		ssize_t cur_block_size;
++		uint8_t split_hdr[6] = { 0 };
++		int is_split = rar->main.volume &&
++		    rar->file.bytes_remaining < 6;
+ 
+ 		/* The header size won't be bigger than 6 bytes. */
+-		if(!read_ahead(a, 6, &p)) {
++		if(is_split) {
++			ret = read_split_block_header(a, split_hdr);
++			if(ret != ARCHIVE_OK)
++				return ret;
++			p = split_hdr;
++		} else if(!read_ahead(a, 6, &p)) {
+ 			/* Failed to prefetch data block header. */
+ 			return ARCHIVE_EOF;
+ 		}
+@@ -3573,10 +3627,12 @@
+ 		to_skip = sizeof(struct compressed_block_header) +
+ 			bf_byte_count(&rar->last_block_hdr) + 1;
+ 
+-		if(ARCHIVE_OK != consume(a, to_skip))
+-			return ARCHIVE_EOF;
++		if(!is_split) {
++			if(ARCHIVE_OK != consume(a, to_skip))
++				return ARCHIVE_EOF;
+ 
+-		rar->file.bytes_remaining -= to_skip;
++			rar->file.bytes_remaining -= to_skip;
++		}
+ 
+ 		/* The block size gives information about the whole block size,
+ 		 * but the block could be stored in split form when using
+@@ -3665,7 +3721,8 @@
+ 			return ARCHIVE_FATAL;
+ 
+ 		rar->file.bytes_remaining -= rar->cstate.cur_block_size;
+-	} else if(rar->cstate.switch_multivolume) {
++	} else if(rar->cstate.block_parsing_finished &&
++	    rar->cstate.switch_multivolume) {
+ 		/* Don't consume the block if we're doing multivolume
+ 		 * processing. The volume switching function will consume
+ 		 * the proper count of bytes instead. */
+@@ -4182,6 +4239,18 @@
+ 	}
+ 
+ 	ret = do_unpack(a, rar, buff, size, offset);
++	if(ret == ARCHIVE_EOF && rar->file.bytes_remaining == 0 &&
++	    rar->cstate.method > 0 && rar->file.service == 0 &&
++	    rar->cstate.last_write_ptr == rar->file.unpacked_size)
++	{
++		/* The last block ended after a pause, without any bytes of its
++		 * own. The file is checked as it is below. */
++		rar->file.eof = 1;
++		rar->cstate.switch_multivolume = 0;
++		ret = verify_global_checksums(a);
++		return ret == ARCHIVE_OK ? ARCHIVE_EOF : ret;
++	}
++
+ 	if(ret != ARCHIVE_OK) {
+ 		return ret;
+ 	}
+@@ -4198,6 +4267,9 @@
+ 		 * to the user. */
+ 
+ 		rar->file.eof = 1;
++		/* The last block may not have come to its end, where this is
++		 * done otherwise. */
++		rar->cstate.switch_multivolume = 0;
+ 		return verify_global_checksums(a);
+ 	}
+ 

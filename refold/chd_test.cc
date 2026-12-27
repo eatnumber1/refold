@@ -13,9 +13,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -37,16 +40,19 @@
 #include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
+#include "refold/sdk.h"
 #include "refold/testonly/fake_disc.h"
 
 namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::Each;
 using ::testing::ElementsAreArray;
 using ::testing::Gt;
+using ::testing::HasSubstr;
 
 using Image = std::vector<uint8_t>;
 using TrackType = CdSheet::TrackType;
@@ -150,6 +156,7 @@ TEST(ChdTest, SectorsWithoutTheirFramingSurvive) {
   Image read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
   EXPECT_TRUE(read == disc.image);
+  EXPECT_THAT(reader.Check(), IsOk());
 }
 
 TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
@@ -167,6 +174,7 @@ TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
   read.resize(disc.subchannel.size());
   ASSERT_THAT(reader.ReadSubchannel(0, read), IsOk());
   EXPECT_TRUE(read == disc.subchannel);
+  EXPECT_THAT(reader.Check(), IsOk());
   std::mt19937 random(5);
   for (int i = 0; i < 100; ++i) {
     size_t offset = random() % disc.subchannel.size();
@@ -181,6 +189,70 @@ TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
   std::array<uint8_t, 2> two;
   EXPECT_THAT(reader.ReadSubchannel(disc.subchannel.size() - 1, two),
               StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(ChdTest, AGdRomSurvivesWithoutItsPadding) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadGdDisc());
+  ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
+  ASSERT_EQ(reader.image_bytes(), disc.image.size());
+  Image read(disc.image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == disc.image);
+  EXPECT_THAT(reader.Check(), IsOk());
+
+  // The second track as one of a CD.
+  std::string start(1000, '\0');
+  ASSERT_THAT(bedrock::syscalls::pread(chd.file, start.data(), start.size(), 0),
+              IsOkAndHolds(start.size()));
+  size_t second = start.find("CHGD", start.find("CHGD") + 1);
+  size_t padding = start.find("PAD:", second);
+  ASSERT_NE(padding, std::string::npos);
+  std::string_view tag = "CHT2";
+  std::string_view other = "X";
+  ASSERT_THAT(
+      WriteAt(chd.file, static_cast<off_t>(second), bedrock::BlobOf(tag)),
+      IsOk());
+  ASSERT_THAT(
+      WriteAt(chd.file, static_cast<off_t>(padding), bedrock::BlobOf(other)),
+      IsOk());
+  EXPECT_THAT(ChdReader::Open(chd.file),
+              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("partly")));
+
+  // All tracks are of a GD-ROM, or none is.
+  disc.tracks[1].gd_padding = std::nullopt;
+  EXPECT_THAT(Write(disc.tracks, disc.image),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(ChdTest, BytesThatNoReadShowsAreReported) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadCloneCdDisc());
+  std::span<const ChdTrack> track = std::span(disc.tracks).first(1);
+  ASSERT_OK_AND_ASSIGN(
+      Chd chd,
+      Write(track, std::span(disc.image).first(track[0].image_bytes()),
+            std::span(disc.subchannel).first(track[0].subchannel_bytes())));
+  std::string start(400, '\0');
+  ASSERT_THAT(bedrock::syscalls::pread(chd.file, start.data(), start.size(), 0),
+              IsOkAndHolds(start.size()));
+  // The text of the track comes after the header and its own of 16 bytes.
+  std::string text = start.substr(140, start.find('\0', 140) + 1 - 140);
+  for (std::pair<std::string_view, std::string_view> change :
+       {std::pair("RW_RAW", "NONE  "), std::pair("MODE1_RAW", "MODE1    ")}) {
+    std::string changed = absl::StrReplaceAll(text, {change});
+    ASSERT_NE(changed, text);
+    // The SHA-1 of the file is over that of its frames and those of its texts.
+    Sha1 sha1;
+    sha1.Update(bedrock::BlobOf(std::string_view(start)).subspan(64, 20));
+    sha1.Update(bedrock::BlobOf(std::string_view("CHT2")));
+    sha1.Update(Sha1Of(bedrock::BlobOf(changed)));
+    ASSERT_THAT(WriteAt(chd.file, 140, bedrock::BlobOf(changed)), IsOk());
+    ASSERT_THAT(WriteAt(chd.file, 84, sha1.Finish()), IsOk());
+    ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+    EXPECT_THAT(reader.Check(), StatusIs(absl::StatusCode::kUnimplemented))
+        << changed;
+  }
 }
 
 TEST(ChdTest, OnlySomeTracksHaveSubchannelData) {
@@ -424,9 +496,11 @@ TEST(ChdTest, WhatItCannotServeIsRefused) {
               StatusIs(kUnimplemented));
   EXPECT_THAT(open_with(104, std::array<uint8_t, 1>{1}),
               StatusIs(kUnimplemented));
-  // The first track as one of a GD-ROM.
-  EXPECT_THAT(open_with(124, std::array<uint8_t, 4>{'C', 'H', 'G', 'D'}),
+  // The first track as one of a GD-ROM in the old form, and in the new one.
+  EXPECT_THAT(open_with(124, std::array<uint8_t, 4>{'C', 'H', 'G', 'T'}),
               StatusIs(kUnimplemented));
+  EXPECT_THAT(open_with(124, std::array<uint8_t, 4>{'C', 'H', 'G', 'D'}),
+              StatusIs(kDataLoss, HasSubstr("GD-ROM")));
   // Units of 512 bytes, as of a hard disk.
   EXPECT_THAT(open_with(60, std::array<uint8_t, 4>{0, 0, 2, 0}),
               StatusIs(kInvalidArgument));
@@ -514,6 +588,10 @@ TEST(ChdTest, TheImageMustBeAsLongAsItsTracks) {
   EXPECT_THAT(Write({}, {}), StatusIs(absl::StatusCode::kInvalidArgument));
   track.sectors = kChdMaxFrames + 1;
   EXPECT_THAT(Write(tracks, {}), StatusIs(absl::StatusCode::kInvalidArgument));
+  track.sectors = 10;
+  track.gd_padding = kChdMaxFrames;
+  EXPECT_THAT(Write(tracks, Image(20'480)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Makes the binary files of a CD that nobody made, for the tests:
 // make_disc SHEET (SECTORS FILE)... [SUBCHANNEL]
-// The files are those of the cue sheet, in its order, each with its length, or
-// the one of a CloneCD sheet (.ccd), with a file for its subchannel data.
+// The files are those of the cue sheet or GDI, in its order, each with its
+// length, or the one of a CloneCD sheet (.ccd), with a file for its subchannel
+// data.
 //
 // An audio track is of plucked strings, which FLAC finds as easy or as hard as
 // it does music, or of noise if that is its title. The gap before a track is
@@ -207,8 +208,9 @@ absl::Status MakeDisc(std::span<const std::string_view> args) {
   if (args.empty()) return absl::InvalidArgumentError("no sheet");
   ASSIGN_OR_RETURN(std::string text, bedrock::ReadFileToString(args[0]));
   bool is_clone_cd = args[0].ends_with(".ccd");
-  ASSIGN_OR_RETURN(CdSheet sheet,
-                   is_clone_cd ? ParseCcd(text, "image") : ParseCue(text));
+  ASSIGN_OR_RETURN(CdSheet sheet, is_clone_cd ? ParseCcd(text, "image")
+                                  : args[0].ends_with(".gdi") ? ParseGdi(text)
+                                                              : ParseCue(text));
   args = args.subspan(1);
   if (args.size() != 2 * sheet.files.size() + (is_clone_cd ? 1 : 0)) {
     return absl::InvalidArgumentError("not a length and a path for each file");

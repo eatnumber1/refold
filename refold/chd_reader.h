@@ -26,7 +26,7 @@ class ChdReader {
  public:
   // `file` must outlive the reader. kInvalidArgument if it is not a CHD of a
   // CD, kUnimplemented for one that needs a parent or is not compressed, for a
-  // version before 5 and for a GD-ROM.
+  // version before 5.
   static absl::StatusOr<ChdReader> Open(const bedrock::FileDescriptor &file);
 
   std::span<const ChdTrack> tracks() const { return tracks_; }
@@ -41,12 +41,14 @@ class ChdReader {
   // each sector: the .sub file of a CloneCD image.
   absl::Status ReadSubchannel(uint64_t offset, std::span<uint8_t> out);
 
-  // Neither read shows bytes that a frame has where its track says there are
-  // none, nor all that the text of a track says. So a CHD can be made again
-  // from the reads only if the result is compared with it.
-
   // Reads all of the CHD and compares its SHA-1, for whoever needs more than
-  // the CRC-16 of each hunk. kDataLoss if it differs.
+  // the CRC-16 of each hunk: kDataLoss if it differs. kUnimplemented if a frame
+  // has bytes where its track says that there are none, which the reads do not
+  // show. chdman makes such a file of a cue sheet of a GD-ROM whose first track
+  // of high density has a gap: that gap comes after the padding, and what is
+  // read in its place is wrong. So nothing may be made from the reads alone
+  // before this passes. It does not compare the texts of the tracks, which can
+  // say more than tracks() does.
   absl::Status Check();
 
  private:

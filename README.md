@@ -150,6 +150,7 @@ libraries that no program uses yet:
   at any offset. Tests compare it and `refold/chd_writer.h`, which writes one,
   with MAME's own tool, chdman. It is how refold stores discs, for now.
   Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
+  A GD-ROM (`.gdi`) is written as chdman writes one.
 
 ## BuildBuddy
 

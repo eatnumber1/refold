@@ -246,6 +246,7 @@ TEST(ParseGdiTest, RefusesWhatItDoesNotUnderstand) {
            "1\n1 0 0 2048 a 0",
            "1\n1 0 4 2352 a 16",
            "1\n1 x 4 2352 a 0",
+           "1\n1 4294967296 4 2352 a 0",
            "2\n2 0 4 2352 a 0\n1 9 4 2352 b 0",
        }) {
     EXPECT_THAT(ParseGdi(text), StatusIs(absl::StatusCode::kInvalidArgument))

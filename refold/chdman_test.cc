@@ -31,6 +31,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::StatusIs;
 using ::testing::ElementsAreArray;
 
 std::string PathOf(std::string_view name) {
@@ -113,6 +114,67 @@ TEST_P(ChdmanTest, RefoldReadsItsFile) {
                        bedrock::ReadFileToString(PathOf("refold.chd")));
   EXPECT_THAT(refolds.substr(64, 40), ElementsAreArray(chdmans.substr(64, 40)));
   EXPECT_LE(refolds.size(), chdmans.size());
+}
+
+TEST(ChdmanGdRomTest, AGdRomSurvivesBothWays) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadGdDisc());
+  ASSERT_THAT(WriteWithRefold(disc), IsOk());
+  EXPECT_THAT(Chdman({"verify", "-i", PathOf("refold.chd")}), IsOk());
+  ASSERT_THAT(Chdman({"extractcd", "-f", "-i", PathOf("refold.chd"), "-o",
+                      PathOf("out.gdi")}),
+              IsOk());
+  std::string extracted;
+  for (std::string_view name :
+       {"out01.bin", "out02.raw", "out03.bin", "out04.raw", "out05.bin"}) {
+    ASSERT_OK_AND_ASSIGN(std::string file,
+                         bedrock::ReadFileToString(PathOf(name)));
+    absl::StrAppend(&extracted, file);
+  }
+  EXPECT_TRUE(extracted == TextOf(disc.image));
+
+  ASSERT_THAT(Chdman({"createcd", "-f", "-i", disc.sheet_path, "-o",
+                      PathOf("chdman.chd")}),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
+                                O_RDONLY));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+  EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
+  std::vector<uint8_t> read(disc.image.size());
+  ASSERT_THAT(reader.Read(0, read), IsOk());
+  EXPECT_TRUE(read == disc.image);
+  // Both SHA-1s.
+  ASSERT_OK_AND_ASSIGN(std::string chdmans,
+                       bedrock::ReadFileToString(PathOf("chdman.chd")));
+  ASSERT_OK_AND_ASSIGN(std::string refolds,
+                       bedrock::ReadFileToString(PathOf("refold.chd")));
+  EXPECT_THAT(refolds.substr(64, 40), ElementsAreArray(chdmans.substr(64, 40)));
+}
+
+// The gaps of a cue sheet come at the end of the track before, and that of the
+// first track of high density after the padding, where no text says so.
+TEST(ChdmanGdRomTest, AGapThatIsNotReadIsNotPassedOver) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadGdDisc());
+  std::vector<uint8_t> read(disc.image.size());
+  for (std::string_view name : {"redump", "redump_gap"}) {
+    ASSERT_THAT(Chdman({"createcd", "-f", "-i",
+                        absl::StrCat("refold/testonly/discs/", name, ".cue"),
+                        "-o", PathOf("chdman.chd")}),
+                IsOk());
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
+                                  O_RDONLY));
+    ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+    ASSERT_EQ(reader.image_bytes(), disc.image.size());
+    ASSERT_THAT(reader.Read(0, read), IsOk());
+    bool is_right = name == "redump";
+    EXPECT_EQ(read == disc.image, is_right);
+    EXPECT_THAT(reader.Check(),
+                StatusIs(is_right ? absl::StatusCode::kOk
+                                  : absl::StatusCode::kUnimplemented));
+  }
 }
 
 // A cue sheet has no subchannel data, so these are with the .toc files of

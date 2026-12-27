@@ -296,8 +296,9 @@ submits pull requests to `master`. When one is reviewed and its check
 message is that of the pull request's commit, so amend it to one commit first:
 of several, GitHub joins the messages.
 
-- A push takes the label off, and so does reopening (`.github/workflows/submit-label.yml`). Set it again
-  once the new commit is reviewed and that run has ended.
+- A push takes the label off, and so does reopening the pull request
+  (`.github/workflows/submit-label.yml`). Set it again once the new commit is
+  reviewed and that run has ended.
 - The queue takes no pull request from a fork, whose code could then read the key
   for BuildBuddy. Read it, and push its commits to a branch of this repository.
 

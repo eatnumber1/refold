@@ -786,6 +786,24 @@ together as an `.xz` file in blocks of 64 MiB: in the order of the archive,
 and within a block like beside like, so that who reads the archive from
 front to back decodes each block once.
 
+**A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
+its volumes from one contents object. No free program packs as RAR does,
+so refold has its own record: which matches, codes, filters and models the
+packer chose, each foreseen as well as possible and written by an
+arithmetic coder. On 32 public archives of 203 MB it takes 2.4% of the
+packed bytes. Files are cut into **chunks** of about 4 MiB of contents,
+each a whole number of blocks, or cut anywhere within PPMd. A chunk is
+made from its record, its contents and at most 4 MiB before them. One that
+goes on with a model of PPMd also needs the symbols that the model has
+learned from: these are found from the chunks before it, at most 32 Mi of
+them in 128 MiB. That is the worst case of a read, and a file that would
+need more stays packed. A first read in a new place took at most 2.8 s in
+two archives that were measured (2026-12-27). What the filters cannot give again is stored as
+patches. Before a plan is made, each chunk that goes on with a model is
+made by itself and compared, as a read in the middle does it: a read from
+front to back would not show that. A run of solid files is kept up to the
+first one that does not come back.
+
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
 (a threshold, default to be set from measurements).

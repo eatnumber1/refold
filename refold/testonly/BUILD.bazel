@@ -7,8 +7,11 @@ load(":programs.bzl", "program_directory")
 
 package(
     default_testonly = True,
-    default_visibility = ["//refold:__pkg__"],
+    default_visibility = ["//refold:__subpackages__"],
 )
+
+# For the archives of rar/.
+exports_files(["discs/clone.ccd"])
 
 # The files of each cue sheet and GDI in discs/, in its order, and how many
 # sectors each has.

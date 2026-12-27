@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/container_plan.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "absl/status/statusor.h"
+#include "bedrock/status.h"
 #include "refold/contents.h"
+#include "refold/core/bytes.h"
 #include "refold/object_plan.h"
+#include "refold/rar_plan.h"
 #include "refold/scratch.h"
 #include "refold/zip_plan.h"
 
@@ -19,20 +24,35 @@ constexpr int kMostDepth = 8;
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
     int depth, const Content &content, const std::shared_ptr<Scratch> &scratch,
-    ZipFacts &facts) {
+    ContainerFacts &facts) {
   if (depth > kMostDepth) return std::nullopt;
   auto plan_inner = [&](const Content &inner) {
     return PlanAtDepth(depth + 1, inner, scratch, facts);
   };
-  return PlanZip(content.bytes, scratch, plan_inner, facts);
+  // A rar may have a zip archive at its end, which would be found there.
+  uint64_t rars = facts.rars.archives;
+  ASSIGN_OR_RETURN(
+      std::optional<ObjectPlan> rar,
+      PlanRar(std::span(&content.bytes, 1), scratch, plan_inner, facts.rars));
+  if (facts.rars.archives != rars) return rar;
+  return PlanZip(content.bytes, scratch, plan_inner, facts.zips);
 }
 
 }  // namespace
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
     const Content &content, const std::shared_ptr<Scratch> &scratch,
-    ZipFacts &facts) {
+    ContainerFacts &facts) {
   return PlanAtDepth(0, content, scratch, facts);
+}
+
+absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
+    std::span<const std::shared_ptr<const Bytes>> volumes,
+    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+  auto plan_inner = [&](const Content &inner) {
+    return PlanAtDepth(1, inner, scratch, facts);
+  };
+  return PlanRar(volumes, scratch, plan_inner, facts.rars);
 }
 
 }  // namespace refold

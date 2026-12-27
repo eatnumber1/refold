@@ -5,7 +5,7 @@ def _debian_packages_impl(repository_ctx):
     for path, sha256 in repository_ctx.attr.packages.items():
         name = path.split("/")[-1]
         repository_ctx.download_and_extract(
-            url = "https://snapshot.debian.org/archive/debian/{}/pool/main/{}".format(
+            url = "https://snapshot.debian.org/archive/debian/{}/pool/{}".format(
                 repository_ctx.attr.snapshot,
                 path,
             ),
@@ -26,7 +26,7 @@ debian_packages = repository_rule(
         "build_file": attr.label(mandatory = True, allow_single_file = True),
         "packages": attr.string_dict(
             mandatory = True,
-            doc = "The sha256 of each package, by its path in pool/main.",
+            doc = "The sha256 of each package, by its path in pool.",
         ),
         "snapshot": attr.string(
             mandatory = True,

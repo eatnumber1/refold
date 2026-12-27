@@ -41,7 +41,7 @@ cc_library(
     name = "rar_archive",
     srcs = ["rar_archive.cc"],
     hdrs = ["rar_archive.h"],
-    visibility = ["//refold/testonly/rar:__pkg__"],
+    visibility = ["//refold:__subpackages__"],
     deps = [
         ":file_bytes",
         "//refold/core:bytes",
@@ -2986,6 +2986,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:files",
         "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         "//refold/testonly:real_tar",
         "//refold/testonly:fake_zip",
         "//refold/testonly:real_zip",

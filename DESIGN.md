@@ -1006,7 +1006,8 @@ freed the store is larger than before, by the new form.
 an object. Alone it lists what it would delete, and `--delete` does it:
 
 - **Roots.** The store marks what it was asked to keep: what `put`,
-  `locate` and `recompress` were given, and each manifest. An object is
+  `locate` and `recompress` were given, and each manifest. `forget` takes such
+  a mark away. An object is
   *needed* if a root is, is named by a needed manifest, or is an input of
   the recipe of a needed object. All others may go.
 - **Proof first.** Every object that has a former form is read from the
@@ -1016,6 +1017,8 @@ an object. Alone it lists what it would delete, and `--delete` does it:
   that nothing needs.
 - An object that was given back its bytes by `restore` has no former form,
   and keeps them.
+- No conversion makes an object need a file outside the store that it did
+  without: the file may go away. Such a recipe is proved and then not taken.
 - That deleting what is not needed leaves every root as it was is an
   argument about graphs, which Lean checks (section 7.1).
 
@@ -1300,6 +1303,10 @@ step, and holds for files of any length that 64 bits can count:
   repair; that a function stays in the program and gives the same bytes
   each time; that two contents never have one id; and that there are
   files and memory enough for all that lies under an object.
+- `no_root_is_lost`: nor does `gc --delete` change anything of an object that
+  the store was asked to keep, however often it comes between those. It rests
+  on the set of what is needed having the roots and the inputs of each
+  recipe in it, which `Store::Free` checks before it removes anything.
 
 Two things stay by hand: that a premise says what the check in C++ says,
 and that the model of a loop is that loop. A test fails if the code of
@@ -1479,6 +1486,8 @@ Reading without a mount:
   whole tree again and reports every difference. Until views have names, it
   takes the id of a manifest. It does not share extents between files yet.
 - `ls`, `stat`: names and recorded metadata from a manifest.
+- `forget OBJECT`: what `put`, `locate`, `recompress` or `ingest` kept is no
+  longer asked for. `gc` can then remove it.
 - `functions`: each function and version that the store's recipes need, how
   often, and whether this refold has it.
 - `explain OBJECT|VIEW:PATH`: the chain of recipes and stored objects a

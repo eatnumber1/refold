@@ -839,6 +839,8 @@ cc_library(
     deps = [
         ":checked_bytes",
         "//refold/core:hash_tree",
+        "//refold/core:manifest",
+        "//refold/core:note",
         "//refold/core:place",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -2018,12 +2020,43 @@ cc_test(
 )
 
 cc_test(
+    name = "store_life_test",
+    size = "large",
+    srcs = ["store_life_test.cc"],
+    shard_count = 11,
+    deps = [
+        ":hash",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:hash_tree",
+        "//refold/core:join",
+        "//refold/core:manifest",
+        "//refold/core:note",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:disk_recorder",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "store_test",
     size = "small",
     timeout = "short",
     srcs = ["store_test.cc"],
     deps = [
         "//refold/core:hash_tree",
+        "//refold/core:note",
         "//refold/core:place",
         ":hash",
         ":store",

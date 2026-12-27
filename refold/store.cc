@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -37,6 +38,8 @@
 #include "refold/core/bytes.h"
 #include "refold/core/gate.h"
 #include "refold/core/hash_tree.h"
+#include "refold/core/manifest.h"
+#include "refold/core/note.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
 #include "refold/core/reach.h"
@@ -56,10 +59,12 @@ constexpr std::string_view kRecipes = "recipes";
 constexpr std::string_view kPlaces = "places";
 constexpr std::string_view kHashes = "hashes";
 constexpr std::string_view kNew = "new";
-constexpr std::string_view kNewHashes = "new-hashes";
+constexpr std::string_view kRoots = "roots";
+constexpr std::string_view kFormer = "former";
+constexpr std::string_view kNewNote = "new-note";
 constexpr std::string_view kMarker = "refold-store";
 // The number is that of the form of the whole store.
-constexpr std::string_view kMarkerText = "refold store 2\n";
+constexpr std::string_view kMarkerText = "refold store 3\n";
 constexpr size_t kBlock = size_t{1} << 20;
 // Far below 1024, what a process may usually have.
 constexpr size_t kOpenFiles = 128;
@@ -309,10 +314,10 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
     }
     RETURN_IF_ERROR(MarkEmptyDirectory(directory));
   }
-  RETURN_IF_ERROR(MakeDirectory(directory, kObjects, "."));
-  RETURN_IF_ERROR(MakeDirectory(directory, kRecipes, "."));
-  RETURN_IF_ERROR(MakeDirectory(directory, kPlaces, "."));
-  RETURN_IF_ERROR(MakeDirectory(directory, kHashes, "."));
+  for (std::string_view kind :
+       {kObjects, kRecipes, kPlaces, kHashes, kRoots, kFormer}) {
+    RETURN_IF_ERROR(MakeDirectory(directory, kind, "."));
+  }
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor of_files,
                    bedrock::syscalls::dup(directory));
@@ -339,12 +344,31 @@ absl::Status Store::NameNew(std::string_view name, std::string_view directory,
   return SyncDirectory(directory_, parent);
 }
 
+absl::Status Store::WriteNote(std::string_view kind, const ObjectId &id,
+                              std::string_view text) {
+  RETURN_IF_ERROR(WriteFile(directory_, kNewNote, TextBytes(std::string(text)),
+                            [](std::span<const uint8_t>) {}));
+  return NameNew(kNewNote, kind, id);
+}
+
 absl::Status Store::WriteHashes(const ObjectId &id, std::string_view hashes) {
   if (hashes.empty()) return absl::OkStatus();
-  RETURN_IF_ERROR(WriteFile(directory_, kNewHashes,
-                            TextBytes(std::string(hashes)),
-                            [](std::span<const uint8_t>) {}));
-  return NameNew(kNewHashes, kHashes, id);
+  return WriteNote(kHashes, id, hashes);
+}
+
+absl::Status Store::WriteFormer(const Former &former) {
+  if (former.has_bytes || former.recipe.has_value()) {
+    return WriteNote(kFormer, former.object, EncodeFormer(former));
+  }
+  return Remove(kFormer, former.object);
+}
+
+absl::Status Store::Remove(std::string_view kind, const ObjectId &id) {
+  absl::Status status =
+      bedrock::syscalls::unlinkat(directory_, PathOf(kind, id), 0);
+  if (bedrock::CarriedErrno(status) == ENOENT) return absl::OkStatus();
+  RETURN_IF_ERROR(status);
+  return SyncDirectory(directory_, DirectoryOf(kind, id));
 }
 
 absl::Status Store::WriteLostHashes(Hashes &lost) {
@@ -365,7 +389,11 @@ absl::StatusOr<ObjectId> Store::Put(const Bytes &bytes) {
   // It may repair what an object was made of.
   absl::Cleanup clear = [&] { kept_.Clear(); };
   ASSIGN_OR_RETURN(TreeHasher::Tree written, WriteNew(bytes));
+  RETURN_IF_ERROR(NoteNeedless(written.id));
   RETURN_IF_ERROR(StoreNew(written));
+  if (absl::IsDataLoss(FindRecipe(written.id).status())) {
+    RETURN_IF_ERROR(Remove(kRecipes, written.id));
+  }
   return written.id;
 }
 
@@ -413,26 +441,29 @@ absl::StatusOr<ObjectId> Store::Locate(const std::string &path) {
                                           " did not come back as written"));
 }
 
+absl::Status Store::ListKind(std::string_view kind,
+                             std::vector<ObjectId> &ids) const {
+  ASSIGN_OR_RETURN(std::vector<std::string> starts, NamesIn(directory_, kind));
+  for (const std::string &start : starts) {
+    std::string path = absl::StrCat(kind, "/", start);
+    ASSIGN_OR_RETURN(std::vector<std::string> ends, NamesIn(directory_, path));
+    for (const std::string &end : ends) {
+      std::optional<ObjectId> id = ObjectId::FromHex(absl::StrCat(start, end));
+      if (!id.has_value() ||
+          PathOf(kind, *id) != absl::StrCat(path, "/", end)) {
+        return absl::DataLossError(absl::StrCat(
+            "In the store is something that it did not make, in ", path));
+      }
+      ids.push_back(*id);
+    }
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::vector<ObjectId>> Store::List() const {
   std::vector<ObjectId> ids;
   for (std::string_view kind : {kObjects, kRecipes, kPlaces}) {
-    ASSIGN_OR_RETURN(std::vector<std::string> starts,
-                     NamesIn(directory_, kind));
-    for (const std::string &start : starts) {
-      std::string path = absl::StrCat(kind, "/", start);
-      ASSIGN_OR_RETURN(std::vector<std::string> ends,
-                       NamesIn(directory_, path));
-      for (const std::string &end : ends) {
-        std::optional<ObjectId> id =
-            ObjectId::FromHex(absl::StrCat(start, end));
-        if (!id.has_value() ||
-            PathOf(kind, *id) != absl::StrCat(path, "/", end)) {
-          return absl::DataLossError(absl::StrCat(
-              "In the store is something that it did not make, in ", path));
-        }
-        ids.push_back(*id);
-      }
-    }
+    RETURN_IF_ERROR(ListKind(kind, ids));
   }
   absl::c_sort(ids);
   auto repeated = std::ranges::unique(ids);
@@ -535,7 +566,7 @@ absl::StatusOr<absl::flat_hash_set<ObjectId>> Store::ProveWhole(
   Hashes lost;
   absl::flat_hash_set<ObjectId> whole;
   RETURN_IF_ERROR(
-      VerifyEach(order, /*with_places=*/false, &lost,
+      VerifyEach(order, Places::kNever, &lost,
                  [&](const ObjectId &id, const absl::Status &status) {
                    if (status.ok() && ids.contains(id)) {
                      whole.insert(id);
@@ -628,12 +659,17 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
       OpenNamed(kObjects, id, care);
   if (bedrock::CarriedErrno(bytes.status()) == ENOENT) {
     source = "the file that was located is damaged";
-    if (opened.with_places) bytes = OpenLocated(id, care);
+    if (opened.places == Places::kFirst) bytes = OpenLocated(id, care);
     // Whatever is wrong with the file, a recipe does without it.
+    std::optional<Recipe> recipe;
     if (!bytes.ok()) {
-      ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
-                       FindRecipe(id, care, before));
-      if (!recipe.has_value()) return bytes.status();
+      ASSIGN_OR_RETURN(recipe, FindRecipe(id, care, before));
+      if (!recipe.has_value() && opened.places == Places::kLast) {
+        bytes = OpenLocated(id, care);
+      }
+      if (!recipe.has_value() && !bytes.ok()) return bytes.status();
+    }
+    if (recipe.has_value()) {
       ASSIGN_OR_RETURN(const Function *function, FunctionOf(*recipe));
       keeps_work = function->keeps_work();
       source = SourceOf(*recipe);
@@ -696,9 +732,10 @@ absl::StatusOr<const Function *absl_nonnull> Store::FunctionOf(
            candidate->version() == recipe.version;
   });
   if (function != functions_.end()) return function->get();
-  return absl::UnimplementedError(absl::StrCat("There is no function ",
-                                               recipe.function, " of version ",
-                                               recipe.version));
+  return absl::UnimplementedError(absl::StrCat(
+      "Object ", recipe.object.Hex(), " needs a function that this refold (",
+      version_, ") does not have: version ", recipe.version, " of ",
+      recipe.function, ". Refold ", recipe.proved_by, " has it"));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
@@ -734,15 +771,16 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::MakeAgain(
-    const ObjectId &id, Care care) const {
+    const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
+    Places places) const {
   ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id, care, {}));
   if (!recipe.has_value()) {
     return absl::FailedPreconditionError(
         absl::StrCat("Object ", id.Hex(), " has no recipe"));
   }
   // Marked as being opened, so that nothing on the way is read from its bytes.
-  absl::flat_hash_set<ObjectId> proved;
-  Opened opened = {.objects = {{id, nullptr}}, .proved = proved};
+  Opened opened = {
+      .objects = {{id, nullptr}}, .proved = proved, .places = places};
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> made,
                    Make(*recipe, care, {}, opened));
   if (care == Care::kProve) {
@@ -824,7 +862,10 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
   }
   for (size_t i = 0; i < plan.size(); ++i) {
     const ObjectId &id = plan[i].recipe.object;
+    ASSIGN_OR_RETURN(bool would_need, WouldNeedFiles(checked[id]));
+    if (would_need) continue;
     RETURN_IF_ERROR(WriteHashes(id, hashes[i]));
+    RETURN_IF_ERROR(NoteFormer(checked[id]));
     RETURN_IF_ERROR(WriteRecipe(checked[id]));
   }
   return absl::OkStatus();
@@ -848,7 +889,7 @@ absl::Status Store::VerifyEach(
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
   Hashes lost;
-  return VerifyEach(ids, /*with_places=*/true, &lost,
+  return VerifyEach(ids, Places::kFirst, &lost,
                     [&](const ObjectId &id, absl::Status status) {
                       status.Update(WriteLostHashes(lost));
                       return report(id, status);
@@ -856,7 +897,7 @@ absl::Status Store::VerifyEach(
 }
 
 absl::Status Store::VerifyEach(
-    std::span<const ObjectId> ids, bool with_places,
+    std::span<const ObjectId> ids, Places places,
     Hashes *absl_nullable lost_hashes,
     absl::FunctionRef<absl::Status(const ObjectId &id,
                                    const absl::Status &status)>
@@ -868,7 +909,7 @@ absl::Status Store::VerifyEach(
   for (const ObjectId &id : ids) {
     absl::StatusOr<bool> is_stored = IsStored(id);
     absl::StatusOr<std::optional<Place>> place = std::nullopt;
-    if (with_places) place = FindPlace(id);
+    if (places != Places::kNever) place = FindPlace(id);
     absl::StatusOr<std::optional<Recipe>> recipe = std::nullopt;
     if (is_stored.ok() && !*is_stored && place.ok() && !place->has_value()) {
       recipe = FindRecipe(id);
@@ -889,7 +930,7 @@ absl::Status Store::VerifyEach(
     Opened opened = {.objects = {},
                      .proved = proved,
                      .lost_hashes = lost_hashes,
-                     .with_places = with_places};
+                     .places = places};
     absl::Status status = Get(id, Care::kProve, {}, opened).status();
     RETURN_IF_ERROR(report(id, status));
     return status.ok();
@@ -926,10 +967,18 @@ absl::Status Store::VerifyEach(
 absl::Status Store::Restore(const ObjectId &id) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
+  absl::flat_hash_set<ObjectId> proved;
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                   MakeAgain(id, Care::kServe));
+                   MakeAgain(id, Care::kServe, proved, Places::kFirst));
   ASSIGN_OR_RETURN(TreeHasher::Tree written, WriteNew(*bytes));
-  if (written.id == id) return StoreNew(written);
+  if (written.id == id) {
+    RETURN_IF_ERROR(StoreNew(written));
+    // They were asked for now, so Free leaves them.
+    ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
+    if (!former.has_value()) return absl::OkStatus();
+    former->has_bytes = false;
+    return WriteFormer(*former);
+  }
   ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
   return WrongId(id, written.id,
                  recipe.has_value() ? SourceOf(*recipe) : "restored");
@@ -938,14 +987,364 @@ absl::Status Store::Restore(const ObjectId &id) {
 absl::Status Store::RemoveStored(const ObjectId &id) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
+  absl::flat_hash_set<ObjectId> proved;
+  RETURN_IF_ERROR(CompareStored(id, proved, Places::kFirst));
+  return Remove(kObjects, id);
+}
+
+absl::Status Store::CompareStored(const ObjectId &id,
+                                  absl::flat_hash_set<ObjectId> &proved,
+                                  Places places) const {
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
-                   MakeAgain(id, Care::kProve));
-  std::string path = PathOf(kObjects, id);
+                   MakeAgain(id, Care::kProve, proved, places));
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
-                   files_->Open(path, ReadFrom::kDisk));
-  RETURN_IF_ERROR(CheckSame(*stored, *rebuilt));
-  RETURN_IF_ERROR(bedrock::syscalls::unlinkat(directory_, path, 0));
-  return SyncDirectory(directory_, DirectoryOf(kObjects, id));
+                   files_->Open(PathOf(kObjects, id), ReadFrom::kDisk));
+  return CheckSame(*stored, *rebuilt);
+}
+
+absl::Status Store::AddRoot(const ObjectId &id, bool is_manifest) {
+  ASSIGN_OR_RETURN(bool is_there, IsStored(id));
+  if (!is_there) {
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+    ASSIGN_OR_RETURN(std::optional<Place> place, FindPlace(id));
+    if (!recipe.has_value() && !place.has_value()) {
+      return absl::NotFoundError(
+          absl::StrCat("The store does not have object ", id.Hex()));
+    }
+  }
+  ASSIGN_OR_RETURN(std::optional<Root> known, FindRoot(id));
+  Root root = {
+      .object = id,
+      .is_manifest = is_manifest || (known.has_value() && known->is_manifest)};
+  // Even if it is known: a run that was stopped may have written it and not
+  // waited until it was on the disk.
+  return WriteNote(kRoots, id, EncodeRoot(root));
+}
+
+absl::Status Store::RemoveRoot(const ObjectId &id) {
+  ASSIGN_OR_RETURN(std::optional<Root> root, FindRoot(id));
+  if (root.has_value()) return Remove(kRoots, id);
+  return absl::NotFoundError(absl::StrCat(
+      "The store was not asked to keep object ", id.Hex(), " for itself"));
+}
+
+absl::StatusOr<std::optional<Root>> Store::FindRoot(const ObjectId &id) const {
+  ASSIGN_OR_RETURN(std::optional<std::string> text,
+                   ReadNamed(kRoots, id, Care::kServe));
+  if (!text.has_value()) return std::nullopt;
+  ASSIGN_OR_RETURN(Root root, DecodeRoot(*text));
+  if (root.object == id) return root;
+  return absl::DataLossError(absl::StrCat("The root of object ", id.Hex(),
+                                          " is that of ", root.object.Hex()));
+}
+
+absl::StatusOr<std::optional<Former>> Store::FindFormer(
+    const ObjectId &id) const {
+  ASSIGN_OR_RETURN(std::optional<std::string> text,
+                   ReadNamed(kFormer, id, Care::kServe));
+  if (!text.has_value()) return std::nullopt;
+  ASSIGN_OR_RETURN(Former former, DecodeFormer(*text));
+  if (former.object == id) return former;
+  return absl::DataLossError(absl::StrCat("The former form of object ",
+                                          id.Hex(), " is that of ",
+                                          former.object.Hex()));
+}
+
+absl::StatusOr<std::vector<Root>> Store::Roots() const {
+  std::vector<ObjectId> ids;
+  RETURN_IF_ERROR(ListKind(kRoots, ids));
+  absl::c_sort(ids);
+  std::vector<Root> roots;
+  for (const ObjectId &id : ids) {
+    ASSIGN_OR_RETURN(std::optional<Root> root, FindRoot(id));
+    if (root.has_value()) roots.push_back(*root);
+  }
+  return roots;
+}
+
+absl::Status Store::AddNeeded(std::vector<ObjectId> next,
+                              absl::flat_hash_set<ObjectId> &needed) const {
+  while (!next.empty()) {
+    ObjectId id = next.back();
+    next.pop_back();
+    if (!needed.insert(id).second) continue;
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+    if (recipe.has_value())
+      absl::c_copy(recipe->inputs, std::back_inserter(next));
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::vector<ObjectId>> Store::AskedFor() const {
+  std::vector<ObjectId> first;
+  ASSIGN_OR_RETURN(std::vector<Root> roots, Roots());
+  for (const Root &root : roots) {
+    first.push_back(root.object);
+    if (!root.is_manifest) continue;
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, Get(root.object));
+    ASSIGN_OR_RETURN(std::unique_ptr<Manifest> manifest,
+                     Manifest::Open(std::move(bytes)));
+    RETURN_IF_ERROR(manifest->CheckWhole());
+    for (uint64_t inode = 1; inode <= manifest->inodes(); ++inode) {
+      ASSIGN_OR_RETURN(Manifest::Found found, manifest->Get(inode));
+      if (found.inode.content.has_value()) {
+        first.push_back(*found.inode.content);
+      }
+    }
+  }
+  return first;
+}
+
+absl::StatusOr<absl::flat_hash_set<ObjectId>> Store::Needed() const {
+  ASSIGN_OR_RETURN(std::vector<ObjectId> first, AskedFor());
+  absl::flat_hash_set<ObjectId> needed;
+  RETURN_IF_ERROR(AddNeeded(std::move(first), needed));
+  return needed;
+}
+
+absl::StatusOr<absl::flat_hash_set<ObjectId>> Store::OutsideFilesOf(
+    const std::vector<ObjectId> &inputs) const {
+  absl::flat_hash_set<ObjectId> outside;
+  absl::flat_hash_set<ObjectId> seen;
+  std::vector<ObjectId> next = inputs;
+  while (!next.empty()) {
+    ObjectId id = next.back();
+    next.pop_back();
+    if (!seen.insert(id).second) continue;
+    ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
+    if (is_stored) continue;
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+    if (recipe.has_value()) {
+      absl::c_copy(recipe->inputs, std::back_inserter(next));
+    } else {
+      outside.insert(id);
+    }
+  }
+  return outside;
+}
+
+absl::Status Store::NoteNeedless(const ObjectId &id) {
+  ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
+  if (is_stored) return absl::OkStatus();
+  absl::StatusOr<std::optional<Recipe>> recipe = FindRecipe(id);
+  if (!recipe.ok() || !recipe->has_value()) return absl::OkStatus();
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> outside =
+      OutsideFilesOf((*recipe)->inputs);
+  absl::StatusOr<std::optional<Former>> former = FindFormer(id);
+  if (!former.ok()) return absl::OkStatus();
+  // An older note may say of other bytes that they are needless.
+  return WriteFormer(
+      {.object = id,
+       .has_bytes = outside.ok() && outside->empty(),
+       .recipe = former->has_value() ? (*former)->recipe : std::nullopt});
+}
+
+absl::StatusOr<bool> Store::WouldNeedFiles(const Recipe &recipe) const {
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> outside,
+                   OutsideFilesOf(recipe.inputs));
+  if (outside.empty()) return false;
+  ASSIGN_OR_RETURN(bool is_stored, IsStored(recipe.object));
+  if (is_stored) return true;
+  ASSIGN_OR_RETURN(std::optional<Recipe> old, FindRecipe(recipe.object));
+  // Without either it is lost, or a file outside itself.
+  if (!old.has_value()) return false;
+  // If it needs one already, that may be gone, and the new one is as good.
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> before,
+                   OutsideFilesOf(old->inputs));
+  return before.empty();
+}
+
+absl::Status Store::NoteFormer(const Recipe &recipe) {
+  const ObjectId &id = recipe.object;
+  absl::StatusOr<std::optional<Recipe>> old = FindRecipe(id);
+  if (absl::IsDataLoss(old.status())) {
+    // Nothing is left of it. Whether its bytes were asked for is not known, so
+    // they stay.
+    return absl::OkStatus();
+  }
+  RETURN_IF_ERROR(old.status());
+  if (old->has_value()) {
+    Recipe same = recipe;
+    same.proved_by = (*old)->proved_by;
+    if (*old == same) return absl::OkStatus();
+  }
+  ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
+  absl::StatusOr<std::optional<Former>> before = FindFormer(id);
+  // The new one takes the place of a damaged one.
+  if (!absl::IsDataLoss(before.status())) RETURN_IF_ERROR(before.status());
+  bool had_bytes = before.ok() && before->has_value() && (*before)->has_bytes;
+  if (old->has_value() && before.ok() && before->has_value() &&
+      (*before)->recipe.has_value()) {
+    // If the present recipe lacks something, the one before it may not. That is
+    // so where Free was stopped while it removed what nobody had asked for.
+    ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> outside,
+                     OutsideFilesOf((*old)->inputs));
+    for (const ObjectId &file : outside) {
+      ASSIGN_OR_RETURN(std::optional<Place> place, FindGoodPlace(file));
+      if (!place.has_value()) old = (*before)->recipe;
+    }
+  }
+  return WriteFormer(
+      {.object = id,
+       .has_bytes = had_bytes || (is_stored && !old->has_value()),
+       .recipe = *std::move(old)});
+}
+
+absl::StatusOr<std::vector<Store::Spare>> Store::FindSpare() const {
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> needed, Needed());
+  return FindSpare(needed);
+}
+
+absl::StatusOr<std::vector<Store::Spare>> Store::FindSpare(
+    const absl::flat_hash_set<ObjectId> &needed) const {
+  std::vector<Spare> spares;
+  ASSIGN_OR_RETURN(std::vector<ObjectId> ids, List());
+  for (const ObjectId &id : ids) {
+    Spare spare = {.id = id, .is_needed = needed.contains(id)};
+    absl::StatusOr<struct stat> stat =
+        bedrock::syscalls::fstatat(directory_, PathOf(kObjects, id), 0);
+    if (stat.ok()) {
+      spare.size = static_cast<uint64_t>(stat->st_size);
+    } else {
+      RETURN_IF_ERROR(bedrock::OkIfErrno(stat.status(), ENOENT));
+    }
+    if (spare.is_needed) {
+      if (!stat.ok()) continue;
+      ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
+      ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+      if (!former.has_value() || !former->has_bytes || !recipe.has_value()) {
+        continue;
+      }
+      // What the recipe needs may have changed since the note, when nobody had
+      // asked for the object and Free was stopped while it removed that.
+      ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> outside,
+                       OutsideFilesOf(recipe->inputs));
+      if (!outside.empty()) continue;
+    }
+    spares.push_back(spare);
+  }
+  return spares;
+}
+
+absl::Status Store::ProveWithoutFormer(
+    const ObjectId &id, absl::flat_hash_set<ObjectId> &proved) const {
+  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+  ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
+  if (is_stored && recipe.has_value()) {
+    return CompareStored(id, proved, Places::kLast);
+  }
+  if (is_stored) {
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
+                     OpenNamed(kObjects, id, Care::kProve));
+    return HashesOf(*stored, id, "its stored bytes are damaged").status();
+  }
+  return MakeAgain(id, Care::kProve, proved, Places::kLast).status();
+}
+
+absl::Status Store::Free(absl::FunctionRef<absl::Status(
+                             const Spare &spare, const absl::Status &status)>
+                             report) {
+  kept_.Clear();
+  absl::Cleanup clear = [&] { kept_.Clear(); };
+  // A run that took a mark away and was stopped did not wait until it was gone.
+  // It must not come back once what it is of has been removed.
+  ASSIGN_OR_RETURN(std::vector<std::string> starts,
+                   NamesIn(directory_, kRoots));
+  for (const std::string &start : starts) {
+    RETURN_IF_ERROR(
+        SyncDirectory(directory_, absl::StrCat(kRoots, "/", start)));
+  }
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> needed, Needed());
+  std::vector<ObjectId> ids;
+  RETURN_IF_ERROR(ListKind(kFormer, ids));
+  // By the first input, so that what several are made from is made once.
+  std::vector<std::pair<ObjectId, ObjectId>> noted;
+  for (const ObjectId &id : ids) {
+    // An error is found once more below, if the object is needed.
+    absl::StatusOr<std::optional<Recipe>> recipe = FindRecipe(id);
+    bool has_input =
+        recipe.ok() && recipe->has_value() && !(*recipe)->inputs.empty();
+    noted.emplace_back(has_input ? (*recipe)->inputs[0] : ObjectId(), id);
+  }
+  absl::c_sort(noted);
+
+  absl::flat_hash_set<ObjectId> proved;
+  absl::flat_hash_set<ObjectId> may_go;
+  absl::flat_hash_set<ObjectId> done;
+  // What a failed one needs may have former forms too.
+  for (bool is_more = true; is_more;) {
+    is_more = false;
+    for (const auto &[input, id] : noted) {
+      if (!needed.contains(id) || !done.insert(id).second) continue;
+      is_more = true;
+      absl::Status status = ProveWithoutFormer(id, proved);
+      if (status.ok()) {
+        may_go.insert(id);
+        continue;
+      }
+      ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
+      if (former.has_value() && former->recipe.has_value()) {
+        RETURN_IF_ERROR(AddNeeded(former->recipe->inputs, needed));
+      }
+      RETURN_IF_ERROR(report({.id = id, .is_needed = true}, status));
+    }
+  }
+  kept_.Clear();
+  RETURN_IF_ERROR(CheckClosed(needed));
+
+  ASSIGN_OR_RETURN(std::vector<Spare> spares, FindSpare(needed));
+  for (const Spare &spare : spares) {
+    if (spare.is_needed) {
+      if (!may_go.contains(spare.id)) continue;
+      RETURN_IF_ERROR(Remove(kObjects, spare.id));
+    } else {
+      for (std::string_view kind :
+           {kFormer, kRecipes, kPlaces, kObjects, kHashes}) {
+        RETURN_IF_ERROR(Remove(kind, spare.id));
+      }
+    }
+    RETURN_IF_ERROR(report(spare, absl::OkStatus()));
+  }
+  // Last, as they say whose bytes are to go.
+  for (const ObjectId &id : may_go) RETURN_IF_ERROR(Remove(kFormer, id));
+  return absl::OkStatus();
+}
+
+absl::Status Store::CheckClosed(
+    const absl::flat_hash_set<ObjectId> &needed) const {
+  ASSIGN_OR_RETURN(std::vector<ObjectId> asked_for, AskedFor());
+  if (!absl::c_all_of(
+          asked_for, [&](const ObjectId &id) { return needed.contains(id); })) {
+    return absl::InternalError("What was asked for would be removed");
+  }
+  for (const ObjectId &id : needed) {
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+    if (recipe.has_value() &&
+        !absl::c_all_of(recipe->inputs, [&](const ObjectId &input) {
+          return needed.contains(input);
+        })) {
+      return absl::InternalError(
+          absl::StrCat("What object ", id.Hex(), " is made from would go"));
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::map<std::pair<std::string, uint32_t>, uint64_t>>
+Store::FunctionsInUse() const {
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> needed, Needed());
+  std::map<std::pair<std::string, uint32_t>, uint64_t> uses;
+  for (const ObjectId &id : needed) {
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
+    if (recipe.has_value()) ++uses[{recipe->function, recipe->version}];
+  }
+  return uses;
+}
+
+bool Store::Knows(std::string_view function, uint32_t version) const {
+  return absl::c_any_of(functions_, [&](const auto &candidate) {
+    return candidate->name() == function && candidate->version() == version;
+  });
 }
 
 }  // namespace refold

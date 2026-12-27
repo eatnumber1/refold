@@ -220,6 +220,9 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
   TextBytes manifest(std::move(text));
   ASSIGN_OR_RETURN(ingested.manifest,
                    options.dry_run ? IdOf(manifest) : store.Put(manifest));
+  if (!options.dry_run) {
+    RETURN_IF_ERROR(store.AddRoot(ingested.manifest, /*is_manifest=*/true));
+  }
 
   for (const ObjectId &id : found) {
     ++ingested.archives[index.ArchiveOf(id)].files;

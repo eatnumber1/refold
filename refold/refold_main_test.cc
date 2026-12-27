@@ -351,6 +351,12 @@ TEST_F(RefoldTest, RecompressesAZipAndGivesItBack) {
                     HasSubstr("\"rebuilt_members\":2,")));
   ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
   EXPECT_TRUE(cat.output == zip);
+  // It is what was asked for.
+  ASSERT_OK_AND_ASSIGN(Result gc, Refold({"--delete", "gc"}));
+  EXPECT_EQ(gc.status, 0);
+  EXPECT_THAT(gc.output, Not(HasSubstr(id.Hex())));
+  ASSERT_OK_AND_ASSIGN(cat, Refold({"cat", id.Hex()}));
+  EXPECT_TRUE(cat.output == zip);
   // A zip is known by its bytes, and not by its name.
   ASSERT_OK_AND_ASSIGN(result,
                        Refold({"recompress", "refold/testonly/text.txt"}));
@@ -383,10 +389,92 @@ INDEX 01 00:00:00
                     HasSubstr("\"missing\":[]")));
 }
 
+TEST_F(RefoldTest, RemovesOnlyWhatNothingNeeds) {
+  ASSERT_NO_FATAL_FAILURE(CommitAJoin());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory("some bytes")));
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File("some bytes")}));
+  EXPECT_EQ(put.status, 0);
+  std::string tree = absl::StrCat(root_, "/tree");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "in a tree"), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId in_tree, IdOf(*InMemory("in a tree")));
+  ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+
+  // Nobody asked for the join. A listing removes nothing.
+  const auto kIsListed =
+      AllOf(HasSubstr(absl::StrCat("{\"object\":\"", part_,
+                                   "\",\"needed\":false,\"size\":3}\n")),
+            HasSubstr(whole_), Not(HasSubstr(id.Hex())),
+            Not(HasSubstr(in_tree.Hex())));
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_OK_AND_ASSIGN(Result gc, Refold({"gc"}));
+    EXPECT_EQ(gc.status, 0);
+    EXPECT_THAT(gc.output, kIsListed);
+    EXPECT_THAT(gc.output,
+                testing::EndsWith("{\"deleted\":false,\"size\":6}\n"));
+  }
+  ASSERT_OK_AND_ASSIGN(Result gc, Refold({"--dry_run", "--delete", "gc"}));
+  EXPECT_THAT(gc.output, HasSubstr("\"deleted\":false"));
+  ASSERT_OK_AND_ASSIGN(gc, Refold({"--delete", "gc"}));
+  EXPECT_EQ(gc.status, 0);
+  EXPECT_THAT(gc.output, kIsListed);
+  EXPECT_THAT(gc.output, testing::EndsWith("{\"deleted\":true,\"size\":6}\n"));
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", whole_}));
+  EXPECT_EQ(cat.status, 1);
+  ASSERT_OK_AND_ASSIGN(cat, Refold({"cat", in_tree.Hex()}));
+  EXPECT_EQ(cat.output, "in a tree");
+
+  ASSERT_OK_AND_ASSIGN(Result forget,
+                       Refold({"--dry_run", "forget", id.Hex()}));
+  EXPECT_EQ(forget.status, 0);
+  ASSERT_OK_AND_ASSIGN(gc, Refold({"gc"}));
+  EXPECT_THAT(gc.output, Not(HasSubstr(id.Hex())));
+  ASSERT_OK_AND_ASSIGN(forget, Refold({"forget", id.Hex()}));
+  EXPECT_EQ(forget.status, 0);
+  ASSERT_OK_AND_ASSIGN(gc, Refold({"gc"}));
+  EXPECT_THAT(gc.output, HasSubstr(id.Hex()));
+  ASSERT_OK_AND_ASSIGN(forget, Refold({"forget", id.Hex()}));
+  EXPECT_EQ(forget.status, 1);
+}
+
+TEST_F(RefoldTest, RemovesNothingWhileAnotherHasTheStore) {
+  ASSERT_NO_FATAL_FAILURE(CommitAJoin());
+  {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
+    ASSERT_OK_AND_ASSIGN(Result gc, Refold({"--delete", "gc"}));
+    EXPECT_EQ(gc.status, 2);
+    EXPECT_EQ(gc.output, "");
+  }
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", whole_}));
+  EXPECT_EQ(cat.output, "abcdef");
+}
+
+TEST_F(RefoldTest, ListsTheFunctionsThatTheStoreNeeds) {
+  const std::string kDisc = root_ + "/disc";
+  ASSERT_THAT(bedrock::syscalls::mkdir(kDisc, 0700), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(kDisc + "/1.bin",
+                                         std::string(100 * 2352, 'a')),
+              IsOk());
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(kDisc + "/a.cue",
+                                 "FILE \"1.bin\" BINARY\nTRACK 01 MODE1/2352\n"
+                                 "INDEX 01 00:00:00\n"),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kDisc + "/a.cue"}));
+  EXPECT_EQ(result.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result functions, Refold({"functions"}));
+  EXPECT_EQ(functions.status, 0);
+  EXPECT_EQ(functions.output,
+            "{\"function\":\"chd-image\",\"version\":1,\"objects\":1,"
+            "\"known\":true}\n");
+}
+
 TEST_F(RefoldTest, SaysWhenItIsNotUnderstood) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   for (const std::vector<std::string> &arguments :
-       {std::vector<std::string>{}, {"tidy"}, {"cat"}}) {
+       {std::vector<std::string>{}, {"tidy"}, {"cat"}, {"gc", "all"}}) {
     ASSERT_OK_AND_ASSIGN(Result result, Refold(arguments));
     EXPECT_EQ(result.status, 2);
   }

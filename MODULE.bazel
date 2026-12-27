@@ -58,6 +58,15 @@ http_archive = use_repo_rule(
     "http_archive",
 )
 
+# A stronger compressor than LZMA, to measure (third_party/zpaq/README.md).
+http_archive(
+    name = "zpaq",
+    build_file = "//third_party/zpaq:BUILD.zpaq",
+    sha256 = "64280d86cd38ad5ebc1c6415b17eb09ee292078d772176b90e16287687191efe",
+    strip_prefix = "zpaq-7.15",
+    urls = ["https://github.com/zpaq/zpaq/archive/refs/tags/7.15.tar.gz"],
+)
+
 # The LZMA SDK's C decoders and 7z container parser, from 7-Zip's source
 # release (third_party/lzma_sdk/README.md).
 http_archive(

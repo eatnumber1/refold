@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The library of zpaq 7.15.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "zpaq",
+    srcs = ["libzpaq.cpp"],
+    hdrs = ["libzpaq.h"],
+    # It catches what its callers' readers and writers throw.
+    copts = ["-fexceptions"],
+    includes = ["."],
+    local_defines = ["unix"],
+    visibility = ["//visibility:public"],
+)

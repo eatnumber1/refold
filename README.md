@@ -42,12 +42,13 @@ nice -n 19 ionice -c3 bazel-bin/refold/measure_7z \
 -print0` writes them. They can also be arguments. A directory is searched for
 names that end in `.7z`, `.zip`, `.rar` or `.tar`. The volumes of a rar archive
 have to be given together, with `--sets_from`: one that is given alone is not
-unpacked. The other options:
+unpacked. That list also takes [loose CD images](#loose-cd-images). The other
+options:
 
 | option | default | |
 |---|---|---|
 | `--spacing` | `4MiB,16MiB,32MiB,64MiB,128MiB,256MiB,1GiB` | distances between checkpoints |
-| `--sets_from` | | a file of archives in several volumes: the path of each volume ended by a NUL byte, in any order, and each archive by one more |
+| `--sets_from` | | a file of archives in several volumes and of loose CD images: the path of each file ended by a NUL byte, in any order, and each set of files by one more |
 | `--jobs` | 1 | archives measured at the same time |
 | `--memory` | `4GiB` | about the most that all jobs take together; a block that needs more is not measured |
 | `--spool_dir` | `/var/tmp` | where archives inside archives are copied to |
@@ -131,6 +132,34 @@ An archive's `content_id` depends on every byte of the file, so that two copies
 have the same one. It is the BLAKE3 of the BLAKE3 hashes of its packed streams
 and of its headers, and not that of the file: a block may have several streams,
 which are read side by side. It is missing if a block could not be measured.
+
+### Loose CD images
+
+A CD image that is in no archive is given with `--sets_from`, as the set of its
+sheet (`.cue`, `.gdi` or `.ccd`) and all the files that the sheet names. They may
+be in different directories. A set is taken for a CD image if a name in it ends
+in one of these, or in `.bin`, `.img` or `.iso`, so an image without a sheet can
+be a set too. A directory is not searched for them. If an image has several
+sheets, they belong in one set, as each set is read by itself. The first of them,
+by name, that says something of a file is taken for it. Of two files with one
+name, a sheet means the one in its own directory.
+
+Each file is read once, but for the sheet and the headers of a WAVE file. The
+record of the set has its `sheets`: how many tracks of each kind, files that are
+missing, sessions, and the sectors of gaps that are in no file, or the `reason`
+why a sheet was not understood. If a sheet cannot be read, nothing of its set is
+until a run can. Each file has a `block` line, whose record has
+the file's name as `loose_file`, its size, BLAKE3 hash and type, and:
+
+- `cd_image` if its sectors are raw, by the word of the sheet or its front, or by
+  its name and size if no sheet says what it is.
+- `may_have_subchannels` if each sector may be followed by subchannel data, by
+  the word of the sheet or by its name and size. It is not scanned.
+- `samples` for a WAVE file with the samples of a CD: where they are. Its
+  `cd_image` counts them alone.
+- `subchannel` for a `.sub` file: how many bytes it takes as refold stores it.
+
+The summary has a part of its own for them, and names no file there either.
 
 ### Cost of a run
 

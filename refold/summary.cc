@@ -72,14 +72,90 @@ Summary::Summary(std::span<const uint64_t> spacings) {
   }
 }
 
-void Summary::AddArchive(const Json &archive) { AddArchiveTo(given_, archive); }
+void Summary::AddArchive(const Json &archive) {
+  last_is_unfinished_ = archive.is_null();
+  if (TextIn(archive, "format") == "loose CD image") {
+    AddLooseSet(archive);
+  } else {
+    AddArchiveTo(given_, archive);
+  }
+}
 
-void Summary::AddBlock(const Json &block) { AddBlockTo(given_, block); }
+void Summary::AddBlock(const Json &block) {
+  if (block.contains("loose_file")) {
+    if (last_is_unfinished_) {
+      // Only its files tell that it is no archive.
+      --given_.archives;
+      --given_.unfinished;
+      ++loose_.sets;
+      ++loose_.unfinished;
+      last_is_unfinished_ = false;
+    }
+    AddLooseFile(block);
+  } else {
+    AddBlockTo(given_, block);
+  }
+}
 
 bool Summary::is_complete() const {
   return given_.unfinished == 0 && given_.failures.empty() &&
          nested_.failures.empty() && given_.cd.failed == 0 &&
-         nested_.cd.failed == 0;
+         nested_.cd.failed == 0 && loose_.failures.empty() &&
+         loose_.unfinished == 0 && loose_.cd.failed == 0;
+}
+
+void Summary::AddLooseSet(const Json &set) {
+  ++loose_.sets;
+  if (Has(set, "reason")) ++loose_.failures[TextIn(set, "reason")].second;
+  Json sheets = set.value("sheets", Json());
+  if (sheets.is_array() && sheets.empty()) ++loose_.without_sheet;
+  for (const Json &sheet : sheets) {
+    ++loose_.sheets[TextIn(sheet, "type")];
+    if (Has(sheet, "reason")) {
+      ++loose_.failures[TextIn(sheet, "reason")].first;
+      continue;
+    }
+    if (NumberIn(sheet, "missing_files") > 0) {
+      ++loose_.sheets_with_missing_files;
+    }
+    if (Has(sheet, "subchannel_file")) ++loose_.sheets_with_subchannel_file;
+    if (NumberIn(sheet, "sessions") > 1) ++loose_.of_several_sessions;
+    Json tracks = sheet.value("tracks", Json::object());
+    for (const auto &[type, count] : tracks.items()) {
+      loose_.tracks[type] += NumberIn(tracks, type);
+    }
+  }
+}
+
+void Summary::AddLooseFile(const Json &file) {
+  if (Has(file, "reason")) {
+    ++loose_.failures[TextIn(file, "reason")].second;
+    return;
+  }
+  uint64_t size = NumberIn(file, "size");
+  for (Count *count :
+       {&loose_.files,
+        &loose_.types[{TextIn(file, "kind"), TextIn(file, "type")}]}) {
+    ++count->number;
+    count->bytes += size;
+  }
+  if (file.contains("samples")) ++loose_.with_samples;
+  if (auto image = file.find("cd_image"); image != file.end()) {
+    AddCdImage(loose_.cd, *image);
+  }
+  if (Has(file, "may_have_subchannels")) ++loose_.cd.maybe;
+  auto subchannel = file.find("subchannel");
+  if (subchannel == file.end()) return;
+  if (Has(*subchannel, "reason")) {
+    ++loose_
+          .failures[absl::StrCat("subchannel data: ",
+                                 TextIn(*subchannel, "reason"))]
+          .second;
+    return;
+  }
+  ++loose_.subchannels.number;
+  loose_.subchannels.bytes += size;
+  loose_.packed_subchannels += NumberIn(*subchannel, "packed");
 }
 
 void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
@@ -294,8 +370,7 @@ void Summary::CountMembers(Totals &totals, const Json &type, uint64_t size_bits,
   }
 }
 
-void Summary::AddCdImage(Totals &totals, const Json &image) {
-  CdTotals &cd = totals.cd;
+void Summary::AddCdImage(CdTotals &cd, const Json &image) {
   if (Has(image, "reason")) {
     ++cd.failed;
     return;
@@ -336,7 +411,7 @@ void Summary::AddMember(Totals &totals, const Json &member) {
   CountMembers(totals, member, static_cast<uint64_t>(std::bit_width(size)),
                {.number = 1, .bytes = size});
   if (auto image = member.find("cd_image"); image != member.end()) {
-    AddCdImage(totals, *image);
+    AddCdImage(totals.cd, *image);
   }
   if (Has(member, "may_have_subchannels")) ++totals.cd.maybe;
   auto archive = member.find("archive");
@@ -345,14 +420,68 @@ void Summary::AddMember(Totals &totals, const Json &member) {
 }
 
 std::string Summary::Markdown() const {
-  std::string out =
-      absl::StrCat("# Survey of archives\n\n", MarkdownOf(given_));
+  std::string out;
+  if (given_.archives > 0 || loose_.sets == 0) {
+    out = absl::StrCat("# Survey of archives\n\n", MarkdownOf(given_));
+  }
   if (nested_.archives > 0) {
     absl::StrAppend(&out,
                     "\n# Archives inside them, however deep\n\n"
                     "The tables above count each as one member.\n\n",
                     MarkdownOf(nested_));
   }
+  if (loose_.sets > 0) {
+    absl::StrAppend(&out, out.empty() ? "" : "\n", LooseMarkdown());
+  }
+  return out;
+}
+
+std::string Summary::LooseMarkdown() const {
+  std::string out = absl::StrFormat(
+      "# Loose CD images\n\n"
+      "%d sets of files, %d files, %s MiB. They are not in the tables above.\n",
+      loose_.sets, loose_.files.number, Mebibytes(loose_.files.bytes));
+  if (loose_.unfinished > 0) {
+    absl::StrAppendFormat(&out,
+                          "\n%d of the sets are not finished; their finished "
+                          "files are counted.\n",
+                          loose_.unfinished);
+  }
+  if (!loose_.failures.empty()) {
+    absl::StrAppend(&out, "\n## Not understood or not read\n\n",
+                    Head("reason", "sheets", "sets or files"));
+    for (const auto &[reason, count] : loose_.failures) {
+      absl::StrAppend(&out, Row(reason, count.first, count.second));
+    }
+  }
+  absl::StrAppend(&out, "\n## Sheets\n\n", Head("what", "number"));
+  for (const auto &[type, count] : loose_.sheets) {
+    absl::StrAppend(&out, Row(absl::StrCat(".", type), count));
+  }
+  absl::StrAppend(
+      &out, Row("sets without one", loose_.without_sheet),
+      Row("that name a file that was not given",
+          loose_.sheets_with_missing_files),
+      Row("of several sessions", loose_.of_several_sessions),
+      Row("with a subchannel file", loose_.sheets_with_subchannel_file), "\n",
+      Head("tracks, and bytes of a sector", "number"));
+  for (const auto &[type, count] : loose_.tracks) {
+    absl::StrAppend(&out, Row(type, count));
+  }
+  absl::StrAppend(&out, "\n## Files by type\n\n",
+                  Head("kind", "type", "files", "MiB"));
+  for (const auto &[type, count] : loose_.types) {
+    absl::StrAppend(&out, Row(type.first, type.second, count.number,
+                              Mebibytes(count.bytes)));
+  }
+  absl::StrAppend(
+      &out, "\n", Head("what", "number"),
+      Row("audio files with the samples of a CD", loose_.with_samples),
+      Row("subchannel files", loose_.subchannels.number),
+      Row("subchannel MiB", Mebibytes(loose_.subchannels.bytes)),
+      Row("subchannel data as refold stores it, of before",
+          Percent(loose_.packed_subchannels, loose_.subchannels.bytes)),
+      CdMarkdown(loose_.cd));
   return out;
 }
 

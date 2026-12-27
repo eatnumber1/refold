@@ -313,6 +313,96 @@ TEST(Measure7zTest, OrdersVolumesByTheNumbersInTheirNames) {
                     HasSubstr("| other volumes not given | 1 | 0 |")));
 }
 
+TEST(Measure7zTest, SurveysLooseCdImages) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  constexpr std::string_view kNul("\0", 1);
+  constexpr std::string_view kDiscs = "refold/testonly/discs/";
+  // One file twice, and two sets.
+  std::string sets = absl::StrCat(
+      kDiscs, "redump.cue", kNul, kDiscs, "gd_4.raw", kNul, kDiscs, "gd_1.bin",
+      kNul, kDiscs, "gd_2.raw", kNul, kDiscs, "gd_3.bin", kNul, kDiscs,
+      "gd_5.bin", kNul, kDiscs, "gd_1.bin", kNul, kNul);
+  absl::StrAppend(&sets, kDiscs, "clone.img", kNul, kDiscs, "clone.ccd", kNul,
+                  kDiscs, "clone.sub", kNul, kNul);
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string records = absl::StrCat(directory, "/out.json");
+  std::string json = absl::StrCat("--json=", records);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({from, json}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0) << run.output;
+  EXPECT_THAT(
+      run.output,
+      AllOf(HasSubstr("2 sets of files, 9 files,"), HasSubstr("| .ccd | 1 |"),
+            HasSubstr("| .cue | 1 |"), HasSubstr("| raw images | 6 |"),
+            HasSubstr("| subchannel files | 1 |"),
+            HasSubstr("| audio, 2352 | 4 |"), Not(HasSubstr("clone")),
+            Not(HasSubstr("gd_")), Not(HasSubstr("# Survey of archives"))));
+  // The next run has nothing left to read.
+  ASSERT_OK_AND_ASSIGN(std::string before, bedrock::ReadFileToString(records));
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun again, Measure7z({from, json}));
+  EXPECT_THAT(again.output, HasSubstr("2 sets of files, 9 files,"));
+  ASSERT_OK_AND_ASSIGN(std::string after, bedrock::ReadFileToString(records));
+  EXPECT_EQ(after, before);
+}
+
+TEST(Measure7zTest, TakesOnlySetsForLooseCdImages) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  ASSERT_OK_AND_ASSIGN(std::string archive,
+                       bedrock::ReadFileToString(TestFilePath("delta.7z")));
+  std::string path = absl::StrCat(directory, "/a.bin");
+  ASSERT_THAT(bedrock::WriteStringToFile(path, archive), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({path}));
+  EXPECT_THAT(run.output, HasSubstr("1 archives, "));
+  EXPECT_THAT(run.output, Not(HasSubstr("# Loose CD images")));
+}
+
+TEST(Measure7zTest, KeepsSetsOfOneCdImageApart) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  constexpr std::string_view kNul("\0", 1);
+  // The names with a number are equal as numbers, and the first set has one of
+  // them twice. The third set has a file that is not there.
+  std::vector<std::vector<std::string>> sets = {
+      {"x1.bin", "x01.bin", "x1.bin", "y.cue"},
+      {"x1.bin", "x01.bin", "z.cue"},
+      {"x1.bin", "nowhere.cue"}};
+  std::string text;
+  for (const std::vector<std::string> &set : sets) {
+    for (const std::string &name : set) {
+      std::string path = absl::StrCat(directory, "/", name);
+      if (name != "nowhere.cue") {
+        ASSERT_THAT(bedrock::WriteStringToFile(path, name), IsOk());
+      }
+      absl::StrAppend(&text, path, kNul);
+    }
+    absl::StrAppend(&text, kNul);
+  }
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, text), IsOk());
+  std::string records = absl::StrCat(directory, "/out.json");
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", records);
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({from, json}));
+  EXPECT_THAT(run.output, AllOf(HasSubstr("3 sets of files, 6 files,"),
+                                Not(HasSubstr("# Survey of archives"))));
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun again, Measure7z({from, json}));
+  EXPECT_THAT(again.output, HasSubstr("3 sets of files, 6 files,"));
+  // The next run read none of the files again.
+  ASSERT_OK_AND_ASSIGN(std::string lines, bedrock::ReadFileToString(records));
+  std::vector<std::string_view> blocks =
+      absl::StrSplit(lines, "\"loose_file\"");
+  EXPECT_EQ(blocks.size(), 1 + 6);
+}
+
 TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
   constexpr int kOpenFiles = RLIMIT_NOFILE;
   ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,

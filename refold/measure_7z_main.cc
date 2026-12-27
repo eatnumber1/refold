@@ -37,16 +37,19 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "bedrock/escape.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/subprocess.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/termination_signals.h"
 #include "refold/archive_paths.h"
+#include "refold/hash.h"
 #include "refold/journal.h"
 #include "refold/measure.h"
 #include "refold/memory_budget.h"
 #include "refold/summary.h"
 #include "refold/survey.h"
+#include "refold/survey_disc.h"
 
 ABSL_FLAG(std::vector<std::string>, spacing,
           std::vector<std::string>({"4MiB", "16MiB", "32MiB", "64MiB", "128MiB",
@@ -58,8 +61,9 @@ ABSL_FLAG(std::string, json, "",
 ABSL_FLAG(std::string, paths_from, "",
           "a file of more archives and directories, each path ended by a NUL");
 ABSL_FLAG(std::string, sets_from, "",
-          "a file of rar archives in several volumes: the path of each volume "
-          "ended by a NUL, and each archive by one more");
+          "a file of rar archives in several volumes and of loose CD images: "
+          "the path of each volume, or of each sheet and image, ended by a "
+          "NUL, and each set of them by one more");
 ABSL_FLAG(int, jobs, 1, "how many archives to measure at the same time");
 ABSL_FLAG(std::string, memory, "4GiB",
           "about how much memory all the jobs may take together");
@@ -82,7 +86,7 @@ struct Settings {
   uint64_t spool_limit = 0;
   size_t jobs = 1;
   std::vector<std::string> paths;
-  // The volumes of one archive each.
+  // The volumes of one archive each, or the files of one CD image.
   std::vector<std::vector<std::string>> sets;
 };
 
@@ -164,8 +168,13 @@ absl::StatusOr<Settings> ReadSettings(std::span<char *const> arguments) {
       // directories do not matter: they may be on different disks.
       absl::c_stable_sort(volumes,
                           [](const std::string &a, const std::string &b) {
-                            return IsBefore(BaseName(a), BaseName(b));
+                            if (IsBefore(BaseName(a), BaseName(b))) return true;
+                            if (IsBefore(BaseName(b), BaseName(a)))
+                              return false;
+                            return a < b;
                           });
+      auto twice = std::ranges::unique(volumes);
+      volumes.erase(twice.begin(), twice.end());
       settings.sets.push_back(std::move(volumes));
     }
   }
@@ -221,7 +230,8 @@ class Run {
       while (!stop_.IsSet()) {
         size_t index = next.fetch_add(1);
         if (index >= archives.size()) return;
-        absl::Status status = MeasureOne(archives[index]);
+        absl::Status status =
+            MeasureOne(archives[index], index < settings.sets.size());
         if (absl::IsCancelled(status)) return;
         if (!status.ok()) {
           absl::MutexLock lock(mutex_);
@@ -244,12 +254,29 @@ class Run {
  private:
   // The archive goes by the name of its first volume, but not by that alone:
   // the volume may have a record of its own.
-  absl::Status MeasureOne(std::span<const std::string> volumes) {
+  absl::Status MeasureOne(std::span<const std::string> volumes, bool is_set) {
     FileVersion version = {.path = bedrock::EscapeBytes(volumes.front())};
     if (volumes.size() > 1) {
       absl::StrAppend(&version.path, " and ", volumes.size() - 1,
                       " more volumes");
     }
+    bool is_disc = is_set && absl::c_any_of(volumes, [](std::string_view path) {
+                     return IsNamedLikeDiscFile(BaseName(path));
+                   });
+    if (is_disc) {
+      // One image may be in several sets, each with another sheet.
+      Blake3 paths;
+      for (const std::string &path : volumes) {
+        paths.Update(bedrock::BlobOf(path));
+        paths.Update(bedrock::BlobOf(std::string_view("\0", 1)));
+      }
+      absl::StrAppend(&version.path, " (", paths.Hex(), ")");
+    }
+    auto add_failure = [&](const absl::Status &status) {
+      Json record = FailureRecord(status);
+      if (is_disc) record["format"] = kLooseFormat;
+      return journal_.AddFailure(version.path, record);
+    };
     std::vector<bedrock::FileDescriptor> files;
     for (const std::string &path : volumes) {
       absl::StatusOr<bedrock::FileDescriptor> file =
@@ -257,13 +284,11 @@ class Run {
           bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
                                     O_RDONLY | O_NONBLOCK);
       if (!file.ok()) {
-        return journal_.AddFailure(version.path, FailureRecord(file.status()));
+        return add_failure(file.status());
       }
       ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(*file));
       if (!S_ISREG(stat.st_mode)) {
-        return journal_.AddFailure(
-            version.path,
-            FailureRecord(absl::InvalidArgumentError("Not a regular file")));
+        return add_failure(absl::InvalidArgumentError("Not a regular file"));
       }
       version.size += static_cast<uint64_t>(stat.st_size);
       int64_t modified_ns =
@@ -276,19 +301,28 @@ class Run {
     std::vector<const bedrock::FileDescriptor *> pointers;
     for (const bedrock::FileDescriptor &file : files) pointers.push_back(&file);
     if (journal_.IsFinished(version)) return absl::OkStatus();
-    ASSIGN_OR_RETURN(
-        Json record,
-        SurveyVolumes(
-            pointers, options_,
-            {.find_block =
-                 [&](size_t block) {
-                   // One that cannot be read is measured again.
-                   return journal_.FindBlock(version, block).value_or(Json());
-                 },
-             .on_block =
-                 [&](size_t block, const Json &one) {
-                   return journal_.AddBlock(version, block, one);
-                 }}));
+    auto find_block = [&](size_t block) {
+      // One that cannot be read is measured again.
+      return journal_.FindBlock(version, block).value_or(Json());
+    };
+    auto on_block = [&](size_t block, const Json &one) {
+      return journal_.AddBlock(version, block, one);
+    };
+    SurveyCallbacks callbacks = {.find_block = find_block,
+                                 .on_block = on_block};
+    if (is_disc) {
+      std::vector<LooseFile> loose;
+      for (size_t i = 0; i < volumes.size(); ++i) {
+        std::string_view name = BaseName(volumes[i]);
+        loose.push_back(
+            {.directory = volumes[i].substr(0, volumes[i].size() - name.size()),
+             .name = std::string(name),
+             .file = pointers[i]});
+      }
+      ASSIGN_OR_RETURN(Json record, SurveyDisc(loose, options_, callbacks));
+      return journal_.AddArchive(version, record);
+    }
+    ASSIGN_OR_RETURN(Json record, SurveyVolumes(pointers, options_, callbacks));
     return journal_.AddArchive(version, record);
   }
 
@@ -372,7 +406,7 @@ int Main(std::span<char *const> arguments) {
 
 int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
-      "surveys 7z, zip, rar and tar archives\n"
+      "surveys 7z, zip, rar and tar archives and loose CD images\n"
       "usage: measure_7z [--json=FILE] [--paths_from=FILE] [--jobs=N] "
       "[--sets_from=FILE] [--memory=SIZE] [--spacing=SIZE,...] "
       "[ARCHIVE_OR_DIRECTORY...]");

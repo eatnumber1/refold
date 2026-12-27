@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//third_party/debian:guest_rootfs.bzl", "guest_rootfs")
+load(":packages.bzl", "debian_tar")
+load(":pc.bzl", "dos_run")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//refold:__subpackages__"],
+)
+
+# The time of the packages' snapshot (MODULE.bazel).
+_EPOCH = 1791275242
+
+debian_tar(
+    name = "dos_packages",
+    packages = "@dos_packages//:packages",
+)
+
+guest_rootfs(
+    name = "dos",
+    epoch = _EPOCH,
+    packages = ":dos_packages",
+    size = "1500M",
+)
+
+# PKZIP's switches for the most, the usual, fast and the fastest compression,
+# and for none.
+_LEVELS = [
+    "-ex",
+    "-en",
+    "-ef",
+    "-es",
+    "-e0",
+]
+
+# A zip for each level of PKZIP.
+dos_run(
+    name = "pkzip_zips",
+    commands = [
+        "PKZIP %s PKZIP_%s.ZIP TEXT.TXT NOISE.BIN" % (switch, switch[2:].upper())
+        for switch in _LEVELS
+    ],
+    files = {
+        "NOISE.BIN": "//refold/testonly:noise.bin",
+        "PKZIP.EXE": "@pkzip//:PKZIP.EXE",
+        "TEXT.TXT": "//refold/testonly:text.txt",
+    },
+    outs = [
+        "PKZIP_%s.ZIP" % switch[2:].upper()
+        for switch in _LEVELS
+    ],
+)

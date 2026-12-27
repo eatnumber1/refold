@@ -17,6 +17,18 @@ HostPrograms = provider(
 # with another name is not seen: a rule can't read a file.
 _SCRIPTS = ("bash", "pl", "py", "sh")
 
+# Packs the scripts that a guest of bedrock's guest_run runs. It only reads them,
+# and the shell that runs them is the guest's.
+_GUEST_SCRIPTS = Label("@bedrock//test/qemu:make_scripts_archive")
+
+def _packed_for_a_guest(ctx):
+    """The names of the attributes whose scripts no program of the host runs."""
+    program = getattr(ctx.rule.attr, "program", None)
+    if (ctx.rule.kind == "run_program" and type(program) == "Target" and
+        program.label == _GUEST_SCRIPTS):
+        return ["srcs"]
+    return []
+
 def _found(target, ctx):
     # What another module does in its own repository is not ours to change.
     if target.label.repo_name:
@@ -28,6 +40,8 @@ def _found(target, ctx):
         return ["a %s runs in the host's shell or python" % kind]
     found = []
     for name in dir(ctx.rule.files):
+        if name in _packed_for_a_guest(ctx):
+            continue
         for file in getattr(ctx.rule.files, name):
             # Not Bazel's own, with which it starts a test.
             if (file.is_source and not file.owner.repo_name and

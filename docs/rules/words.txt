@@ -4,3 +4,8 @@ term fake data : data
 term personal information
 term private data : data
 verb generate generates
+term archive format
+term hash
+term real program : program
+term stand-in
+term test archive

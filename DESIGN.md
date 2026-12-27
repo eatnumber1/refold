@@ -1329,10 +1329,12 @@ Serving:
   actions in the ordinary build (section 7.1). New code of the pure core
   comes with its proof, or with the reason why it has none.
 - **Tests** must be able to fail, and never depend on machine speed. They
-  use archives of made-up data, which the real tools, pinned, pack during
-  the build. No archive is checked in without the owner's approval
-  (`docs/rules/data`). How to get `rar` files that way is open: only
-  RAR's own program writes them, so check its licence first.
+  use archives of made-up data, which the real programs, pinned by hash,
+  pack during the build: TorrentZip's own for a zip with its mark, not zlib
+  in its place (decided 2026-12-27). A test that has to use a stand-in says
+  for what and why. No archive is checked in without the owner's approval
+  (`docs/rules/data`). RARLAB's own program makes the `rar` files; the
+  owner reviewed its licence and allows it (2026-12-27).
 
 ## 12. Milestones and acceptance
 

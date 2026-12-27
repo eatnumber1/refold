@@ -35,6 +35,7 @@
 #include "refold/file_lock.h"
 #include "refold/file_pool.h"
 #include "refold/hash.h"
+#include "refold/text_bytes.h"
 
 namespace refold {
 namespace {
@@ -100,22 +101,6 @@ absl::Status CheckSame(const Bytes &original, const Bytes &rebuilt) {
   RETURN_IF_ERROR(comparison.original);
   return comparison.rebuilt;
 }
-
-class TextBytes : public Bytes {
- public:
-  explicit TextBytes(std::string text) : text_(std::move(text)) {}
-  uint64_t size() const override { return text_.size(); }
-  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
-    RETURN_IF_ERROR(CheckRange(size(), offset, out.size()));
-    absl::c_copy(
-        bedrock::BlobOf(text_).subspan(static_cast<size_t>(offset), out.size()),
-        out.begin());
-    return absl::OkStatus();
-  }
-
- private:
-  std::string text_;
-};
 
 enum class Marker : uint8_t { kNone, kBegun, kWhole };
 

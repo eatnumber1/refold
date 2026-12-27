@@ -3,7 +3,10 @@
 
 #include <sys/wait.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +22,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -117,6 +121,51 @@ TEST_F(RefoldTest, ADryRunStoresNothing) {
   EXPECT_EQ(restore.status, 0);
   ASSERT_OK_AND_ASSIGN(Result explain, Refold({"explain", whole_}));
   EXPECT_THAT(explain.output, HasSubstr("\"stored\":false"));
+}
+
+TEST_F(RefoldTest, IngestsATree) {
+  std::string tree = absl::StrCat(root_, "/tree");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "some bytes"), IsOk());
+  {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
+                         Store::Open(root_ + "/store", AllFunctions()));
+  }
+  ASSERT_OK_AND_ASSIGN(Result dry, Refold({"--dry_run", "ingest", tree}));
+  EXPECT_EQ(dry.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result verify, Refold({"verify"}));
+  EXPECT_EQ(verify.output, "");
+  ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+  EXPECT_EQ(ingest.output, dry.output);
+
+  constexpr size_t kHexSize = 64;
+  std::string start = absl::StrCat("{\"tree\":\"", tree, "\",\"manifest\":\"");
+  ASSERT_THAT(ingest.output, testing::StartsWith(start));
+  EXPECT_THAT(ingest.output, HasSubstr("\"inodes\":2,\"size\":10,"));
+  std::optional<ObjectId> id =
+      ObjectId::FromHex(ingest.output.substr(start.size(), kHexSize));
+  ASSERT_TRUE(id.has_value());
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
+                       Store::Open(root_ + "/store", AllFunctions()));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store->Get(*id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
+                       Manifest::Open(bytes));
+  ASSERT_THAT(manifest->CheckWhole(), IsOk());
+  ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
+  ASSERT_OK_AND_ASSIGN(std::optional<uint64_t> file,
+                       manifest->Find(root, "file"));
+  ASSERT_TRUE(file.has_value());
+  ASSERT_OK_AND_ASSIGN(Manifest::Found found, manifest->Get(*file));
+  ASSERT_TRUE(found.inode.content.has_value());
+  ASSERT_OK_AND_ASSIGN(bytes, store->Get(*found.inode.content));
+  EXPECT_THAT(ReadAll(*bytes), absl_testing::IsOkAndHolds("some bytes"));
+}
+
+TEST_F(RefoldTest, DoesNotIngestItsStore) {
+  ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"ingest", root_}));
+  EXPECT_EQ(ingest.status, 1);
+  EXPECT_EQ(ingest.output, "");
 }
 
 TEST_F(RefoldTest, ExplainsWhatAnObjectIsMadeOf) {

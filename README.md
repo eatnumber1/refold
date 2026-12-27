@@ -238,8 +238,13 @@ all or none.
 form of its own, and the sheet as it is. It leaves the disc's own files where they
 are.
 
-`refold/refold_main.cc` is the `refold` command, which so far puts files and discs
-into a store, gives their files back, and explains, verifies and restores objects.
+`refold/record.h` reads a tree of files, with all that the file system says of
+each, and `refold/ingest.h` has the store take its contents and its manifest. The
+tree stays as it is. What cannot be read whole, or changes meanwhile, is an error
+that names the file.
+
+`refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
+discs into a store, gives single files back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file. With `--dry_run`,
 `recompress` stores nothing: it makes the CHD in a file without a name in DIR,
 compares what comes out of it with the files byte for byte, and says how many
@@ -247,6 +252,7 @@ bytes it would take:
 
 ```bash
 bazel run //refold -- --store=DIR put FILE...
+bazel run //refold -- --store=DIR ingest TREE...
 bazel run //refold -- --store=DIR recompress SHEET...
 ```
 

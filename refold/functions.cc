@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/functions.h"
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "refold/core/bytes.h"
+#include "refold/core/join.h"
+#include "refold/core/pieces.h"
+#include "refold/disc_functions.h"
+#include "refold/store.h"
+
+namespace refold {
+namespace {
+
+class Joiner : public Function {
+ public:
+  std::string_view name() const override { return "join"; }
+  uint32_t version() const override { return 1; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    if (!parameters.empty()) {
+      return absl::InvalidArgumentError("join has no parameters");
+    }
+    return Join(std::move(inputs));
+  }
+};
+
+}  // namespace
+
+std::shared_ptr<const Function> JoinFunction() {
+  return std::make_shared<Joiner>();
+}
+
+Functions AllFunctions() {
+  return {JoinFunction(), ChdImageFunction(), SubchannelFunction()};
+}
+
+}  // namespace refold

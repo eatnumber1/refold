@@ -5,7 +5,8 @@ comes from the Bazel Central Registry. `MODULE.bazel` applies one patch to its
 RAR 5 reader (BSD licence, as the rest of that file).
 
 `rar5_reader.patch` lets it unpack good archives that RARLAB's program makes
-and that 3.8.1 fails on.
+and that 3.8.1 fails on, and gives an error for a damaged one on which 3.8.1
+hangs.
 
 It refused a header of which it knows none of the extra records, which is that
 of each recovery record. Its main branch has this mended on 2026-12-27.
@@ -24,6 +25,8 @@ to 5 bytes, and a volume may end anywhere. The faults were:
 - It read on behind the last block of a file, in archives of one file too, when
   the block had nothing left after a pause. It pauses when a block has given
   half a dictionary.
+- It never came to an end when a damaged filter needs more data than it holds,
+  which is half of the dictionary and a little more.
 - In a solid archive it counted what rar adds at the end of a volume as part of
   a stored file.
 

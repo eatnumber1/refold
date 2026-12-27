@@ -1064,15 +1064,70 @@ cc_library(
 )
 
 cc_library(
+    name = "rar3_format",
+    hdrs = ["rar3_format.h"],
+)
+
+cc_library(
+    name = "rar3_steps",
+    srcs = ["rar3_steps.cc"],
+    hdrs = ["rar3_steps.h"],
+    deps = [":rar3_format"],
+)
+
+cc_library(
+    name = "rar3_filter_calls",
+    srcs = ["rar3_filter_calls.cc"],
+    hdrs = ["rar3_filter_calls.h"],
+    deps = [
+        ":rar3_filters",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_library(
+    name = "rar3_ppmd_writer",
+    srcs = ["rar3_ppmd_writer.cc"],
+    hdrs = ["rar3_ppmd_writer.h"],
+    deps = [
+        ":sdk",
+        "@absl//absl/status",
+        "@lzma_sdk",
+        "@lzma_sdk//:ppmd7a_encoder",
+    ],
+)
+
+cc_library(
+    name = "rar3_writer",
+    srcs = ["rar3_writer.cc"],
+    hdrs = ["rar3_writer.h"],
+    deps = [
+        ":rar3_format",
+        ":rar3_ppmd_writer",
+        ":rar3_steps",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "rar3_decoder",
     srcs = ["rar3_decoder.cc"],
     hdrs = ["rar3_decoder.h"],
     deps = [
         ":byte_source",
+        ":rar3_filter_calls",
         ":rar3_filters",
+        ":rar3_format",
+        ":rar3_steps",
         ":sdk",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -2005,6 +2060,52 @@ cc_test(
         "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
         "@zlib",
+    ],
+)
+
+cc_test(
+    name = "rar3_filter_calls_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["rar3_filter_calls_test.cc"],
+    deps = [
+        ":rar3_filter_calls",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar3_filters_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["rar3_filters_test.cc"],
+    deps = [
+        ":rar3_filters",
+        "//refold/testonly:rar3_encoder",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar3_writer_test",
+    size = "small",
+    srcs = ["rar3_writer_test.cc"],
+    shard_count = 4,
+    deps = [
+        ":byte_source",
+        ":rar3_decoder",
+        ":rar3_format",
+        ":rar3_ppmd_writer",
+        ":rar3_steps",
+        ":rar3_writer",
+        "//refold/testonly:rar3_files",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@googletest//:gtest_main",
     ],
 )
 

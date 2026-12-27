@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# As MAME's build configures them (scripts/src/lib.lua, scripts/src/osd/sdl.lua).
+cc_library(
+    name = "lzma",
+    srcs = [
+        "3rdparty/lzma/C/Alloc.c",
+        "3rdparty/lzma/C/CpuArch.c",
+        "3rdparty/lzma/C/LzFind.c",
+        "3rdparty/lzma/C/LzFindOpt.c",
+        "3rdparty/lzma/C/LzmaDec.c",
+        "3rdparty/lzma/C/LzmaEnc.c",
+    ],
+    hdrs = glob(["3rdparty/lzma/C/*.h"]),
+    includes = ["3rdparty"],
+    local_defines = ["Z7_ST"],
+)
+
+cc_library(
+    name = "utf8proc",
+    srcs = ["3rdparty/utf8proc/utf8proc.c"],
+    hdrs = ["3rdparty/utf8proc/utf8proc.h"],
+    defines = ["UTF8PROC_STATIC"],
+    includes = ["3rdparty/utf8proc"],
+    textual_hdrs = ["3rdparty/utf8proc/utf8proc_data.c"],
+)
+
+# The version, which MAME's build generates too, and the one function that
+# chdman needs of osdlib_unix.cpp, a file that needs SDL.
+genrule(
+    name = "support",
+    outs = ["support.cpp"],
+    cmd = """cat > $@ <<'EOF'
+#include <cstdlib>
+
+#include "osdcore.h"
+
+extern const char build_version[] = "0.283";
+
+const char *osd_getenv(const char *name) { return std::getenv(name); }
+EOF
+""",
+)
+
+# Compares files of CHD with refold's.
+cc_binary(
+    name = "chdman",
+    srcs = [
+        "src/lib/util/avhuff.cpp",
+        "src/lib/util/aviio.cpp",
+        "src/lib/util/bitmap.cpp",
+        "src/lib/util/cdrom.cpp",
+        "src/lib/util/chd.cpp",
+        "src/lib/util/chdcodec.cpp",
+        "src/lib/util/corefile.cpp",
+        "src/lib/util/corestr.cpp",
+        "src/lib/util/flac.cpp",
+        "src/lib/util/harddisk.cpp",
+        "src/lib/util/hashing.cpp",
+        "src/lib/util/huffman.cpp",
+        "src/lib/util/ioprocs.cpp",
+        "src/lib/util/ioprocsfilter.cpp",
+        "src/lib/util/md5.cpp",
+        "src/lib/util/palette.cpp",
+        "src/lib/util/path.cpp",
+        "src/lib/util/strformat.cpp",
+        "src/lib/util/unicode.cpp",
+        "src/lib/util/vbiparse.cpp",
+        "src/lib/util/vecstream.cpp",
+        "src/osd/modules/file/posixdir.cpp",
+        "src/osd/modules/file/posixfile.cpp",
+        "src/osd/modules/file/posixptty.cpp",
+        "src/osd/modules/file/posixsocket.cpp",
+        "src/osd/osdcore.cpp",
+        "src/osd/osdsync.cpp",
+        "src/osd/strconv.cpp",
+        "src/tools/chdman.cpp",
+        ":support",
+    ] + glob([
+        "src/lib/util/*.h",
+        "src/osd/*.h",
+        "src/osd/modules/file/*.h",
+        "src/osd/modules/lib/*.h",
+    ]),
+    # refold's own code has no exceptions, and .bazelrc turns them off for all.
+    copts = [
+        "-fexceptions",
+        "-w",
+    ],
+    includes = [
+        "src",
+        "src/lib",
+        "src/lib/util",
+        "src/osd",
+    ],
+    local_defines = [
+        # Lines end in LF.
+        "CRLF=2",
+        "LSB_FIRST",
+        "NDEBUG",
+        "PTR64=1",
+        "SDLMAME_LINUX",
+        "SDLMAME_UNIX",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":lzma",
+        ":utf8proc",
+        "@flac",
+        "@zlib",
+        "@zstd",
+    ],
+)

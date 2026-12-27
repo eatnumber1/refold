@@ -450,6 +450,67 @@ cc_library(
     ],
 )
 
+# The proofs plant breaks in them.
+exports_files(
+    [
+        "h264_cabac.cc",
+        "h264_nal.cc",
+    ],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "h264_cabac",
+    srcs = ["h264_cabac.cc"],
+    hdrs = ["h264_cabac.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "h264_contexts",
+    srcs = ["h264_contexts.cc"],
+    hdrs = ["h264_contexts.h"],
+    deps = [":h264_cabac"],
+)
+
+cc_library(
+    name = "h264_headers",
+    srcs = ["h264_headers.cc"],
+    hdrs = ["h264_headers.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_map",
+    ],
+)
+
+cc_library(
+    name = "h264_nal",
+    srcs = ["h264_nal.cc"],
+    hdrs = ["h264_nal.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "h264_slice",
+    srcs = ["h264_slice.cc"],
+    hdrs = ["h264_slice.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_syntax",
+    ],
+)
+
+cc_library(
+    name = "h264_syntax",
+    hdrs = ["h264_syntax.h"],
+    deps = [
+        ":h264_cabac",
+        ":h264_contexts",
+        ":h264_headers",
+    ],
+)
+
 cc_library(
     name = "cd_sheet",
     srcs = ["cd_sheet.cc"],
@@ -2274,6 +2335,75 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_cabac_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_cabac_test.cc"],
+    deps = [
+        ":h264_cabac",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_nal_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_nal_test.cc"],
+    deps = [
+        ":h264_nal",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_decoder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_decoder_test.cc"],
+    deps = [
+        ":h264_headers",
+        ":h264_nal",
+        ":h264_slice",
+        ":h264_syntax",
+        "//refold/testonly:h264_payloads",
+        "@googletest//:gtest_main",
+        "@openh264//:decoder",
+    ],
+)
+
+cc_test(
+    name = "h264_headers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_headers_test.cc"],
+    deps = [
+        ":h264_headers",
+        ":h264_slice",
+        "//refold/testonly:h264_payloads",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_slice_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_slice_test.cc"],
+    deps = [
+        ":h264_headers",
+        ":h264_nal",
+        ":h264_slice",
+        ":h264_syntax",
+        "//refold/testonly:h264_payloads",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Its code in C++ alone, without that for each kind of processor.
+cc_library(
+    name = "decoder",
+    testonly = True,
+    srcs = glob([
+        "codec/common/inc/*.h",
+        "codec/common/src/*.cpp",
+        "codec/decoder/core/inc/*.h",
+        "codec/decoder/core/src/*.cpp",
+        "codec/decoder/plus/inc/*.h",
+        "codec/decoder/plus/src/*.cpp",
+    ]),
+    hdrs = glob(["codec/api/wels/*.h"]),
+    # Its warnings are not ours to fix: it is used as it is.
+    copts = ["-w"],
+    includes = ["codec/api/wels"],
+    local_defines = ["_GNU_SOURCE"],
+    visibility = ["//visibility:public"],
+    deps = [":own_headers"],
+)
+
+# So that its files find each other by their bare names.
+cc_library(
+    name = "own_headers",
+    hdrs = glob([
+        "codec/common/inc/*.h",
+        "codec/decoder/core/inc/*.h",
+        "codec/decoder/plus/inc/*.h",
+    ]),
+    includes = [
+        "codec/api/wels",
+        "codec/common/inc",
+        "codec/decoder/core/inc",
+        "codec/decoder/plus/inc",
+    ],
+    visibility = ["//visibility:private"],
+)

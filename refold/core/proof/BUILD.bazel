@@ -24,7 +24,10 @@ exports_files(
 
 cc_library(
     name = "harness",
-    hdrs = ["harness.h"],
+    hdrs = [
+        "harness.h",
+        "reached_part.h",
+    ],
     deps = ["@bedrock//bedrock/proof:crucible"],
 )
 
@@ -633,4 +636,110 @@ core_proof(
     ],
     source = "subchannel_sector_proof.cc",
     stand_ins = [":any_subchannel_predictor"],
+)
+
+cc_library(
+    name = "cabac_invariant",
+    hdrs = ["cabac_invariant.h"],
+    deps = [
+        ":harness",
+        "//refold:h264_cabac",
+    ],
+)
+
+core_proof(
+    name = "cabac_ahead",
+    src = "//refold:h264_cabac.cc",
+    lib = ":cabac_invariant",
+    plants = [
+        (
+            "a_part_that_is_one_too_large",
+            "value",
+            "uint64_t{state.range} << state.ahead",
+            "1 + (uint64_t{state.range} << state.ahead)",
+        ),
+    ],
+    source = "cabac_ahead_proof.cc",
+)
+
+core_proof(
+    name = "cabac_byte",
+    src = "//refold:h264_cabac.cc",
+    lib = ":cabac_invariant",
+    plants = [
+        (
+            "a_carry_not_added",
+            "first",
+            "static_cast<uint8_t>(state.pending + carry)",
+            "state.pending",
+        ),
+        (
+            "a_run_without_its_carry",
+            "run",
+            "static_cast<uint8_t>(0xFF + carry)",
+            "0xFF",
+        ),
+    ],
+    source = "cabac_byte_proof.cc",
+)
+
+core_proof(
+    name = "cabac_step",
+    src = "//refold:h264_cabac.cc",
+    lib = ":cabac_invariant",
+    parts = [
+        "reached_bit",
+        "reached_narrower",
+    ],
+    plants = [
+        (
+            "an_end_without_its_stop_bit",
+            "ends",
+            "(state.low + state.range) | 1",
+            "state.low + state.range",
+        ),
+        (
+            "a_range_that_shrinks_too_much",
+            "ranges",
+            "  state.range -= 2;\n  if (!bit)",
+            "  state.range -= 3;\n  if (!bit)",
+        ),
+        (
+            "a_bypass_that_adds_before_it_shifts",
+            "sum",
+            "  state.low <<= 1;\n  ++state.bits;\n" +
+            "  if (bit) state.low += state.range;",
+            "  if (bit) state.low += state.range;\n" +
+            "  state.low <<= 1;\n  ++state.bits;",
+        ),
+    ],
+    source = "cabac_step_proof.cc",
+)
+
+core_proof(
+    name = "nal",
+    src = "//refold:h264_nal.cc",
+    lib = "//refold:h264_nal",
+    parts = ["reached_payload"],
+    plants = [
+        (
+            "a_three_of_the_payload_taken_out",
+            "payload",
+            "zeros_ == 2 && byte <= 3",
+            "zeros_ == 2 && byte < 3",
+        ),
+        (
+            "a_three_not_put_before_a_three",
+            "same",
+            "zeros_ == 2 && byte <= 3",
+            "zeros_ == 2 && byte < 3",
+        ),
+        (
+            "a_three_taken_out_before_any_byte",
+            "same",
+            "after_escape_ && byte > 3",
+            "after_escape_ && byte > 4",
+        ),
+    ],
+    source = "nal_proof.cc",
 )

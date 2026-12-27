@@ -72,6 +72,26 @@ http_archive(
     urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-linux-x64.tar.xz"],
 )
 
+# x264's own program, which makes the video that the tests read
+# (third_party/x264/README.md). Nothing links it.
+http_archive(
+    name = "x264",
+    build_file = "//third_party/x264:BUILD.x264",
+    sha256 = "41606cb8e788a7f8c4514290646d4ba5c7bc68d9e1ccd1a73f446a90546913eb",
+    strip_prefix = "x264-0.164.3108+git31e19f9",
+    urls = ["https://snapshot.debian.org/archive/debian/20240129T091021Z/pool/main/x/x264/x264_0.164.3108%2Bgit31e19f9.orig.tar.gz"],
+)
+
+# Cisco's decoder, which reads what refold writes in a test
+# (third_party/openh264/README.md).
+http_archive(
+    name = "openh264",
+    build_file = "//third_party/openh264:BUILD.openh264",
+    sha256 = "558544ad358283a7ab2930d69a9ceddf913f4a51ee9bf1bfb9e377322af81a69",
+    strip_prefix = "openh264-2.6.0",
+    urls = ["https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz"],
+)
+
 # Info-ZIP's and TorrentZip's own programs, which make zips that the tests read
 # (third_party/info_zip/README.md, third_party/trrntzip/README.md). Nothing
 # links them.

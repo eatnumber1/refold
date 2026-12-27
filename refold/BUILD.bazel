@@ -692,6 +692,45 @@ cc_library(
 )
 
 cc_library(
+    name = "lossless_jpeg_step",
+    hdrs = ["lossless_jpeg_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "lossless_jpeg",
+    srcs = ["lossless_jpeg.cc"],
+    hdrs = ["lossless_jpeg.h"],
+    deps = [
+        ":lossless_jpeg_step",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "lossless_tiles",
+    srcs = ["lossless_tiles.cc"],
+    hdrs = ["lossless_tiles.h"],
+    deps = [
+        ":chunk_table",
+        ":lossless_jpeg",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "video_plan",
     srcs = ["video_plan.cc"],
     hdrs = ["video_plan.h"],
@@ -1964,6 +2003,7 @@ exports_files(
         "coder_range.h",
         "h264_transform_step.h",
         "mixing_step.h",
+        "lossless_jpeg_step.h",
         "sensor_step.h",
         "rar3_filter_steps.h",
     ],
@@ -3072,6 +3112,47 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "lossless_tiles_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["lossless_tiles_test.cc"],
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":lossless_jpeg",
+        ":lossless_tiles",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_photo",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "lossless_jpeg_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["lossless_jpeg_test.cc"],
+    deps = [
+        ":lossless_jpeg",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

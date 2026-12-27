@@ -17,6 +17,7 @@ exports_files(
         "gate_proof.cc",
         "harness.h",
         "join_proof.cc",
+        "reach_proof.cc",
     ],
     visibility = ["//refold/core/proof/lean:__pkg__"],
 )

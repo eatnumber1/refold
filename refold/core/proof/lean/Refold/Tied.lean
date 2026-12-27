@@ -2,6 +2,7 @@
 import Refold.Gate
 import Refold.Pieces
 import Refold.Join
+import Refold.Reach
 import Refold.Store
 /-!
 What the theorems rest on. This file does not compile if
@@ -27,12 +28,14 @@ namespace Refold
 #guard_msgs in #print axioms checkPieces_together
 /-- info: 'Refold.join_has' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms join_has
+/-- info: 'Refold.reaches_not' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms reaches_not
+/-- info: 'Refold.commit_makes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms commit_makes
 /-- info: 'Refold.nothing_is_lost' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms nothing_is_lost
-/-- info: 'Refold.no_circle' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms no_circle
-/-- info: 'Refold.removal_spares' depends on axioms: [propext] -/
-#guard_msgs in #print axioms removal_spares
+/-- info: 'Refold.gets_once' depends on axioms: [propext] -/
+#guard_msgs in #print axioms gets_once
 
 /-! A planted hole is seen, by the compiler and in the axioms. -/
 
@@ -75,5 +78,17 @@ def mark (file : String) : UInt64 :=
 /-! `readParts`, `SearchCode.findPart` and `join` -/
 /-- info: 10309556955381245640 -/
 #guard_msgs in #eval mark (include_str "../../../join.cc")
+/-! `ComeUponCode.Facts` -/
+/-- info: 1987818503513064454 -/
+#guard_msgs in #eval mark (include_str "../../reach_proof.cc")
+/-! `comeUpon` -/
+/-- info: 10099155407969057148 -/
+#guard_msgs in #eval mark (include_str "../../../reach_step.h")
+/-! `ComeUponCode.reaches` -/
+/-- info: 13142800221351714228 -/
+#guard_msgs in #eval mark (include_str "../../../reach.cc")
+/-! `Gets`, `Makes` and `Step` -/
+/-- info: 12321771783694054417 -/
+#guard_msgs in #eval mark (include_str "../../../../store.cc")
 
 end Refold

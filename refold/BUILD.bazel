@@ -4,6 +4,12 @@ load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])
 
+# Lean's model of the store was written from it (core/proof/lean).
+exports_files(
+    ["store.cc"],
+    visibility = ["//refold/core/proof/lean:__pkg__"],
+)
+
 cc_library(
     name = "member_name",
     srcs = ["member_name.cc"],

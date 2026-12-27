@@ -830,11 +830,10 @@ other. Longer ones save more: 1 MB takes 0.24 points less than 500 kB, and 250 k
 0.26 more, on six streams (2026-12-27). A chunk begins with a picture, so it is
 longer where a picture is, up to four times that.
 
-`h264-pack` has two versions, which differ only in the coder and the model.
-Version 2 reads and packs in about 0.6 of the time and takes 0.04% of the video
-more, for it keeps what it knows of one number in one line of the processor's
-cache. New records are of version 2. Version 1 was written for less than a
-day.
+`h264-pack` begins with version 2, whose coder keeps what it knows of one number
+in one line of the processor's cache. Version 1 took 0.04% of the video less and
+1.7 times as long. No store has it, so it was taken out (russ, 2026-12-27,
+asked whether to replace it or to keep both for good: "Replace it").
 
 Sound has many bytes that could be the start of a slice, most with a length of
 megabytes. Such a one is followed only until it shows that it is none, which takes a

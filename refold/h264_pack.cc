@@ -26,12 +26,10 @@
 #include "refold/core/pieces.h"
 #include "refold/h264_headers.h"
 #include "refold/h264_model.h"
-#include "refold/h264_model_1.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/mixing_coder.h"
-#include "refold/mixing_coder_1.h"
 #include "refold/shared_blocks.h"
 
 namespace refold {
@@ -69,8 +67,6 @@ enum Kind : uint32_t {
   kEndOfKinds = kZeros + 3,
 };
 static_assert(kEndOfKinds <= MixingCoder::kKinds);
-static_assert(H264Model::kKinds == version_1::H264Model::kKinds);
-static_assert(MixingCoder::kKinds == version_1::MixingCoder::kKinds);
 
 absl::Status Damaged() {
   return absl::DataLossError("A damaged record of H.264 slices");
@@ -98,18 +94,16 @@ std::optional<H264ParameterSets::Slice> ReadSlice(
 }  // namespace
 
 // Codes the items of a chunk, both ways: each method takes what is written, and
-// returns what was, as those of MixingCoder. The versions of the format differ
-// only in the coder and the model.
-template <class Coder, class Model>
-class H264ItemCoder {
+// returns what was, as those of MixingCoder.
+class H264ChunkCoder {
  public:
-  H264ItemCoder() : model_(coder_) {}
-  explicit H264ItemCoder(std::span<const uint8_t> bytes)
+  H264ChunkCoder() : model_(coder_) {}
+  explicit H264ChunkCoder(std::span<const uint8_t> bytes)
       : coder_(bytes), model_(coder_) {}
-  H264ItemCoder(const H264ItemCoder &) = delete;
-  H264ItemCoder &operator=(const H264ItemCoder &) = delete;
+  H264ChunkCoder(const H264ChunkCoder &) = delete;
+  H264ChunkCoder &operator=(const H264ChunkCoder &) = delete;
 
-  Model &model() { return model_; }
+  H264Model &model() { return model_; }
   std::vector<uint8_t> Finish() { return coder_.Finish(); }
 
   // Whether another slice comes.
@@ -189,8 +183,8 @@ class H264ItemCoder {
     return result;
   }
 
-  Coder coder_;
-  Model model_;
+  MixingCoder coder_;
+  H264Model model_;
   uint32_t last_gap_ = 0;
   uint32_t last_length_bytes_ = 0;
   uint32_t last_sequence_ = 0;
@@ -201,16 +195,7 @@ class H264ItemCoder {
   std::array<std::vector<uint8_t>, 32> last_headers_;
 };
 
-// What new records are written with.
-class H264ChunkCoder : public H264ItemCoder<MixingCoder, H264Model> {
- public:
-  using H264ItemCoder::H264ItemCoder;
-};
-
 namespace {
-
-using H264ChunkCoder1 =
-    H264ItemCoder<version_1::MixingCoder, version_1::H264Model>;
 
 // Each set of the file, read by itself.
 absl::StatusOr<std::vector<H264ParameterSets>> DecodeSets(
@@ -241,7 +226,6 @@ void AppendUnit(uint8_t first, std::span<const uint8_t> payload,
   out.insert(out.end(), escaped.begin(), escaped.end());
 }
 
-template <class ChunkCoder>
 class H264Rebuilder : public ChunkRebuilder {
  public:
   H264Rebuilder(std::shared_ptr<const ChunkTable> table,
@@ -255,7 +239,7 @@ class H264Rebuilder : public ChunkRebuilder {
     RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
 
-    ChunkCoder coder(bedrock::BlobOf(record));
+    H264ChunkCoder coder(bedrock::BlobOf(record));
     std::span<const uint8_t> left = rest;
     std::vector<uint8_t> packed;
     while (coder.IsSlice(false)) {
@@ -271,7 +255,8 @@ class H264Rebuilder : public ChunkRebuilder {
   }
 
  private:
-  absl::Status Slice(ChunkCoder &coder, std::vector<uint8_t> &packed) const {
+  absl::Status Slice(H264ChunkCoder &coder,
+                     std::vector<uint8_t> &packed) const {
     H264ParameterSets sets;
     for (uint32_t number : {coder.SequenceNumber(0), coder.PictureNumber(0)}) {
       if (number >= all_sets_.size()) return Damaged();
@@ -302,11 +287,11 @@ class H264Rebuilder : public ChunkRebuilder {
   const std::vector<H264ParameterSets> all_sets_;
 };
 
-template <uint32_t kVersion, class ChunkCoder>
 class H264Packer : public Function {
  public:
   std::string_view name() const override { return "h264-pack"; }
-  uint32_t version() const override { return kVersion; }
+  // Version 1 had another coder. It was taken out, as no store has it.
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -319,9 +304,7 @@ class H264Packer : public Function {
     ASSIGN_OR_RETURN(std::vector<H264ParameterSets> sets,
                      DecodeSets(table->file_record()));
     return RebuiltChunks(
-        table,
-        std::make_unique<H264Rebuilder<ChunkCoder>>(table, std::move(sets)),
-        kept_);
+        table, std::make_unique<H264Rebuilder>(table, std::move(sets)), kept_);
   }
 
  private:
@@ -527,11 +510,7 @@ absl::StatusOr<H264PackWriter::Written> H264PackWriter::Finish() {
 }
 
 std::shared_ptr<const Function> H264PackFunction() {
-  return std::make_shared<H264Packer<2, H264ChunkCoder>>();
-}
-
-std::shared_ptr<const Function> H264PackFunction1() {
-  return std::make_shared<H264Packer<1, H264ChunkCoder1>>();
+  return std::make_shared<H264Packer>();
 }
 
 }  // namespace refold

@@ -87,6 +87,7 @@ class DeflateSource : public ByteSource {
   // The last bytes made, at their position modulo the size.
   std::vector<uint8_t> window_;
 
+  uint64_t read_ = 0;
   std::vector<uint8_t> input_;
   size_t input_begin_ = 0;
   size_t input_end_ = 0;

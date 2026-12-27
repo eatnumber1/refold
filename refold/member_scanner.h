@@ -65,6 +65,8 @@ struct MemberAllowance {
   size_t opened = 20'000;
   // Blocks of the archives inside that are measured.
   size_t blocks = 20'000;
+  // What those may unpack to: a small file can hold days of work.
+  uint64_t bytes = uint64_t{256} << 30;
 };
 
 class MemberScanner {

@@ -42,7 +42,11 @@ constexpr size_t kEnd64Bytes = 56;
 constexpr size_t kLocatorBytes = 20;
 // The length of a comment has 16 bits.
 constexpr uint64_t kMostTail = kEndBytes + 0xFFFF;
-constexpr uint64_t kMostDirectory = uint64_t{1} << 30;
+// An entry takes more memory than it does in the file.
+constexpr uint64_t kMostDirectory = uint64_t{256} << 20;
+constexpr size_t kMostMembers = 1'000'000;
+// How many extra fields of a member are recorded: programs write a few.
+constexpr size_t kMostExtraFields = 16;
 // A field with this value has the true one in the zip64 field.
 constexpr uint32_t kIn64 = 0xFFFFFFFF;
 
@@ -167,9 +171,13 @@ absl::StatusOr<End> ReadEnd(const bedrock::FileDescriptor &file,
     return absl::DataLossError("The directory is not in the file");
   }
   if (end.directory_size > kMostDirectory) {
-    return absl::UnimplementedError("The directory is longer than 1 GiB");
+    return absl::UnimplementedError("The directory is longer than 256 MiB");
   }
   return end;
+}
+
+void AddExtraField(std::vector<uint16_t> &ids, uint16_t id) {
+  if (ids.size() < kMostExtraFields) ids.push_back(id);
 }
 
 // Calls on_field with the id and the bytes of each extra field.
@@ -221,7 +229,7 @@ ZipMember ReadEntry(Fields &fields, ArchiveFacts &facts,
   bool modification_time = false;
   bool creation_time = false;
   ForEachExtraField(extra, [&](uint16_t id, std::span<const uint8_t> bytes) {
-    member.extra_fields.push_back(id);
+    AddExtraField(member.extra_fields, id);
     Fields field(bytes);
     switch (id) {
       case 0x0001:  // zip64: those of the numbers that did not fit
@@ -326,6 +334,9 @@ absl::StatusOr<ZipArchive> ReadZipArchive(const bedrock::FileDescriptor &file) {
   absl::flat_hash_set<size_t> names;
   Fields fields(directory);
   while (fields.size() >= kDirectoryBytes) {
+    if (archive.members.size() == kMostMembers) {
+      return absl::UnimplementedError("More than a million members");
+    }
     if (fields.U32() != kDirectorySignature) {
       return absl::DataLossError("The directory is damaged");
     }
@@ -384,7 +395,7 @@ absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
   ASSIGN_OR_RETURN(std::vector<uint8_t> extra,
                    ReadAt(file, header.packed_begin - extra_size, extra_size));
   ForEachExtraField(extra, [&](uint16_t id, std::span<const uint8_t>) {
-    header.extra_fields.push_back(id);
+    AddExtraField(header.extra_fields, id);
   });
   header.matches_directory = flags == member.flags && method == member.method;
 

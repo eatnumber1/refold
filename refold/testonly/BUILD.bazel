@@ -150,6 +150,7 @@ ARCHIVES = {
     "armt": ("-m0=ARMT -m1=LZMA2", ["code.bin"]),
     "bcj": ("-m0=BCJ -m1=LZMA:d=64k", ["code.bin"]),
     "bcj2": ("-mf=BCJ2 -m0=LZMA2", ["code.bin"]),
+    "bcj_deflate": ("-m0=BCJ -m1=Deflate", ["code.bin"]),
     "bzip2": ("-m0=BZip2", ["text.txt"]),
     "copy": ("-m0=Copy", ["noise.bin"]),
     "delta": ("-m0=Delta:4 -m1=LZMA2", ["code.bin"]),

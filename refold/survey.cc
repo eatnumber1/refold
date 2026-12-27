@@ -23,6 +23,7 @@
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/termination_signals.h"
 #include "nlohmann/json.hpp"
 #include "refold/archive_7z.h"
 #include "refold/block_decoder.h"
@@ -149,26 +150,15 @@ absl::StatusOr<Json> SurveyNested(
     return Failure("too deep", absl::OutOfRangeError("Too many archives deep"));
   }
   Json blocks = Json::array();
-  uint64_t unmeasured = 0;
   ASSIGN_OR_RETURN(Json record,
                    Survey(*file, depth, options,
-                          {.find_block =
-                               [&](size_t) {
-                                 if (options.allowance->blocks > 0) {
-                                   --options.allowance->blocks;
-                                   return Json();
-                                 }
-                                 ++unmeasured;
-                                 // Any record that is not null will do.
-                                 return Json::object();
-                               },
+                          {.find_block = [](size_t) { return Json(); },
                            .on_block =
                                [&](size_t, const Json &block) {
                                  blocks.push_back(block);
                                  return absl::OkStatus();
                                }}));
   record["block_records"] = std::move(blocks);
-  if (unmeasured > 0) record["unmeasured_blocks"] = unmeasured;
   return record;
 }
 
@@ -288,13 +278,16 @@ bool EndsTooEarly(const bedrock::FileDescriptor &file, uint64_t size) {
   return header_offset > rest || load(20) > rest - header_offset;
 }
 
-// Adds the bytes [begin, end) of the file.
+// Adds the bytes [begin, end) of the file. kCancelled soon after `stop` is
+// set.
 absl::Status HashRange(const bedrock::FileDescriptor &file, uint64_t begin,
-                       uint64_t end, Blake3 &hash) {
+                       uint64_t end, const bedrock::TerminationFlag &stop,
+                       Blake3 &hash) {
   std::vector<uint8_t> buffer(
       static_cast<size_t>(std::min<uint64_t>(uint64_t{1} << 16, end - begin)));
   FileSource source(file, begin, end - begin);
   while (true) {
+    if (stop.IsSet()) return absl::CancelledError("Stopped by a signal");
     ASSIGN_OR_RETURN(size_t count, source.Read(buffer));
     if (count == 0) return absl::OkStatus();
     hash.Update(std::span(buffer).first(count));
@@ -304,11 +297,12 @@ absl::Status HashRange(const bedrock::FileDescriptor &file, uint64_t begin,
 // The BLAKE3 of the parts of the file that are not packed streams.
 absl::StatusOr<std::string> HashHeaders(const bedrock::FileDescriptor &file,
                                         const ArchiveFacts &facts,
-                                        uint64_t size) {
+                                        uint64_t size,
+                                        const bedrock::TerminationFlag &stop) {
   Blake3 hash;
-  RETURN_IF_ERROR(HashRange(file, 0, facts.packed_begin, hash));
+  RETURN_IF_ERROR(HashRange(file, 0, facts.packed_begin, stop, hash));
   RETURN_IF_ERROR(
-      HashRange(file, std::min(facts.packed_end, size), size, hash));
+      HashRange(file, std::min(facts.packed_end, size), size, stop, hash));
   return hash.Hex();
 }
 
@@ -333,11 +327,28 @@ Json ArchiveJson(std::string_view format, const ArchiveFacts &facts,
           {"unsafe_names", facts.unsafe_names}};
 }
 
+// Whether a block that unpacks to this much may be measured, which takes it
+// from the allowance.
+bool TakeBlock(MemberAllowance &allowance, uint64_t unpacked) {
+  if (allowance.blocks == 0 || allowance.bytes < unpacked) return false;
+  --allowance.blocks;
+  allowance.bytes -= unpacked;
+  return true;
+}
+
 // The records of an archive's blocks, as they are finished.
 class Blocks {
  public:
-  Blocks(const bedrock::FileDescriptor &file, SurveyCallbacks callbacks)
-      : file_(file), callbacks_(callbacks) {}
+  Blocks(const bedrock::FileDescriptor &file, const MeasureOptions &options,
+         SurveyCallbacks callbacks)
+      : file_(file), options_(options), callbacks_(callbacks) {}
+
+  // Passes over the next block, as the allowance is too small.
+  void PassOver() {
+    ++count_;
+    ++unmeasured_;
+    all_read_ = false;
+  }
 
   // Takes the record of the next block from an earlier run, or measures it.
   absl::Status Add(absl::FunctionRef<absl::StatusOr<Json>()> survey) {
@@ -356,27 +367,43 @@ class Blocks {
     return absl::OkStatus();
   }
 
-  // Adds what they say together to the archive's record.
-  void Finish(const ArchiveFacts &facts, uint64_t size, Json &archive) {
+  // Adds what they say together to the archive's record. The error is
+  // kCancelled.
+  absl::Status Finish(const ArchiveFacts &facts, uint64_t size, Json &archive) {
+    if (unmeasured_ > 0) archive["unmeasured_blocks"] = unmeasured_;
     if (retry_) archive["retry"] = true;
-    if (!all_read_) return;
-    absl::StatusOr<std::string> headers = HashHeaders(file_, facts, size);
+    if (!all_read_) return absl::OkStatus();
+    absl::StatusOr<std::string> headers =
+        HashHeaders(file_, facts, size, *options_.stop);
+    if (absl::IsCancelled(headers.status())) return headers.status();
     if (!headers.ok()) {
       archive.update(Failure(ReasonOf(headers.status()), headers.status()));
-      return;
+      return absl::OkStatus();
     }
     content_.Update(bedrock::BlobOf(*headers));
     archive["content_id"] = content_.Hex();
+    return absl::OkStatus();
   }
 
  private:
   const bedrock::FileDescriptor &file_;
+  const MeasureOptions &options_;
   SurveyCallbacks callbacks_;
   size_t count_ = 0;
+  uint64_t unmeasured_ = 0;
   bool retry_ = false;
   bool all_read_ = true;
   Blake3 content_;
 };
+
+// Whether its few bytes, if any, can only be those of nothing.
+bool IsEmpty(const ZipMember &member) {
+  constexpr uint16_t kDeflated = 8;
+  constexpr uint64_t kEmptyDeflate = 2;
+  return member.unpacked_size == 0 &&
+         (member.packed_size == 0 ||
+          (member.method == kDeflated && member.packed_size == kEmptyDeflate));
+}
 
 // The record of a member of a zip archive, which is that of a block. `hash`
 // gets a hash of all bytes up to the next member.
@@ -387,7 +414,7 @@ absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
   auto add_range = [&](uint64_t begin, uint64_t end) {
     if (!hash.ok()) return;
     Blake3 range;
-    if (absl::Status status = HashRange(file, begin, end, range);
+    if (absl::Status status = HashRange(file, begin, end, *options.stop, range);
         !status.ok()) {
       hash = status;
       return;
@@ -404,6 +431,7 @@ absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
               {"zip64", member.zip64}};
   if (!header.ok()) {
     add_range(member.begin, member.end);
+    if (absl::IsCancelled(hash.status())) return hash.status();
     Json json = Failure(ReasonOf(header.status()), header.status());
     json["zip"] = std::move(zip);
     return json;
@@ -411,7 +439,7 @@ absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
   zip["local_extra_fields"] = header->extra_fields;
   zip["local_header_matches"] = header->matches_directory;
   Json json;
-  if (member.unpacked_size == 0) {
+  if (IsEmpty(member)) {
     json = BlockJson(header->block);
     json["empty"] = true;
   } else if (member.is_encrypted()) {
@@ -429,6 +457,7 @@ absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
     UpdateWithText(*hash, json["packed_blake3"][0]);
   }
   add_range(packed_end, member.end);
+  if (absl::IsCancelled(hash.status())) return hash.status();
   return json;
 }
 
@@ -447,12 +476,10 @@ absl::StatusOr<Json> SurveyZipGroup(const bedrock::FileDescriptor &file,
     if (options.stop->IsSet()) {
       return absl::CancelledError("Stopped by a signal");
     }
-    if (depth > 0) {
-      if (options.allowance->blocks == 0) {
-        ++unmeasured;
-        continue;
-      }
-      --options.allowance->blocks;
+    if (depth > 0 && !IsEmpty(member) &&
+        !TakeBlock(*options.allowance, member.unpacked_size)) {
+      ++unmeasured;
+      continue;
     }
     ASSIGN_OR_RETURN(Json one,
                      SurveyZipMember(file, member, depth, options, hash));
@@ -495,7 +522,7 @@ absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
   if (!archive.ok()) {
     return Failure(ReasonOf(archive.status()), archive.status());
   }
-  Blocks blocks(file, callbacks);
+  Blocks blocks(file, options, callbacks);
   size_t groups = 0;
   for (std::span<const ZipMember> rest = archive->members; !rest.empty();) {
     std::span<const ZipMember> group = rest.first(GroupSize(rest));
@@ -512,7 +539,7 @@ absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
   json["zip64"] = archive->zip64;
   json["mark"] = ZipMarkName(archive->mark);
   json["comment_bytes"] = archive->comment_bytes;
-  blocks.Finish(archive->facts, size, json);
+  RETURN_IF_ERROR(blocks.Finish(archive->facts, size, json));
   return json;
 }
 
@@ -532,7 +559,7 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
   }
   bool solid = false;
   bool encrypted = false;
-  Blocks blocks(file, callbacks);
+  Blocks blocks(file, options, callbacks);
   for (const absl::StatusOr<Block> &block : archive->blocks) {
     if (block.ok()) {
       solid = solid || block->members.size() > 1;
@@ -540,6 +567,11 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
           encrypted || absl::c_any_of(block->coders, [](const Coder &coder) {
             return coder.method == Method::kAes;
           });
+    }
+    if (depth > 0 && !TakeBlock(*options.allowance,
+                                block.ok() ? block->unpacked_size() : 0)) {
+      blocks.PassOver();
+      continue;
     }
     RETURN_IF_ERROR(
         blocks.Add([&] { return SurveyBlock(file, block, depth, options); }));
@@ -549,7 +581,7 @@ absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
                           size - (facts.packed_end - facts.packed_begin));
   json["solid"] = solid;
   json["encrypted"] = encrypted;
-  blocks.Finish(facts, size, json);
+  RETURN_IF_ERROR(blocks.Finish(facts, size, json));
   return json;
 }
 

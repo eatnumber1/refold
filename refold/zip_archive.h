@@ -40,7 +40,7 @@ struct ZipMember {
   uint64_t packed_size = 0;
   uint64_t unpacked_size = 0;
   uint32_t attributes = 0;
-  // The ids of the fields after its name, in their order.
+  // The ids of the first fields after its name, in their order.
   std::vector<uint16_t> extra_fields;
   bool zip64 = false;
   bool directory = false;

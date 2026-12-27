@@ -336,7 +336,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
       options.allowance == nullptr ? own_allowance : *options.allowance);
   // One byte more than a short block has, so that the end is seen at once.
   std::vector<uint8_t> buffer(
-      static_cast<size_t>(std::min<uint64_t>(kStep, size + 1)));
+      static_cast<size_t>(std::min<uint64_t>(kStep - 1, size) + 1));
   std::vector<absl::Duration> time_up_to = {absl::ZeroDuration()};
   uint64_t unpacked = 0;
   bool decoded = false;
@@ -357,6 +357,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
       report.decode_cpu += end.cpu - begin.cpu;
       report.decode_wall += end.wall - begin.wall;
       unpacked += count;
+      if (unpacked > size) return CheckSize(unpacked, size);
       if (count > 0) time_up_to.push_back(report.decode_cpu);
       decoded = count < buffer.size();
       RETURN_IF_ERROR(scanner.Update(std::span(buffer).first(count)));

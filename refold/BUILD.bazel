@@ -436,6 +436,7 @@ cc_library(
     srcs = ["survey.cc"],
     hdrs = ["survey.h"],
     deps = [
+        "@bedrock//bedrock:termination_signals",
         ":content_type",
         ":zip_archive",
         ":zlib_matcher",

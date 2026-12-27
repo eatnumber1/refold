@@ -24,6 +24,18 @@ namespace {
 
 constexpr size_t kInputBytes = size_t{64} * 1024;
 
+// An error if `read` bytes of a stream made only `made`: it is full of empty
+// blocks. What one reader of a stream has read is kept for the others, which
+// follow by what it makes.
+absl::Status CheckYield(uint64_t read, uint64_t made) {
+  constexpr uint64_t kAlways = uint64_t{16} << 20;
+  constexpr uint64_t kForEachByte = 16;
+  if (read <= kAlways || (read - kAlways) / kForEachByte <= made) {
+    return absl::OkStatus();
+  }
+  return absl::DataLossError("A Deflate stream makes next to nothing");
+}
+
 class ZlibInflate : public ByteSource {
  public:
   explicit ZlibInflate(std::unique_ptr<ByteSource> packed)
@@ -44,13 +56,19 @@ class ZlibInflate : public ByteSource {
     stream_.next_out = out.data();
     stream_.avail_out = static_cast<uInt>(out.size());
     while (stream_.avail_out == out.size() && !ended_) {
-      if (stream_.avail_in == 0) {
+      // Before more is read: zlib may hold the last bits, and have something to
+      // make of them.
+      int result = inflate(&stream_, Z_NO_FLUSH);
+      if (result == Z_BUF_ERROR) {
+        // It could do nothing.
         ASSIGN_OR_RETURN(size_t count, packed_->Read(input_));
         if (count == 0) return absl::DataLossError("A Deflate stream is cut");
+        read_ += count;
+        RETURN_IF_ERROR(CheckYield(read_, made_));
         stream_.next_in = input_.data();
         stream_.avail_in = static_cast<uInt>(count);
+        continue;
       }
-      int result = inflate(&stream_, Z_NO_FLUSH);
       if (result == Z_MEM_ERROR) {
         return absl::ResourceExhaustedError("No memory for zlib");
       }
@@ -59,13 +77,17 @@ class ZlibInflate : public ByteSource {
       }
       ended_ = result == Z_STREAM_END;
     }
-    return out.size() - stream_.avail_out;
+    size_t count = out.size() - stream_.avail_out;
+    made_ += count;
+    return count;
   }
 
  private:
   std::unique_ptr<ByteSource> packed_;
   std::vector<uint8_t> input_;
   z_stream stream_{};
+  uint64_t read_ = 0;
+  uint64_t made_ = 0;
   bool ended_ = false;
 };
 
@@ -348,6 +370,8 @@ absl::Status DeflateSource::Fill(unsigned count) {
       ASSIGN_OR_RETURN(input_end_, packed_->Read(input_));
       input_begin_ = 0;
       if (input_end_ == 0) return absl::OkStatus();
+      read_ += input_end_;
+      RETURN_IF_ERROR(CheckYield(read_, position_));
     }
     bits_ |= uint64_t{input_[input_begin_++]} << bit_count_;
     bit_count_ += 8;

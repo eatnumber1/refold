@@ -22,6 +22,7 @@
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
@@ -123,6 +124,36 @@ TEST_P(DeflateSourceTest, BothDecodersMakeTheData) {
   EXPECT_TRUE(made == data);
   ASSERT_OK_AND_ASSIGN(made, WithOwn(packed, data.size()));
   EXPECT_TRUE(made == data);
+}
+
+// zlib may have read all of a stream while a part of its last match is still to
+// come: the reads here are of any length.
+TEST(DeflateSourceReadTest, AReadMayEndInTheLastMatch) {
+  for (size_t size = 100'001; size < 100'300; ++size) {
+    std::string data(size, '\0');
+    std::string packed = ZlibDeflate(data, 9);
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<ByteSource> source,
+                         OpenWithZlib(std::make_unique<PiecesSource>(packed)));
+    std::vector<uint8_t> buffer(100'000);
+    uint64_t made = 0;
+    while (true) {
+      ASSERT_OK_AND_ASSIGN(size_t count, source->Read(buffer));
+      if (count == 0) break;
+      made += count;
+    }
+    EXPECT_EQ(made, size);
+  }
+}
+
+TEST(DeflateSourceErrorTest, AStreamOfEmptyBlocksIsRefused) {
+  std::string packed;
+  for (int i = 0; i < 4'000'000; ++i)
+    packed += std::string("\0\0\0\xFF\xFF", 5);
+  packed += ZlibDeflate("a", 6);
+  EXPECT_THAT(WithZlib(packed), StatusIs(absl::StatusCode::kDataLoss,
+                                         ::testing::HasSubstr("nothing")));
+  EXPECT_THAT(WithOwn(packed, 1), StatusIs(absl::StatusCode::kDataLoss,
+                                           ::testing::HasSubstr("nothing")));
 }
 
 TEST(DeflateSourceErrorTest, AStreamHasItsSizeAndItsEnd) {

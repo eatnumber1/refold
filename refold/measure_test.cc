@@ -131,6 +131,22 @@ TEST(MeasureBlockTest, ABlockOfAnotherSizeThanItsHeaderSaysIsAnError) {
   EXPECT_THAT(Measure(file, block, {}), StatusIs(absl::StatusCode::kDataLoss));
 }
 
+TEST(MeasureBlockTest, ABlockOfTheGreatestSizeIsAnError) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("copy.7z"));
+  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
+  ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
+  block.coders[0].unpacked_size = ~uint64_t{0};
+  EXPECT_THAT(Measure(file, block, {}), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// Only then are the packed bytes those that zlib makes of the block's output.
+TEST(MeasureBlockTest, RecompressesABlockOfDeflateAlone) {
+  ASSERT_OK_AND_ASSIGN(BlockReport report, Measure("deflate.7z", {}));
+  EXPECT_TRUE(report.zlib.has_value());
+  ASSERT_OK_AND_ASSIGN(report, Measure("bcj_deflate.7z", {}));
+  EXPECT_FALSE(report.zlib.has_value());
+}
+
 TEST(MeasureBlockTest, StopsWhenItIsToldTo) {
   bedrock::TerminationFlag stop;
   stop.Set();

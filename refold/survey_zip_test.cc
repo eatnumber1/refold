@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -26,9 +27,9 @@
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
-using ::testing::ElementsAre;
-using ::testing::IsEmpty;
+using ::testing::Pair;
 using ::testing::SizeIs;
 
 struct Surveyed {
@@ -216,11 +217,71 @@ TEST(SurveyZipTest, GoesIntoZipArchivesInsideArchives) {
                        OpenBytes(outer.Bytes(), ::testing::TempDir()));
   ASSERT_OK_AND_ASSIGN(surveyed,
                        Survey(file, {}, uint64_t{1} << 30,
-                              {.listed = 9, .opened = 9, .blocks = 2}));
+                              {.listed = 9, .opened = 9, .blocks = 1}));
   const Json &few = surveyed.blocks[0]["streams"][0]["members"][0]["archive"];
   EXPECT_THAT(few["block_records"][0]["streams"], SizeIs(1));
   EXPECT_EQ(few["block_records"][0]["unmeasured_blocks"], 1);
   EXPECT_FALSE(few.contains("content_id"));
+}
+
+TEST(SurveyZipTest, CountsEachMemberInsideThatItPassesOver) {
+  FakeZip inner;
+  for (int i = 0; i < 3000; ++i) {
+    // Each second one is empty, which takes nothing from the allowance.
+    inner.members.push_back({.name = absl::StrCat(i),
+                             .contents = i % 2 == 0 ? "" : "a",
+                             .level = {}});
+  }
+  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  auto count = [&](MemberAllowance limits)
+      -> absl::StatusOr<std::pair<size_t, uint64_t>> {
+    ASSIGN_OR_RETURN(Surveyed surveyed,
+                     Survey(file, {}, uint64_t{1} << 30, limits));
+    std::pair<size_t, uint64_t> counts;
+    const Json &zip = surveyed.blocks[0]["streams"][0]["members"][0]["archive"];
+    for (const Json &group : zip["block_records"]) {
+      counts.first += group["streams"].size();
+      counts.second += NumberIn(group, "unmeasured_blocks");
+    }
+    return counts;
+  };
+  EXPECT_THAT(count({.blocks = 10}), IsOkAndHolds(Pair(10, 1490)));
+  EXPECT_THAT(count({.bytes = 20}), IsOkAndHolds(Pair(20, 1480)));
+}
+
+TEST(SurveyZipTest, AMemberThatSaysItIsEmptyIsChecked) {
+  FakeZip zip = {.members = {{.name = "a", .contents = "aaaaaaaa"}}};
+  std::string bytes = zip.Bytes();
+  // Its unpacked size in the directory.
+  bytes[bytes.find("PK\x01\x02") + 24] = 0;
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(bytes));
+  EXPECT_EQ(surveyed.blocks[0]["streams"][0]["reason"], "damaged");
+}
+
+TEST(SurveyZipTest, StopsAmongMembersThatItDoesNotMeasure) {
+  MemoryBudget memory(uint64_t{1} << 30);
+  bedrock::TerminationFlag stop;
+  stop.Set();
+  MeasureOptions options = {.spacings = {100'000},
+                            .spool = {.directory = "/", .limit = 0},
+                            .memory = &memory,
+                            .stop = &stop};
+  FakeZip empty = {.members = {{.name = "a", .level = {}}}};
+  // The flag is set, and there is nothing but headers to read.
+  for (const std::string &bytes : {empty.Bytes(), FakeZip().Bytes()}) {
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                         OpenBytes(bytes, ::testing::TempDir()));
+    EXPECT_THAT(
+        SurveyArchive(file, options,
+                      {.find_block = [](size_t) { return Json(); },
+                       .on_block =
+                           [](size_t, const Json &) {
+                             return absl::InternalError("A block was finished");
+                           }}),
+        StatusIs(absl::StatusCode::kCancelled));
+  }
 }
 
 TEST(SurveyZipTest, GoesOnFromTheGroupsOfAnEarlierRun) {

@@ -185,6 +185,31 @@ TEST(ReadZipArchiveTest, RefusesWhatItCannotRead) {
   EXPECT_THAT(Read(damaged), StatusIs(absl::StatusCode::kDataLoss));
 }
 
+TEST(ReadZipArchiveTest, KeepsAFewExtraFieldsOfAMember) {
+  std::string extra;
+  for (uint64_t id = 100; id < 200; ++id) extra += Extra(id, "");
+  FakeZip zip = {.members = {{.name = "a", .extra = extra}}};
+  EXPECT_THAT(Read(zip.Bytes())->members[0].extra_fields,
+              ::testing::AllOf(SizeIs(16), ::testing::Contains(115)));
+}
+
+TEST(ReadZipArchiveTest, RefusesMoreThanAMillionMembers) {
+  // The same entry of a directory each time.
+  std::string one = FakeZip{.members = {{.name = "a", .level = {}}}}.Bytes();
+  size_t begin = one.find("PK\x01\x02");
+  std::string entry = one.substr(begin, 47);
+  std::string bytes = one.substr(0, begin);
+  constexpr uint64_t kCount = 1'000'001;
+  for (uint64_t i = 0; i < kCount; ++i) bytes += entry;
+  std::string end = one.substr(begin + 47);
+  end.replace(8, 8,
+              absl::StrCat(LittleEndian(kCount & 0xFFFF, 2),
+                           LittleEndian(kCount & 0xFFFF, 2),
+                           LittleEndian(kCount * 47, 4)));
+  EXPECT_THAT(Read(bytes + end),
+              StatusIs(absl::StatusCode::kUnimplemented, HasSubstr("million")));
+}
+
 TEST(ReadLocalHeaderTest, RefusesAMemberThatHasNoRoom) {
   auto header_of = [](const FakeZip &zip,
                       size_t index) -> absl::StatusOr<ZipLocalHeader> {

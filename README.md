@@ -99,9 +99,9 @@ a CD has a `cd_image` with the counts of
 members of a block, with those of the archives inside it, only these two kinds
 are listed, and `more_members` counts the others by type and by the number of
 bits in their size. After 20,000 of the two kinds, `unopened_members` counts
-those that were not looked into. After 20,000 blocks of archives inside,
-`unmeasured_blocks` counts an archive's others. The summary has both under "Not
-measured".
+those that were not looked into. After 20,000 blocks of archives inside, or 256
+GiB of what they unpack to, `unmeasured_blocks` counts an archive's others. The
+summary has both under "Not measured".
 
 An archive's `content_id` depends on every byte of the file, so that two copies
 have the same one. It is the BLAKE3 of the BLAKE3 hashes of its packed streams

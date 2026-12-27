@@ -27,7 +27,7 @@ TEST(FindArchivesTest, FindsTheArchivesBelowADirectorySorted) {
   std::string below = absl::StrCat(root, "/b\n");
   ASSERT_THAT(bedrock::MakeDirectory(below), IsOk());
   for (std::string path :
-       {absl::StrCat(root, "/z.7z"), absl::StrCat(root, "/a.zip"),
+       {absl::StrCat(root, "/z.7z"), absl::StrCat(root, "/a.ZIP"),
         absl::StrCat(root, "/a.txt"), absl::StrCat(below, "/\xFF.7Z")}) {
     ASSERT_THAT(bedrock::WriteStringToFile(path, ""), IsOk());
   }
@@ -39,7 +39,7 @@ TEST(FindArchivesTest, FindsTheArchivesBelowADirectorySorted) {
 
   bedrock::TerminationFlag stop;
   ArchivePaths found = FindArchives(root, stop);
-  EXPECT_THAT(found.paths, ElementsAre(absl::StrCat(root, "/a.zip"),
+  EXPECT_THAT(found.paths, ElementsAre(absl::StrCat(root, "/a.ZIP"),
                                        absl::StrCat(below, "/\xFF.7Z"),
                                        absl::StrCat(root, "/z.7z")));
   EXPECT_THAT(found.errors, IsEmpty());

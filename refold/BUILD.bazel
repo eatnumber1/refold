@@ -2719,6 +2719,7 @@ cc_test(
     data = [
         "//refold/testonly:discs",
         "//refold/testonly/pc:pkzip_zips",
+        "//refold/testonly/pc:winzip_zips",
     ],
     deps = [
         ":archive_functions",

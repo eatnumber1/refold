@@ -1454,6 +1454,7 @@ cc_library(
 
 exports_files(
     [
+        "choice_number.h",
         "coder_range.h",
         "rar3_filter_steps.h",
     ],
@@ -1467,10 +1468,17 @@ cc_library(
 )
 
 cc_library(
+    name = "choice_number",
+    hdrs = ["choice_number.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "choice_coder",
     srcs = ["choice_coder.cc"],
     hdrs = ["choice_coder.h"],
     deps = [
+        ":choice_number",
         ":coder_range",
     ],
 )

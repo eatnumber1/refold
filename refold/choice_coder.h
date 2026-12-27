@@ -40,7 +40,9 @@ class ChoiceCoder {
   // `kind` says what is chosen, and each of `contexts` something that the
   // choice may hang on.
   bool Bit(bool bit, uint32_t kind, std::span<const uint32_t> contexts);
-  // The lowest `count` bits, of which nothing is foreseen.
+  // One of which nothing is foreseen.
+  bool PlainBit(bool bit);
+  // The lowest `count` such bits.
   uint32_t Bits(uint32_t value, uint32_t count);
   // Small ones are short. It takes `kind` and the one after it.
   uint32_t Number(uint32_t value, uint32_t kind, uint32_t context);

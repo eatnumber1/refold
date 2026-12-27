@@ -244,8 +244,8 @@ derivable from stored ones:
 
 - **Unpacking** (sections 1 to 6.4): the archive is stored; the files in
   it are derived by decoding recipes.
-- **Recompression** (section 6.5): a better encoding is stored (FLAC for
-  the audio tracks of a disc image, a modern codec for the data); the
+- **Recompression** (section 6.5): a better encoding is stored (for
+  a disc image a CHD, with FLAC for the audio tracks); the
   original image, and the original archive it was distributed in, are
   derived, byte for byte, so the archive can keep seeding while only the
   smaller encoding occupies the disk.
@@ -719,13 +719,14 @@ with the blocks or checkpoints that make its reads constant (section
 6.0), index included. It also has to run in the memory that the operator
 allows (goal 7). One whose cost is extreme, in time or in memory, is not
 taken or dropped on refold's or an implementer's own judgement: its
-numbers go to the owner, who decides. Which candidates to try is settled by measurement.
+numbers go to the owner, who decides. Which candidates to try is settled
+by measurement. Disc images are an exception for now: they are stored as
+CHD, below.
 
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
-while a lossless audio codec removes a third or more of it. (Which codec
-is open, question 14; FLAC stands for it below.) The owner wants to store
-the FLAC, and still have the exact original image and the exact original zip
+while a lossless audio codec removes a third or more of it. The owner
+wants to store the FLAC, and still have the exact original image and the exact original zip
 (for seeding, and for hash-verified preservation sets).
 
 **The image** is the easy half. Only decoding must be deterministic, and
@@ -733,11 +734,20 @@ it is: raw CD audio sectors are exactly the decoded samples; the sync,
 header and error-correction bytes of data sectors are regenerated from
 the user data, with exceptions stored for discs where they are
 deliberately or accidentally wrong; the track layout comes from the cue
-sheet. Existing formats already do exactly this (CHD with its CD
-codecs). Their small, independent blocks cost ratio, though, and ratio
-comes first here (goal 5): use such a format only where a measurement
-shows that it is no larger than the pieces stored apart, each with the
-codec that suits it.
+sheet.
+
+**Discs are stored as CHD, with FLAC for the audio, for now** (russ,
+2026-12-26: "For now let's use CHD for stored discs, and accept FLAC").
+CHD with its CD codecs already does all of the above. This is an
+exception to the strongest-compressor default: other audio codecs can be
+smaller than FLAC, and small independent hunks cost ratio. What it gives
+is an existing format that other tools read, and reads of constant cost
+by hunk (section 6.0). Within it the default holds: the strongest of
+CHD's own codecs and settings, by measurement. What a CHD does not carry,
+such as the text of the cue sheet and how the tracks were split into
+files, is stored beside it, so that the original files come back byte for
+byte. An image for which that fails the round trip stays stored. The
+encoding is a recipe like any other, so a later one can replace it.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does
@@ -1215,8 +1225,8 @@ command-line tool only; the daemon follows.
    byte for byte; the bytes decoded for a
    read stay under the constant of section 6.0, counted, on streams of
    growing length.
-4. **Recompression** (section 6.5): recipes for CD images with
-   losslessly compressed audio; damaged containers (section 6.7); zip skeletons; the deterministic packer and reconstruction
+4. **Recompression** (section 6.5): disc images stored as CHD,
+   with FLAC audio; damaged containers (section 6.7); zip skeletons; the deterministic packer and reconstruction
    data paths for deflate; `recompress`, `restore`, `explain`.
    *Accept:* for a set of real archives, the rebuilt archive equals the
    original by strong hash and by torrent piece hashes; determinism
@@ -1293,9 +1303,9 @@ command-line tool only; the daemon follows.
    the legacy zip methods, WIM, the virtual disks, each found only a
    handful of times)?
 
-14. **Which lossless audio codec?** Being settled. It has to have source
-   that refold may build and that can be proven in part (section 7.1),
-   not only the best ratio.
+14. *Settled for now, 2026-12-26:* stored discs are CHD, and their audio
+   is FLAC (section 6.5). To be looked at again if the ratio of discs
+   comes to matter more than an existing format.
 15. *Settled 2026-12-26:* a read may be slow by any constant, never by
    an amount that grows with the size (section 6.0). The strongest
    compressor is the default, and one of extreme cost is the owner's

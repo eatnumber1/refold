@@ -516,6 +516,26 @@ TEST(SurveyStreamTest, DamageInAFilterEnds) {
   EXPECT_TRUE(had_long_filter);
 }
 
+// rar filters 64 KiB at a time, and here a few bytes are left for the last.
+TEST_P(SurveyRarTest, UnpacksAFilterOfFewBytes) {
+  std::string ramp;
+  for (int i = 0; i < 65'536 + 4; ++i) ramp += static_cast<char>(i * 3);
+  std::vector<RarredFile> members;
+  for (size_t behind = 1; behind <= 4; ++behind) {
+    members.push_back({.name = absl::StrCat(behind),
+                       .contents = ramp.substr(0, 65'536 + behind)});
+  }
+  // The filter is for sound of 8 channels.
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({Rar(members, GetParam(), {"-m3", "-mc8D+"})}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  const Json &block = surveyed.blocks[0];
+  EXPECT_FALSE(Has(block, "reason")) << block.value("detail", "");
+  EXPECT_FALSE(Has(block, "failed_members")) << block["failed_members"];
+  EXPECT_EQ(block["member_count"], 4);
+  EXPECT_EQ(block["checked"], block["unpacked"]);
+}
+
 // What rar puts at the end of each volume is not taken for the file's.
 TEST_P(SurveyRarTest, UnpacksAStoredFileOfASolidArchiveInVolumes) {
   ASSERT_OK_AND_ASSIGN(std::string code, TestFile("code.bin"));

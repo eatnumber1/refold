@@ -68,7 +68,9 @@ absl::StatusOr<Format> FormatOf(const Bytes &bytes) {
 
 // Whether the members lie in the archive as they are.
 bool IsStored(const Block &block) {
-  return block.coders.size() == 1 && block.coders[0].method == Method::kCopy &&
+  // A header may name a coder without an input.
+  return block.coders.size() == 1 && block.inputs.size() == 1 &&
+         block.coders[0].method == Method::kCopy &&
          block.inputs[0].size == block.unpacked_size();
 }
 
@@ -82,7 +84,7 @@ absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
   return format != Format::kNone;
 }
 
-bool ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
+void ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
                              const std::shared_ptr<const Function> &function,
                              std::string parameters, const ObjectId &input) {
   bool is_new = objects_
@@ -93,7 +95,6 @@ bool ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
                                             .input = input})
                     .second;
   if (is_new) order_.push_back(id);
-  return is_new;
 }
 
 void ArchiveIndex::AddProblem(const std::string &where,
@@ -121,8 +122,8 @@ absl::Status ArchiveIndex::Add(std::string name,
                        .bytes = std::move(bytes),
                        .id = id,
                        .problems = {}});
-  // One that was there before, or in another, was read then.
-  if (!AddObject(id, size, nullptr, "", id)) return absl::OkStatus();
+  // One that is in another is still made from that.
+  AddObject(id, size, nullptr, "", id);
   Place place = {.name = "", .id = id, .bytes = archives_.back().bytes};
   absl::Status status = ReadArchive(place);
   if (!status.ok()) AddProblem("", status);
@@ -133,6 +134,7 @@ absl::Status ArchiveIndex::ReadArchive(const Place &place) {
   if (place.depth > kMostDepth) {
     return absl::UnimplementedError("Too many archives, each in the next");
   }
+  if (!searched_.insert(place.id).second) return absl::OkStatus();
   ASSIGN_OR_RETURN(Format format, FormatOf(*place.bytes));
   switch (format) {
     case Format::kNone:
@@ -247,24 +249,19 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
     end += member.size;
   }
 
-  bool is_new_block = false;
   if (!is_stored && !found.empty()) {
     // As much as can be unpacked.
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> whole,
                      Slice(from.bytes, 0, end));
     ASSIGN_OR_RETURN(from.id, IdOf(*whole));
-    is_new_block = AddObject(from.id, end, unpack_,
-                             UnpackParameters(block, end), place.id);
+    AddObject(from.id, end, unpack_, UnpackParameters(block, end), place.id);
   }
   // All of them before what is in them, so that a file that is there twice is
   // made by the shorter way.
-  std::erase_if(found, [&](const Found &member) {
-    bool is_new = AddObject(
-        member.id, member.bytes->size(), slice_,
-        SliceParameters(member.offset, member.bytes->size()), from.id);
-    // One that is all of its block is known by now, but not what is in it.
-    return !is_new && !(is_new_block && member.id == from.id);
-  });
+  for (const Found &member : found) {
+    AddObject(member.id, member.bytes->size(), slice_,
+              SliceParameters(member.offset, member.bytes->size()), from.id);
+  }
   for (const Found &member : found) {
     std::string name = absl::StrCat(where, ", member ", member.index);
     absl::Status inner = ReadArchive({.name = absl::StrCat(name, ", "),

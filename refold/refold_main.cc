@@ -224,15 +224,28 @@ absl::Status Explain(Store &store, std::string_view text) {
   return absl::OkStatus();
 }
 
-absl::Status Verify(Store &store, std::string_view text) {
-  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
-  absl::Status status = store.Verify(id);
-  Json line = {{"object", id.Hex()}, {"ok", status.ok()}};
-  if (!status.ok()) {
-    line["error"] = bedrock::EscapeBytes(status.ToString());
+// All that the store has if none is named.
+absl::Status Verify(Store &store, std::span<const std::string> texts) {
+  std::vector<ObjectId> ids;
+  if (texts.empty()) {
+    ASSIGN_OR_RETURN(ids, store.List());
   }
-  RETURN_IF_ERROR(WriteLine(line));
-  return status;
+  for (const std::string &text : texts) {
+    ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+    ids.push_back(id);
+  }
+  uint64_t failed = 0;
+  RETURN_IF_ERROR(store.VerifyEach(
+      ids, [&](const ObjectId &id, const absl::Status &status) {
+        Json line = {{"object", id.Hex()}, {"ok", status.ok()}};
+        if (!status.ok()) {
+          ++failed;
+          line["error"] = bedrock::EscapeBytes(status.ToString());
+        }
+        return WriteLine(line);
+      }));
+  if (failed == 0) return absl::OkStatus();
+  return absl::DataLossError(absl::StrCat(failed, " objects failed"));
 }
 
 absl::Status Restore(Store &store, std::string_view text) {
@@ -248,12 +261,12 @@ absl::Status Restore(Store &store, std::string_view text) {
 
 struct Command {
   std::string_view name;
-  // For each argument. Null for materialize, which takes two.
+  // For each argument. Null for those that take them together.
   absl::Status (*run)(Store &store, std::string_view argument);
 };
 constexpr Command kCommands[] = {
     {"put", Put},         {"ingest", Ingest},      {"recompress", Recompress},
-    {"cat", Cat},         {"explain", Explain},    {"verify", Verify},
+    {"cat", Cat},         {"explain", Explain},    {"verify", nullptr},
     {"restore", Restore}, {"materialize", nullptr}};
 
 int Fail(const absl::Status &status, int exit_status) {
@@ -284,20 +297,19 @@ int Main(Arguments arguments) {
   if (!store.ok()) return Fail(store.status(), kBadUsage);
 
   std::vector<std::string> objects(arguments.begin() + 1, arguments.end());
-  if (command->run == Verify && objects.empty()) {
-    absl::StatusOr<std::vector<ObjectId>> all = (*store)->List();
-    if (!all.ok()) return Fail(all.status(), kSomeFailed);
-    for (const ObjectId &id : *all) objects.push_back(id.Hex());
-  } else if (objects.empty()) {
+  bool is_verify = command->name == "verify";
+  if (objects.empty() && !is_verify) {
     return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
   }
   if (command->run == nullptr) {
-    if (objects.size() != 2) {
+    if (!is_verify && objects.size() != 2) {
       return Fail(absl::InvalidArgumentError(
                       "materialize takes a manifest and a directory"),
                   kBadUsage);
     }
-    absl::Status status = Materialize(**store, objects[0], objects[1]);
+    absl::Status status = is_verify
+                              ? Verify(**store, objects)
+                              : Materialize(**store, objects[0], objects[1]);
     if (!status.ok()) return Fail(status, kSomeFailed);
     objects.clear();
   }

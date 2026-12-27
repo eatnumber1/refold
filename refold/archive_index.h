@@ -95,8 +95,8 @@ class ArchiveIndex {
     std::string why;
   };
 
-  // Adds what `function` makes of `input`. False if it is known already.
-  bool AddObject(const ObjectId &id, uint64_t size,
+  // Adds what `function` makes of `input`, unless it is known already.
+  void AddObject(const ObjectId &id, uint64_t size,
                  const std::shared_ptr<const Function> &function,
                  std::string parameters, const ObjectId &input);
   void AddProblem(const std::string &where, const absl::Status &why);
@@ -117,6 +117,8 @@ class ArchiveIndex {
   absl::flat_hash_map<ObjectId, Object> objects_;
   // The keys of objects_, each after its input.
   std::vector<ObjectId> order_;
+  // The archives that were read, so that none is twice.
+  absl::flat_hash_set<ObjectId> searched_;
   // By size.
   absl::flat_hash_map<uint64_t, std::vector<Lost>> lost_;
 };

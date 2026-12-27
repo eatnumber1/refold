@@ -2207,6 +2207,8 @@ cc_test(
     timeout = "short",
     srcs = ["archive_index_test.cc"],
     deps = [
+        ":sdk",
+        "@bedrock//bedrock:span_of",
         ":archive_7z",
         ":archive_index",
         ":file_bytes",

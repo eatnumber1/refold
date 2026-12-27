@@ -21,7 +21,9 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -538,6 +540,66 @@ absl::Status Store::Verify(const ObjectId &id) const {
   absl::flat_hash_set<ObjectId> proved;
   Opened opened = {.objects = {}, .proved = proved};
   return Get(id, Care::kProve, {}, opened).status();
+}
+
+absl::Status Store::VerifyEach(
+    std::span<const ObjectId> ids,
+    absl::FunctionRef<absl::Status(const ObjectId &id,
+                                   const absl::Status &status)>
+        report) const {
+  // Those that are read by way of a recipe, by its first input.
+  absl::flat_hash_map<ObjectId, std::vector<ObjectId>> made_from;
+  std::vector<ObjectId> next;
+  absl::flat_hash_set<ObjectId> named(ids.begin(), ids.end());
+  for (const ObjectId &id : ids) {
+    absl::StatusOr<bool> is_stored = IsStored(id);
+    absl::StatusOr<std::optional<Recipe>> recipe = std::nullopt;
+    if (is_stored.ok() && !*is_stored) recipe = FindRecipe(id);
+    // An error is found once more below.
+    if (recipe.ok() && recipe->has_value() && !(*recipe)->inputs.empty() &&
+        named.contains((*recipe)->inputs[0])) {
+      made_from[(*recipe)->inputs[0]].push_back(id);
+    } else {
+      next.push_back(id);
+    }
+  }
+  std::ranges::reverse(next);
+
+  absl::flat_hash_set<ObjectId> proved;
+  absl::flat_hash_set<ObjectId> done;
+  auto verify = [&](const ObjectId &id) -> absl::StatusOr<bool> {
+    Opened opened = {.objects = {}, .proved = proved};
+    absl::Status status = Get(id, Care::kProve, {}, opened).status();
+    RETURN_IF_ERROR(report(id, status));
+    return status.ok();
+  };
+  while (!next.empty()) {
+    ObjectId id = next.back();
+    next.pop_back();
+    if (!done.insert(id).second) continue;
+    ASSIGN_OR_RETURN(bool is_whole, verify(id));
+    std::vector<ObjectId> above = std::move(made_from[id]);
+    if (is_whole) {
+      next.insert(next.end(), above.rbegin(), above.rend());
+      continue;
+    }
+    // Trying each again would read the damaged one as often.
+    while (!above.empty()) {
+      ObjectId lost = above.back();
+      above.pop_back();
+      if (!done.insert(lost).second) continue;
+      RETURN_IF_ERROR(report(
+          lost, absl::DataLossError(absl::StrCat("It is made from object ",
+                                                 id.Hex(), ", which failed"))));
+      for (const ObjectId &one : made_from[lost]) above.push_back(one);
+    }
+  }
+  // A recipe that was damaged on the disk may make a circle, which has no first
+  // one.
+  for (const ObjectId &id : ids) {
+    if (done.insert(id).second) RETURN_IF_ERROR(verify(id).status());
+  }
+  return absl::OkStatus();
 }
 
 absl::Status Store::Restore(const ObjectId &id) {

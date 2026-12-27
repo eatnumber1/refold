@@ -88,7 +88,7 @@ def mark (file : String) : UInt64 :=
 /-- info: 13142800221351714228 -/
 #guard_msgs in #eval mark (include_str "../../../reach.cc")
 /-! `Gets`, `Makes` and `Step` -/
-/-- info: 16855778016802466619 -/
+/-- info: 16094447804593656827 -/
 #guard_msgs in #eval mark (include_str "../../../../store.cc")
 
 end Refold

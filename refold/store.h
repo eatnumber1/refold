@@ -103,6 +103,12 @@ class Store {
   // Reads the object, and all that it is made from, from the disk to its end.
   // kDataLoss if one of them is not what its id says.
   absl::Status Verify(const ObjectId &id) const;
+  // The same for each of `ids`, one after what it is made from, so that what
+  // many share is read once. Stops at the first error of `report`.
+  absl::Status VerifyEach(std::span<const ObjectId> ids,
+                          absl::FunctionRef<absl::Status(
+                              const ObjectId &id, const absl::Status &status)>
+                              report) const;
 
   // Stores the bytes that the object's recipe makes, in place of any that are
   // stored, which may be damaged. kFailedPrecondition if there is no recipe.

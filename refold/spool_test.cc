@@ -121,6 +121,16 @@ TEST_F(SpoolTest, WhatLiesBeforeDamageCanBeRead) {
               IsOkAndHolds(text.substr(0, 250'000)));
 }
 
+TEST_F(SpoolTest, DoesNotDecodeUpToTheSameDamageAgain) {
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Make("abc", 9));
+  EXPECT_THAT(ReadText(*bytes, 5, 1), StatusIs(absl::StatusCode::kDataLoss));
+  int opened = opened_;
+  EXPECT_THAT(ReadText(*bytes, 5, 1), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(ReadText(*bytes, 8, 1), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_EQ(opened_, opened);
+  EXPECT_THAT(ReadText(*bytes, 0, 3), IsOkAndHolds("abc"));
+}
+
 TEST_F(SpoolTest, SaysWhereItCannotWrite) {
   EXPECT_THAT(Spool("/nowhere", 1, nullptr),
               StatusIs(absl::StatusCode::kNotFound));

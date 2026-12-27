@@ -13,6 +13,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -23,6 +24,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/sdk.h"
 #include "refold/store.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/test_archives.h"
@@ -192,6 +194,48 @@ TEST_F(ArchiveIndexTest, SaysWhatItCannotUnpack) {
   ASSERT_NO_FATAL_FAILURE(
       AddBytes("cut.7z", std::string_view(cut).substr(0, cut.size() / 2)));
   EXPECT_THAT(index_->archives().back().problems, SizeIs(1));
+}
+
+TEST_F(ArchiveIndexTest, SurvivesACoderWithoutAnInput) {
+  using namespace std::string_view_literals;
+  // One block of 3 bytes by one coder, Copy, with 0 inputs and 1 output, and
+  // the CRC-32 of its one file (7-Zip's DOC/7zFormat.txt).
+  std::string_view header =
+      "\1\4\6\0\1\x09\3\0\7\x0B\1\0\1\x11\0\0\1\x0C\3\x0A\1\1\2\3\4\0\0"
+      "\5\1\x11\5\0a\0\0\0\0\0"sv;
+  auto crc_of = [](std::string_view bytes) {
+    Crc32 crc32;
+    crc32.Update(bedrock::BlobOf(bytes));
+    return LittleEndian(crc32.value(), 4);
+  };
+  std::string start = absl::StrCat(
+      LittleEndian(3, 8), LittleEndian(header.size(), 8), crc_of(header));
+  AddBytes("a.7z", absl::StrCat("7z\xBC\xAF\x27\x1C\0\4"sv, crc_of(start),
+                                start, "abc", header));
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(HasSubstr("0 input streams")));
+}
+
+TEST_F(ArchiveIndexTest, ReadsAnArchiveThatOnlyLiesInABlock) {
+  // One that was cut in two, whose parts lie in one block. The block is it.
+  std::string inner = Text("copy.7z");
+  ASSERT_NO_FATAL_FAILURE(Add("halves.7z"));
+  ASSERT_TRUE(index_->Has(Id(inner)));
+  EXPECT_FALSE(index_->Has(Id(Text("noise.bin"))));
+  ASSERT_NO_FATAL_FAILURE(AddBytes("copy.7z", inner));
+  Make({Text("noise.bin")}, 2);
+}
+
+TEST_F(ArchiveIndexTest, StopsAtArchivesInArchivesWithoutEnd) {
+  std::string content = "at the bottom";
+  std::string bytes = content;
+  for (int i = 0; i < 20; ++i) {
+    bytes = FakeZip{.members = {{.name = "a", .contents = bytes}}}.Bytes();
+  }
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", bytes));
+  EXPECT_THAT(index_->archives()[0].problems,
+              ElementsAre(HasSubstr("Too many archives")));
+  EXPECT_FALSE(index_->Has(Id(content)));
 }
 
 TEST_F(ArchiveIndexTest, KnowsAnArchiveByItsFirstBytes) {

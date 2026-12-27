@@ -728,8 +728,8 @@ with the blocks or checkpoints that make its reads constant (section
 allows (goal 7). One whose cost is extreme, in time or in memory, is not
 taken or dropped on refold's or an implementer's own judgement: its
 numbers go to the owner, who decides. Which candidates to try is settled
-by measurement. Disc images are an exception for now: they are stored as
-CHD, below.
+by measurement. Disc images with a sheet are an exception for now: they are
+stored as CHD, below.
 
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
@@ -758,6 +758,17 @@ byte. So is what it carries badly: subchannel data is much smaller in an
 encoding of its own. The CHD that has it inside, which chdman can read,
 is then derived from the two (see "Recursion"). An image for which that fails the round trip stays stored. The
 encoding is a recipe like any other, so a later one can replace it.
+
+**Where another form is smaller, it takes the place of the CHD** (russ,
+2026-12-27, asked "Store discs in a smaller form than CHD, where it saves
+space?", chose "Yes, use whichever is smaller"). That form is what the
+sectors hold, taken apart by its kind: the data, which is what an .iso has,
+the sound, the rest, and a record of what each sector is. So the data is
+packed in blocks of up to 64 MiB, and not in hunks of 19 KB, and what lies
+in it can be planned in turn. In exchange a read in a new place unpacks more.
+A disc of 60 MB of data took 15.6 MB, and 21.7 MB as a CHD. Today the images
+that no sheet describes are stored so. For those with one, choosing between
+the two is still to be built.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does
@@ -1291,7 +1302,8 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    `short_number_proof.cc`, `any_short_number_proof.cc` and
    `any_bytes_proof.cc`).
    So are the map of a GameCube disc and the table of blocks in a GCZ
-   (`gamecube_map_proof.cc`, `gap_run_proof.cc`, `gcz_table_proof.cc`).
+   (`gamecube_map_proof.cc`, `gap_run_proof.cc`, `gcz_table_proof.cc`),
+   and the runs of sectors of a CD image (`cd_runs_proof.cc`).
    Of the record that makes a rar again, the arithmetic coder's step
    (`coder_range_proof.cc`), its numbers (`choice_number_proof.cc`) and
    the steps of RAR's filters (`rar3_filter_proof.cc` and
@@ -1779,8 +1791,8 @@ command-line tool only; the daemon follows.
    handful of times)?
 
 14. *Settled for now, 2026-12-26:* stored discs are CHD, and their audio
-   is FLAC (section 6.5). To be looked at again if the ratio of discs
-   comes to matter more than an existing format.
+   is FLAC (section 6.5). *Changed 2026-12-27:* of a CHD and what the
+   sectors hold, the smaller one is stored.
 15. *Settled 2026-12-26:* a read may be slow by any constant, never by
    an amount that grows with the size (section 6.0). The strongest
    compressor is the default, and one of extreme cost is the owner's

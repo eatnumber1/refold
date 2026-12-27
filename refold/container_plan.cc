@@ -8,6 +8,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
+#include "refold/cd_image_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
 #include "refold/gamecube_plan.h"
@@ -31,6 +32,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   auto plan_inner = [&](const Content &inner) {
     return PlanAtDepth(depth + 1, inner, scratch, facts);
   };
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> cd,
+                   PlanCdImage(content.bytes, scratch, plan_inner, facts.cds));
+  if (cd.has_value()) return cd;
   // A rar may have a zip archive at its end, which would be found there.
   uint64_t rars = facts.rars.archives;
   ASSIGN_OR_RETURN(

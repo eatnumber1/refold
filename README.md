@@ -254,6 +254,18 @@ libraries that no program uses yet:
 - `refold/disc_functions.h` has librefold's functions that make a disc's files
   again from the CHD and from the stored subchannel data.
 
+A raw image that no sheet describes, in an archive or loose, is stored by what its
+sectors hold (`refold/cd_image_plan.h`):
+
+- `refold/cd_image_split.h` takes such an image apart into the data, the sound, what
+  else there is, and a small record of what the sectors are, and makes it again. The
+  data is packed in blocks of up to 64 MiB, and the sound is a CHD of one track. A
+  sector in which something is wrong is kept whole.
+
+It has to begin with a data sector, and subchannel data between the sectors is not
+understood yet: such an image is stored as other files are, or, if it is loose, as
+it is, and counts in `unplanned_cd_images`.
+
 ## GameCube discs
 
 `refold recompress` stores a disc once, whether it is given as an image or as a GCZ
@@ -342,7 +354,8 @@ bazel run -c opt //refold:measure_packing -- --jobs=4 ISO_OR_GCZ...
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip archive, a rar archive, a GameCube disc or a video with H.264. For a rar in volumes name one of
+`recompress` gets has to be a zip archive, a rar archive, a raw CD image, a GameCube disc
+or a video with H.264. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out

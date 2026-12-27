@@ -51,9 +51,9 @@ INPUTS = [
 run_binary(
     name = "inputs",
     srcs = ["@7zip//:7zzs_bin"],
-    outs = INPUTS,
+    outs = INPUTS + ["noise.bin"],
     args = ["$(execpath @7zip//:7zzs_bin)"] +
-           ["$(execpath {})".format(file) for file in INPUTS],
+           ["$(execpath {})".format(file) for file in INPUTS + ["noise.bin"]],
     tool = ":make_inputs",
 )
 
@@ -230,6 +230,16 @@ rar_archive(
         "_old": ["-vn"],
     }.items()
 ]
+
+# Each has less than 4 MiB of it.
+rar_archive(
+    name = "volumes_of_noise",
+    srcs = ["noise.bin"],
+    switches = [
+        "-m0",
+        "-v3000k",
+    ],
+)
 
 # PPMd packs text better than xz does. The text goes over two volumes, and the
 # zip is in one.

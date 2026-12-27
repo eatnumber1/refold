@@ -261,6 +261,26 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveAreAloneWhereThatIsSmaller) {
   EXPECT_THAT(store_->Verify(stored.id), IsOk());
 }
 
+// Alone they would take a little less, and the file could not be shared.
+TEST_F(RecompressRarTest, ALargeFileOverVolumesIsAnObjectOfItsOwn) {
+  std::vector<ZippedFile> files;
+  for (const std::string &path : VolumesOfRealRar("volumes_of_noise")) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
+    files.push_back(
+        {.name = path.substr(path.rfind('/') + 1), .contents = bytes});
+  }
+  ASSERT_EQ(files.size(), 2);
+  ASSERT_OK_AND_ASSIGN(std::string noise, bedrock::ReadFileToString(
+                                              TestFilePath("rar/noise.bin")));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(noise)));
+  std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
+  ASSERT_OK_AND_ASSIGN(std::string path, Write("a.zip", zip));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       RecompressContainer(*store_, path, {.scratch = root_}));
+  EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(true));
+  EXPECT_THAT(store_->Verify(stored.id), IsOk());
+}
+
 // Each is planned alone, as the others do not follow it.
 TEST_F(RecompressRarTest, VolumesInsideAnArchiveMayBeMissing) {
   std::vector<std::string> paths = VolumesOfRealRar("rar_4_20_m3_volumes");

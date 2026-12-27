@@ -797,6 +797,13 @@ archive among them is planned in the same way, and all the rest is packed
 together as an `.xz` file in blocks of 64 MiB: in the order of the archive,
 and within a block like beside like, so that who reads the archive from
 front to back decodes each block once.
+A file of 4 MiB or more is an `.xz` file of its own, so that the store has
+it once however many archives have it, unless those of one block take over
+1% less together: then some are nearly the same. An archive with such a file
+is taken apart even if it saves nothing by itself, as long as it takes no
+more than a thousandth more. Each such file is an input to open, which takes
+some 5 ms. `upgrade` does not do so yet: it finds what an archive
+shares with those that are taken apart already.
 
 **A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
 its volumes from one contents object, inside another archive too. No free program packs as RAR does,

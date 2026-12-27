@@ -287,6 +287,25 @@ A remote build sends out sources, command lines, outputs and logs. So never give
 Bazel private data: not as a source, not as a test's input, and not as an
 argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
 
+## Submitting a change
+
+[Mergify](https://docs.mergify.com/merge-queue/)'s merge queue (`.mergify.yml`)
+submits pull requests to `master`. When one is reviewed and its check
+`//:presubmit` passes, put the label `submit` on it. The queue tests it on top of
+`master` and of the pull requests ahead of it, and submits it as one commit. The
+message is that of the pull request's commit, so amend it to one commit first:
+of several, GitHub joins the messages.
+
+- A push takes the label off, and so does reopening (`.github/workflows/submit-label.yml`). Set it again
+  once the new commit is reviewed and that run has ended.
+- The queue takes no pull request from a fork, whose code could then read the key
+  for BuildBuddy. Read it, and push its commits to a branch of this repository.
+
+`//:presubmit` (`.github/workflows/presubmit.yml`) builds everything and runs
+every test, on BuildBuddy if the repository has the secret `BUILDBUDDY_API_KEY`
+and otherwise on GitHub's runner. A pull request runs its own version of it, so
+whoever reviews one reads what it changes under `.github`.
+
 ## The bedrock pin
 
 [bedrock](https://github.com/eatnumber1/bedrock) is in no registry, so

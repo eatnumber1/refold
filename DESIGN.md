@@ -956,14 +956,9 @@ Serving:
   the real programs.
 - **Shared libraries:** refold depends on two sibling projects.
   - *bedrock:* system calls with typed descriptors, `absl::Status`
-    helpers, child processes and `/proc`. Ready for use, but still in the
-    dircachefs repository. Until it has its own, `MODULE.bazel` pins a
-    dircachefs commit and gives that module the name `bedrock`
-    (`repo_name = "bedrock"`), so that targets are written
-    `@bedrock//bedrock:status`. If the new repository keeps its code in
-    `bedrock/`, the move should then change `MODULE.bazel` alone. dcfs's pinned
-    C++ toolchain comes from the same module, so it needs a home when
-    bedrock moves.
+    helpers, child processes and `/proc`, and the pinned C++ toolchain.
+    `MODULE.bazel` pins a commit of `github.com/eatnumber1/bedrock`, and
+    targets are written `@bedrock//bedrock:status`.
   - *fusewire:* the FUSE protocol layer, for the daemon only. Not ready
     (section 9.1).
 - **Licence:** PolyForm Noncommercial 1.0.0 (`LICENSE`), as dcfs and

@@ -142,3 +142,13 @@ http_archive(
     strip_prefix = "lean-4.37.1-linux",
     urls = ["https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"],
 )
+
+# preflate, which finds what it takes to make a Deflate stream again
+# (third_party/preflate/README.md).
+http_archive(
+    name = "preflate",
+    build_file = "//third_party/preflate:BUILD.preflate",
+    sha256 = "f8a34e569e764f90cbf6999e756b32fbb2f9a7ad732380e775a438b432e0ce5f",
+    strip_prefix = "preflate-609eefaa96ac6c51d7b1a3fb29e0ed94d0f3623e",
+    urls = ["https://github.com/deus-libri/preflate/archive/609eefaa96ac6c51d7b1a3fb29e0ed94d0f3623e.tar.gz"],
+)

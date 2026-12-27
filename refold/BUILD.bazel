@@ -142,6 +142,23 @@ cc_library(
 )
 
 cc_library(
+    name = "deflate_run",
+    srcs = ["deflate_run.cc"],
+    hdrs = ["deflate_run.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/cleanup",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@preflate",
+        "@zlib",
+    ],
+)
+
+cc_library(
     name = "archive_7z",
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
@@ -2197,6 +2214,25 @@ cc_test(
         "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
         "@zlib",
+    ],
+)
+
+cc_test(
+    name = "deflate_run_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["deflate_run_test.cc"],
+    deps = [
+        ":deflate_run",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
     ],
 )
 

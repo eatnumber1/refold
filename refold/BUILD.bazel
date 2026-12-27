@@ -73,6 +73,33 @@ cc_library(
 )
 
 cc_library(
+    name = "cd_image_scanner",
+    srcs = ["cd_image_scanner.cc"],
+    hdrs = ["cd_image_scanner.h"],
+    deps = [
+        ":cd_sector",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@flac",
+    ],
+)
+
+cc_library(
+    name = "cd_sector",
+    srcs = ["cd_sector.cc"],
+    hdrs = ["cd_sector.h"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "checkpoint_meter",
     srcs = ["checkpoint_meter.cc"],
     hdrs = ["checkpoint_meter.h"],
@@ -239,6 +266,37 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "cd_image_scanner_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_image_scanner_test.cc"],
+    deps = [
+        ":cd_image_scanner",
+        ":cd_sector",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "cd_sector_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cd_sector_test.cc"],
+    deps = [
+        ":cd_sector",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
         "@googletest//:gtest_main",
     ],
 )

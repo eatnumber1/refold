@@ -150,6 +150,8 @@ TEST(SummaryTest, AddsUpTheImagesOfCds) {
   EXPECT_THAT(text, HasSubstr("| audio as FLAC, of before | 25.00% |\n"));
   EXPECT_THAT(text, HasSubstr("| mode 1 | 5 | 4 | 80.00% |\n"));
   EXPECT_THAT(text, HasSubstr("| mode 2 form 2 | 1 | 1 | 100.00% |\n"));
+  // For the one whose scan failed.
+  EXPECT_FALSE(summary.is_complete());
 }
 
 TEST(SizeTextTest, UsesTheLargestUnitThatFits) {

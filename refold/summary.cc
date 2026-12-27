@@ -78,7 +78,8 @@ void Summary::AddBlock(const Json &block) { AddBlockTo(given_, block); }
 
 bool Summary::is_complete() const {
   return given_.unfinished == 0 && given_.failures.empty() &&
-         nested_.failures.empty();
+         nested_.failures.empty() && given_.cd.failed == 0 &&
+         nested_.cd.failed == 0;
 }
 
 void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
@@ -212,7 +213,7 @@ void Summary::AddCdImage(Totals &totals, const Json &image) {
   ++cd.images;
   uint64_t audio = NumberIn(image, "audio_sectors");
   uint64_t sectors = NumberIn(image, "sectors");
-  if (audio == sectors) ++cd.audio_images;
+  if (sectors > 0 && audio == sectors) ++cd.audio_images;
   if (NumberIn(image, "stride") > kCdSectorBytes) ++cd.with_subchannels;
   if (NumberIn(image, "trailing_bytes") > 0) ++cd.with_trailing_bytes;
   cd.sectors["audio"].first += audio;

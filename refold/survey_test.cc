@@ -23,6 +23,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
+#include "refold/cd_image_scanner.h"
 #include "refold/checkpoint_meter.h"
 #include "refold/measure.h"
 #include "refold/memory_budget.h"
@@ -165,6 +166,50 @@ TEST(SurveyArchiveTest, CountsTheSectorsOfAnImageOfACd) {
   EXPECT_EQ(image["sectors"], 3);
   EXPECT_EQ(image["silent_sectors"], 3);
   EXPECT_EQ(image["mode1"]["sectors"], 0);
+}
+
+TEST(CdImageJsonTest, HasEachCountUnderItsName) {
+  CdImageCounts counts;
+  counts.stride = 1;
+  counts.sectors = 2;
+  counts.trailing_bytes = 3;
+  counts.audio_sectors = 4;
+  counts.silent_sectors = 5;
+  counts.big_endian_sectors = 6;
+  counts.flac_bytes = 7;
+  counts.mode0_sectors = 8;
+  counts.mode0_not_zero = 9;
+  counts.mode1 = {.sectors = 10,
+                  .exact = 11,
+                  .wrong_edc = 12,
+                  .wrong_ecc = 13,
+                  .wrong_edc_and_ecc = 14,
+                  .wrong_zeros = 15};
+  counts.form1.sectors = 16;
+  counts.form2_sectors = 17;
+  counts.form2_exact = 18;
+  counts.form2_zero_edc = 19;
+  counts.form2_wrong_edc = 20;
+  counts.formless_sectors = 21;
+  counts.unknown_mode_sectors = 22;
+  counts.addresses_in_place = 23;
+  counts.addresses_elsewhere = 24;
+  counts.addresses_not_bcd = 25;
+  counts.address_jumps = 26;
+  counts.empty_subchannels = 27;
+  EXPECT_EQ(
+      CdImageJson(counts).dump(),
+      R"({"stride":1,"sectors":2,"trailing_bytes":3,"audio_sectors":4,)"
+      R"("silent_sectors":5,"big_endian_sectors":6,"flac_bytes":7,)"
+      R"("mode0_sectors":8,"mode0_not_zero":9,"mode1":{"sectors":10,)"
+      R"("exact":11,"wrong_edc":12,"wrong_ecc":13,"wrong_edc_and_ecc":14,)"
+      R"("wrong_zeros":15},"form1":{"sectors":16,"exact":0,"wrong_edc":0,)"
+      R"("wrong_ecc":0,"wrong_edc_and_ecc":0,"wrong_zeros":0},)"
+      R"("form2_sectors":17,"form2_exact":18,"form2_zero_edc":19,)"
+      R"("form2_wrong_edc":20,"formless_sectors":21,)"
+      R"("unknown_mode_sectors":22,"addresses_in_place":23,)"
+      R"("addresses_elsewhere":24,"addresses_not_bcd":25,)"
+      R"("address_jumps":26,"empty_subchannels":27})");
 }
 
 TEST(SurveyArchiveTest, GoesNoDeeperThanEightArchives) {

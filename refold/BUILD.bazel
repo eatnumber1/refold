@@ -271,6 +271,7 @@ cc_library(
     srcs = ["member_scanner.cc"],
     hdrs = ["member_scanner.h"],
     deps = [
+        ":cd_sector",
         ":cd_image_scanner",
         "@absl//absl/container:btree",
         "@absl//absl/strings",
@@ -521,6 +522,7 @@ cc_test(
     srcs = ["measure_7z_main_test.cc"],
     data = [":measure_7z"],
     deps = [
+        "@bedrock//bedrock:status",
         "//refold/testonly:test_archives",
         "@absl//absl/cleanup",
         "@absl//absl/status:status_matchers",
@@ -638,6 +640,7 @@ cc_test(
     timeout = "short",
     srcs = ["survey_test.cc"],
     deps = [
+        ":cd_image_scanner",
         ":archive_7z",
         ":checkpoint_meter",
         ":measure",

@@ -57,8 +57,10 @@ struct Spool {
 };
 
 // The members of a block that are reported one by one. The others are only
-// counted, but for archives and CD images.
+// counted, but for so many archives and CD images as are looked into: a hostile
+// archive could hold millions of things that begin like one.
 inline constexpr size_t kMostListedMembers = 100'000;
+inline constexpr size_t kMostOpenedMembers = 20'000;
 
 class MemberScanner {
  public:
@@ -87,6 +89,7 @@ class MemberScanner {
   // By the type's name and the size's bits.
   absl::btree_map<std::pair<std::string_view, int>, MemberCount> more_;
   uint64_t checked_bytes_ = 0;
+  size_t opened_ = 0;
   // Of the member that is not complete.
   uint64_t done_ = 0;
   Crc32 crc32_;

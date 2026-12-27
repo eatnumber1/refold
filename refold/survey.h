@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
+#include "refold/cd_image_scanner.h"
 #include "refold/measure.h"
 
 namespace refold {
@@ -39,6 +40,9 @@ struct SurveyCallbacks {
 absl::StatusOr<Json> SurveyArchive(const bedrock::FileDescriptor &file,
                                    const MeasureOptions &options,
                                    SurveyCallbacks callbacks);
+
+// A field for each count.
+Json CdImageJson(const CdImageCounts &counts);
 
 // The record of an archive or a directory that could not be read at all.
 Json FailureRecord(const absl::Status &status);

@@ -85,8 +85,9 @@ size, CRC-32, BLAKE3 hash, type and, if it is a 7z archive, an `archive` with
 that archive's record and, in `block_records`, those of its blocks. An image of
 a CD has a `cd_image` with the counts of
 [cd_image_scanner.h](refold/cd_image_scanner.h). After the first 100,000
-members of a block only those two kinds are listed, and `more_members` counts
-the others by type and by the number of bits in their size.
+members of a block only those two kinds are listed, up to 20,000 of them, and
+`more_members` counts the others by type and by the number of bits in their
+size.
 
 An archive's `content_id` depends on every byte of the file, so that two copies
 have the same one. It is the BLAKE3 of the BLAKE3 hashes of its packed streams

@@ -102,6 +102,8 @@ TEST(MemberScannerTest, TheCopiesTogetherAreNoLongerThanTheLimit) {
 }
 
 TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
+  constexpr size_t kBoth = size_t{51} * kCdSectorBytes;
+  static_assert(kBoth % 2448 == 0);
   // A data sector, and a track of audio that only its name shows.
   std::vector<uint8_t> payload(CdPayloadBytes(CdSectorKind::kMode1), 7);
   std::string image(2 * kCdSectorBytes, '\0');
@@ -115,18 +117,22 @@ TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
       {.size = image.size(), .crc32 = {}, .name_end = ".xyz"},
       {.size = audio.size(), .crc32 = {}, .name_end = ".BIN"},
       {.size = audio.size(), .crc32 = {}, .name_end = ".xyz"},
-      {.size = 2448, .crc32 = {}, .name_end = ".img"}};
-  std::string data = absl::StrCat(
-      "x", image, audio, audio, std::string_view(audio), std::string(96, '\0'));
+      {.size = 2448, .crc32 = {}, .name_end = ".img"},
+      // Whole sectors of both lengths.
+      {.size = kBoth, .crc32 = {}, .name_end = ".bin"}};
+  std::string data =
+      absl::StrCat("x", image, audio, audio, std::string_view(audio),
+                   std::string(96 + kBoth, '\0'));
   for (size_t piece : std::vector<size_t>{1, 5, 1000, data.size()}) {
     ASSERT_OK_AND_ASSIGN(std::vector<MemberReport> reports,
                          Scan(data, members, piece));
-    ASSERT_THAT(reports, SizeIs(5));
+    ASSERT_THAT(reports, SizeIs(6));
     EXPECT_FALSE(reports[0].cd_image.has_value());
     ASSERT_TRUE(reports[1].cd_image.has_value());
     ASSERT_THAT(*reports[1].cd_image, IsOk());
     EXPECT_EQ((*reports[1].cd_image)->mode1.exact, 1) << piece;
     EXPECT_EQ((*reports[1].cd_image)->silent_sectors, 1);
+    EXPECT_FALSE(reports[1].may_have_subchannels);
     ASSERT_TRUE(reports[2].cd_image.has_value());
     ASSERT_THAT(*reports[2].cd_image, IsOk());
     EXPECT_EQ((*reports[2].cd_image)->silent_sectors, 1);
@@ -134,7 +140,34 @@ TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
     EXPECT_FALSE(reports[3].cd_image.has_value());
     EXPECT_FALSE(reports[4].cd_image.has_value());
     EXPECT_TRUE(reports[4].may_have_subchannels);
+    EXPECT_TRUE(reports[5].cd_image.has_value());
+    EXPECT_FALSE(reports[5].may_have_subchannels);
   }
+}
+
+TEST(MemberScannerTest, LooksIntoALimitedNumberOfArchives) {
+  std::string archive = "7z\xBC\xAF\x27\x1C";
+  std::vector<Member> members(
+      kMostListedMembers + kMostOpenedMembers,
+      {.size = archive.size(), .crc32 = {}, .name_end = {}});
+  std::string data;
+  for (size_t i = 0; i < members.size(); ++i) data += archive;
+  // None fits the spool, which costs the test no open file.
+  Spool spool = {.directory = ::testing::TempDir(), .limit = 1};
+  MemberScanner scanner(members, spool);
+  ASSERT_THAT(scanner.Update(bedrock::BlobOf(data)), IsOk());
+  std::vector<MemberReport> reports = scanner.TakeReports();
+  ASSERT_THAT(reports, SizeIs(kMostListedMembers));
+  EXPECT_TRUE(reports[kMostOpenedMembers - 1].archive.has_value());
+  EXPECT_FALSE(reports[kMostOpenedMembers].archive.has_value());
+}
+
+TEST(MemberScannerTest, AnImageHasAtLeastOneSector) {
+  std::string sync("\0\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\0", 12);
+  ASSERT_OK_AND_ASSIGN(
+      std::vector<MemberReport> reports,
+      Scan(sync, {{.size = sync.size(), .crc32 = {}, .name_end = {}}}, 100));
+  EXPECT_FALSE(reports[0].cd_image.has_value());
 }
 
 TEST(MemberScannerTest, CountsMembersPastThoseItLists) {

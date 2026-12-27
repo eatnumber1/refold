@@ -21,6 +21,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/cd_image_scanner.h"
+#include "refold/cd_sector.h"
 #include "refold/content_type.h"
 #include "refold/hash.h"
 #include "refold/sdk.h"
@@ -79,6 +80,8 @@ void MemberScanner::Copy(std::span<const uint8_t> data) {
         ContentTypeOf(std::span(front_).first(kSignature)).name != "7z") {
       return;
     }
+    if (opened_ == kMostOpenedMembers) return;
+    ++opened_;
     uint64_t size = members_.front().size;
     if (size > spool_left_) {
       copy_ = absl::OutOfRangeError("The archive is too large to copy");
@@ -104,10 +107,12 @@ void MemberScanner::ScanCdImage(std::span<const uint8_t> data) {
   if (!cd_scanner_.has_value()) {
     // As in Copy, all that came before `data` is in front_.
     if (front_.size() < std::min<uint64_t>(member.size, kCdFront)) return;
-    if (!MayBeRawCdImage(front_, member.size, member.name_end)) {
+    if (member.size < kCdSectorBytes || opened_ == kMostOpenedMembers ||
+        !MayBeRawCdImage(front_, member.size, member.name_end)) {
       cd_scanner_ = nullptr;
       return;
     }
+    ++opened_;
     cd_scanner_ = std::make_unique<CdImageScanner>();
     cd_status_ = (*cd_scanner_)->Update(std::span(front_).first(done_));
   }
@@ -138,7 +143,7 @@ absl::Status MemberScanner::Complete() {
                               member.size % kSectorWithSubchannels == 0 &&
                               IsNamedLikeAnImage(member.name_end);
   if (reports_.size() < kMostListedMembers || copy_.has_value() ||
-      cd_image.has_value() || may_have_subchannels) {
+      cd_image.has_value()) {
     reports_.push_back({.size = member.size,
                         .crc32 = member.crc32,
                         .blake3 = blake3_.Hex(),

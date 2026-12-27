@@ -26,6 +26,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
+#include "bedrock/status.h"
 #include "bedrock/subprocess.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
@@ -141,6 +142,7 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
     ASSERT_THAT(bedrock::WriteStringToFile(path, bytes), IsOk());
   }
   std::string list = absl::StrCat(directory, "/list");
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
   ASSERT_THAT(bedrock::WriteStringToFile(
                   list, absl::StrJoin({line_break, not_text, not_text_either,
                                        gone, TestFilePath("lzma.7z")},
@@ -148,12 +150,33 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
               IsOk());
   ASSERT_OK_AND_ASSIGN(
       bedrock::ProgramRun run,
-      Measure7z({absl::StrCat("--paths_from=", list), "--jobs=3",
+      Measure7z({absl::StrCat("--paths_from=", list), "--jobs=3", json,
                  "--memory=40MiB", TestFilePath("ppmd.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
   EXPECT_THAT(run.output, AllOf(HasSubstr("6 archives, 5 blocks measured"),
                                 HasSubstr("| input or output | 1 | 0 |"),
                                 Not(HasSubstr("gone"))));
+  // The records can tell the two names that are not text apart. In JSON the
+  // backslash of the escape is doubled.
+  EXPECT_THAT(bedrock::ReadFileToString(absl::StrCat(directory, "/out.json")),
+              ::absl_testing::IsOkAndHolds(AllOf(HasSubstr(R"(/\\xff.7z")"),
+                                                 HasSubstr(R"(/\\xfe.7z")"))));
+}
+
+TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
+  constexpr int kOpenFiles = RLIMIT_NOFILE;
+  ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
+                       bedrock::syscalls::getrlimit(kOpenFiles));
+  ASSERT_THAT(bedrock::syscalls::setrlimit(
+                  kOpenFiles, {.rlim_cur = 32, .rlim_max = old_limit.rlim_max}),
+              IsOk());
+  // The program inherits it. The block's 40 archives are open together.
+  absl::StatusOr<bedrock::ProgramRun> run =
+      Measure7z({TestFilePath("forty.7z")});
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, old_limit), IsOk());
+  ASSERT_THAT(run, IsOk());
+  EXPECT_EQ(WEXITSTATUS(run->wait_status), 0);
+  EXPECT_THAT(run->output, HasSubstr("40 archives, 40 blocks measured"));
 }
 
 TEST(Measure7zTest, ItsProgressNamesNoArchive) {
@@ -296,6 +319,38 @@ TEST(Measure7zTest, ADirectoryThatCannotBeSearchedIsCounted) {
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
   EXPECT_THAT(run.output, AllOf(HasSubstr("1 archives, 0 blocks measured"),
                                 HasSubstr("## Not measured")));
+  // When it can be searched, no failure is left in the records.
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(run, Measure7z({json, path}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  bedrock::RemoveAll(absl::StrCat(directory, "/", below));
+  ASSERT_OK_AND_ASSIGN(run, Measure7z({json, path}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0);
+}
+
+// Runs the program and sends it SIGINT when it first writes something.
+absl::StatusOr<bedrock::ProgramRun> Interrupt(
+    const std::vector<std::string> &argv) {
+  sigset_t interrupt;
+  sigemptyset(&interrupt);
+  sigaddset(&interrupt, SIGINT);
+  ASSIGN_OR_RETURN(sigset_t old_mask, bedrock::syscalls::pthread_sigmask_old(
+                                          SIG_BLOCK, interrupt));
+  absl::Cleanup restore = [&] {
+    EXPECT_THAT(bedrock::syscalls::pthread_sigmask(SIG_SETMASK, old_mask),
+                IsOk());
+  };
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor signals,
+                   bedrock::syscalls::signalfd(interrupt));
+  bool sent = false;
+  auto send_once = [&](std::string_view) {
+    if (sent) return;
+    sent = true;
+    EXPECT_THAT(bedrock::syscalls::kill(getpid(), SIGINT), IsOk());
+  };
+  return bedrock::RunProgram(
+      "refold/measure_7z", argv, bedrock::Capture::kOutput,
+      {.on_output = send_once, .forwarded_signals = &signals});
 }
 
 TEST(Measure7zTest, ASignalEndsTheRunWithItsSummary) {
@@ -306,35 +361,25 @@ TEST(Measure7zTest, ASignalEndsTheRunWithItsSummary) {
   std::vector<std::string> argv = {"measure_7z", SpoolFlag()};
   argv.resize(2 + kArchives, TestFilePath("copy.7z"));
 
-  sigset_t interrupt;
-  sigemptyset(&interrupt);
-  sigaddset(&interrupt, SIGINT);
-  ASSERT_OK_AND_ASSIGN(
-      sigset_t old_mask,
-      bedrock::syscalls::pthread_sigmask_old(SIG_BLOCK, interrupt));
-  absl::Cleanup restore = [&] {
-    EXPECT_THAT(bedrock::syscalls::pthread_sigmask(SIG_SETMASK, old_mask),
-                IsOk());
-  };
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor signals,
-                       bedrock::syscalls::signalfd(interrupt));
-  bool sent = false;
-  auto send_once = [&](std::string_view) {
-    if (sent) return;
-    sent = true;
-    EXPECT_THAT(bedrock::syscalls::kill(getpid(), SIGINT), IsOk());
-  };
-  ASSERT_OK_AND_ASSIGN(
-      bedrock::ProgramRun run,
-      bedrock::RunProgram(
-          "refold/measure_7z", argv, bedrock::Capture::kOutput,
-          {.on_output = send_once, .forwarded_signals = &signals}));
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Interrupt(argv));
   ASSERT_TRUE(WIFEXITED(run.wait_status));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
   EXPECT_THAT(run.output,
               AllOf(HasSubstr("## Decoding whole blocks"),
                     HasSubstr("The run was stopped before the end."),
                     Not(HasSubstr("20000 of 20000"))));
+}
+
+TEST(Measure7zTest, ASignalEndsTheBlockThatIsBeingMeasured) {
+  // The signal comes when the first is finished. The second takes seconds.
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::ProgramRun run,
+      Interrupt({"measure_7z", SpoolFlag(), TestFilePath("copy.7z"),
+                 TestFilePath("long.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
+  EXPECT_THAT(run.output,
+              AllOf(HasSubstr("1 archives, 1 blocks measured"),
+                    HasSubstr("The run was stopped before the end.")));
 }
 
 }  // namespace

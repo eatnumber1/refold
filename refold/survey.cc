@@ -125,31 +125,6 @@ Json CdCodedJson(const CdCodedCounts &counts) {
           {"wrong_zeros", counts.wrong_zeros}};
 }
 
-Json CdImageJson(const CdImageCounts &counts) {
-  return {{"stride", counts.stride},
-          {"sectors", counts.sectors},
-          {"trailing_bytes", counts.trailing_bytes},
-          {"audio_sectors", counts.audio_sectors},
-          {"silent_sectors", counts.silent_sectors},
-          {"big_endian_sectors", counts.big_endian_sectors},
-          {"flac_bytes", counts.flac_bytes},
-          {"mode0_sectors", counts.mode0_sectors},
-          {"mode0_not_zero", counts.mode0_not_zero},
-          {"mode1", CdCodedJson(counts.mode1)},
-          {"form1", CdCodedJson(counts.form1)},
-          {"form2_sectors", counts.form2_sectors},
-          {"form2_exact", counts.form2_exact},
-          {"form2_zero_edc", counts.form2_zero_edc},
-          {"form2_wrong_edc", counts.form2_wrong_edc},
-          {"formless_sectors", counts.formless_sectors},
-          {"unknown_mode_sectors", counts.unknown_mode_sectors},
-          {"addresses_in_place", counts.addresses_in_place},
-          {"addresses_elsewhere", counts.addresses_elsewhere},
-          {"addresses_not_bcd", counts.addresses_not_bcd},
-          {"address_jumps", counts.address_jumps},
-          {"empty_subchannels", counts.empty_subchannels}};
-}
-
 absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
                             const MeasureOptions &options,
                             SurveyCallbacks callbacks);
@@ -382,6 +357,31 @@ absl::StatusOr<Json> SurveyArchive(const bedrock::FileDescriptor &file,
                                    const MeasureOptions &options,
                                    SurveyCallbacks callbacks) {
   return Survey(file, 0, options, callbacks);
+}
+
+Json CdImageJson(const CdImageCounts &counts) {
+  return {{"stride", counts.stride},
+          {"sectors", counts.sectors},
+          {"trailing_bytes", counts.trailing_bytes},
+          {"audio_sectors", counts.audio_sectors},
+          {"silent_sectors", counts.silent_sectors},
+          {"big_endian_sectors", counts.big_endian_sectors},
+          {"flac_bytes", counts.flac_bytes},
+          {"mode0_sectors", counts.mode0_sectors},
+          {"mode0_not_zero", counts.mode0_not_zero},
+          {"mode1", CdCodedJson(counts.mode1)},
+          {"form1", CdCodedJson(counts.form1)},
+          {"form2_sectors", counts.form2_sectors},
+          {"form2_exact", counts.form2_exact},
+          {"form2_zero_edc", counts.form2_zero_edc},
+          {"form2_wrong_edc", counts.form2_wrong_edc},
+          {"formless_sectors", counts.formless_sectors},
+          {"unknown_mode_sectors", counts.unknown_mode_sectors},
+          {"addresses_in_place", counts.addresses_in_place},
+          {"addresses_elsewhere", counts.addresses_elsewhere},
+          {"addresses_not_bcd", counts.addresses_not_bcd},
+          {"address_jumps", counts.address_jumps},
+          {"empty_subchannels", counts.empty_subchannels}};
 }
 
 Json FailureRecord(const absl::Status &status) {

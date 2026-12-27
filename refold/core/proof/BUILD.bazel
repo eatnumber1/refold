@@ -717,6 +717,27 @@ core_proof(
 )
 
 core_proof(
+    name = "h264_transform",
+    src = "//refold:h264_transform_step.h",
+    lib = "//refold:h264_transform_step",
+    plants = [
+        (
+            "a_coefficient_added_twice",
+            "four",
+            "int32_t a = in[0] + in[2];\n  int32_t b = in[0] - in[2];",
+            "int32_t a = in[0] + in[2] + in[2];\n  int32_t b = in[0] - in[2];",
+        ),
+        (
+            "a_quarter_left_whole",
+            "odd",
+            "a1 + (a7 >> 2)",
+            "a1 + a7",
+        ),
+    ],
+    source = "h264_transform_proof.cc",
+)
+
+core_proof(
     name = "mixing_step",
     src = "//refold:mixing_step.h",
     lib = "//refold:mixing_step",

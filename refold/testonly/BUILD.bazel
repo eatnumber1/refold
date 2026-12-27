@@ -5,7 +5,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
-load(":video.bzl", "h264_of")
+load(":video.bzl", "h264_of", "pictures_of")
 
 package(
     default_testonly = True,
@@ -736,8 +736,30 @@ cc_binary(
     ]
 ]
 
+cc_binary(
+    name = "make_h264",
+    srcs = ["make_h264_main.cc"],
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = ["-static"],
+    deps = [
+        ":h264_payloads",
+        ":h264_random_elements",
+        "//refold:h264_frame",
+        "//refold:h264_headers",
+        "//refold:h264_nal",
+        "//refold:h264_references",
+        "//refold:h264_slice",
+        "//refold:h264_syntax",
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
 # The chroma and the switches of each.
 H264_STREAMS = {
+    "cautious": ("420", ["--constrained-intra", "--crf", "24", "--weightb", "--weightp", "2", "--no-deblock"]),
     "cavlc": ("420", ["--no-cabac"]),
     "chroma_422": ("422", ["--output-csp", "i422", "--crf", "20"]),
     "field_pairs": ("420", ["--tff"]),
@@ -747,6 +769,8 @@ H264_STREAMS = {
     "intra": ("420", ["--keyint", "1", "--crf", "36"]),
     "main": ("420", ["--crf", "28", "--profile", "main", "--partitions", "all"]),
     "mono": ("mono", ["--output-csp", "i400", "--crf", "20"]),
+    "open": ("420", ["--open-gop", "--keyint", "10", "--b-pyramid", "strict", "--bframes", "5", "--b-adapt", "0", "--ref", "5", "--deblock", "3:-2", "--chroma-qp-offset", "-5"]),
+    "scaled": ("420", ["--cqm", "jvt", "--crf", "16", "--partitions", "all"]),
     "slices": ("420", ["--crf", "18", "--slices", "4", "--keyint", "8"]),
     "temporal": ("420", ["--crf", "20", "--direct", "temporal", "--partitions", "all", "--bframes", "8", "--b-adapt", "2"]),
     "ten_bits": ("420", ["--output-depth", "10", "--crf", "10"]),
@@ -760,6 +784,65 @@ H264_STREAMS = {
         video = "video_%s.y4m" % chroma,
     )
     for name, (chroma, switches) in H264_STREAMS.items()
+]
+
+# What a decoder has to make of those that refold/h264_decoder.h knows. x264
+# makes them in order to predict from them, by code of its own.
+H264_PICTURES = [
+    "cautious",
+    "chroma_422",
+    "fine",
+    "high",
+    "intra",
+    "main",
+    "mono",
+    "open",
+    "scaled",
+    "slices",
+    "temporal",
+    "ten_bits",
+]
+
+[
+    h264_of(
+        name = "h264_pictures_" + name,
+        out = name + ".yuv",
+        switches = H264_STREAMS[name][1],
+        video = "video_%s.y4m" % H264_STREAMS[name][0],
+    )
+    for name in H264_PICTURES
+]
+
+# Those that no encoder makes, whose pictures FFmpeg makes.
+H264_RANDOM_STREAMS = [
+    "random",
+    "random_corners",
+    "random_deep",
+    "random_forward",
+    "random_gaps",
+    "random_steps",
+]
+
+[
+    run_binary(
+        name = "h264_" + name,
+        outs = [name + ".264"],
+        args = [
+            name,
+            "$(execpath %s.264)" % name,
+        ],
+        tool = ":make_h264",
+    )
+    for name in H264_RANDOM_STREAMS
+]
+
+[
+    pictures_of(
+        name = "h264_pictures_" + name,
+        out = name + ".yuv",
+        stream = name + ".264",
+    )
+    for name in H264_RANDOM_STREAMS
 ]
 
 [
@@ -796,7 +879,14 @@ cc_library(
     name = "test_videos",
     srcs = ["test_videos.cc"],
     hdrs = ["test_videos.h"],
-    data = [name + ".264" for name in H264_STREAMS] + [
+    data = [name + ".264" for name in H264_STREAMS] + [name + ".yuv" for name in H264_PICTURES] + [
+        name + extension
+        for name in H264_RANDOM_STREAMS
+        for extension in [
+            ".264",
+            ".yuv",
+        ]
+    ] + [
         "high.flv",
         "high.mkv",
     ],

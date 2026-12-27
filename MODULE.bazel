@@ -112,6 +112,16 @@ http_archive(
     urls = ["https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz"],
 )
 
+# FFmpeg's own program, which makes the pictures that a test compares with
+# (third_party/ffmpeg/README.md). Nothing links it.
+http_archive(
+    name = "ffmpeg",
+    build_file = "//third_party/ffmpeg:BUILD.ffmpeg",
+    sha256 = "4e1f36bef7bedd4bc5dc25f60a8345d88f57133fa1e754f09b411ac61b854408",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/04/96/15fe7ef562f7494c358cbd9b521d2da82d7a331b5513703756166478bd5f/imageio_ffmpeg-0.7.0-py3-none-manylinux2014_x86_64.whl"],
+)
+
 # Info-ZIP's and TorrentZip's own programs, which make zips that the tests read
 # (third_party/info_zip/README.md, third_party/trrntzip/README.md). Nothing
 # links them.

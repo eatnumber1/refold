@@ -1316,6 +1316,14 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    (`h264_pack.cc`) has no proof either, for the same reason: it is coded with
    the same model. Its table of chunks is the one that deflate's and RAR's
    records have, and its reader refuses what does not add up.
+   The pictures that a model may foresee from (`h264_decoder.cc`) are not proven
+   to be those of the standard: a wrong one costs space and no data, as whoever
+   reads makes the same one. They have to be the same each time, whatever
+   a stream has. They are made in integers, and `h264_transform_proof.cc`
+   proves that the transforms cannot overflow. That nothing else does, or reads
+   outside of a picture, is tested with numbers that no stream should have, which
+   also ran under the address and undefined behaviour sanitizers. That they are
+   the standard's is tested against x264 and FFmpeg.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

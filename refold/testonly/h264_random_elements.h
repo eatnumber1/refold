@@ -27,7 +27,7 @@ class H264RandomElements {
                      bool are_wild, std::mt19937 &random)
       : are_wild_(are_wild),
         type_(slice.header.type),
-        references_(slice.header.references[0]),
+        references_(slice.header.references),
         left_(macroblocks),
         random_(random) {}
   bool ok() const { return true; }
@@ -54,8 +54,8 @@ class H264RandomElements {
     quarter_types_.insert(type);
     return type;
   }
-  uint32_t Reference(const H264Place &, uint32_t, uint32_t) {
-    return Below(references_);
+  uint32_t Reference(const H264Place &place, uint32_t, uint32_t) {
+    return Below(references_[place.list]);
   }
   int32_t Motion(const H264Place &, uint32_t, uint32_t, int32_t) {
     if (are_wild_ && Below(8) == 0) {
@@ -76,7 +76,12 @@ class H264RandomElements {
     return static_cast<uint8_t>(Below(3));
   }
   int32_t QuantizerChange(const H264Place &, bool, int32_t) {
-    return Below(2) == 0 ? 0 : UpTo(are_wild_ ? 100 : 3);
+    if (Below(2) == 0) return 0;
+    if (are_wild_) return UpTo(100);
+    // It stays near the slice's.
+    int32_t change = UpTo(3) - quantizer_;
+    quantizer_ += change;
+    return change;
   }
   bool Coefficients(const H264Place &, H264Block kind, uint32_t, uint32_t,
                     std::span<int32_t> values) {
@@ -85,7 +90,8 @@ class H264RandomElements {
     if (kind != H264Block::kLuma8x8 && Below(3) == 0) return false;
     uint32_t one_in = 1 + Below(8);
     for (int32_t &value : values) {
-      if (Below(one_in) == 0) value = UpTo(Below(4) == 0 ? 60 : 2);
+      if (Below(one_in) != 0) continue;
+      value = UpTo(are_wild_ && Below(4) == 0 ? 60 : 2);
     }
     if (are_wild_ && Below(8) == 0) {
       // Of any size, up to the largest.
@@ -93,6 +99,9 @@ class H264RandomElements {
           kH264MostCoefficient >> Below(25);
     }
     int32_t &one = values[Below(static_cast<uint32_t>(values.size()))];
+    // With small quantizers the samples stay within 16 bits, as a stream has to
+    // see to (8.5.12).
+    if (!are_wild_) one = UpTo(60);
     if (one == 0) one = 1;
     return true;
   }
@@ -112,8 +121,10 @@ class H264RandomElements {
 
   bool are_wild_;
   H264SliceType type_;
-  uint32_t references_;
+  std::array<uint32_t, 2> references_;
   size_t left_;
+  // How far the quantizer is from the slice's.
+  int32_t quantizer_ = 0;
   std::mt19937 &random_;
   std::set<uint8_t> quarter_types_;
 };

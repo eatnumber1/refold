@@ -22,7 +22,7 @@ archive_override(
 bazel_dep(name = "groundrules", version = "0.1.0")
 git_override(
     module_name = "groundrules",
-    commit = "5012c3a3f6329f66248f2d0a2927bf4bd0dcfbf0",
+    commit = "fe7cdedaf3d8a7002a154c6f8116df62c22338ef",
     remote = "https://github.com/eatnumber1/groundrules.git",
 )
 

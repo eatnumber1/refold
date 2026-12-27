@@ -112,6 +112,27 @@ zstd if the memory limit is too small for that.
 - The 7-Zip SDK passes over access times, so no record says whether an archive
   has them.
 
+## BuildBuddy
+
+Builds and tests run on [BuildBuddy](https://app.buildbuddy.io), so that they
+cost the machine little. The key is not in the repository. A machine that builds
+has these lines in the `~/.bazelrc` of its user, with the key from BuildBuddy's
+settings, and the file is readable by nobody else (`chmod 600 ~/.bazelrc`):
+
+```
+common:remote --remote_header=x-buildbuddy-api-key=KEY
+common:remote --bes_header=x-buildbuddy-api-key=KEY
+common --config=remote
+```
+
+The last line makes it the default for every project on the machine. Without it,
+give `--config=remote` to each command. `--config=local` builds on the machine
+and sends nothing out.
+
+A remote build sends out sources, command lines, outputs and logs. So never give
+Bazel private data: not as a source, not as a test's input, and not as an
+argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
+
 ## The bedrock pin
 
 [bedrock](https://github.com/eatnumber1/bedrock) is in no registry, so

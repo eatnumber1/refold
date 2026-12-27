@@ -51,3 +51,37 @@ coverage --combined_report=lcov
 coverage --instrumentation_filter=^//refold[/:]
 coverage --experimental_use_llvm_covmap
 coverage --experimental_generate_llvm_lcov
+
+# `--config=remote`: build and test on BuildBuddy, as every project of russ's
+# does (russ, 2026-12-27). The key is in the user's own ~/.bazelrc, never here,
+# and so is the line that makes this the default (README.md, "BuildBuddy").
+# What each option is for is in dircachefs's .bazelrc.
+common:remote --bes_results_url=https://app.buildbuddy.io/invocation/
+common:remote --bes_backend=grpcs://remote.buildbuddy.io
+common:remote --remote_cache=grpcs://remote.buildbuddy.io
+common:remote --remote_timeout=10m
+common:remote --build_metadata=REPO_URL=https://github.com/eatnumber1/refold
+common:remote --build_metadata=DISABLE_COMMIT_STATUS_REPORTING=true
+# Only what is used here comes down: test logs, coverage and the program
+# and the page that README.md and docs/rules/README.md take from bazel-bin.
+common:remote --remote_download_outputs=minimal
+common:remote --rewind_lost_inputs
+common:remote --remote_download_regex=.*/(testlogs|_coverage)/.*
+common:remote --remote_download_regex=.*/bin/(refold/measure_7z|agents\\.md)$
+common:remote --remote_cache_compression
+common:remote --remote_executor=grpcs://remote.buildbuddy.io
+# The pinned clang needs a newer glibc than BuildBuddy's default image has.
+common:remote --remote_default_exec_properties=container-image=docker://gcr.io/flame-public/rbe-ubuntu24-04:latest
+common:remote --jobs=64
+
+# `--config=local`: undoes `remote` where that is the default, so that nothing
+# leaves the machine.
+common:local --remote_executor=
+common:local --remote_cache=
+common:local --bes_backend=
+common:local --bes_results_url=
+common:local --remote_download_outputs=toplevel
+common:local --noremote_cache_compression
+
+# Settings of one checkout, not committed.
+try-import %workspace%/user.bazelrc

@@ -775,6 +775,33 @@ core_proof(
 )
 
 core_proof(
+    name = "sensor_step",
+    src = "//refold:sensor_step.h",
+    lib = "//refold:sensor_step",
+    plants = [
+        (
+            "a_sample_beside_its_place",
+            "sample",
+            "? foreseen - 1 - away",
+            "? foreseen - away",
+        ),
+        (
+            "damage_that_leaves_the_range",
+            "in-range",
+            " &\n         kMostSensorSample;",
+            ";",
+        ),
+        (
+            "a_chance_that_moves_too_far",
+            "not-past",
+            "now = bit ? chance() + move : chance() - move;",
+            "now = bit ? chance() + 2 * move : chance() - 2 * move;",
+        ),
+    ],
+    source = "sensor_step_proof.cc",
+)
+
+core_proof(
     name = "mixing_step",
     src = "//refold:mixing_step.h",
     lib = "//refold:mixing_step",

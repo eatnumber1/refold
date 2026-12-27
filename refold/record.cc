@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/capability.h>
+#include <linux/magic.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -113,6 +114,9 @@ class Recorder {
     size_t parent = 0;
     std::string name;
     FileKey key;
+    // The empty directory that a btrfs snapshot has where the original had a
+    // subvolume. Its times are made up each time that the kernel loads it.
+    bool is_placeholder = false;
   };
 
   // The path below the root of the names from it to the node.
@@ -183,7 +187,7 @@ class Recorder {
     }
     tree_.nodes[node].entries = std::move(entries);
     ASSIGN_OR_RETURN(struct statx after, StatOf(directory));
-    if (!IsUnchanged(tree_.nodes[node].inode, after)) return Changed();
+    if (!IsSame(node, after)) return Changed();
     return absl::OkStatus();
   }
 
@@ -214,7 +218,8 @@ class Recorder {
   }
   bool IsSame(size_t node, const struct statx &now) const {
     return KeyOf(now) == origins_[node].key &&
-           IsUnchanged(tree_.nodes[node].inode, now);
+           (origins_[node].is_placeholder ||
+            IsUnchanged(tree_.nodes[node].inode, now));
   }
 
   // The number of the inode that `name` is of, which is a new one unless it is
@@ -251,6 +256,18 @@ class Recorder {
     size_t node = tree_.nodes.size();
     Inode inode = InodeOf(stat);
     ASSIGN_OR_RETURN(inode.file_system, FileSystemOf(file, stat));
+    // Linux calls the number BTRFS_EMPTY_SUBVOL_DIR_OBJECTID.
+    bool is_placeholder =
+        S_ISDIR(inode.mode) && inode.number == 2 &&
+        tree_.info.file_systems[static_cast<size_t>(inode.file_system)].type ==
+            BTRFS_SUPER_MAGIC;
+    if (is_placeholder) {
+      // The same tree has to give the same manifest.
+      inode.modified = {};
+      inode.accessed = {};
+      inode.changed = {};
+      inode.born.reset();
+    }
     ASSIGN_OR_RETURN(inode.owner_name, OwnerName(inode.owner));
     ASSIGN_OR_RETURN(inode.group_name, GroupName(inode.group));
     if (!S_ISDIR(inode.mode)) {
@@ -274,7 +291,10 @@ class Recorder {
       has_special_ = has_special_ || !S_ISREG(inode.mode);
     }
     tree_.nodes.push_back({.inode = std::move(inode), .entries = {}});
-    origins_.push_back({.parent = parent, .name = name, .key = key});
+    origins_.push_back({.parent = parent,
+                        .name = name,
+                        .key = key,
+                        .is_placeholder = is_placeholder});
     return node + 1;
   }
 

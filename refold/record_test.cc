@@ -386,6 +386,23 @@ TEST_F(RecordTest, FailsIfAFileChangesWhileItIsRead) {
                                  testing::StartsWith("./in/file: ")));
 }
 
+// Neither is damage, nor a name that was never there.
+TEST_F(RecordTest, AFileThatIsCutOrRemovedHasChanged) {
+  ASSERT_NO_FATAL_FAILURE(Write("a", "a"));
+  ASSERT_NO_FATAL_FAILURE(Write("b", "b"));
+  while_kept_ = [&](std::string_view) {
+    return bedrock::syscalls::unlinkat(DirFd::kCwd, At("b"), 0);
+  };
+  EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted,
+                                 testing::StartsWith("./b: ")));
+  while_kept_ = [&](std::string_view) -> absl::Status {
+    RETURN_IF_ERROR(bedrock::syscalls::truncate(At("a"), 0));
+    return absl::DataLossError("A file became shorter");
+  };
+  EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted,
+                                 testing::StartsWith("./a: ")));
+}
+
 TEST_F(RecordTest, FailsIfAFileChangesBeforeItsNextName) {
   ASSERT_NO_FATAL_FAILURE(Write("a", "a"));
   ASSERT_NO_FATAL_FAILURE(Write("b", "b"));

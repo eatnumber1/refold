@@ -30,11 +30,13 @@ it has, these stand in place of the dcfs rules that need them:
   label `submit` on it, and Mergify's merge queue submits it
   ([README.md](/README.md#submitting-a-change)). Only russ may approve a merge
   that passes the queue by. When a pull request changes what the
-  check runs (`.github`, `.mergify.yml`, `.bazelrc`, `tools/bazel` or a `manual`
-  tag), its review looks for what the check would now let through.
+  check runs (`.github`, `.mergify.yml`, `.bazelrc`, `tools/bazel`,
+  `weakens.conf` or a `manual` tag), its review looks for what the check would
+  now let through.
 - Tests before landing: The queue submits a pull request only if its check
-  `//:presubmit` passes on top of `master`: it runs every test. A test that fails
-  on `master` is fixed first.
+  `//:presubmit` passes on top of `master`: it runs every test, and
+  [the Weakens check](/README.md#the-weakens-check) on each commit. A test that
+  fails on `master` is fixed first.
 - The main checkout: any agent may bring its own `master` up to date, by
   fast-forward.
 - Privileges: refold runs as any user, so dcfs's rule that it needs root does

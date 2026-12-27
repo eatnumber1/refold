@@ -171,6 +171,13 @@ librefold ([the design](DESIGN.md), section 4.4) begins in `refold/core`:
   better form (`Splitter`, `Function`), and `CheckPieces`, which reads each
   proposed piece back and keeps as raw bytes what did not come back right.
 - `gate.h`: `Compare`, the only maker of the evidence that a commit needs.
+- `recipe.h` and `reach.h`: how an object is made of others, and the search that
+  keeps an object from being needed to make itself.
+
+`refold/store.h` keeps objects and recipes in a directory. An object's name is
+the BLAKE3 of its bytes. A recipe is taken only after the object was made by it,
+from what the disk has, and is byte for byte the original. Only `RemoveStored`
+removes an object's bytes, and only after the recipe made them once more.
 
 Each loop in them is made of small steps, which crux-llvm proves for objects of
 any size in `refold/core/proof`, as tests of the ordinary build. That a loop

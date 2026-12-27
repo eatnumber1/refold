@@ -3,6 +3,7 @@
 #ifndef REFOLD_HASH_H_
 #define REFOLD_HASH_H_
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -17,7 +18,8 @@ class Blake3 {
   void Update(std::span<const uint8_t> data) {
     blake3_hasher_update(&hasher_, data.data(), data.size());
   }
-  // The hash so far, in hexadecimal.
+  // The hash so far, as bytes and in hexadecimal.
+  std::array<uint8_t, BLAKE3_OUT_LEN> Digest() const;
   std::string Hex() const;
 
  private:

@@ -324,9 +324,61 @@ cc_library(
 )
 
 cc_library(
+    name = "file_bytes",
+    srcs = ["file_bytes.cc"],
+    hdrs = ["file_bytes.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "file_lock",
+    srcs = ["file_lock.cc"],
+    hdrs = ["file_lock.h"],
+    deps = [
+        "@absl//absl/status",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "store",
+    srcs = ["store.cc"],
+    hdrs = ["store.h"],
+    deps = [
+        ":file_bytes",
+        ":file_lock",
+        ":hash",
+        "//refold/core:bytes",
+        "//refold/core:gate",
+        "//refold/core:pieces",
+        "//refold/core:reach",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "hash",
     srcs = ["hash.cc"],
     hdrs = ["hash.h"],
+    visibility = ["//refold:__subpackages__"],
     deps = [
         "@blake3",
     ],
@@ -422,8 +474,8 @@ cc_library(
     srcs = ["journal.cc"],
     hdrs = ["journal.h"],
     deps = [
-        "@bedrock//bedrock:fd_raw",
         ":byte_source",
+        ":file_lock",
         ":survey",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -485,6 +537,52 @@ cc_library(
         "//refold/core:bytes",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "file_bytes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["file_bytes_test.cc"],
+    deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "store_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["store_test.cc"],
+    deps = [
+        ":hash",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
     ],
 )
 

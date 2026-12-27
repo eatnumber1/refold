@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// A file as an object.
+#ifndef REFOLD_FILE_BYTES_H_
+#define REFOLD_FILE_BYTES_H_
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+
+#include "absl/status/statusor.h"
+#include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
+
+namespace refold {
+
+enum class ReadFrom : uint8_t {
+  kAnywhere,
+  // Past the page cache, so that it is what the disk has. A file system without
+  // O_DIRECT, such as some that keep files in memory, is read as kAnywhere.
+  kDisk,
+};
+
+// The regular file at `path`, as long as it is now. A read of it after it was
+// made shorter fails.
+absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(
+    bedrock::DirFd directory, std::string_view path,
+    ReadFrom from = ReadFrom::kAnywhere);
+
+}  // namespace refold
+
+#endif  // REFOLD_FILE_BYTES_H_

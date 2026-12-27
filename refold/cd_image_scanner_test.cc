@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -241,6 +243,30 @@ TEST(CdImageScannerTest, GoesOnAfterTheAudioOfAMixedDisc) {
       CdImageCounts alone,
       Scan(std::span(audio).subspan(10 * kCdSectorBytes, 10 * kCdSectorBytes)));
   EXPECT_EQ(alone.flac_bytes, counts.flac_bytes);
+}
+
+TEST(CdImageCountsTest, AddsEachField) {
+  // Every field is a uint64_t, so each can get a value of its own.
+  constexpr size_t kFields = sizeof(CdImageCounts) / sizeof(uint64_t);
+  std::array<uint64_t, kFields> numbers{};
+  absl::c_iota(numbers, 1);
+  CdImageCounts counts = std::bit_cast<CdImageCounts>(numbers);
+  CdImageCounts sum = counts;
+  sum += counts;
+  std::array<uint64_t, kFields> sums =
+      std::bit_cast<std::array<uint64_t, kFields>>(sum);
+  EXPECT_EQ(sum.stride, counts.stride);
+  for (size_t i = 1; i < kFields; ++i) EXPECT_EQ(sums[i], 2 * numbers[i]) << i;
+
+  CdImageCounts total;
+  total += counts;
+  EXPECT_EQ(total, counts);
+  total += CdImageCounts();
+  EXPECT_EQ(total, counts);
+
+  counts.stride += 96;
+  sum += counts;
+  EXPECT_EQ(sum.stride, 0);
 }
 
 TEST(CdImageScannerTest, CanBeMoved) {

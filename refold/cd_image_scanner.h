@@ -37,6 +37,7 @@ struct CdCodedCounts {
   uint64_t wrong_edc_and_ecc = 0;
   uint64_t wrong_zeros = 0;
 
+  CdCodedCounts &operator+=(const CdCodedCounts &other);
   bool operator==(const CdCodedCounts &) const = default;
 };
 
@@ -82,6 +83,9 @@ struct CdImageCounts {
   // Sectors whose subchannel data is all zeros, where the stride has any.
   uint64_t empty_subchannels = 0;
 
+  // Adds up several images, the first to counts of no sectors. The stride
+  // becomes 0 if they differ in it.
+  CdImageCounts &operator+=(const CdImageCounts &other);
   bool operator==(const CdImageCounts &) const = default;
 };
 

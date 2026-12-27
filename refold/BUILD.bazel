@@ -1189,6 +1189,7 @@ cc_library(
     deps = [
         ":byte_source",
         ":clocks",
+        ":content_type",
         ":hash",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",

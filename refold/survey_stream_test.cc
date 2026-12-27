@@ -505,11 +505,12 @@ TEST(SurveyStreamTest, DescribesATarArchive) {
 
 class SurveyTarFormatTest : public ::testing::TestWithParam<std::string> {};
 INSTANTIATE_TEST_SUITE_P(Formats, SurveyTarFormatTest,
-                         ::testing::Values("gnu", "oldgnu", "pax", "ustar"));
+                         ::testing::Values("gnu", "oldgnu", "pax", "ustar",
+                                           "v7"));
 
 TEST_P(SurveyTarFormatTest, ReadsTheMembers) {
-  // Only the others have room for a longer name.
-  bool long_names = GetParam() != "ustar";
+  // Only these have room for a longer name.
+  bool long_names = GetParam() != "ustar" && GetParam() != "v7";
   std::vector<TarMember> members = {
       {.name = std::string(long_names ? 200 : 90, 'n'), .contents = "one"},
       {.name = "link", .type = '2'},
@@ -524,6 +525,20 @@ TEST_P(SurveyTarFormatTest, ReadsTheMembers) {
   ASSERT_THAT(block["members"], SizeIs(2));
   EXPECT_EQ(block["members"][0]["blake3"], Blake3Of("one"));
   EXPECT_EQ(block["members"][1]["blake3"], Blake3Of(std::string(3'000, 'b')));
+  // One in another is found, too.
+  std::vector<TarMember> outer = {
+      {.name = "a", .contents = Tar(members, GetParam())}};
+  ASSERT_OK_AND_ASSIGN(Surveyed nested, Survey({Tar(outer)}));
+  const Json &inside = nested.blocks[0]["members"][0];
+  ASSERT_TRUE(inside.contains("archive")) << inside;
+  EXPECT_EQ(inside["archive"]["format"], "tar") << inside;
+}
+
+// The oldest format has no signature, and its first bytes are a name.
+TEST(SurveyStreamTest, ATarWhoseFirstNameLooksLikeAnotherTypeIsATar) {
+  std::vector<TarMember> members = {{.name = "MZ.txt", .contents = "text"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({Tar(members, "v7")}));
+  EXPECT_EQ(surveyed.archive["format"], "tar") << surveyed.archive;
 }
 
 TEST(SurveyStreamTest, SaysThatATarArchiveIsCut) {

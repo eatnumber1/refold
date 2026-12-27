@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The objects that refold keeps, and the recipes of those that it can make from
-// them. A directory of five:
+// them. A directory of these:
 //
 //   refold-store        says that it is a store, and in which form
 //   objects/ab/cdef...  the bytes of a stored object, by its id
@@ -8,10 +8,13 @@
 //   places/ab/cdef...   where the file is that is an object, but is not in the
 //                       store, by its id: such as an archive that is left where
 //                       it is
-//   new                 what is being written, until it is whole and synced
+//   hashes/ab/cdef...   the hashes that prove a part of an object that has more
+//                       than one (refold/core/hash_tree.h), by its id
+//   new, new-hashes     what is being written, until it is whole and synced
 //
 // An object may have all of them. What a crash leaves is whole: a file gets its
-// name only when it is on the disk.
+// name only when it is on the disk, and the hashes of an object get theirs
+// before it does.
 //
 // An object may be made of any number of files: few of them are open at a time.
 // There is no limit yet on how many recipes lie under one object. RemoveStored
@@ -19,6 +22,7 @@
 #ifndef REFOLD_STORE_H_
 #define REFOLD_STORE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -37,7 +41,9 @@
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/syscalls.h"
+#include "refold/checked_bytes.h"
 #include "refold/core/bytes.h"
+#include "refold/core/hash_tree.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
@@ -73,13 +79,15 @@ struct Conversion {
 class Store {
  public:
   enum class IfMissing : uint8_t { kMake, kFail };
-  // The store in the directory at `path`. kFailedPrecondition while another
-  // process has it open, and for a directory that holds other files. With
-  // kFail, kNotFound for a directory that is not there or is not a store, and
-  // nothing is made in it.
+  // The store in the directory at `path`. `version` is that of this program,
+  // for what is written and for what an error says. kFailedPrecondition while
+  // another process has it open, and for a directory that holds other files.
+  // With kFail, kNotFound for a directory that is not there or is not a store,
+  // and nothing is made in it.
   static absl::StatusOr<std::unique_ptr<Store>> Open(
       const std::string &path, Functions functions,
-      IfMissing if_missing = IfMissing::kMake);
+      IfMissing if_missing = IfMissing::kMake,
+      std::string_view version = "unknown");
 
   // Stores the bytes, reads them back from the disk, and returns their id.
   absl::StatusOr<ObjectId> Put(const Bytes &bytes);
@@ -96,14 +104,20 @@ class Store {
   //
   // The object, from its own bytes if they are stored, else from its file where
   // that was located, if it has the size and the time that it had then, and
-  // else by its recipe. kNotFound if there is none of these. Reading it does
-  // not find damage: that is for Verify.
+  // else by its recipe. kNotFound if there is none of these.
+  //
+  // A read gives no byte that is not the original's (refold/checked_bytes.h),
+  // from wherever it comes, and nor does one of an object that it is made from.
+  // kDataLoss says where it comes from, and by which version of refold a recipe
+  // was proved that makes other bytes now. kFailedPrecondition if the hashes
+  // that prove it are damaged: Verify makes them again.
   absl::StatusOr<std::shared_ptr<const Bytes>> Get(const ObjectId &id) const;
   // Those of `ids` that need no located file: they were read from their stored
   // bytes, or made by their recipes of such objects, and are what their ids
-  // say.
+  // say. Unless it is a dry run, their hashes are written again as by Verify,
+  // so that they can be read.
   absl::StatusOr<absl::flat_hash_set<ObjectId>> ProveWhole(
-      const absl::flat_hash_set<ObjectId> &ids) const;
+      const absl::flat_hash_set<ObjectId> &ids, bool dry_run);
   // Every object that the store has bytes, a place or a recipe of, in the order
   // of ids.
   absl::StatusOr<std::vector<ObjectId>> List() const;
@@ -122,14 +136,15 @@ class Store {
   absl::Status Commit(std::span<const Conversion> plan);
 
   // Reads the object, and all that it is made from, from the disk to its end.
-  // kDataLoss if one of them is not what its id says.
-  absl::Status Verify(const ObjectId &id) const;
+  // kDataLoss if one of them is not what its id says. If they are, their hashes
+  // are written again where they were missing or damaged.
+  absl::Status Verify(const ObjectId &id);
   // The same for each of `ids`, one after what it is made from, so that what
   // many share is read once. Stops at the first error of `report`.
   absl::Status VerifyEach(std::span<const ObjectId> ids,
                           absl::FunctionRef<absl::Status(
                               const ObjectId &id, const absl::Status &status)>
-                              report) const;
+                              report);
 
   // Stores the bytes that the object's recipe makes, in place of any that are
   // stored, which may be damaged. kFailedPrecondition if there is no recipe.
@@ -142,6 +157,8 @@ class Store {
 
  private:
   using Recipes = absl::flat_hash_map<ObjectId, Recipe>;
+  // What is kept of the tree of each object (TreeHasher::Tree).
+  using Hashes = absl::flat_hash_map<ObjectId, std::string>;
   enum class Care : uint8_t {
     kServe,
     // For what bytes are removed on the strength of: every file is read from
@@ -158,15 +175,22 @@ class Store {
     // may be shared by a plan, so that a CHD that a hundred files of a disc are
     // made from is hashed once, and not held open.
     absl::flat_hash_set<ObjectId> &proved;
+    // Where kProve puts the hashes of those whose own are missing or damaged,
+    // unless it is null.
+    Hashes *absl_nullable lost_hashes = nullptr;
     // Whether located files are read. `proved` is then of those reads alone.
     bool with_places = true;
   };
 
+  // As many as are read at one time, by some threads and in some depth.
+  static constexpr size_t kParts = 64;
+
   Store(bedrock::FileDescriptor directory, std::shared_ptr<FilePool> files,
-        Functions functions)
+        Functions functions, std::string_view version)
       : directory_(std::move(directory)),
         files_(std::move(files)),
-        functions_(std::move(functions)) {}
+        functions_(std::move(functions)),
+        version_(version) {}
 
   absl::StatusOr<std::optional<Place>> FindPlace(const ObjectId &id,
                                                  Care care) const;
@@ -178,12 +202,13 @@ class Store {
   absl::StatusOr<std::optional<std::string>> ReadNamed(std::string_view kind,
                                                        const ObjectId &id,
                                                        Care care) const;
-  // The file of an object that is not in the store. kNotFound if it was not
-  // located, or is not there any more or not as it was.
   absl::Status VerifyEach(std::span<const ObjectId> ids, bool with_places,
+                          Hashes *absl_nullable lost_hashes,
                           absl::FunctionRef<absl::Status(
                               const ObjectId &id, const absl::Status &status)>
                               report) const;
+  // The file of an object that is not in the store. kNotFound if it was not
+  // located, or is not there any more or not as it was.
   absl::StatusOr<std::shared_ptr<const Bytes>> OpenLocated(const ObjectId &id,
                                                            Care care) const;
   absl::StatusOr<std::shared_ptr<const Bytes>> OpenNamed(std::string_view kind,
@@ -193,6 +218,13 @@ class Store {
                                                    Care care,
                                                    const Recipes &before,
                                                    Opened &opened) const;
+  // `bytes` as what is given out: each read is checked. `source` says where
+  // they come from.
+  absl::StatusOr<std::shared_ptr<const Bytes>> Checked(
+      const ObjectId &id, std::shared_ptr<const Bytes> bytes,
+      std::string source) const;
+  // For an error: what makes the object, and which refold said that it does.
+  std::string SourceOf(const Recipe &recipe) const;
   // The function that the recipe names.
   absl::StatusOr<const Function *absl_nonnull> FunctionOf(
       const Recipe &recipe) const;
@@ -203,18 +235,28 @@ class Store {
   // By its recipe, whether or not it is stored.
   absl::StatusOr<std::shared_ptr<const Bytes>> MakeAgain(const ObjectId &id,
                                                          Care care) const;
-  absl::Status Check(const Conversion &conversion, const Recipes &before,
-                     absl::flat_hash_set<ObjectId> &proved) const;
+  // Returns the hashes of the object, as TreeHasher::Tree has them.
+  absl::StatusOr<std::string> Check(
+      const Conversion &conversion, const Recipes &before,
+      absl::flat_hash_set<ObjectId> &proved) const;
   absl::Status WriteRecipe(const Recipe &recipe);
   // Writes `bytes` to the file `new` and syncs it, and returns its id.
-  absl::StatusOr<ObjectId> WriteNew(const Bytes &bytes);
-  // Gives it its name, and syncs that.
-  absl::Status NameNew(std::string_view directory, const ObjectId &id);
+  absl::StatusOr<TreeHasher::Tree> WriteNew(const Bytes &bytes);
+  // Gives the file `name` that of the object in `directory`, and syncs that.
+  absl::Status NameNew(std::string_view name, std::string_view directory,
+                       const ObjectId &id);
+  absl::Status WriteLostHashes(Hashes &lost);
+  // Leaves `new` as it is. Writes nothing for an object that has none.
+  absl::Status WriteHashes(const ObjectId &id, std::string_view hashes);
+  // Names what WriteNew wrote as the bytes of the object that it is.
+  absl::Status StoreNew(const TreeHasher::Tree &written);
 
   // Locked as long as the store is open, or an object that Get gave is kept.
   bedrock::FileDescriptor directory_;
   std::shared_ptr<FilePool> files_;
   Functions functions_;
+  std::string version_;
+  std::shared_ptr<PartCache> parts_ = std::make_shared<PartCache>(kParts);
 
   // Objects that were made by a function that keeps its work, those used last
   // at the end, so that ten thousand files of one solid archive are not ten
@@ -223,13 +265,16 @@ class Store {
   // recipe that was not taken, is not used again.
   class Kept {
    public:
-    std::shared_ptr<const Bytes> Find(const ObjectId &id);
-    void Keep(const ObjectId &id, std::shared_ptr<const Bytes> bytes);
+    // Those of kProve are not checked on each read, so kServe never finds them.
+    std::shared_ptr<const Bytes> Find(const ObjectId &id, Care care);
+    void Keep(const ObjectId &id, Care care,
+              std::shared_ptr<const Bytes> bytes);
     void Clear();
 
    private:
     struct Object {
       ObjectId id;
+      Care care = Care::kServe;
       std::shared_ptr<const Bytes> bytes;
     };
     absl::Mutex mutex_;

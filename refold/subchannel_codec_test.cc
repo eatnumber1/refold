@@ -124,6 +124,29 @@ TEST(SubchannelCodecTest, Version1IsStillRead) {
   ASSERT_EQ(reader.size(), disc.size());
   ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, disc.size()));
   EXPECT_TRUE(read == disc);
+
+  // Two blocks, the second of which is not made smaller and has a rest after
+  // its last whole sector.
+  std::string blocks = std::string(kBlockBytes, '\0') + Noise(100);
+  ASSERT_TRUE(absl::HexStringToBytes(
+      "524653554243480164001800000000001801000069000000e15e2cac0000707d"
+      "fdffae90a14013bd53369db418636ba1ee71f7e68d7b7d65f9d6317d20983008"
+      "d0aa6374590fa52bc9eadde279087cdea89a585521a4d174b2877e7146710823"
+      "016d1357344f1e9fbeae7c311a9fb78d316e709ea7235fec28cb85d195988a7e"
+      "2a91f22775f719c006984d98fdd8afd5900fc42553f8f591363105a5b0ee6fc1"
+      "704d470cd19111aaad601dbaceb127185c5986e9665258bee976ac59e4e55b05"
+      "08f9c7daadfcfb522b74cd1e5b2042f9dd533df82964093b80cb2a6cdfb53bf0"
+      "c4bd2e5faa0f3e4b664290130eff1093f8717859f80bcdff9528460fa9fc7cde"
+      "fb9a302e56c08f85f38381c065c42553f8f591363105a5b0ee6fc1704d470cd1"
+      "9111aaad601dbaceb12714fe03650000914643af00c354f16985da885368bf30"
+      "6d553cb173ca9b6c0d893d8f5d623b120e665db80933c4b535473baa699a4266"
+      "09e57dee516b0fdc5beb3f561f14ad15c8dc1cdf2f8a4087ad02a6c7df247b78"
+      "d9bc665bc4256bc2d22636d6a77a2e69865fa049e2077e89e2",
+      &packed));
+  ASSERT_OK_AND_ASSIGN(reader, SubchannelReader::Open(InMemory(packed)));
+  ASSERT_EQ(reader.size(), blocks.size());
+  ASSERT_OK_AND_ASSIGN(read, ReadFrom(reader, 0, blocks.size()));
+  EXPECT_TRUE(read == blocks);
 }
 
 TEST(SubchannelCodecTest, AnythingComesBack) {

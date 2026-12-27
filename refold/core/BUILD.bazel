@@ -11,6 +11,7 @@ exports_files(
     [
         "bytes.cc",
         "gate.cc",
+        "hash_tree.cc",
         "join.cc",
         "pieces.cc",
         "reach.cc",
@@ -269,6 +270,42 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "hash_tree",
+    srcs = ["hash_tree.cc"],
+    hdrs = ["hash_tree.h"],
+    deps = [
+        ":bytes",
+        ":encoding",
+        ":recipe",
+        "//refold:hash",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@blake3",
+    ],
+)
+
+cc_test(
+    name = "hash_tree_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["hash_tree_test.cc"],
+    deps = [
+        ":hash_tree",
+        ":recipe",
+        "//refold:hash",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

@@ -29,7 +29,8 @@ struct MaterializedTree {
 // made unless it is there and empty. kFailedPrecondition if it is not empty.
 //
 // A file whose bytes cannot be had from the store as they were, all of them, is
-// left out, and so is a device that we may not make. All else is set as far as
+// left out, and so is a device that we may not make. None has its name before
+// all of its bytes were checked. All else is set as far as
 // the file system and our rights allow. Then the whole tree is read again, from
 // the disk, and compared with what was recorded. Only a tree without
 // differences is the one that was recorded. A file that did not get its owner

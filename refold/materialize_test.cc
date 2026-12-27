@@ -16,6 +16,7 @@
 #include <ctime>
 #include <limits>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,7 +37,9 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/compare_trees.h"
+#include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
+#include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -56,14 +59,50 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Lt;
 
+// Makes its parameters, and says whether there was a file at `path` whenever
+// they were read.
+class Watcher : public Function {
+ public:
+  std::string_view name() const override { return "watcher"; }
+  uint32_t version() const override { return 1; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> /*inputs*/) const override {
+    return std::make_shared<Watched>(*this, parameters);
+  }
+
+  std::string path;
+  mutable std::set<bool> was_there;
+
+ private:
+  class Watched : public Bytes {
+   public:
+    Watched(const Watcher &watcher, std::string_view text)
+        : watcher_(watcher), bytes_(InMemory(text)) {}
+    uint64_t size() const override { return bytes_->size(); }
+    absl::Status ReadAt(uint64_t offset,
+                        std::span<uint8_t> out) const override {
+      watcher_.was_there.insert(
+          bedrock::syscalls::fstatat(DirFd::kCwd, watcher_.path).ok());
+      return bytes_->ReadAt(offset, out);
+    }
+
+   private:
+    const Watcher &watcher_;
+    std::shared_ptr<const Bytes> bytes_;
+  };
+};
+
 class MaterializeTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_OK_AND_ASSIGN(
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "materialize"));
     ASSERT_THAT(bedrock::MakeDirectory(At("")), IsOk());
+    Functions functions = AllFunctions(root_);
+    functions.push_back(watcher_);
     ASSERT_OK_AND_ASSIGN(store_,
-                         Store::Open(root_ + "/store", AllFunctions(root_)));
+                         Store::Open(root_ + "/store", std::move(functions)));
   }
 
   std::string At(std::string_view name) const {
@@ -137,6 +176,7 @@ class MaterializeTest : public testing::Test {
   }
 
   std::string root_;
+  std::shared_ptr<Watcher> watcher_ = std::make_shared<Watcher>();
   std::unique_ptr<Store> store_;
 };
 
@@ -543,6 +583,37 @@ TEST_F(MaterializeTest, ADamagedObjectCostsItsFilesAlone) {
   EXPECT_THAT(bedrock::syscalls::fstatat(DirFd::kCwd, Copy("file")),
               StatusIs(absl::StatusCode::kNotFound));
   EXPECT_THAT(Materialize(id), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(MaterializeTest, AFileHasItsNameOnlyOnceItsBytesWereChecked) {
+  Inode file = FileWith("some bytes");
+  Conversion conversion = {.recipe = {.object = *file.content,
+                                      .size = file.size,
+                                      .function = "watcher",
+                                      .version = 1,
+                                      .parameters = "some bytes",
+                                      .inputs = {}},
+                           .original = nullptr};
+  ASSERT_THAT(store_->Commit(std::span(&conversion, 1)), IsOk());
+  ASSERT_THAT(store_->RemoveStored(*file.content), IsOk());
+  watcher_->path = Copy("file");
+  watcher_->was_there.clear();
+  ASSERT_THAT(MaterializeOne(file), IsOk());
+  EXPECT_THAT(watcher_->was_there, ElementsAre(false));
+  EXPECT_THAT(bedrock::ReadFileToString(Copy("file")),
+              IsOkAndHolds("some bytes"));
+}
+
+// The name that a file has before that may be one of the tree.
+TEST_F(MaterializeTest, TakesNoNameOfTheTreeForANewFile) {
+  for (std::string_view name : {"refold-new", "refold-new_", "z"}) {
+    ASSERT_NO_FATAL_FAILURE(Write(name, name));
+  }
+  ASSERT_OK_AND_ASSIGN(ObjectId manifest, Ingest());
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, Materialize(manifest));
+  EXPECT_THAT(made.differences, IsEmpty());
+  EXPECT_THAT(bedrock::ReadFileToString(Copy("refold-new_")),
+              IsOkAndHolds("refold-new_"));
 }
 
 TEST_F(MaterializeTest, TakesOnlyAnEmptyDirectory) {

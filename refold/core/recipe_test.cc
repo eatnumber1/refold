@@ -32,7 +32,8 @@ Recipe ARecipe() {
           .function = "a function",
           .version = 7,
           .parameters = std::string("\0\xFF parameters", 13),
-          .inputs = {IdWith(2), IdWith(3), IdWith(2)}};
+          .inputs = {IdWith(2), IdWith(3), IdWith(2)},
+          .proved_by = "a version"};
 }
 
 TEST(ObjectIdTest, IsReadBackFromHexadecimalAndFromNothingElse) {
@@ -57,7 +58,7 @@ TEST(RecipeTest, ItsFormStaysAsItIs) {
   Blake3 hash;
   hash.Update(bedrock::BlobOf(EncodeRecipe(ARecipe())));
   EXPECT_EQ(ObjectId{.hash = hash.Digest()}.Hex(),
-            "6643796c2c1607483d8fa9f13261d8143eb43dfc22772a4e2c40cf7f1b80d397");
+            "88d3fea798991cacec79237f86aeecf6a1790d1710a6f1d574b37599d31e002a");
 }
 
 TEST(RecipeTest, AnyDamageIsFound) {

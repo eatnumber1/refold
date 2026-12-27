@@ -42,6 +42,9 @@ struct Recipe {
   uint32_t version = 0;
   std::string parameters;
   std::vector<ObjectId> inputs;
+  // The version of refold that made the object by it and compared the two. The
+  // store sets it.
+  std::string proved_by{};
 
   bool operator==(const Recipe &) const = default;
 };

@@ -11,6 +11,8 @@ package(
 
 lean_proof(name = "Gate")
 
+lean_proof(name = "HashTree")
+
 lean_proof(
     name = "Join",
     deps = [":Gate"],
@@ -37,6 +39,7 @@ lean_proof(
         "//refold:store.cc",
         "//refold/core:bytes.cc",
         "//refold/core:gate.cc",
+        "//refold/core:hash_tree.cc",
         "//refold/core:join.cc",
         "//refold/core:pieces.cc",
         "//refold/core:reach.cc",
@@ -50,6 +53,7 @@ lean_proof(
     ],
     deps = [
         ":Gate",
+        ":HashTree",
         ":Join",
         ":Pieces",
         ":Reach",

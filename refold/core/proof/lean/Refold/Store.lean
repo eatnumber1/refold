@@ -14,8 +14,8 @@ checks before it writes, and takes for granted that
 
 - a function stays in the program, and gives the same bytes each time it gets the
   same inputs;
-- the disk keeps what was synced, and a file is written whole or not at all: so
-  there is no damage here, and no repair of it by Put or Restore;
+- the disk keeps what was synced, and a file is written whole or not at all: so there is no damage here, no repair of it by Put, Restore or Verify, and no
+  hashes to find it with (HashTree.lean);
 - two contents of one id are the same, where only ids are compared;
 - an object that Get gives again (Store::Kept) has the bytes that it would make
   now: each call that changes the store forgets them all first, and again at its

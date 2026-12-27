@@ -14,6 +14,8 @@ build --copt=-O2
 build --cxxopt=-fno-exceptions
 build --host_cxxopt=-fno-exceptions
 build --dynamic_mode=off
+# The commit, which the program writes into a store (//refold:refold_commit).
+build --workspace_status_command=tools/workspace_status.sh
 
 # Every warning in this repository's code is an error; external code builds
 # with its own flags. The filter is dircachefs's (its .bazelrc explains it).

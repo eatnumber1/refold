@@ -4,6 +4,7 @@ import Refold.Pieces
 import Refold.Join
 import Refold.Reach
 import Refold.Store
+import Refold.HashTree
 /-!
 What the theorems rest on. This file does not compile if
 
@@ -36,6 +37,11 @@ namespace Refold
 #guard_msgs in #print axioms nothing_is_lost
 /-- info: 'Refold.gets_once' depends on axioms: [propext] -/
 #guard_msgs in #print axioms gets_once
+
+/-- info: 'Refold.check_proves' depends on axioms: [propext] -/
+#guard_msgs in #print axioms check_proves
+/-- info: 'Refold.check_passes' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs in #print axioms check_passes
 
 /-! A planted hole is seen, by the compiler and in the axioms. -/
 
@@ -88,7 +94,10 @@ def mark (file : String) : UInt64 :=
 /-- info: 13142800221351714228 -/
 #guard_msgs in #eval mark (include_str "../../../reach.cc")
 /-! `Gets`, `Makes` and `Step` -/
-/-- info: 7283961740888488572 -/
+/-- info: 13669321313896575456 -/
 #guard_msgs in #eval mark (include_str "../../../../store.cc")
+/-! `descend`, `check` and `PartTree.kept` -/
+/-- info: 4797029305196444657 -/
+#guard_msgs in #eval mark (include_str "../../../hash_tree.cc")
 
 end Refold

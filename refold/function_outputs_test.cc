@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// What each function of a recipe makes, pinned: a store that was written by one
+// refold is read by the next, so a function never makes anything else.
+//
+// If this fails, the change must not be released. What makes other bytes, or
+// reads another form, is a new version of the function beside the old one, with
+// a line of its own here. An output that changed is never put right here.
+//
+// An input may change alone where a program of ours packs it, and packs it
+// better now. The function still has to read what the old one packed, which
+// this test then has no more of:
+//
+// - chd-image: ChdmanTest.RefoldReadsItsFile reads what chdman wrote.
+// - subchannel: SubchannelCodecTest.Version1IsStillRead has old bytes.
+#include <fcntl.h>
+
+#include <array>
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
+#include "gtest/gtest.h"
+#include "refold/archive_7z.h"
+#include "refold/archive_functions.h"
+#include "refold/byte_source.h"
+#include "refold/chd_writer.h"
+#include "refold/core/bytes.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/disc_functions.h"
+#include "refold/functions.h"
+#include "refold/hash.h"
+#include "refold/rar_archive.h"
+#include "refold/subchannel_codec.h"
+#include "refold/testonly/fake_disc.h"
+#include "refold/testonly/file_bytes.h"
+#include "refold/testonly/rar3_files.h"
+#include "refold/testonly/test_archives.h"
+
+namespace refold {
+namespace {
+
+struct Use {
+  std::string parameters;
+  std::vector<std::string> inputs;
+};
+
+absl::StatusOr<std::string> ReadTestFile(std::string_view name) {
+  return bedrock::ReadFileToString(TestFilePath(name));
+}
+
+// Each decoder and filter, and blocks with several of them.
+absl::StatusOr<std::vector<Use>> UsesOfUnpack() {
+  std::vector<Use> uses;
+  for (std::string_view name :
+       {"arm",         "arm64", "armt",    "bcj",       "bcj2",
+        "bcj_deflate", "copy",  "deflate", "deflate64", "delta",
+        "end_mark",    "ia64",  "lzma",    "lzma2",     "mixed",
+        "ppc",         "ppmd",  "riscv",   "sparc",     "stored"}) {
+    ASSIGN_OR_RETURN(std::string archive,
+                     ReadTestFile(absl::StrCat(name, ".7z")));
+    ASSIGN_OR_RETURN(Archive7z read, ReadArchive7z(*InMemory(archive)));
+    for (const absl::StatusOr<Block> &block : read.blocks) {
+      RETURN_IF_ERROR(block.status());
+      uses.push_back(
+          {.parameters = UnpackParameters(*block, block->unpacked_size()),
+           .inputs = {archive}});
+    }
+  }
+  return uses;
+}
+
+absl::StatusOr<std::vector<Use>> UsesOfUnrar() {
+  std::vector<Use> uses;
+  for (std::string_view name :
+       {"test_read_format_rar5_compressed.rar",
+        "test_read_format_rar5_multiple_files_solid.rar"}) {
+    ASSIGN_OR_RETURN(std::string file, ReadTestFile(name));
+    ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*InMemory(file)));
+    uint64_t size = 0;
+    for (const auto &member : archive.members) size += member.unpacked_size;
+    uses.push_back({.parameters = UnrarParameters(
+                        size, archive.header_ends.at(0),
+                        archive.members.at(0).parts.at(0).header),
+                    .inputs = {file}});
+  }
+  return uses;
+}
+
+std::vector<Use> UsesOfUnrar4() {
+  Use use;
+  uint64_t size = 0;
+  std::string volume;
+  std::vector<PackedRarMember> members;
+  for (const Rar3File &file : RandomRar3Files(0)) {
+    members.push_back(
+        {.size = file.contents.size(),
+         .is_stored = false,
+         .solid = file.solid,
+         .parts = {{.offset = volume.size(), .size = file.packed.size()}}});
+    volume += file.packed;
+    size += file.contents.size();
+  }
+  return {{.parameters = Unrar4Parameters(size, members), .inputs = {volume}}};
+}
+
+absl::StatusOr<bedrock::FileDescriptor> EmptyFile() {
+  return bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
+                                   O_TMPFILE | O_RDWR, 0600);
+}
+
+absl::StatusOr<std::vector<Use>> UsesOfChdImage() {
+  std::vector<Use> uses;
+  // With tracks of data and of audio.
+  for (std::string_view name : {"full", "mixed"}) {
+    ASSIGN_OR_RETURN(FakeDisc disc, LoadDisc(name));
+    MemoryBytes image({disc.image.begin(), disc.image.end()});
+    BytesSource source(image);
+    ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+    RETURN_IF_ERROR(
+        WriteChd(disc.tracks, source, /*subchannel=*/nullptr, out).status());
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> chd, BytesOf(out));
+    ASSIGN_OR_RETURN(std::string input, ReadAll(*chd));
+    uses.push_back(
+        {.parameters = ChdImageParameters(0, image.size()), .inputs = {input}});
+    uses.push_back({.parameters = ChdImageParameters(5000, 100'000),
+                    .inputs = {std::move(input)}});
+  }
+  return uses;
+}
+
+absl::StatusOr<std::vector<Use>> UsesOfSubchannel() {
+  ASSIGN_OR_RETURN(FakeDisc disc, LoadCloneCdDisc());
+  MemoryBytes original({disc.subchannel.begin(), disc.subchannel.end()});
+  BytesSource source(original);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteSubchannel(source, original.size(), out).status());
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::string input, ReadAll(*packed));
+  return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
+}
+
+// By name and version. A new function has to be here.
+absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
+  std::map<std::string, std::vector<Use>> uses;
+  uses["join 1"] = {{.parameters = "", .inputs = {"abc", "", "defg"}}};
+  uses["slice 1"] = {
+      {.parameters = SliceParameters(2, 3), .inputs = {"abcdefg"}}};
+  const std::array kParts = {GatheredPart{0, 5, 2}, GatheredPart{1, 0, 4},
+                             GatheredPart{0, 1, 1}};
+  uses["gather 1"] = {
+      {.parameters = GatherParameters(kParts), .inputs = {"abcdefg", "0123"}}};
+  ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
+  ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
+  uses["unrar4 1"] = UsesOfUnrar4();
+  ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
+  ASSIGN_OR_RETURN(uses["subchannel 1"], UsesOfSubchannel());
+  return uses;
+}
+
+void Add(Blake3 &hash, std::string_view text) {
+  // Its size too, so that no two lists of texts are the same.
+  hash.Update(bedrock::BlobOf(absl::StrCat(text.size(), " ")));
+  hash.Update(bedrock::BlobOf(text));
+}
+
+struct Pin {
+  std::string_view function;
+  // The hashes of all that it was given and of all that it made.
+  std::string_view inputs;
+  std::string_view outputs;
+};
+constexpr Pin kPins[] = {
+    {"chd-image 1",
+     "706edb8674f372ca3fe76e6f52131225477a6d35b5619624e4dfb964b623bf64",
+     "68503abf1b3f7fb04f79e30cd96690db64e91c2d25355e2581f0d2798b248813"},
+    {"gather 1",
+     "80cf64c9e96dad25d991acac670cae528e65d4b78367bed9e29cbdd7ca0aae91",
+     "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},
+    {"join 1",
+     "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
+     "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
+    {"slice 1",
+     "1f643f8b95ff1293071980598df72e8bbcebbf058ceeda2ea7598ab2cd667d93",
+     "f8f73a3b9b0f5ac5630d038d9d44815f9d89e72e4b18939bfd0c099dd034f254"},
+    {"subchannel 1",
+     "05f7d95ed545a784b2fdb28ac1ee7b68b97f21128e10043bf330d3dc3709d073",
+     "d22db05974346b80e0f1524ae85195a692490763dfb7e3267e5bed49c7814816"},
+    {"unpack 1",
+     "540e1027b4253333d2d7523a57f3fdb0f6e37d9bd639677080c0587c66ba587c",
+     "983103d9ea7e081e0da175abe358a036b3437d5164aee6424160713eb687f00d"},
+    {"unrar 1",
+     "934531b58e5ebd67c69a01521a23199b7e5dd85dcba85f6c1a5e6f59191de3e6",
+     "67c6d415bbc885cf832d9892181878d5532ced57efdc20617cb7c62f2db0edd3"},
+    {"unrar4 1",
+     "aea10ef9a7ce738116f0206e7f1f09e96d7f1b46040a0b4db092f954a71e21f4",
+     "bb9b23d70b18ed9b232cabe6e21da2b0258d8c0c5dd47ab89b5726dfdc7b5806"},
+};
+
+TEST(FunctionOutputsTest, NeverChange) {
+  ASSERT_OK_AND_ASSIGN(auto uses, AllUses());
+  std::set<std::string> found;
+  for (const auto &function : AllFunctions(testing::TempDir())) {
+    std::string name = absl::StrCat(function->name(), " ", function->version());
+    SCOPED_TRACE(name);
+    found.insert(name);
+    Blake3 inputs;
+    Blake3 outputs;
+    for (const Use &use : uses[name]) {
+      Add(inputs, use.parameters);
+      std::vector<std::shared_ptr<const Bytes>> opened;
+      for (const std::string &input : use.inputs) {
+        Add(inputs, input);
+        opened.push_back(InMemory(input));
+      }
+      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                           function->Open(use.parameters, std::move(opened)));
+      ASSERT_OK_AND_ASSIGN(std::string output, ReadAll(*bytes));
+      EXPECT_FALSE(output.empty());
+      Add(outputs, output);
+    }
+    auto pin = absl::c_find_if(
+        kPins, [&](const Pin &one) { return one.function == name; });
+    ASSERT_NE(pin, std::end(kPins)) << "A new function has no pin";
+    EXPECT_EQ(outputs.Hex(), pin->outputs) << "It makes other bytes";
+    EXPECT_EQ(inputs.Hex(), pin->inputs) << "It is given other bytes";
+  }
+  for (const Pin &pin : kPins) {
+    EXPECT_TRUE(found.contains(std::string(pin.function)))
+        << pin.function << " is gone, and with it what it makes";
+  }
+}
+
+}  // namespace
+}  // namespace refold

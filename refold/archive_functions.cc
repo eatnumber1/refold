@@ -176,6 +176,33 @@ class Gatherer : public Function {
   }
 };
 
+class ShortGatherer : public Function {
+ public:
+  std::string_view name() const override { return "gather"; }
+  uint32_t version() const override { return 2; }
+
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    Decoder decoder = {.left = parameters};
+    std::vector<std::shared_ptr<const Bytes>> parts;
+    std::vector<uint64_t> ends(inputs.size());
+    while (!decoder.left.empty()) {
+      uint64_t input = decoder.ShortNumber();
+      if (!decoder.ok || input >= inputs.size()) return Damaged();
+      uint64_t &end = ends[input];
+      uint64_t begin = decoder.Place(end);
+      uint64_t size = decoder.ShortNumber();
+      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
+                       Slice(inputs[input], begin, size));
+      parts.push_back(std::move(part));
+      end = begin + size;
+    }
+    if (!decoder.ok) return Damaged();
+    return Join(std::move(parts));
+  }
+};
+
 // The contents of the members of a rar archive, one after another.
 class RarSource : public ByteSource {
  public:
@@ -371,6 +398,25 @@ std::string SliceParameters(uint64_t offset, uint64_t size) {
 
 std::shared_ptr<const Function> UnpackFunction(std::string directory) {
   return std::make_shared<Unpacker>(std::move(directory));
+}
+
+std::shared_ptr<const Function> ShortGatherFunction() {
+  return std::make_shared<ShortGatherer>();
+}
+
+std::string ShortGatherParameters(std::span<const GatheredPart> parts) {
+  std::string parameters;
+  // By input.
+  std::vector<uint64_t> ends;
+  for (const GatheredPart &part : parts) {
+    ends.resize(std::max(ends.size(), part.input + 1));
+    uint64_t &end = ends[part.input];
+    AppendShortNumber(parameters, part.input);
+    AppendDistance(parameters, end, part.offset);
+    AppendShortNumber(parameters, part.size);
+    end = part.offset + part.size;
+  }
+  return parameters;
 }
 
 std::shared_ptr<const Function> GatherFunction() {

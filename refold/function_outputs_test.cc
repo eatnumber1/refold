@@ -179,6 +179,8 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
                              GatheredPart{0, 1, 1}};
   uses["gather 1"] = {
       {.parameters = GatherParameters(kParts), .inputs = {"abcdefg", "0123"}}};
+  uses["gather 2"] = {{.parameters = ShortGatherParameters(kParts),
+                       .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
@@ -206,6 +208,9 @@ constexpr Pin kPins[] = {
      "68503abf1b3f7fb04f79e30cd96690db64e91c2d25355e2581f0d2798b248813"},
     {"gather 1",
      "80cf64c9e96dad25d991acac670cae528e65d4b78367bed9e29cbdd7ca0aae91",
+     "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},
+    {"gather 2",
+     "745f1c700cc9485a5fe4efc4bbe4aac678fa78337538e3f6f81c362d0716b333",
      "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",

@@ -2,6 +2,7 @@
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
 load(":video.bzl", "h264_of")
@@ -561,6 +562,71 @@ GAMECUBE_DISCS = [
     "wiped",
 ]
 
+# The C library that NKit loads. Without it, that would be the machine's.
+_NKIT_LIBRARIES = "$(execpath @llvm_release//sysroot)/usr/lib/x86_64-linux-gnu"
+
+# The padded one with its files moved together, by NKit's own program.
+run_in_directory(
+    name = "moved_iso",
+    srcs = [
+        "gamecube/padded.iso",
+        "@llvm_release//sysroot",
+        "@nkit_openssl//:lib/libcrypto.so.3",
+        "@nkit_openssl//:lib/libssl.so.3",
+    ],
+    out = "gamecube/moved.iso",
+    steps = [
+        [
+            "copy",
+            "disc.iso",
+            "$(execpath gamecube/padded.iso)",
+        ],
+        # Or it loads the machine's ICU.
+        [
+            "env",
+            "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT",
+            "1",
+        ],
+        # Or it writes its log into the home that the machine has for the user.
+        [
+            "env",
+            "HOME",
+            "home",
+        ],
+        [
+            "copy",
+            "libcrypto.so.3",
+            "$(execpath @nkit_openssl//:lib/libcrypto.so.3)",
+        ],
+        [
+            "copy",
+            "libssl.so.3",
+            "$(execpath @nkit_openssl//:lib/libssl.so.3)",
+        ],
+        [
+            "run",
+            _NKIT_LIBRARIES + "/ld-linux-x86-64.so.2",
+            "--library-path",
+            "{root}/" + _NKIT_LIBRARIES + ":.",
+            "{root}/$(execpath @nkit//:nkit)",
+            "convert",
+            "disc.iso",
+            "--config",
+            "n",
+            "--format",
+            "nkitiso",
+            "--output",
+            "out",
+        ],
+        # It exits with 0 whatever happened.
+        [
+            "keep",
+            "out/disc.nkit.iso",
+        ],
+    ],
+    tools = ["@nkit//:nkit"],
+)
+
 [
     run_binary(
         name = name + "_iso",
@@ -571,7 +637,10 @@ GAMECUBE_DISCS = [
         ],
         tool = ":make_gamecube",
     )
-    for name in GAMECUBE_DISCS
+    for name in [
+        "padded",
+        "wiped",
+    ]
 ]
 
 # Each as a GCZ, made by nod's own program.

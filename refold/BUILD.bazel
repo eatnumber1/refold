@@ -2836,6 +2836,7 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["gamecube_disc_test.cc"],
+    data = ["//refold/testonly:gamecube_discs"],
     deps = [
         ":gamecube_disc",
         "//refold/core:bytes",
@@ -2851,6 +2852,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

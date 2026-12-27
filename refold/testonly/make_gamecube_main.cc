@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Writes the image of a GameCube disc that nobody made (fake_gamecube.h):
 // make_gamecube KIND FILE
-// The kinds are "padded", and "wiped" and "moved" of the same disc: with zeros
-// for padding, and with its files moved together.
+// The kinds are "padded", and "wiped", the same disc with zeros for padding.
 #include <cstddef>
 #include <cstdio>
 #include <span>
@@ -22,12 +21,8 @@ int main(int argc, char *argv[]) {
   refold::FakeGameCube disc = {.files = refold::MakeGameFiles(6, 200'000)};
   if (kind == "wiped") {
     disc.gaps = refold::FakeGameCube::Gaps::kWiped;
-  } else if (kind == "moved") {
-    disc.gaps = refold::FakeGameCube::Gaps::kMoved;
-    // No multiple of a block.
-    disc.size = 1'600'000;
   } else if (kind != "padded") {
-    absl::FPrintF(stderr, "usage: make_gamecube padded|wiped|moved FILE\n");
+    absl::FPrintF(stderr, "usage: make_gamecube padded|wiped FILE\n");
     return 2;
   }
   absl::Status status = bedrock::WriteStringToFile(std::string(arguments[2]),

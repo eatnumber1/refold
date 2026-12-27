@@ -16,8 +16,10 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
@@ -102,21 +104,35 @@ absl::StatusOr<uint64_t> NewBytes(const SplitDisc &split,
   return bytes;
 }
 
-TEST(GameCubeDiscTest, MovedFilesAddOnlyTheHeaderAndTheTable) {
+// The images of one disc: with its padding, and with its files moved together
+// by NKit's own program.
+std::string ReadDisc(std::string_view name) {
+  absl::StatusOr<std::string> file = bedrock::ReadFileToString(
+      absl::StrCat("refold/testonly/gamecube/", name));
+  EXPECT_TRUE(file.ok()) << file.status();
+  return file.value_or("");
+}
+
+TEST(GameCubeDiscTest, FilesThatNKitMovedAddOnlyTheHeaderAndTheTable) {
+  SplitDisc whole;
+  ExpectComesBack(ReadDisc("padded.iso"), &whole);
+  std::string image = ReadDisc("moved.iso");
+  EXPECT_EQ(image.substr(0x200, 8), "NKIT v01");
+  SplitDisc moved;
+  ExpectComesBack(image, &moved);
+  // The header has 0x2440 bytes. The loader and the program have 51,000.
+  EXPECT_THAT(NewBytes(moved, whole), IsOkAndHolds(Lt(0x2440U + 300U)));
+  // The header and the table, and not the zeros after each file.
+  EXPECT_THAT(NewBytes(whole, moved), IsOkAndHolds(0x2440U + 137U));
+}
+
+TEST(GameCubeDiscTest, FilesInTheOppositeOrderAddOnlyTheTable) {
   FakeGameCube disc = {.files = MakeGameFiles(5, 300'000)};
   SplitDisc whole;
   ExpectComesBack(MakeGameCube(disc), &whole);
-  disc.size = 2'000'000;
-  disc.gaps = Gaps::kMoved;
-  SplitDisc moved;
-  ExpectComesBack(MakeGameCube(disc), &moved);
-  // The header has 0x2440 bytes. The loader and the program have 47,000.
-  EXPECT_THAT(NewBytes(moved, whole), IsOkAndHolds(Lt(0x2440U + 300U)));
-
-  // In another order too.
-  disc.gaps = Gaps::kPadding;
   disc.gap = 8;
   disc.is_backwards = true;
+  SplitDisc moved;
   ExpectComesBack(MakeGameCube(disc), &moved);
   EXPECT_THAT(NewBytes(moved, whole), IsOkAndHolds(Lt(0x2440U + 300U)));
 }
@@ -133,12 +149,14 @@ TEST(GameCubeDiscTest, AFileOfPaddingIsNotStored) {
 
 TEST(GameCubeDiscTest, KeepsWhatIsInAGapAndIsNoPadding) {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 100'000)});
+  SplitDisc before;
+  ExpectComesBack(image, &before);
   constexpr size_t kAt = 7 << 20;
   image.replace(kAt, 20, "something in the gap");
   image.replace(kAt + 5000, 3000, std::string(3000, '\xFF'));
   SplitDisc split;
   ExpectComesBack(image, &split);
-  EXPECT_EQ(split.filled_bytes, 3000U);
+  EXPECT_EQ(split.filled_bytes, before.filled_bytes + 3000);
   ASSERT_OK_AND_ASSIGN(std::string data, DataOf(split));
   EXPECT_NE(data.find("something in the gap"), std::string::npos);
 }
@@ -146,13 +164,15 @@ TEST(GameCubeDiscTest, KeepsWhatIsInAGapAndIsNoPadding) {
 // A run is found whole though the generator begins anew within it.
 TEST(GameCubeDiscTest, ARunMayCrossTheEndOfAStretch) {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 100'000)});
+  SplitDisc before;
+  ExpectComesBack(image, &before);
   // 10 bytes of it are in the second stretch, too few to be a run.
   constexpr size_t kAt = (7 << 20) + 32768 - 2990;
   image.replace(kAt, 3000, std::string(3000, '\xFF'));
   image.replace(kAt + 3000, 1, "x");
   SplitDisc split;
   ExpectComesBack(image, &split);
-  EXPECT_EQ(split.filled_bytes, 3000U);
+  EXPECT_EQ(split.filled_bytes, before.filled_bytes + 3000);
 }
 
 // Of a program with two sections, the second is no gap: it would be scanned,

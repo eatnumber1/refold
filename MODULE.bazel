@@ -126,6 +126,23 @@ http_file(
     urls = ["https://github.com/encounter/nod/releases/download/v2.0.0-alpha.9/nodtool-linux-x86_64"],
 )
 
+# NKit's own program, which makes the images with moved files that the tests read
+# (third_party/nkit/README.md). Nothing links it.
+http_archive(
+    name = "nkit",
+    build_file = "//third_party/nkit:BUILD.nkit",
+    sha256 = "5cd8fd02b9086fa25ec7f4ffc04c90afcdee414d29385d324427195f594ba426",
+    urls = ["https://github.com/Nanook/NKit/releases/download/v3.2.2/NKit_linux-x64_CLI_3.2.2.zip"],
+)
+
+# OpenSSL's libraries, which NKit's program loads. Nothing links them.
+http_archive(
+    name = "nkit_openssl",
+    build_file = "//third_party/nkit:BUILD.openssl",
+    sha256 = "67fc8e91186ada002682bdd125e1ceece884ba309c68e9c5c981e8412196d226",
+    urls = ["https://conda.anaconda.org/conda-forge/linux-64/openssl-3.0.7-h166bdaf_0.tar.bz2"],
+)
+
 # Rar archives from libarchive's tests (third_party/libarchive_samples/README.md).
 # Nothing but tests reads them.
 http_archive(

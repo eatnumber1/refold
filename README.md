@@ -401,11 +401,20 @@ This is what is still taken, and why:
 - git, which reads the repository's commits: for the Weakens check, in the first
   steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
   script outside the build, so it can't be a program that the build makes.
-- What bedrock's toolchain needs, until bedrock changes it. Its compiler wrapper
-  is a bash script. Its steps for crux-llvm start their programs with bash,
-  and crux-llvm with timeout of coreutils. Its pinned clang, llvm-dwarfdump,
-  crux-llvm and z3 load the machine's C library and a few others. On BuildBuddy all this comes from an
-  image that is pinned by its digest.
+- Java's version: when Bazel fetches its rules for Java, they run the machine's
+  `java`, if it has one, to ask for it. Nothing here is written in Java.
+- The machine's filesystem: a step may still read a file that it does not
+  declare. This build hides the machine's programs and libraries, so a step
+  that uses one of those fails. It does not hide other files, such as those in
+  `/etc` and `/usr/share`:
+
+  ```bash
+  bazel build //... --config=local --sandbox_block_path=/usr/bin \
+    --sandbox_block_path=/usr/lib/x86_64-linux-gnu --sandbox_block_path=/usr/lib64
+  ```
+
+  It shows only the steps that are not in the cache. No test can run so, as
+  Bazel's script needs bash.
 
 The check does not see everything: not a target tagged `manual`, not one in a
 BUILD file of `third_party`, not a script whose name does not end like one, and not

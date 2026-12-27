@@ -24,7 +24,8 @@ class Summary {
   // An archive that was given, not one inside another; null for one that is
   // not finished.
   void AddArchive(const Json &archive);
-  // A block of such an archive, or a group of the members of a zip archive.
+  // A block of such an archive, a group of the members of a zip archive, or a
+  // file of a loose CD image.
   void AddBlock(const Json &block);
 
   // Whether anything was not measured, or not finished.
@@ -114,6 +115,28 @@ class Summary {
     // By the settings: those that each of them matched.
     absl::btree_map<std::string, Count> settings;
   };
+  // Files of CD images that are in no archive.
+  struct LooseTotals {
+    uint64_t sets = 0;
+    uint64_t unfinished = 0;
+    uint64_t without_sheet = 0;
+    // By a sheet's extension.
+    absl::btree_map<std::string, uint64_t> sheets;
+    uint64_t sheets_with_missing_files = 0;
+    uint64_t sheets_with_subchannel_file = 0;
+    uint64_t of_several_sessions = 0;
+    // By type and the bytes of a sector.
+    absl::btree_map<std::string, uint64_t> tracks;
+    // By reason: sheets, and files.
+    absl::btree_map<std::string, std::pair<uint64_t, uint64_t>> failures;
+    absl::btree_map<std::pair<std::string, std::string>, Count> types;
+    Count files;
+    Count subchannels;
+    uint64_t packed_subchannels = 0;
+    // Audio files with the samples of a CD.
+    uint64_t with_samples = 0;
+    CdTotals cd;
+  };
   // The archives that were given, or those inside others.
   struct Totals {
     uint64_t archives = 0;
@@ -151,6 +174,8 @@ class Summary {
 
   void AddArchiveTo(Totals &totals, const Json &archive);
   void AddNested(const Json &archive);
+  void AddLooseSet(const Json &set);
+  void AddLooseFile(const Json &file);
   void AddBlockTo(Totals &totals, const Json &block);
   static void AddSettings(Totals &totals, const Json &block);
   static void AddSpacing(Totals &totals, const std::string &method,
@@ -158,16 +183,20 @@ class Summary {
   void AddMember(Totals &totals, const Json &member);
   static void CountMembers(Totals &totals, const Json &type, uint64_t size_bits,
                            Count members);
-  static void AddCdImage(Totals &totals, const Json &image);
+  static void AddCdImage(CdTotals &cd, const Json &image);
   static void AddZlib(ZlibTotals &zlib, const Json &match, uint64_t packed);
   static std::string ZipMarkdown(const ZipTotals &zip);
   static std::string RarMarkdown(const RarTotals &rar);
   static std::string ZlibMarkdown(const ZlibTotals &zlib);
   static std::string CdMarkdown(const CdTotals &cd);
+  std::string LooseMarkdown() const;
   static std::string MarkdownOf(const Totals &totals);
 
   Totals given_;
   Totals nested_;
+  LooseTotals loose_;
+  // Whether the last archive was one that is not finished.
+  bool last_is_unfinished_ = false;
 };
 
 // A size as ParseSize reads it but for the space, in the largest unit that

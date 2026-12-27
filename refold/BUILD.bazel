@@ -450,9 +450,19 @@ cc_library(
     ],
 )
 
-# The proof plants breaks in it.
+# The proofs plant breaks in them.
 exports_files(
-    ["h264_nal.cc"],
+    [
+        "h264_cabac.cc",
+        "h264_nal.cc",
+    ],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "h264_cabac",
+    srcs = ["h264_cabac.cc"],
+    hdrs = ["h264_cabac.h"],
     visibility = ["//refold/core/proof:__pkg__"],
 )
 
@@ -2231,6 +2241,17 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_cabac_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_cabac_test.cc"],
+    deps = [
+        ":h264_cabac",
         "@googletest//:gtest_main",
     ],
 )

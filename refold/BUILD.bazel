@@ -1964,6 +1964,7 @@ exports_files(
         "coder_range.h",
         "h264_transform_step.h",
         "mixing_step.h",
+        "sensor_step.h",
         "rar3_filter_steps.h",
     ],
     visibility = ["//refold/core/proof:__pkg__"],
@@ -2038,6 +2039,59 @@ cc_library(
         ":choice_number",
         ":logits",
         ":mixing_step",
+    ],
+)
+
+cc_library(
+    name = "sensor_step",
+    hdrs = ["sensor_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "sensor_model",
+    srcs = ["sensor_model.cc"],
+    hdrs = ["sensor_model.h"],
+    deps = [
+        ":bit_coder",
+        ":choice_coder",
+        ":choice_number",
+        ":sensor_step",
+        "//refold/core:encoding",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "sensor_fit",
+    srcs = ["sensor_fit.cc"],
+    hdrs = ["sensor_fit.h"],
+    deps = [
+        ":sensor_model",
+        ":sensor_step",
+    ],
+)
+
+cc_library(
+    name = "sensor_pack",
+    srcs = ["sensor_pack.cc"],
+    hdrs = ["sensor_pack.h"],
+    deps = [
+        ":chunk_table",
+        ":sensor_fit",
+        ":sensor_model",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -2589,6 +2643,56 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sensor_step_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sensor_step_test.cc"],
+    deps = [
+        ":sensor_step",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sensor_model_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sensor_model_test.cc"],
+    deps = [
+        ":sensor_fit",
+        ":sensor_model",
+        ":sensor_step",
+        "//refold/testonly:fake_photo",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sensor_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sensor_pack_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":sensor_pack",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_photo",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

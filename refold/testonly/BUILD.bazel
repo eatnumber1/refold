@@ -461,6 +461,17 @@ cc_library(
 )
 
 cc_library(
+    name = "fake_photo",
+    srcs = ["fake_photo.cc"],
+    hdrs = ["fake_photo.h"],
+    deps = [
+        ":fake_zip",
+        "@bedrock//bedrock:span_of",
+        "@zlib",
+    ],
+)
+
+cc_library(
     name = "fake_rar",
     srcs = ["fake_rar.cc"],
     hdrs = ["fake_rar.h"],

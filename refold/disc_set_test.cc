@@ -182,6 +182,65 @@ TEST(FindDiscFileTest, FindsAllFilesOfASheet) {
               IsOkAndHolds(ElementsAre(Optional(0), std::nullopt)));
 }
 
+// Of a sheet that names the audio files `wanted`, for the files `names`.
+absl::StatusOr<std::vector<std::optional<size_t>>> OtherForms(
+    const std::vector<std::string> &wanted,
+    const std::vector<std::string> &names) {
+  CdSheet sheet;
+  for (const std::string &name : wanted) {
+    sheet.files.push_back(
+        {.name = name, .kind = CdSheet::FileKind::kAudioFile});
+  }
+  ASSIGN_OR_RETURN(std::vector<std::optional<size_t>> found,
+                   FindDiscFiles(sheet, names));
+  return FindOtherForms(sheet, found, names);
+}
+
+TEST(FindOtherFormsTest, FindsACompressedTrack) {
+  EXPECT_THAT(
+      OtherForms({"1.wav", "x\\2.WAV", "3.wav"},
+                 {"1.txt", "1.ape", "2.Ape", "3.bin"}),
+      IsOkAndHolds(ElementsAre(Optional(1), Optional(2), std::nullopt)));
+  // Only a known extension is one: this is not "Vol.ape".
+  EXPECT_THAT(OtherForms({"Vol.1"}, {"Vol.ape", "Vol.1.ape"}),
+              IsOkAndHolds(ElementsAre(Optional(1))));
+  // Not a file of sectors.
+  CdSheet sheet;
+  sheet.files = {{.name = "1.wav"}};
+  EXPECT_THAT(FindOtherForms(sheet, std::vector<std::optional<size_t>>(1),
+                             std::vector<std::string>{"1.ape"}),
+              ElementsAre(std::nullopt));
+}
+
+TEST(FindOtherFormsTest, TakesThemInTheirOrder) {
+  std::vector<std::string> names = {"1.ogg",  "1.mp3",  "1.tta",
+                                    "1.wv",   "1.flac", "1.ape",
+                                    "1.aiff", "1.aif",  "1.wav"};
+  while (!names.empty()) {
+    EXPECT_THAT(OtherForms({"1"}, names),
+                IsOkAndHolds(ElementsAre(Optional(names.size() - 1))));
+    names.pop_back();
+  }
+}
+
+TEST(FindOtherFormsTest, AFileOfTheSheetIsNoOther) {
+  EXPECT_THAT(OtherForms({"1.wav", "1.ape"}, {"1.ape"}),
+              IsOkAndHolds(ElementsAre(std::nullopt, std::nullopt)));
+  EXPECT_THAT(OtherForms({"1.wav"}, {"1.ape", "1.wav"}),
+              IsOkAndHolds(ElementsAre(std::nullopt)));
+}
+
+TEST(FindOtherFormsTest, AnUnclearOneIsNone) {
+  EXPECT_THAT(
+      OtherForms({"a/1.wav", "b/1.wav", "2.wav"}, {"1.ape", "2.ape"}),
+      IsOkAndHolds(ElementsAre(std::nullopt, std::nullopt, Optional(1))));
+  EXPECT_THAT(OtherForms({"1.wav"}, {"1.APE", "1.Ape", "1.mp3"}),
+              IsOkAndHolds(ElementsAre(std::nullopt)));
+  // The same name twice is one file.
+  EXPECT_THAT(OtherForms({"1.wav", "1.wav"}, {"1.ape"}),
+              IsOkAndHolds(ElementsAre(Optional(0), Optional(0))));
+}
+
 // A CloneCD file with one data track, whose mode it does not give.
 constexpr std::string_view kCcd = R"([CloneCD]
 Version=3

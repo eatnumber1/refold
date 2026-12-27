@@ -157,9 +157,13 @@ absl::Status Recompress(Store &store, std::string_view path) {
   uint64_t size = 0;
   for (const StoredFile &file : disc->files) {
     size += file.size;
-    RETURN_IF_ERROR(WriteLine({{"object", file.id.Hex()},
-                               {"name", bedrock::EscapeBytes(file.name)},
-                               {"size", file.size}}));
+    Json object = {{"object", file.id.Hex()},
+                   {"name", bedrock::EscapeBytes(file.name)},
+                   {"size", file.size}};
+    if (!file.named_as.empty()) {
+      object["named_as"] = bedrock::EscapeBytes(file.named_as);
+    }
+    RETURN_IF_ERROR(WriteLine(object));
   }
   line["size"] = size;
   line["stored_size"] = disc->stored_bytes;

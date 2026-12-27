@@ -494,6 +494,7 @@ cc_library(
         ":wave_file",
         "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

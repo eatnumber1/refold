@@ -311,6 +311,31 @@ TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {
   EXPECT_EQ(verify.status, 0);
 }
 
+TEST_F(RefoldTest, SaysWhatTheSheetCallsATrack) {
+  const std::string kDisc = root_ + "/disc";
+  ASSERT_THAT(bedrock::syscalls::mkdir(kDisc, 0700), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(kDisc + "/1.bin",
+                                         std::string(100 * 2352, 'a')),
+              IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(kDisc + "/2.ape", "a track"), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(kDisc + "/a.cue", R"(
+FILE "1.bin" BINARY
+TRACK 01 MODE1/2352
+INDEX 01 00:00:00
+FILE "2.wav" WAVE
+TRACK 02 AUDIO
+INDEX 01 00:00:00
+)"),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kDisc + "/a.cue"}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("\"name\":\"1.bin\",\"size\":235200}\n"),
+                    HasSubstr("\"name\":\"2.ape\",\"size\":7,"
+                              "\"named_as\":\"2.wav\"}\n"),
+                    HasSubstr("\"missing\":[]")));
+}
+
 TEST_F(RefoldTest, SaysWhenItIsNotUnderstood) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   for (const std::vector<std::string> &arguments :

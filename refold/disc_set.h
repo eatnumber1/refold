@@ -53,6 +53,16 @@ absl::StatusOr<std::optional<size_t>> FindDiscFile(
 absl::StatusOr<std::vector<std::optional<size_t>>> FindDiscFiles(
     const CdSheet &sheet, std::span<const std::string> names);
 
+// Tracks were often compressed after the sheet was written. For each audio file
+// that is not in `found`, the answer of FindDiscFiles, this is the one of the
+// same name with the extension of another kind of audio file: the first of
+// .wav, .aif, .aiff, .ape, .flac, .wv, .tta, .mp3 and .ogg that is there and
+// that the sheet does not name itself. It is only a guess, so it is none if it
+// is not clear which file it would be, or two names would have the same one.
+std::vector<std::optional<size_t>> FindOtherForms(
+    const CdSheet &sheet, std::span<const std::optional<size_t>> found,
+    std::span<const std::string> names);
+
 // The files of a sheet, in its order, with null for one that is not there.
 using DiscFiles = std::span<const std::shared_ptr<const Bytes>>;
 

@@ -60,10 +60,10 @@ class DiscRecompressor {
   absl::StatusOr<StoredDisc> Run(std::string_view path);
 
  private:
-  // The file that the sheet calls `wanted`, which is null, and noted, if it is
-  // not there. It stays where it is.
+  // The file at `place` in names_, which the sheet calls `wanted`, and null,
+  // which is noted, if there is none. It stays where it is.
   absl::StatusOr<const NamedFile *absl_nullable> Find(
-      const std::string &wanted);
+      std::optional<size_t> place, const std::string &wanted);
   // kInvalidArgument, before it is read, for a file of more than `most` bytes.
   absl::StatusOr<const NamedFile *absl_nonnull> Open(
       const std::string &name,
@@ -82,6 +82,8 @@ class DiscRecompressor {
   // With its slash, or empty.
   std::string directory_;
   std::vector<std::string> names_;
+  // By the name that a file has, what the sheet calls it, if that is another.
+  absl::flat_hash_map<std::string, std::string> named_as_;
   // In the order in which they were opened: the sheet is first.
   std::deque<NamedFile> files_;
   absl::flat_hash_set<ObjectId> counted_;
@@ -91,8 +93,7 @@ class DiscRecompressor {
 };
 
 absl::StatusOr<const NamedFile *absl_nullable> DiscRecompressor::Find(
-    const std::string &wanted) {
-  ASSIGN_OR_RETURN(std::optional<size_t> place, FindDiscFile(wanted, names_));
+    std::optional<size_t> place, const std::string &wanted) {
   if (place.has_value()) return Open(names_[*place]);
   if (!absl::c_linear_search(stored_.missing, wanted)) {
     stored_.missing.push_back(wanted);
@@ -163,8 +164,10 @@ absl::Status DiscRecompressor::Add(const NamedFile &file,
   if (id != file.id) {
     return absl::AbortedError("a file of the disc changed as it was read");
   }
-  stored_.files.push_back(
-      {.name = file.name, .id = id, .size = file.bytes->size()});
+  stored_.files.push_back({.name = file.name,
+                           .id = id,
+                           .size = file.bytes->size(),
+                           .named_as = named_as_[file.name]});
   return absl::OkStatus();
 }
 
@@ -182,18 +185,26 @@ absl::StatusOr<StoredDisc> DiscRecompressor::Run(std::string_view path) {
   ASSIGN_OR_RETURN(names_, NamesIn(bedrock::DirFd::kCwd,
                                    directory_.empty() ? "." : directory_));
 
-  // Two names of one file are an error.
-  RETURN_IF_ERROR(FindDiscFiles(disc.sheet, names_).status());
+  ASSIGN_OR_RETURN(std::vector<std::optional<size_t>> places,
+                   FindDiscFiles(disc.sheet, names_));
+  std::vector<std::optional<size_t>> forms =
+      FindOtherForms(disc.sheet, places, names_);
   std::vector<const NamedFile *absl_nullable> found;
   std::vector<std::shared_ptr<const Bytes>> image_files;
-  for (const CdSheet::File &file : disc.sheet.files) {
-    ASSIGN_OR_RETURN(found.emplace_back(), Find(file.name));
+  for (size_t i = 0; i < places.size(); ++i) {
+    const std::string &wanted = disc.sheet.files[i].name;
+    if (forms[i].has_value()) named_as_[names_[*forms[i]]] = wanted;
+    ASSIGN_OR_RETURN(
+        found.emplace_back(),
+        Find(places[i].has_value() ? places[i] : forms[i], wanted));
     image_files.push_back(found.back() == nullptr ? nullptr
                                                   : found.back()->bytes);
   }
   const NamedFile *absl_nullable subchannel = nullptr;
   if (disc.subchannel_name.has_value()) {
-    ASSIGN_OR_RETURN(subchannel, Find(*disc.subchannel_name));
+    ASSIGN_OR_RETURN(std::optional<size_t> place,
+                     FindDiscFile(*disc.subchannel_name, names_));
+    ASSIGN_OR_RETURN(subchannel, Find(place, *disc.subchannel_name));
   }
 
   ASSIGN_OR_RETURN(DiscPlan plan, PlanDisc(disc.sheet, image_files));

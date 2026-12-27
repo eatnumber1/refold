@@ -717,6 +717,33 @@ core_proof(
 )
 
 core_proof(
+    name = "mixing_step",
+    src = "//refold:mixing_step.h",
+    lib = "//refold:mixing_step",
+    plants = [
+        (
+            "a_count_in_the_chance",
+            "counter-slow",
+            "std::min(count, kMostCount)",
+            "count",
+        ),
+        (
+            "a_chance_past_its_bit",
+            "not-past",
+            "left = static_cast<uint16_t>(left - HighHalf(left, rates.at[i]));",
+            "left = static_cast<uint16_t>(left - HighHalf(left, rates.at[i]) - 1);",
+        ),
+        (
+            "a_fast_chance_beside_its_place",
+            "counter-fast",
+            "(bits_ >> 8 & 1023)",
+            "(bits_ >> 8 & 511)",
+        ),
+    ],
+    source = "mixing_step_proof.cc",
+)
+
+core_proof(
     name = "nal",
     src = "//refold:h264_nal.cc",
     lib = "//refold:h264_nal",

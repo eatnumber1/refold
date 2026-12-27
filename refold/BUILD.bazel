@@ -1839,6 +1839,7 @@ exports_files(
     [
         "choice_number.h",
         "coder_range.h",
+        "mixing_step.h",
         "rar3_filter_steps.h",
     ],
     visibility = ["//refold/core/proof:__pkg__"],
@@ -1866,6 +1867,12 @@ cc_library(
 cc_library(
     name = "logits",
     hdrs = ["logits.h"],
+)
+
+cc_library(
+    name = "mixing_step",
+    hdrs = ["mixing_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
 )
 
 cc_library(
@@ -3400,6 +3407,18 @@ cc_test(
     srcs = ["bit_coder_test.cc"],
     deps = [
         ":bit_coder",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "mixing_step_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["mixing_step_test.cc"],
+    deps = [
+        ":logits",
+        ":mixing_step",
         "@googletest//:gtest_main",
     ],
 )

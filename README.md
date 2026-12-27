@@ -508,8 +508,8 @@ bazel test //...
 
 Most tests run on the host, without root. Those of `guest_test`
 (`refold/testonly/guest.bzl`) run as root in QEMU guests, on disks of btrfs, ext4 and
-XFS: devices, files of other owners, attributes that only root may set, locked files,
-project ids, fs-verity and shared extents. The guests are bedrock's
+XFS: all of `materialize_test`, and what takes root to make, such as devices, files of
+other owners, locked files, project ids and fs-verity. The guests are bedrock's
 (`test/qemu` there). They need no KVM, and
 BuildBuddy has none: a guest then takes some seconds longer.
 

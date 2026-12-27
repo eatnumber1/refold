@@ -4165,15 +4165,17 @@ guest_test(
     ],
 )
 
-# The tests of materialize_test that need a file system with shared extents.
+# materialize_test again: the host's file system may lack what some of it needs,
+# such as shared extents.
 guest_test(
-    name = "materialize_extents_test",
+    name = "materialize_guest_test",
     srcs = ["materialize_test.cc"],
-    args = ["--gtest_filter=*SharesTheExtents*:*StayInLargeExtents"],
-    file_systems = [
-        "btrfs",
-        "xfs",
-    ],
+    skips = {
+        "ext4": {
+            "MaterializeTest.RepeatedContentsStayInLargeExtents": "ext4 shares no extents",
+            "MaterializeTest.SharesTheExtentsThatWereShared": "ext4 shares no extents",
+        },
+    },
     deps = [
         ":compare_trees",
         ":functions",

@@ -25,7 +25,7 @@
 #include "refold/stream_reader.h"
 #include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_zip.h"
-#include "refold/testonly/rar3_encoder.h"
+#include "refold/testonly/real_rar.h"
 
 namespace refold {
 namespace {
@@ -34,27 +34,20 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 
+std::string SecondContents() { return std::string(1'000, 'a') + "b"; }
+
 // Two compressed files, of which the second needs the first.
-FakeRar SolidRar() {
-  Rar3Encoder encoder(1);
-  FakeRar rar = {.format = 4, .solid = true};
-  for (std::string_view contents : {"the first of them", "the second one"}) {
-    bool solid = !rar.members.empty();
-    encoder.Begin(solid);
-    encoder.Add({.contents = contents});
-    rar.members.push_back({.name = "a",
-                           .contents = std::string(contents),
-                           .packed = encoder.End(),
-                           .method = 3,
-                           .solid = solid});
-  }
-  return rar;
+std::string SolidRar() {
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(1'000, 'a')},
+      {.name = "b", .contents = SecondContents()}};
+  return Rar(members, 4, {"-m3", "-s"});
 }
 
 class Rar4ReaderTest : public ::testing::Test {
  protected:
-  absl::Status Open(const FakeRar &rar) {
-    ASSIGN_OR_RETURN(file_, OpenBytes(rar.Bytes(), ::testing::TempDir()));
+  absl::Status Open(const std::string &rar) {
+    ASSIGN_OR_RETURN(file_, OpenBytes(rar, ::testing::TempDir()));
     volumes_ = {&*file_};
     ASSIGN_OR_RETURN(archive_, ReadRarArchive(volumes_));
     reader_.emplace(volumes_, archive_, stop_);
@@ -83,7 +76,7 @@ TEST_F(Rar4ReaderTest, UnpacksWhatWasPassedOverForASolidMember) {
   ASSERT_THAT(Open(SolidRar()), IsOk());
   ASSERT_THAT(reader_->Next(), IsOk());
   ASSERT_THAT(reader_->Next(), IsOk());
-  EXPECT_THAT(Contents(), IsOkAndHolds("the second one"));
+  EXPECT_THAT(Contents(), IsOkAndHolds(SecondContents()));
   EXPECT_THAT(reader_->Next(), IsOkAndHolds(::testing::Eq(std::nullopt)));
 }
 
@@ -114,11 +107,11 @@ TEST_F(Rar4ReaderTest, CannotGoOnAfterAReadThatFails) {
 }
 
 TEST_F(Rar4ReaderTest, GoesOnBehindAMemberWithoutItsBeginning) {
-  ASSERT_THAT(
-      Open({.format = 4,
-            .members = {{.name = "a", .contents = "a", .continues = true},
-                        {.name = "b", .contents = "b"}}}),
-      IsOk());
+  // rar does not write one.
+  FakeRar rar = {.format = 4,
+                 .members = {{.name = "a", .contents = "a", .continues = true},
+                             {.name = "b", .contents = "b"}}};
+  ASSERT_THAT(Open(rar.Bytes()), IsOk());
   ASSERT_THAT(reader_->Next(), IsOk());
   EXPECT_THAT(Contents(), StatusIs(absl::StatusCode::kDataLoss,
                                    ::testing::HasSubstr("no beginning")));
@@ -128,10 +121,9 @@ TEST_F(Rar4ReaderTest, GoesOnBehindAMemberWithoutItsBeginning) {
 }
 
 TEST_F(Rar4ReaderTest, SaysWhatTheHashesTook) {
-  ASSERT_THAT(Open({.format = 4,
-                    .members = {{.name = "a",
-                                 .contents = std::string(5'000'000, 'a')}}}),
-              IsOk());
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(5'000'000, 'a')}};
+  ASSERT_THAT(Open(Rar(members, 4)), IsOk());
   EXPECT_EQ(reader_->hash_clocks().cpu, absl::ZeroDuration());
   ASSERT_THAT(reader_->HashVolumes(), IsOk());
   EXPECT_GT(reader_->hash_clocks().cpu, absl::ZeroDuration());

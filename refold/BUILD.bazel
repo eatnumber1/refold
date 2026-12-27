@@ -41,7 +41,7 @@ cc_library(
     name = "rar_archive",
     srcs = ["rar_archive.cc"],
     hdrs = ["rar_archive.h"],
-    visibility = ["//refold/testonly/rar:__pkg__"],
+    visibility = ["//refold:__subpackages__"],
     deps = [
         ":file_bytes",
         "//refold/core:bytes",
@@ -2912,6 +2912,7 @@ cc_test(
         ":rar_archive",
         ":stream_reader",
         "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         "//refold/testonly:fake_zip",
         "//refold/testonly:rar3_encoder",
         "@absl//absl/status",
@@ -2934,6 +2935,7 @@ cc_test(
     deps = [
         ":rar_archive",
         "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         "//refold/testonly:fake_zip",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -2986,6 +2988,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:files",
         "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         "//refold/testonly:real_tar",
         "//refold/testonly:fake_zip",
         "//refold/testonly:real_zip",
@@ -3201,7 +3204,7 @@ cc_test(
     deps = [
         "//refold/testonly:rar3_files",
         ":rar_archive",
-        "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         ":archive_functions",
         ":archive_7z",
         ":file_bytes",
@@ -3231,6 +3234,7 @@ cc_test(
         "//refold/testonly:rar3_files",
         ":rar_archive",
         "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         ":sdk",
         "@bedrock//bedrock:span_of",
         ":archive_7z",
@@ -3263,7 +3267,7 @@ cc_test(
     timeout = "short",
     srcs = ["ingest_test.cc"],
     deps = [
-        "//refold/testonly:fake_rar",
+        "//refold/testonly:real_rar",
         ":archive_7z",
         ":ingest",
         ":sdk",

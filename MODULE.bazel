@@ -15,6 +15,13 @@ bazel_dep(name = "xz", version = "5.4.5.bcr.7")
 bazel_dep(name = "zlib", version = "1.3.2")
 bazel_dep(name = "zstd", version = "1.5.7.bcr.3")
 
+# Unpacks rars of format 5 that it fails on (third_party/libarchive/README.md).
+single_version_override(
+    module_name = "libarchive",
+    patch_strip = 1,
+    patches = ["//third_party/libarchive:rar5_reader.patch"],
+)
+
 # bedrock: system calls, Status helpers and escaping, and the compiler
 # (README.md, "The bedrock pin").
 bazel_dep(name = "bedrock")
@@ -156,14 +163,27 @@ debian_packages(
     name = "debian",
     build_file = "//third_party/debian:BUILD.debian",
     packages = {
-        "a/acl/libacl1_2.3.2-2+b1_amd64.deb": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
-        "g/glibc/libc6_2.41-12+deb13u4_amd64.deb": "967aa62605721081c3eb2a17650611a792aa802d76a6511d1840242623d204c9",
-        "g/gzip/gzip_1.13-1+deb13u1_amd64.deb": "74cf12212beee4ab8d473bdc0107abf9e8cef737492198e2f4944a19f142b0ac",
-        "libs/libselinux/libselinux1_3.8.1-1_amd64.deb": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
-        "p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
-        "t/tar/tar_1.35+dfsg-3.1_amd64.deb": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
+        "main/a/acl/libacl1_2.3.2-2+b1_amd64.deb": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
+        "main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+        "main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+        "main/g/glibc/libc6_2.41-12+deb13u4_amd64.deb": "967aa62605721081c3eb2a17650611a792aa802d76a6511d1840242623d204c9",
+        "main/g/gzip/gzip_1.13-1+deb13u1_amd64.deb": "74cf12212beee4ab8d473bdc0107abf9e8cef737492198e2f4944a19f142b0ac",
+        "main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
+        "main/p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
+        "main/t/tar/tar_1.35+dfsg-3.1_amd64.deb": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
     },
     snapshot = "20261006T082722Z",
+)
+
+# RARLAB's rar, which makes the rar archives of tests
+# (third_party/rar_6/README.md). It runs with the libraries above.
+debian_packages(
+    name = "rar_6",
+    build_file = "//third_party/rar_6:BUILD.rar_6",
+    packages = {
+        "non-free/r/rar/rar_6.20-0.1_amd64.deb": "3ab32397df6b6bc1f7ca79581fb42a16370c94fe9aa473b616b763334e4e1747",
+    },
+    snapshot = "20230615T025342Z",
 )
 
 # Lean, which checks proofs about the core (third_party/lean/README.md). Nothing

@@ -35,8 +35,8 @@
 #include "refold/functions.h"
 #include "refold/sdk.h"
 #include "refold/store.h"
-#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_rar.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -138,10 +138,10 @@ TEST_F(IngestTest, MakesFilesFromTheArchivesThatHaveThem) {
 
 TEST_F(IngestTest, NeedsEachVolumeThatHasSomeOfAFile) {
   std::string content(2500, 'x');
-  FakeRar rar = {.format = 4,
-                 .members = {{.name = "a", .contents = content},
-                             {.name = "b", .contents = std::string(900, 'b')}}};
-  std::vector<std::string> volumes = rar.Volumes(1000);
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = content},
+      {.name = "b", .contents = std::string(900, 'b')}};
+  std::vector<std::string> volumes = RarVolumes(members, 4, 1000);
   ASSERT_THAT(volumes, SizeIs(4));
   for (size_t i = 0; i < volumes.size(); ++i) {
     // As old versions call them.

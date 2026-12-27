@@ -18,6 +18,7 @@
 #include "gtest/gtest.h"
 #include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_rar.h"
 
 namespace refold {
 namespace {
@@ -54,51 +55,77 @@ class RarArchiveTest : public ::testing::TestWithParam<int> {};
 INSTANTIATE_TEST_SUITE_P(Formats, RarArchiveTest, ::testing::Values(4, 5));
 
 TEST_P(RarArchiveTest, ReadsWhatTheHeadersSay) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "directory", .directory = true},
-                             {.name = "directory/empty"},
-                             {.name = "../up", .contents = "123456789"},
-                             {.name = "../up",
-                              .contents = std::string(700, 'a'),
-                              .method = 5,
-                              .dictionary_bits = 3,
-                              .solid = true,
-                              .encrypted = true}},
-                 .solid = true,
-                 .recovery_record = true,
-                 .locked = true};
-  ASSERT_OK_AND_ASSIGN(RarArchive archive, Read({rar.Bytes()}));
+  std::vector<RarredFile> members = {
+      {.name = "stored.jpg", .contents = "123456789"},
+      {.name = "first", .contents = std::string(2'000'000, 'a')},
+      {.name = "second", .contents = std::string(2'000'000, 'b')},
+      {.name = "empty"},
+      {.name = "directory/"}};
+  std::string_view dictionary = GetParam() == 5 ? "-md1m" : "-md512k";
+  ASSERT_OK_AND_ASSIGN(RarArchive archive,
+                       Read({Rar(members, GetParam(),
+                                 {"-m5", "-msjpg", "-s", "-rr", "-k",
+                                  std::string(dictionary)})}));
   EXPECT_EQ(archive.format, GetParam());
   EXPECT_FALSE(archive.is_volume);
   EXPECT_FALSE(archive.more_volumes);
   EXPECT_TRUE(archive.solid);
   EXPECT_TRUE(archive.locked);
   EXPECT_TRUE(archive.has_recovery_record);
-  EXPECT_EQ(archive.packed_bytes, 709);
-  EXPECT_EQ(archive.facts.files, 4);
+  EXPECT_EQ(archive.facts.files, 5);
   EXPECT_EQ(archive.facts.directories, 1);
   EXPECT_EQ(archive.facts.empty_files, 1);
-  EXPECT_EQ(archive.facts.unsafe_names, 2);
-  EXPECT_EQ(archive.facts.duplicate_names, 1);
-  EXPECT_EQ(archive.facts.with_attributes, 4);
-  ASSERT_THAT(archive.members, SizeIs(4));
-  EXPECT_TRUE(archive.members[0].directory);
-  const RarMember &stored = archive.members[2];
+  EXPECT_EQ(archive.facts.unsafe_names, 0);
+  EXPECT_EQ(archive.facts.duplicate_names, 0);
+  EXPECT_EQ(archive.facts.with_attributes, 5);
+  ASSERT_THAT(archive.members, SizeIs(5));
+  EXPECT_TRUE(archive.members[4].directory);
+  const RarMember &stored = archive.members[0];
   EXPECT_EQ(stored.packed_size, 9);
   EXPECT_EQ(stored.unpacked_size, 9);
   EXPECT_EQ(stored.crc32, 0xCBF43926);
-  EXPECT_EQ(stored.name, "../up");
+  EXPECT_EQ(stored.name, "stored.jpg");
   EXPECT_EQ(stored.method, 0);
   EXPECT_FALSE(stored.solid);
   EXPECT_FALSE(stored.encrypted);
-  const RarMember &packed = archive.members[3];
+  const RarMember &packed = archive.members[2];
+  EXPECT_GT(packed.packed_size, 0);
+  EXPECT_LT(packed.packed_size, 10'000);
+  EXPECT_EQ(packed.unpacked_size, 2'000'000);
+  // The empty file is packed too.
+  EXPECT_EQ(archive.packed_bytes, 9 + archive.members[1].packed_size +
+                                      packed.packed_size +
+                                      archive.members[3].packed_size);
   EXPECT_EQ(packed.method, 5);
   EXPECT_EQ(packed.version, GetParam() == 5 ? 50 : 29);
   EXPECT_EQ(packed.dictionary, (GetParam() == 5 ? 1024 : 512) * 1024);
   EXPECT_TRUE(packed.solid);
-  EXPECT_TRUE(packed.encrypted);
+  EXPECT_FALSE(packed.encrypted);
 }
 
+TEST_P(RarArchiveTest, KnowsAnEncryptedMember) {
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = "a"},
+      {.name = "b", .contents = "b", .switches = {"-psecret"}}};
+  ASSERT_OK_AND_ASSIGN(RarArchive archive, Read({Rar(members, GetParam())}));
+  ASSERT_THAT(archive.members, SizeIs(2));
+  EXPECT_FALSE(archive.members[0].encrypted);
+  EXPECT_TRUE(archive.members[1].encrypted);
+}
+
+// rar writes these only when it is told to rename members or to leave out their
+// directories, which real_rar does not do.
+TEST_P(RarArchiveTest, CountsBadNames) {
+  FakeRar rar = {.format = GetParam(),
+                 .members = {{.name = "../up", .contents = "1"},
+                             {.name = "../up", .contents = "2"}}};
+  ASSERT_OK_AND_ASSIGN(RarArchive archive, Read({rar.Bytes()}));
+  EXPECT_EQ(archive.facts.unsafe_names, 2);
+  EXPECT_EQ(archive.facts.duplicate_names, 1);
+  EXPECT_EQ(archive.members[0].name, "../up");
+}
+
+// Rar 6.20 does not write RAR 7.
 TEST(RarVersion7Test, HasDictionariesBetweenThePowersOfTwo) {
   FakeRar rar = {.members = {{.name = "a",
                               .contents = "a",
@@ -113,51 +140,54 @@ TEST(RarVersion7Test, HasDictionariesBetweenThePowersOfTwo) {
 }
 
 TEST_P(RarArchiveTest, JoinsTheVolumes) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = std::string(25, 'a')},
-                             {.name = "b", .contents = "bbb"},
-                             {.name = "c", .contents = "123456789"}}};
-  std::vector<std::string> files = rar.Volumes(10);
-  ASSERT_THAT(files, SizeIs(4));
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(2'500, 'a')},
+      {.name = "b", .contents = "bbb"},
+      {.name = "c", .contents = "123456789"}};
+  std::vector<std::string> files = RarVolumes(members, GetParam(), 1'000);
+  ASSERT_THAT(files, SizeIs(3));
   ASSERT_OK_AND_ASSIGN(RarArchive first, Read({files[0]}));
   EXPECT_TRUE(first.is_volume);
   EXPECT_TRUE(first.is_first_volume);
   EXPECT_TRUE(first.more_volumes);
-  ASSERT_OK_AND_ASSIGN(RarArchive last, Read({files[3]}));
+  ASSERT_OK_AND_ASSIGN(RarArchive last, Read({files[2]}));
   EXPECT_FALSE(last.is_first_volume);
   EXPECT_FALSE(last.more_volumes);
-  EXPECT_EQ(last.volume_number, 3);
-  // A part from an earlier volume was counted there.
-  EXPECT_EQ(last.facts.files, 0);
+  EXPECT_EQ(last.volume_number, 2);
+  // It has a part of the first member too, which was counted before.
+  EXPECT_THAT(last.members, SizeIs(3));
+  EXPECT_EQ(last.facts.files, 2);
 
   ASSERT_OK_AND_ASSIGN(RarArchive archive, Read(files));
   EXPECT_FALSE(archive.more_volumes);
   EXPECT_EQ(archive.facts.files, 3);
-  EXPECT_EQ(archive.packed_bytes, 37);
+  EXPECT_EQ(archive.packed_bytes, 2'512);
   ASSERT_THAT(archive.members, SizeIs(3));
-  EXPECT_EQ(archive.members[0].packed_size, 25);
-  EXPECT_EQ(archive.members[0].unpacked_size, 25);
+  EXPECT_EQ(archive.members[0].packed_size, 2'500);
+  EXPECT_EQ(archive.members[0].unpacked_size, 2'500);
   EXPECT_FALSE(archive.members[0].split_after);
   EXPECT_EQ(archive.members[2].crc32, 0xCBF43926);
 }
 
 TEST_P(RarArchiveTest, RefusesVolumesThatDoNotFollow) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = std::string(35, 'a')}}};
-  std::vector<std::string> files = rar.Volumes(10);
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(3'000, 'a')}};
+  std::vector<std::string> files = RarVolumes(members, GetParam(), 1'000);
+  ASSERT_THAT(files, SizeIs(4));
   EXPECT_THAT(Read({files[0], files[2]}).status(),
               StatusIs(absl::StatusCode::kNotFound));
   EXPECT_THAT(Read({files[1], files[0]}).status(),
               StatusIs(absl::StatusCode::kDataLoss));
   // Nothing follows an archive that is whole.
-  EXPECT_THAT(Read({rar.Bytes(), files[1]}).status(),
+  EXPECT_THAT(Read({Rar(members, GetParam()), files[1]}).status(),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST_P(RarArchiveTest, OrdersTheVolumes) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = std::string(35, 'a')}}};
-  std::vector<std::string> files = rar.Volumes(10);
+  std::vector<RarredFile> members = {
+      {.name = "a", .contents = std::string(3'000, 'a')}};
+  std::vector<std::string> files = RarVolumes(members, GetParam(), 1'000);
+  ASSERT_THAT(files, SizeIs(4));
   ASSERT_OK_AND_ASSIGN(std::vector<bedrock::FileDescriptor> opened,
                        Open({files[2], files[0], files[3], files[1]}));
   std::vector<const bedrock::FileDescriptor *> volumes = Pointers(opened);
@@ -167,15 +197,14 @@ TEST_P(RarArchiveTest, OrdersTheVolumes) {
 }
 
 TEST_P(RarArchiveTest, SaysWhyItCannotRead) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = "aaa"}},
-                 .encrypted_headers = true};
-  EXPECT_THAT(Read({rar.Bytes()}).status(),
+  std::vector<RarredFile> members = {{.name = "a", .contents = "aaa"}};
+  EXPECT_THAT(Read({Rar(members, GetParam(), {"-hpsecret"})}).status(),
               StatusIs(absl::StatusCode::kPermissionDenied));
   EXPECT_THAT(Read({"no archive"}).status(),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
+// No program writes so many.
 TEST(RarVersion4Test, HasALimitOfBlocks) {
   std::string bytes = FakeRar{.format = 4}.Bytes();
   // Seven bytes each, which nothing is known of.
@@ -186,6 +215,7 @@ TEST(RarVersion4Test, HasALimitOfBlocks) {
               StatusIs(absl::StatusCode::kUnimplemented));
 }
 
+// rar ends no volume of RAR 5 exactly where a member ends.
 TEST_P(RarArchiveTest, SaysWhereUnpackingCanBegin) {
   FakeRar rar = {.format = GetParam(),
                  .members = {{.name = "a", .contents = std::string(15, 'a')},
@@ -201,9 +231,8 @@ TEST_P(RarArchiveTest, SaysWhereUnpackingCanBegin) {
 }
 
 TEST_P(RarArchiveTest, NoPrefixIsReadBeyondItsEnd) {
-  FakeRar rar = {.format = GetParam(),
-                 .members = {{.name = "a", .contents = "aaa"}}};
-  std::string bytes = rar.Bytes();
+  std::vector<RarredFile> members = {{.name = "a", .contents = "aaa"}};
+  std::string bytes = Rar(members, GetParam());
   size_t signature = GetParam() == 5 ? 8 : 7;
   for (size_t size = 0; size < bytes.size(); ++size) {
     absl::Status status = Read({bytes.substr(0, size)}).status();

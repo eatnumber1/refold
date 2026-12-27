@@ -14,6 +14,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "bedrock/span_of.h"
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
@@ -21,6 +22,7 @@
 #include "refold/rar3_format.h"
 #include "refold/rar3_ppmd_writer.h"
 #include "refold/rar3_steps.h"
+#include "refold/testonly/rar/real_rars.h"
 #include "refold/testonly/rar3_files.h"
 
 namespace refold {
@@ -112,10 +114,9 @@ class Rewriter : public Rar3Listener {
   uint32_t mebibytes_ = 0;
 };
 
-class Rar3WriterTest : public testing::TestWithParam<uint32_t> {};
-
-TEST_P(Rar3WriterTest, WritesWhatWasPacked) {
-  std::vector<Rar3File> files = RandomRar3Files(GetParam());
+// `most_rest` bytes may be left at the end that no step says.
+void ExpectWritesWhatWasPacked(const std::vector<Rar3File> &files,
+                               size_t most_rest) {
   Rar3Decoder decoder;
   Rewriter rewriter(/*period=*/200'000);
   decoder.set_listener(&rewriter);
@@ -124,19 +125,50 @@ TEST_P(Rar3WriterTest, WritesWhatWasPacked) {
     StringSource source(file.packed);
     decoder.Begin(source, file.contents.size(), file.solid);
     rewriter.Begin(file.solid);
+    std::string contents;
     while (true) {
       absl::StatusOr<size_t> count = decoder.Read(buffer);
       ASSERT_THAT(count, IsOk());
       if (*count == 0) break;
+      contents.append(buffer.begin(),
+                      buffer.begin() + static_cast<ptrdiff_t>(*count));
     }
-    std::vector<uint8_t> packed = rewriter.End();
     // Not EXPECT_EQ, which would print megabytes.
-    EXPECT_TRUE(std::ranges::equal(packed, bedrock::BlobOf(file.packed)))
-        << packed.size() << " bytes, not " << file.packed.size();
+    EXPECT_TRUE(contents == file.contents);
+    std::vector<uint8_t> packed = rewriter.End();
+    std::span<const uint8_t> expected = bedrock::BlobOf(file.packed);
+    ASSERT_LE(packed.size(), expected.size());
+    EXPECT_LE(expected.size() - packed.size(), most_rest);
+    EXPECT_TRUE(std::ranges::equal(packed, expected.first(packed.size())));
   }
 }
 
+// The packer of the tests chooses what RAR's own does not: old distances and
+// blocks of both methods in any order, headers spelled in odd ways, and models
+// that go on from one block to the next.
+class Rar3WriterTest : public testing::TestWithParam<uint32_t> {};
+
+TEST_P(Rar3WriterTest, WritesWhatWasPacked) {
+  ExpectWritesWhatWasPacked(RandomRar3Files(GetParam()), /*most_rest=*/0);
+}
+
 INSTANTIATE_TEST_SUITE_P(Seeds, Rar3WriterTest, testing::Range(0U, 24U));
+
+class Rar3WriterRealTest : public testing::TestWithParam<std::string> {};
+
+TEST_P(Rar3WriterRealTest, WritesWhatRarPacked) {
+  absl::StatusOr<std::vector<Rar3File>> files = FilesOfRealRar(GetParam());
+  ASSERT_THAT(files, IsOk());
+  // Those of -m0 pack nothing.
+  EXPECT_EQ(files->empty(), absl::EndsWith(GetParam(), "_m0"));
+  // After the last symbol of PPMd RAR writes the end of the block and what is
+  // left in the coder, of which a reader needs nothing.
+  ExpectWritesWhatWasPacked(*files, /*most_rest=*/10);
+}
+
+INSTANTIATE_TEST_SUITE_P(Rars, Rar3WriterRealTest,
+                         testing::ValuesIn(RealRars()),
+                         [](const auto &rar) { return rar.param; });
 
 TEST(Rar3PpmdWriterTest, CountsWhatAModelLearnedFromUntilItsMemoryIsFull) {
   std::vector<uint8_t> all;

@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load(":rar.bzl", "rar_archive")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//refold:__subpackages__"],
+)
+
+cc_binary(
+    name = "make_rar",
+    srcs = ["make_rar_main.cc"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+cc_binary(
+    name = "make_inputs",
+    srcs = ["make_inputs_main.cc"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+INPUTS = [
+    "text.txt",
+    "image.bmp",
+    "sound.wav",
+    "table.bin",
+    "code.bin",
+]
+
+run_binary(
+    name = "inputs",
+    srcs = ["@7zip//:7zzs_bin"],
+    outs = INPUTS,
+    args = ["$(execpath @7zip//:7zzs_bin)"] +
+           ["$(execpath {})".format(file) for file in INPUTS],
+    tool = ":make_inputs",
+)
+
+# Each name says the switches. The solid ones have each file's matches in those
+# before it.
+ARCHIVES = {
+    "m0": ["-m0"],
+    "m1": ["-m1"],
+    "m2": ["-m2"],
+    "m3": ["-m3"],
+    "m4": ["-m4"],
+    "m5": ["-m5"],
+    "m1_solid": [
+        "-m1",
+        "-s",
+    ],
+    "m3_solid": [
+        "-m3",
+        "-s",
+    ],
+    "m5_solid": [
+        "-m5",
+        "-s",
+    ],
+    # PPMd for all.
+    "m5_text": [
+        "-m5",
+        "-mct+",
+    ],
+    "m3_volumes": [
+        "-m3",
+        "-v150k",
+    ],
+    "m3_solid_volumes": [
+        "-m3",
+        "-s",
+        "-v150k",
+    ],
+}
+
+# The versions that write RAR 4, and what each needs to pack the same each time:
+# with 4.20 that depends on the number of threads.
+VERSIONS = {
+    "3_93": [],
+    "4_20": ["-mt1"],
+}
+
+[
+    rar_archive(
+        name = "rar_{}_{}".format(version, name),
+        srcs = INPUTS,
+        rar = "@rar_{}//:rar".format(version),
+        switches = always + switches,
+    )
+    for version, always in VERSIONS.items()
+    for name, switches in ARCHIVES.items()
+]
+
+filegroup(
+    name = "archives",
+    srcs = [
+        "rar_{}_{}".format(version, name)
+        for version in VERSIONS
+        for name in ARCHIVES
+    ],
+)
+
+cc_library(
+    name = "real_rars",
+    srcs = ["real_rars.cc"],
+    hdrs = ["real_rars.h"],
+    data = INPUTS + [":archives"],
+    deps = [
+        "//refold:rar_archive",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:rar3_files",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)

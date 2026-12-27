@@ -109,6 +109,24 @@ http_archive(
     urls = ["https://github.com/libarchive/libarchive/releases/download/v3.8.1/libarchive-3.8.1.tar.xz"],
 )
 
+# RARLAB's rar, which makes the archives that the tests read
+# (third_party/rar/README.md). Nothing links it.
+rar_program = use_repo_rule("//third_party/rar:rar.bzl", "rar_program")
+
+rar_program(
+    name = "rar_4_20",
+    build_file = "//third_party/rar:BUILD.rar",
+    sha256 = "7b01317be8cc343dcd576268e21b93e0bd8ee50e09978c134569bca20d3780a9",
+    urls = ["https://snapshot.debian.org/file/2f85b376b6d147741825b9eba3c68211e355a362"],
+)
+
+rar_program(
+    name = "rar_3_93",
+    build_file = "//third_party/rar:BUILD.rar",
+    sha256 = "afc4fcc2aa8c9074362bd0e780c69cad65193d7c38a788e88241af565ae154b8",
+    urls = ["https://snapshot.debian.org/file/d476397d43fb063dc33f9bb2c59f6ebd30289173"],
+)
+
 # Reads CHD, a compressed format of disc images (third_party/libchdr/README.md).
 http_archive(
     name = "libchdr",

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":thin.bzl", "thin_test")
 
@@ -2310,6 +2311,36 @@ cc_test(
         "//refold/core:recipe",
         "@googletest//:gtest_main",
     ],
+)
+
+# Run by hand, as root (README.md, "Tests"): refold has no guest yet to run it in.
+cc_test(
+    name = "materialize_root_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["materialize_root_test.cc"],
+    tags = ["manual"],
+    deps = [
+        ":functions",
+        ":ingest",
+        ":materialize",
+        ":store",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+build_test(
+    name = "materialize_root_test_builds_test",
+    targets = [":materialize_root_test"],
 )
 
 cc_test(

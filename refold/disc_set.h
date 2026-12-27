@@ -19,11 +19,9 @@
 #include <string_view>
 #include <vector>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/cd_sheet.h"
-#include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 
 namespace refold {
@@ -59,36 +57,41 @@ struct DiscFile {
   uint64_t size;
 };
 
-// A stretch of the image that a CHD has.
-struct DiscRange {
+// A stretch of a file.
+struct DiscPiece {
+  // Whether the CHD's image has it. If not, it has to be stored on its own.
+  bool in_chd = false;
+  // In the CHD's image, or else in the file itself.
   uint64_t offset = 0;
   uint64_t size = 0;
 
-  bool operator==(const DiscRange &) const = default;
+  bool operator==(const DiscPiece &) const = default;
 };
 
 struct DiscPlan {
   std::vector<ChdTrack> tracks;
-  // Of each file of the sheet, in its order.
-  std::vector<DiscRange> ranges;
+  // For each file of the sheet, in its order, the pieces that make it up, one
+  // after the other.
+  std::vector<std::vector<DiscPiece>> files;
 };
 
 // `files` are those of `sheet`, in its order. It reads the first sector of each
-// data track whose mode a CloneCD file does not give. The errors are those of
-// ChdTracksOf.
+// data track whose mode a CloneCD file does not give, and the headers of audio
+// files.
+//
+// Of a WAVE file with the samples of a CD, the whole sectors go into the CHD.
+// Any other audio file stays out of it, with the tracks that start in it, and
+// so does a damaged file without one whole sector. So does what a file has
+// after its last whole sector. The errors are those of ChdTracksOf, and
+// kUnimplemented if there is nothing for a CHD.
 absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
                                   std::span<const DiscFile> files);
 
 // Writes the CHD of the same files to the empty file `out`, and returns how
-// many bytes that took.
+// many bytes that took. ChdReader::Read then gives each piece that is in it.
 absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
                                    std::span<const DiscFile> files,
                                    const bedrock::FileDescriptor &out);
-
-// Reads the bytes from `offset` of the file that has `range`. kOutOfRange if it
-// ends before them.
-absl::Status ReadDiscFile(ChdReader &chd, const DiscRange &range,
-                          uint64_t offset, std::span<uint8_t> out);
 
 }  // namespace refold
 

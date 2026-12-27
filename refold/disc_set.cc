@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,9 +22,9 @@
 #include "bedrock/syscalls.h"
 #include "refold/byte_source.h"
 #include "refold/cd_sheet.h"
-#include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
+#include "refold/wave_file.h"
 
 namespace refold {
 namespace {
@@ -33,28 +34,33 @@ using TrackType = CdSheet::TrackType;
 // Where a raw data sector has its mode.
 constexpr uint64_t kModeAt = 15;
 
-// The files one after the other.
-class JoinedSource : public ByteSource {
+// The pieces that are in the CHD, one after the other.
+class ImageSource : public ByteSource {
  public:
-  explicit JoinedSource(std::span<const DiscFile> files) : files_(files) {}
-
-  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
-    if (out.empty()) return 0;
-    while (true) {
-      if (source_.has_value()) {
-        ASSIGN_OR_RETURN(size_t count, source_->Read(out));
-        if (count != 0) return count;
+  ImageSource(const DiscPlan &plan, std::span<const DiscFile> files) {
+    for (size_t i = 0; i < files.size(); ++i) {
+      uint64_t offset = 0;
+      for (const DiscPiece &piece : plan.files[i]) {
+        if (piece.in_chd) {
+          parts_.emplace_back(files[i].file, offset, piece.size);
+        }
+        offset += piece.size;
       }
-      if (files_.empty()) return 0;
-      source_.emplace(files_[0].file, 0, files_[0].size);
-      files_ = files_.subspan(1);
     }
   }
 
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
+    if (out.empty()) return 0;
+    while (!parts_.empty()) {
+      ASSIGN_OR_RETURN(size_t count, parts_.front().Read(out));
+      if (count != 0) return count;
+      parts_.pop_front();
+    }
+    return 0;
+  }
+
  private:
-  // Those that are not begun.
-  std::span<const DiscFile> files_;
-  std::optional<FileSource> source_;
+  std::deque<FileSource> parts_;
 };
 
 // The mode is only a name in the CHD: a sector comes back the same whatever it
@@ -68,6 +74,66 @@ absl::StatusOr<TrackType> ReadMode(const DiscFile &file, uint64_t sector) {
   std::array<uint8_t, 1> mode = {};
   RETURN_IF_ERROR(ReadUpTo(source, mode).status());
   return mode[0] == 2 ? TrackType::kMode2 : TrackType::kMode1;
+}
+
+// The size of every sector that the tracks of a file have, or 0 if they differ.
+uint32_t SectorBytesOf(const CdSheet &sheet, size_t file) {
+  std::optional<uint32_t> found;
+  for (const CdSheet::Track &track : sheet.tracks) {
+    if (absl::c_none_of(track.indexes, [&](const CdSheet::Index &index) {
+          return index.file == file;
+        })) {
+      continue;
+    }
+    if (found.value_or(track.sector_bytes) != track.sector_bytes) return 0;
+    found = track.sector_bytes;
+  }
+  return found.value_or(0);
+}
+
+// The stretch of a file that is whole sectors, or an empty one.
+absl::StatusOr<WaveSamples> SectorsOf(const CdSheet &sheet, size_t number,
+                                      const DiscFile &file) {
+  WaveSamples sectors = {.offset = 0, .size = file.size};
+  if (sheet.files[number].kind == CdSheet::FileKind::kAudioFile) {
+    ASSIGN_OR_RETURN(std::optional<WaveSamples> samples,
+                     FindCdSamples(file.file, file.size));
+    sectors = samples.value_or(WaveSamples{});
+  }
+  uint32_t sector_bytes = SectorBytesOf(sheet, number);
+  if (sector_bytes != 0) sectors.size -= sectors.size % sector_bytes;
+  return sectors;
+}
+
+// Takes the files without `sectors` out of the sheet, with each track that
+// starts in one. What another file has of such a track, its gap, is then the
+// end of the track before.
+void KeepSectors(std::span<const WaveSamples> sectors, CdSheet &sheet) {
+  std::vector<uint32_t> numbers;
+  std::vector<CdSheet::File> kept;
+  for (size_t i = 0; i < sectors.size(); ++i) {
+    numbers.push_back(static_cast<uint32_t>(kept.size()));
+    if (sectors[i].size == 0) continue;
+    kept.push_back(sheet.files[i]);
+    if (kept.back().kind == CdSheet::FileKind::kAudioFile) {
+      // The samples are little-endian too.
+      kept.back().kind = CdSheet::FileKind::kBinary;
+    }
+  }
+  for (CdSheet::Track &track : sheet.tracks) {
+    std::erase_if(track.indexes, [&](const CdSheet::Index &index) {
+      return sectors[index.file].size == 0;
+    });
+    for (CdSheet::Index &index : track.indexes) {
+      index.file = numbers[index.file];
+    }
+  }
+  std::erase_if(sheet.tracks, [](const CdSheet::Track &track) {
+    return absl::c_none_of(track.indexes, [](const CdSheet::Index &index) {
+      return index.number == 1;
+    });
+  });
+  sheet.files = std::move(kept);
 }
 
 std::string_view BaseName(std::string_view path) {
@@ -142,12 +208,26 @@ absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
   }
 
   DiscPlan plan;
+  std::vector<WaveSamples> sectors;
   std::vector<uint64_t> sizes;
   uint64_t image_bytes = 0;
-  for (const DiscFile &file : files) {
-    sizes.push_back(file.size);
-    plan.ranges.push_back({.offset = image_bytes, .size = file.size});
-    image_bytes += file.size;
+  for (size_t i = 0; i < files.size(); ++i) {
+    ASSIGN_OR_RETURN(WaveSamples own, SectorsOf(sheet, i, files[i]));
+    sectors.push_back(own);
+    std::vector<DiscPiece> &pieces = plan.files.emplace_back();
+    auto add = [&](DiscPiece piece) {
+      if (piece.size != 0) pieces.push_back(piece);
+    };
+    uint64_t end = own.offset + own.size;
+    add({.size = own.offset});
+    add({.in_chd = true, .offset = image_bytes, .size = own.size});
+    add({.offset = end, .size = files[i].size - end});
+    image_bytes += own.size;
+    if (own.size != 0) sizes.push_back(own.size);
+  }
+  KeepSectors(sectors, sheet);
+  if (sheet.tracks.empty()) {
+    return absl::UnimplementedError("no file of the sheet has sectors");
   }
   ASSIGN_OR_RETURN(plan.tracks, ChdTracksOf(sheet, sizes));
   return plan;
@@ -156,16 +236,8 @@ absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
 absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
                                    std::span<const DiscFile> files,
                                    const bedrock::FileDescriptor &out) {
-  JoinedSource image(files);
+  ImageSource image(plan, files);
   return WriteChd(plan.tracks, image, /*subchannel=*/nullptr, out);
-}
-
-absl::Status ReadDiscFile(ChdReader &chd, const DiscRange &range,
-                          uint64_t offset, std::span<uint8_t> out) {
-  if (offset > range.size || out.size() > range.size - offset) {
-    return absl::OutOfRangeError("a read past the end of a file of the disc");
-  }
-  return chd.Read(range.offset + offset, out);
 }
 
 }  // namespace refold

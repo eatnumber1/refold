@@ -215,6 +215,54 @@ core_proof(
 )
 
 core_proof(
+    name = "gamecube_map",
+    src = "//refold:gamecube_map.cc",
+    lib = "//refold:gamecube_map",
+    plants = [
+        (
+            "a_place_from_the_start",
+            "same",
+            "PlaceAt(data_end, coded.value)",
+            "PlaceAt(data_end & 0, coded.value)",
+        ),
+        (
+            "a_size_cut_short",
+            "same",
+            ".size = coded.size_and_kind >> kKindBits",
+            ".size = (coded.size_and_kind & 0xFFFFFFFFFF) >> kKindBits",
+        ),
+    ],
+    source = "gamecube_map_proof.cc",
+)
+
+core_proof(
+    name = "gap_run",
+    src = "//refold:gamecube_map.cc",
+    lib = "//refold:gamecube_map",
+    plants = [
+        (
+            "padding_after_a_byte_that_is_none",
+            "step",
+            "still_padding = is_padding && actual == padding",
+            "still_padding = actual == padding",
+        ),
+        (
+            "a_fill_of_another_byte",
+            "step",
+            "is_fill = still_fill;",
+            "",
+        ),
+        (
+            "a_first_byte_not_compared",
+            "base",
+            ".is_padding = actual == padding",
+            ".is_padding = actual >= padding",
+        ),
+    ],
+    source = "gap_run_proof.cc",
+)
+
+core_proof(
     name = "gate",
     src = "//refold/core:gate.cc",
     lib = "//refold/core:gate",

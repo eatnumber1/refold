@@ -685,6 +685,41 @@ cc_library(
     ],
 )
 
+# The proofs plant breaks in them.
+exports_files(
+    [
+        "gamecube_map.cc",
+    ],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "gamecube_map",
+    srcs = ["gamecube_map.cc"],
+    hdrs = ["gamecube_map.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = ["//refold/core:encoding"],
+)
+
+cc_library(
+    name = "gamecube_disc",
+    srcs = ["gamecube_disc.cc"],
+    hdrs = ["gamecube_disc.h"],
+    deps = [
+        ":gamecube_map",
+        ":gamecube_padding",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 cc_library(
     name = "gamecube_padding",
     srcs = ["gamecube_padding.cc"],
@@ -2311,6 +2346,30 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "gamecube_disc_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["gamecube_disc_test.cc"],
+    deps = [
+        ":gamecube_disc",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/core:encoding",
+        "//refold/testonly:fake_gamecube",
+        "@absl//absl/strings",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

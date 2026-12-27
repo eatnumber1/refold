@@ -4,8 +4,7 @@
 are files of [groundrules](https://github.com/eatnumber1/groundrules). Change
 what is refold's own in the template, and a shared rule in groundrules. A rule
 that only refold needs is a file here, `TOPIC/NAME.md`. If it needs a word that
-the shared list lacks, put the word in `words.txt` here and give that file to
-`agents_page()` in the root `BUILD.bazel` as `words`.
+the shared list lacks, add the word to `words.txt` here.
 
 After a change here, or of the pin:
 

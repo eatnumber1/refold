@@ -985,9 +985,11 @@ Serving:
   prefer libarchive for rar.
 - **No sleeps or timeouts as logic** in code or tests: wait for the
   event itself; a timeout may only turn a hang into a failure.
-- **Tests** must be able to fail, use real archives made by the real
-  tools (`7z`, `zip`, `rar` files checked in as small fixtures), and
-  never depend on machine speed.
+- **Tests** must be able to fail, and never depend on machine speed. They
+  use archives of made-up data, which the real tools, pinned, pack during
+  the build. No archive is checked in without the owner's approval
+  (`docs/rules/data`). How to get `rar` files that way is open: only
+  RAR's own program writes them, so check its licence first.
 
 ## 12. Milestones and acceptance
 

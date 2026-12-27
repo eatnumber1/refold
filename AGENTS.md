@@ -80,6 +80,20 @@ it has, these stand in place of the dcfs rules that need them:
   dcfs test, the author must delete the dcfs test. When a dcfs test subsumes an
   upstream test, an author must not run the upstream test.
 
+## What protects the data
+
+These rules are refold's own.
+
+- [Private data stays where it is](docs/rules/data/private-data.md): An agent
+  must not copy private data from the machine of the private data. An agent must
+  not write personal information of private data. An agent may measure private
+  data on the machine of the private data.
+- [Tests use fake data](docs/rules/data/fake-test-data.md): A test must use fake
+  data. A test must not use private data. A Bazel target should generate the
+  fake data.
+- [No binary files](docs/rules/data/no-binary-files.md): A commit must not add a
+  binary file without the approval of russ.
+
 ## What protects the machine
 
 - [Docker is production](https://github.com/eatnumber1/groundrules/blob/5012c3a3f6329f66248f2d0a2927bf4bd0dcfbf0/docs/rules/process/docker-is-production.md):

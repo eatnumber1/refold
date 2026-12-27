@@ -15,6 +15,7 @@
 #include "refold/gamecube_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
+#include "refold/raw_photo_plan.h"
 #include "refold/scratch.h"
 #include "refold/video_plan.h"
 #include "refold/zip_plan.h"
@@ -26,6 +27,7 @@ struct ContainerFacts {
   ZipFacts zips;
   RarFacts rars;
   GameCubeFacts gamecube;
+  RawPhotoFacts photos;
   VideoFacts videos;
   CdImageFacts cds;
 };

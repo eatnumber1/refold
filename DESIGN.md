@@ -846,6 +846,32 @@ What is overlooked costs space and no data. Not found so far are the slices of
 MPEG-TS, of AVI, and of files with lengths of two bytes or whose sets are only
 among the units.
 
+**Raw photos** are stored as the samples of the camera's sensor, under a model that
+is made for each photo, and the rest of the file, packed as other files are. The
+samples of an uncompressed ARW lie one after another, so the file is a gather of the
+two. The model (`refold/sensor_model.h`) is made anew for each 256 rows. It foresees
+a sample from 40 before it, with weights that were fitted to the chunk for each of
+the four colours and for how restless the place is, and foresees too how wrong that
+will be. What it is wrong by is then coded in a few choices, each with a chance that
+learns. All that a reader computes is in integers, so every processor gets the same;
+only the fit, which is done once, uses floating point. On rows 1,000 to 1,256 of
+seven public photos of a Sony A7S II, the records took 33.5% of the samples
+(2026-12-27). A median predictor as FFV1 has, with a perfect coder, would take 36.4%.
+Chunks of 512 rows save 0.1 points, and more neighbours or classes 0.3.
+
+A **DNG** of Adobe's DNG Converter can have the camera's own file inside, in blocks
+that zlib packed, and beside it the same picture again, as tiles of lossless JPEG.
+The file inside becomes an object, as if it lay beside the DNG, so the two share all.
+The blocks are made from it as the members of a zip are. The tiles are made from
+the samples of its picture (`refold/lossless_tiles.h`): with the Huffman tables, which
+are in the record, there is one way to write them. The DNG's picture may have less at
+the edges, so refold looks for its place in the other one. A DNG without a file inside
+has its own samples stored in the same way as an ARW. A tile that does not come out
+again, as a damaged one, is stored as it is. Other ways to compress, more than one
+sample per pixel, strips of lossless JPEG, a row of
+tiles of more than 33 million samples and samples of 16 bits are not known yet and
+stay as they are.
+
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
 (a threshold, default to be set from measurements).

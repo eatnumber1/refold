@@ -22,7 +22,9 @@
 #include "refold/gcz.h"
 #include "refold/h264_pack.h"
 #include "refold/isolated.h"
+#include "refold/lossless_tiles.h"
 #include "refold/rar3_pack.h"
+#include "refold/sensor_pack.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
 
@@ -52,13 +54,13 @@ std::shared_ptr<const Function> JoinFunction() {
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
   constexpr size_t kMostWaiting = 32;
-  Functions functions =
-      Isolated({ChdImageFunction(), UnpackFunction(scratch),
-                UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction(),
-                DeflatePackFunction(), Rar4PackFunction(), SubchannelFunction(),
-                GameCubeDiscFunction(), GczFunction(), CdImageFunction(),
-                H264PackFunction()},
-               kMostWaiting);
+  Functions functions = Isolated(
+      {ChdImageFunction(), UnpackFunction(scratch), UnrarFunction(scratch),
+       Unrar4Function(scratch), UnxzFunction(), DeflatePackFunction(),
+       Rar4PackFunction(), SubchannelFunction(), GameCubeDiscFunction(),
+       GczFunction(), CdImageFunction(), H264PackFunction(),
+       SensorPictureFunction(), LosslessTilesFunction()},
+      kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {
     functions.push_back(function);

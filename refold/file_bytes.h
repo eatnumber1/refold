@@ -5,8 +5,10 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
@@ -34,6 +36,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
 // The same of a file of any type that stays the caller's, and must outlive it.
 absl::StatusOr<std::unique_ptr<const Bytes>> BorrowFile(
     const bedrock::FileDescriptor &file);
+
+// Writes all of `bytes` into the file, from `offset` on.
+absl::Status WriteBytes(const bedrock::FileDescriptor &file, uint64_t offset,
+                        std::span<const uint8_t> bytes);
 
 }  // namespace refold
 

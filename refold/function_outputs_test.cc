@@ -387,6 +387,126 @@ absl::StatusOr<std::vector<Use>> UsesOfH264Pack() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// The record is what refold wrote on 2026-12-27 of 24 rows of 40 samples: soft
+// light with little noise, and then with much noise in steps of 4. Some samples
+// are the least and the most that there are.
+absl::StatusOr<std::vector<Use>> UsesOfSensorPicture() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "ce04000000000000f00170c00bc8063ce9aaab20f7c21cbfc3dd652919e30a18d1c2"
+          "8ff75f5f958810a948c9e2a3ee3abb5bf783083726dd0505aeecc53a59a8d0b5d01a"
+          "974e6a3c5f4a361a4cde69ff8d2f7a48148ffcc6bd80fea677c96620aad445837430"
+          "b717d81c7e7fcd00f2a822d328e427d8bdad7a4acf1eff1d6a134f4b757089fda4d5"
+          "76a87355e8ad77516970bd3662531deb9ecc62e9966515c393b2319dfc3f5db5748f"
+          "4c5144bebef052c4b4d9de17ed52e38404538992a38ced67d8d0f66d74a2e969b5ee"
+          "adc60668b0ad88200190d383671b3b24228a85cc46212109e8aae4c064c1b08f7993"
+          "207cfb0022c3aafe89fba914282bde4514a3d01ec2713ae17c7c1199ea7d8a0b1e6b"
+          "46852915fea657d49b62a773dd4f2f3d69bc4cdca0511e8e4741f6395c4e57d01617"
+          "547aff04b9eeeec328c28a04075cf18e3700226133535249f9a0d4c3cbdf5320ce08"
+          "52f74b76cf78d63cd44f6db3c288c0fe73809c7ab4434fa04c7ef036e62087e3f352"
+          "6a60932bc52cac6c34f2d2cf5a6b40214c4c5428873208111dbdad0412cce4654839"
+          "0f4a5b296fec2c1ce682505ee3b1ebc9d7c9b899d41a0aadc9acd671cd9020de9bd3"
+          "c5bf0286d7550b661d908831bba389a2dabda1630468cce8e6293972dbd71ba2ec6e"
+          "6250dba306fc5145de9bd50366f7b4383bedd5b1ec30e14c730e01fd1b5e5d6b7cdb"
+          "87d7b184d61ba4c51147da6740d87ce6d973b3fb8e5d85b31bdfd99247b0f9296434"
+          "3790ec1a58ff52767172760d5e1ab5470e14e4118e69d4b7b98c9c6bf220f5aefb97"
+          "7823e85e93bae24bbb7250b901e78e00c9def3a25aeab78f3ff4d339ac764b228e4e"
+          "fcdc40a6a2eb24cb86cb022124cb287a453083f3e112faceb8dd6388ed12fa4cdb0a"
+          "0cadb05c5bbd61e5d9041732b51814a81729e7f997c1b959f550d0c0b44bd8f392c7"
+          "22160991d851072db77cf9f1fcdf189d3e1cd43f6fe6979edc8db6f905bb01ff95a7"
+          "a19e43be6df08f581d1cfa9036d3182d5a26dd9d049ab028f0581c3cc2b034d16339"
+          "94dfb587dec85332ee47918309524f51b8bc037f7eb4709e270df912c3b3d394bf2e"
+          "eaa85554f670b36a353cd17800aa8c7fd8c973efa98744b1a52971afa3b02730613e"
+          "9e58318b05c1c77622b714def3471b9bd5f15a884b60a30b16cc4d9c130a2c7253ae"
+          "4c4cf6e2e89c231ca9c86ecd5615414dc8109abf8bd9d68c7a7a671e07b89f9a8adb"
+          "2d07d581c753680a639d8d3ea94a18b1ff27b64007022acc9f5497c7aeaed6470d7f"
+          "5ef8f9aa3dab5eed728ee42c816b280dd3c07bec3a25a0a15a41075e0d720baaaff4"
+          "82b7707e2874c51dc347884d8aad121c337445ff91da29daf5fbfe99dff5ed3eb658"
+          "0953032d70c64f85ca15eb0bcef0551d7d6a7aea076b27be833d5e53a5b32326d55d"
+          "ef01985fc36664d164272e81eb992407149010596e2a0ac1cd4b6bc7e733c8596ded"
+          "4ae3c3df10004017b03034d52b9148d2826c04820179e074348339a6ddba3924245d"
+          "b02a96e5fa0c6f639afed860a4dd6a43d6d40b863cffffffffffffffffffffffecf7"
+          "2939b46c23c8e97294f997129ef3bd8b76d2d8188614120ed2e407dd9a2e040145e2"
+          "1f28c3d5a3f4f4d0e35885d715df41240479c5ee5a86be2bb7164bd03464928389e5"
+          "52847bfc41047ab081e0026fbf5cee8b4ef9344cc49ef858fee8f71e09cbc26275cf"
+          "75bd16be0749cc82b6548d749f178fb15aa313ed5d87cee76be5f0d65cef297ce08f"
+          "c2b780db6dd581b6b2a03e87168acae33c40b71713cdac95787a38309613c73bf730"
+          "e137c038bd77b361e495a4fce8251707b1ef8039fe5bb3ed91eff1a8654bfcee23eb"
+          "20d689f594f61a71c8f0961a0726fec7778b0c448d9e363dea3f84331a7e7e5503cf"
+          "e67fc69fb6ffede8d9dc6c74dedaeab83a235a68743903381960cb5f8042dfd982c3"
+          "4d897cff3b93d851fe331d91c08a97f2f9d24025056d4dcc96c8b2c016fe7554409c"
+          "41374e55f40b5e17e70810ce31ad9759440debae4be7f79e1414ad44d42d8c451b83"
+          "dc8f68960d35a37c7db351ec84e38181d5fa86c4abe59ad84614554c83cfa5710b3e"
+          "95638067e711b6aa7d005c08ee639d9e4a891e407ec6274b2758e391f4828d374b61"
+          "988025092624c341d7b76a63eadb19f72467f223c6820a3b0dbbe03fed7497c39ef6"
+          "a2d302eb19becae820c818a0cc88a5b563d989895d1e2cd54ce0230e680634f45914"
+          "e418bb2fdc3cbbcad5ecd38d3ce5c2f144e4e312d203d8c2be0caba771b31d6c9260"
+          "94bde080760e3cfb2e51b66e9dc4f2c0846b12a41f0c6e504fbcb2f11de371e365f7"
+          "de329d9bf17066c00b3575be50939fba0d74fe1145a0439bc374408f5c7e0c56f817"
+          "28e5229f363560abd13cb032ea9864a910eef8d09036bce4a3165e2a00df74412d77"
+          "56ed18b7dc13b4a44a6e6bf38f1c1079e23e9550127a4e49c9d6990c51ccfd2d15d0"
+          "791676bb94c05c8edab4511399cc9e85f28daa3f4133b45cc0729948ade817a1f72b"
+          "26842e5b7a99d1d218d26c7462f91416cbca629001662a8efff124df053af7af470f"
+          "df67c2d8b095417ef73eb29472d6586201d20603a830c67e2cbb5601eb355be07d0a"
+          "f22c9a9e88169f2049708d38f5ff0c8f6f29f912efe5e6c1173a8f9b0ed5bfcd2b55"
+          "b8b3c2a8dd68d40e85795a145a87c86fb5a8dff4283169d3bc20cd8c1b5bce606b9c"
+          "b427fef13660500a519b26f5bf4781bb8d46b437d562871a80a8190dcafde60640a6"
+          "d13b1003471a25765496ff2baad71ac2b5f5233a043b5d3e7d90426ab82eae24cd1a"
+          "f081cbf0111e59c521275756c95d71a8639aac353e5467a7b3d5ba5a33ae6a9c3121"
+          "10585e7c2e1675a32267177267cf70ae0b43597c9d1730924edebe2aee62d1b8337e"
+          "822f7dc1894019d57c4a4c7202da31677315e5b270bf4487ed8b8d3846da3156cb6c"
+          "7dd09a52fb7b77eac538f459f72a8c2d190238a3eee6f0986df2102a3a96985026d5"
+          "f23e76ae30627f58aa4540152b6abf49ced98d058089b9e893f6afde3a6247038f0d"
+          "a272231b543193959968ff8d632f6bd2cd065249a0edf8538a4b122d98a1e0ee77d4"
+          "fc3d36c86fcb41e5080fdcff12050a82fe2eedd1562b19776b32929823c091486e76"
+          "7e770311f6a9fe9e98cc79a08b3098daf56f2b7752c71ac89d32104e174185551f0a"
+          "1f13db9d3f70e4585650528ebad1b6f51dfa7e923680f843e24335ede342e413c6cf"
+          "32c4743719bf6f9090c689e803e111d8c47950957c750d3a6055688e0559b58995a5"
+          "d5a4a40ad7c2d8acdb9f5a4fd462071ced70ba852ad6c64953311bb305065e53c167"
+          "23c1a13a290038bfb30bf785dca80d18c7578b8918173c00a306d3a48446bc59bfd7"
+          "fa8166419508d9cd9e1cd7e0905dc82aa08fe1a14c0f0ca687df5d198c4860cba7a2"
+          "3d3cb8ba441c9722abeb9607aca3ea7f2649527540e2575e1c4b3ed6d4d0b0eb6b05"
+          "5fb81bcfbf14fc79e2a8cae9f0d2072beaea47875049e18645affbfb30f23350c14a"
+          "9213fe5c791bfe2b6f0da3ad768ae361e7135245a85a5a5ce1c8e812d0873476f005"
+          "13223d975e520e26be6fa98243c1f26ce00b9f6227bc3b7a05651e3ba9edb9e6a923"
+          "fa728a9bf92698d1c8cac07ca12e247cfbb2af2d69bee6a2cd1f40119d9d5f52ff63"
+          "8944002fc864309d652bb718f8db8b59b716dee44e9d7a6cf2ef72bc4f5b7e5199be"
+          "d6ae8c2737deca69d3c712c6260365eb125fa16e76e55c0100000000000000280000"
+          "800ff314a9e2818d021400000000000000a6035f8b42b0f057b37ba63d3be6e41197"
+          "1c52fee5f0211361c43660fc2300c3",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {record}}};
+}
+
+// The record is what refold wrote on 2026-12-27 of a picture of 30 by 14 samples
+// in four tiles. The first two have zeros past its edges, and one of them is
+// stored as it is; the others repeat the picture there.
+absl::StatusOr<std::vector<Use>> UsesOfLosslessTiles() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "0544ffd8ffc400240000000000110000000000000000000000000102030405060708"
+          "090a0b0c0d0e0f10ffc3000e100008000802001100011100ffda000a020000010001"
+          "000002ffd900046e6f6e650644ffd8ffc40024000000000011000000000000000000"
+          "0000000102030405060708090a0b0c0d0e0f10ffc3000e1000080008020011000111"
+          "00ffda000a020000010001000002ffd90244ffd8ffc4002400000000001100000000"
+          "00000000000000000102030405060708090a0b0c0d0e0f10ffc3000e100008000802"
+          "001100011100ffda000a020000010001000002ffd907000000000000002804021e0e"
+          "1008c0028005ec024febbaffc60200e003f9049201bb99b380092700000000000000"
+          "b7c327cdf84793f98d96c6b6a04a68adc2c32fc676791527cf2c811ddc5b75c9",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  std::string samples;
+  for (uint32_t i = 0; i < 1200; ++i) {
+    uint32_t sample = (i * i * 7 + i / 40 * 900) & 0x3FFF;
+    samples.push_back(static_cast<char>(sample & 0xFF));
+    samples.push_back(static_cast<char>(sample >> 8));
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {samples, record}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -403,6 +523,8 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
+  ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
+  ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -454,9 +576,15 @@ constexpr Pin kPins[] = {
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
+    {"lossless-tiles 1",
+     "fc0b816f6442ecae277f167a5e5732da299e1dcff0897ca3b71a954f9c1f5430",
+     "d0ea3b500ccc8bd44a26f9c8c81c332a413a290a3b2bb3d0ed50f139381546b1"},
     {"rar4-pack 1",
      "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4",
      "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
+    {"sensor-picture 1",
+     "6d9ff1ac5e2dcf0b1984ba1c889dfedb61946ada6de0e30c4ec9ea303b016acc",
+     "ecbc99a60b953ecded9573b8a12deea726b50a4c5a8154da33d93969595e60e2"},
     {"slice 1",
      "1f643f8b95ff1293071980598df72e8bbcebbf058ceeda2ea7598ab2cd667d93",
      "f8f73a3b9b0f5ac5630d038d9d44815f9d89e72e4b18939bfd0c099dd034f254"},

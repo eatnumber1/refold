@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The library that writes DNG files, without Adobe's one for XMP.
+cc_library(
+    name = "dng_sdk",
+    testonly = True,
+    srcs = glob(
+        ["source/*.cpp"],
+        exclude = [
+            # Its own program.
+            "source/dng_validate.cpp",
+            "source/dng_xmp_sdk.cpp",
+        ],
+    ) + ["@@//third_party/dng_sdk:no_xmp.cc"],
+    hdrs = glob(["source/*.h"]),
+    # Its warnings are not ours to fix: it is used as it is.
+    copts = [
+        "-w",
+        "-fexceptions",
+        "-frtti",
+    ],
+    defines = [
+        "qDNG64Bit=1",
+        "qDNGThreadSafe=1",
+        "qDNGXMPDocOps=0",
+        "qDNGXMPFiles=0",
+        "qLinux=1",
+        "qMacOS=0",
+        "qWinOS=0",
+    ],
+    includes = ["source"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":jpeg",
+        "@zlib",
+    ],
+)
+
+cc_library(
+    name = "jpeg",
+    testonly = True,
+    srcs = glob(
+        ["libjpeg/j*.c"],
+        exclude = [
+            # Those of its programs, and of other systems' memory.
+            "libjpeg/jpegtran.c",
+            "libjpeg/jmemansi.c",
+            "libjpeg/jmemdos.c",
+            "libjpeg/jmemmac.c",
+            "libjpeg/jmemname.c",
+        ],
+    ),
+    hdrs = glob(["libjpeg/*.h"]),
+    copts = ["-w"],
+    includes = ["libjpeg"],
+    visibility = ["//visibility:private"],
+)

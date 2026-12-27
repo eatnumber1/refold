@@ -135,4 +135,16 @@ absl::StatusOr<std::unique_ptr<const Bytes>> BorrowFile(
                                      static_cast<uint64_t>(stat.st_size));
 }
 
+absl::Status WriteBytes(const bedrock::FileDescriptor &file, uint64_t offset,
+                        std::span<const uint8_t> bytes) {
+  while (!bytes.empty()) {
+    ASSIGN_OR_RETURN(size_t count,
+                     bedrock::syscalls::pwrite(file, bytes.data(), bytes.size(),
+                                               static_cast<off_t>(offset)));
+    offset += count;
+    bytes = bytes.subspan(count);
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace refold

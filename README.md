@@ -315,7 +315,11 @@ what the zip's packer chose, from which the same archive is made again. A rar
 archive is stored in the same way, in one file or in volumes, if RAR 3 or 4 packed
 it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264 slices
 are stored in about 5% less and all else as it is: `refold/video_pack.h` finds them,
-and `refold/h264_pack.h` stores them. A disc, a video or an archive inside an archive is stored
+and `refold/h264_pack.h` stores them. Of a camera's raw file, `refold/raw_photo_plan.h`
+stores the samples of the sensor in about a third of their size
+(`refold/sensor_pack.h`), if it is an uncompressed TIFF, as Sony's ARW is, or a
+DNG. A DNG that has the camera's own file inside takes little more than that file,
+which is stored once, also if it lies beside the DNG. A disc, a photo, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
 volumes of a rar inside an archive are stored together if none between them is missing. The
 files themselves stay where they are.
@@ -356,8 +360,8 @@ bazel run -c opt //refold:measure_packing -- --jobs=4 ISO_OR_GCZ...
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip archive, a rar archive, a raw CD image, a GameCube disc
-or a video with H.264. For a rar in volumes name one of
+`recompress` gets has to be a zip archive, a rar archive, a raw CD image, a GameCube disc,
+a raw photo or a video with H.264. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
@@ -537,8 +541,10 @@ BuildBuddy has none: a guest then takes some seconds longer.
 
 The archives that they read are made
 during the build by [7-Zip's own program](third_party/7zip/README.md) and
-[RARLAB's](third_party/rar/README.md), and the video by
-[x264](third_party/x264/README.md). [FFmpeg](third_party/ffmpeg/README.md) makes the
+[RARLAB's](third_party/rar/README.md), the video by
+[x264](third_party/x264/README.md), and the DNG files by
+[Adobe's own code](third_party/dng_sdk/README.md). The ARW files are made up: only a
+camera writes real ones. [FFmpeg](third_party/ffmpeg/README.md) makes the
 pictures of streams that no encoder writes, which refold's are compared with.
 
 `//refold:shared_names_test` (`tools/type_names.bzl`) fails if two C++ types of

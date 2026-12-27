@@ -231,6 +231,24 @@ void AddVideoFacts(const VideoFacts &facts, Json &line) {
   line["video_records_size"] = facts.record_bytes;
 }
 
+void AddPhotoFacts(const RawPhotoFacts &facts, Json &line) {
+  if (facts.files + facts.other_pictures == 0) return;
+  line["raw_photos"] = facts.files;
+  line["sensor_pictures"] = facts.pictures;
+  line["sensor_pictures_size"] = facts.picture_bytes;
+  line["sensor_records_size"] = facts.record_bytes;
+  line["other_pictures"] = facts.other_pictures;
+  line["tiled_pictures"] = facts.tiled_pictures;
+  line["pictures_of_original"] = facts.pictures_of_original;
+  line["made_tiles"] = facts.made_tiles;
+  line["kept_tiles"] = facts.kept_tiles;
+  line["originals"] = facts.originals;
+  line["originals_size"] = facts.original_bytes;
+  line["originals_packed_size"] = facts.original_packed_bytes;
+  line["originals_record_size"] = facts.original_record_bytes;
+  line["other_originals"] = facts.other_originals;
+}
+
 void AddRarFacts(const RarFacts &facts, Json &line) {
   line["archives"] = facts.archives;
   line["unreadable_archives"] = facts.unreadable_archives;
@@ -298,10 +316,11 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   bool is_zip = facts.zips.archives != 0;
   bool is_cd = facts.cds.images + facts.cds.unplanned != 0;
   bool is_disc = facts.gamecube.discs + facts.gamecube.unplanned != 0;
-  Json line = {{is_zip    ? "zip"
-                : is_cd   ? "cd_image"
-                : is_disc ? "gamecube"
-                          : "video",
+  Json line = {{is_zip                    ? "zip"
+                : is_cd                   ? "cd_image"
+                : is_disc                 ? "gamecube"
+                : facts.photos.files != 0 ? "raw_photo"
+                                          : "video",
                 bedrock::EscapeBytes(path)},
                {"ok", true},
                {"object", stored->id.Hex()},
@@ -312,6 +331,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   if (facts.rars.archives != 0) AddRarFacts(facts.rars, line["rars"]);
   AddGameCubeFacts(facts.gamecube, line);
   AddCdImageFacts(facts.cds, line);
+  AddPhotoFacts(facts.photos, line);
   AddVideoFacts(facts.videos, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
@@ -339,6 +359,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
   AddGameCubeFacts(rar->facts.gamecube, line);
   AddCdImageFacts(rar->facts.cds, line);
+  AddPhotoFacts(rar->facts.photos, line);
   AddVideoFacts(rar->facts.videos, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);

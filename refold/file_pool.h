@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <string>
@@ -29,11 +30,16 @@ class FilePool : public std::enable_shared_from_this<FilePool> {
   static std::shared_ptr<FilePool> Create(bedrock::FileDescriptor directory,
                                           size_t open_files);
 
+  // Says after each time that a file was opened whether it is still the right
+  // one.
+  using Check = std::function<absl::Status()>;
+
   // The regular file at `path`, as OpenFile gives it. It is opened now, and
   // again for a read after others took its place. kDataLoss from a read if it
-  // has another size by then.
+  // has another size by then, or the error of `check` if there is one.
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(const std::string &path,
-                                                    ReadFrom from);
+                                                    ReadFrom from,
+                                                    Check check = nullptr);
 
  private:
   class PooledFile;

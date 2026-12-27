@@ -30,6 +30,7 @@
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
 #include "refold/core/bytes.h"
+#include "refold/core/place.h"
 #include "refold/core/recipe.h"
 #include "refold/file_bytes.h"
 #include "refold/functions.h"
@@ -85,6 +86,20 @@ absl::Status Put(Store &store, std::string_view path) {
                     {"size", file->size()}});
 }
 
+absl::Status Locate(Store &store, std::string_view path) {
+  absl::StatusOr<ObjectId> id;
+  if (absl::GetFlag(FLAGS_dry_run)) {
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+                     OpenFile(bedrock::DirFd::kCwd, path));
+    id = IdOf(*file);
+  } else {
+    id = store.Locate(std::string(path));
+  }
+  RETURN_IF_ERROR(id.status());
+  return WriteLine(
+      {{"object", id->Hex()}, {"path", bedrock::EscapeBytes(path)}});
+}
+
 std::vector<std::string> Escaped(std::vector<std::string> texts) {
   for (std::string &text : texts) text = bedrock::EscapeBytes(text);
   return texts;
@@ -99,11 +114,16 @@ absl::Status Ingest(Store &store, std::string_view path) {
                                .archives = std::move(archives),
                                .dry_run = absl::GetFlag(FLAGS_dry_run)}));
   for (const SearchedArchive &archive : tree.archives) {
-    RETURN_IF_ERROR(WriteLine({{"archive", bedrock::EscapeBytes(archive.path)},
-                               {"object", archive.id.Hex()},
-                               {"files", archive.files},
-                               {"stored", archive.is_stored},
-                               {"problems", Escaped(archive.problems)}}));
+    Json line = {{"archive", bedrock::EscapeBytes(archive.path)},
+                 {"object", archive.id.Hex()},
+                 {"files", archive.files},
+                 {"needed", archive.is_needed},
+                 {"stored", archive.is_stored},
+                 {"problems", Escaped(archive.problems)}};
+    if (!archive.located.empty()) {
+      line["located"] = bedrock::EscapeBytes(archive.located);
+    }
+    RETURN_IF_ERROR(WriteLine(line));
   }
   for (const LooseFile &file : tree.loose) {
     RETURN_IF_ERROR(WriteLine({{"path", bedrock::EscapeBytes(file.path)},
@@ -205,11 +225,13 @@ absl::Status Explain(Store &store, std::string_view text) {
     next.pop_front();
     ASSIGN_OR_RETURN(bool is_stored, store.IsStored(id));
     ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store.FindRecipe(id));
-    if (!is_stored && !recipe.has_value()) {
+    ASSIGN_OR_RETURN(std::optional<Place> place, store.FindPlace(id));
+    if (!is_stored && !recipe.has_value() && !place.has_value()) {
       return absl::NotFoundError(
           absl::StrCat("The store does not have object ", id.Hex()));
     }
     Json line = {{"object", id.Hex()}, {"stored", is_stored}};
+    if (place.has_value()) line["file"] = bedrock::EscapeBytes(place->path);
     if (recipe.has_value()) {
       std::vector<std::string> inputs;
       for (const ObjectId &input : recipe->inputs) {
@@ -276,10 +298,15 @@ struct Command {
   // For each argument. Null for those that take them together.
   absl::Status (*run)(Store &store, std::string_view argument);
 };
-constexpr Command kCommands[] = {
-    {"put", Put},         {"ingest", Ingest},      {"recompress", Recompress},
-    {"cat", Cat},         {"explain", Explain},    {"verify", nullptr},
-    {"restore", Restore}, {"materialize", nullptr}};
+constexpr Command kCommands[] = {{"put", Put},
+                                 {"locate", Locate},
+                                 {"ingest", Ingest},
+                                 {"recompress", Recompress},
+                                 {"cat", Cat},
+                                 {"explain", Explain},
+                                 {"verify", nullptr},
+                                 {"restore", Restore},
+                                 {"materialize", nullptr}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
@@ -300,8 +327,8 @@ int Main(Arguments arguments) {
   if (command == std::ranges::end(kCommands)) {
     return Fail(absl::InvalidArgumentError("no such command"), kBadUsage);
   }
-  bool makes_store = (command->run == Put || command->run == Ingest ||
-                      command->run == Recompress) &&
+  bool makes_store = (command->run == Put || command->run == Locate ||
+                      command->run == Ingest || command->run == Recompress) &&
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
       path, AllFunctions(path),
@@ -345,6 +372,7 @@ int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
+      "       refold --store=DIR locate FILE...\n"
       "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR recompress SHEET...\n"

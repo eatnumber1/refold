@@ -35,14 +35,6 @@ std::string HashOf(std::string_view bytes) {
   return TextOf(hash.Digest());
 }
 
-ObjectId TakeId(Decoder &decoder) {
-  ObjectId id;
-  std::string_view bytes = decoder.Bytes(id.hash.size());
-  absl::c_transform(bytes, id.hash.begin(),
-                    [](char c) { return static_cast<uint8_t>(c); });
-  return id;
-}
-
 }  // namespace
 
 std::string ObjectId::Hex() const {
@@ -65,28 +57,45 @@ std::optional<ObjectId> ObjectId::FromHex(std::string_view hex) {
   return TakeId(decoder);
 }
 
+void AppendId(std::string &out, const ObjectId &id) { out += TextOf(id.hash); }
+
+ObjectId TakeId(Decoder &decoder) {
+  ObjectId id;
+  std::string_view bytes = decoder.Bytes(id.hash.size());
+  absl::c_transform(bytes, id.hash.begin(),
+                    [](char c) { return static_cast<uint8_t>(c); });
+  return id;
+}
+
+void AppendHash(std::string &out) { out += HashOf(out); }
+
+bool TakeHash(std::string_view &bytes) {
+  size_t hash_size = ObjectId().hash.size();
+  if (bytes.size() < hash_size) return false;
+  std::string_view hash = bytes.substr(bytes.size() - hash_size);
+  bytes.remove_suffix(hash_size);
+  return HashOf(bytes) == hash;
+}
+
 std::string EncodeRecipe(const Recipe &recipe) {
   std::string out(kMagic);
-  out += TextOf(recipe.object.hash);
+  AppendId(out, recipe.object);
   AppendNumber(out, recipe.size);
   AppendText(out, recipe.function);
   AppendNumber(out, recipe.version);
   AppendText(out, recipe.parameters);
   AppendNumber(out, recipe.inputs.size());
-  for (const ObjectId &input : recipe.inputs) out += TextOf(input.hash);
-  out += HashOf(out);
+  for (const ObjectId &input : recipe.inputs) AppendId(out, input);
+  AppendHash(out);
   return out;
 }
 
 absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes) {
   Recipe recipe;
   size_t hash_size = recipe.object.hash.size();
-  if (bytes.size() < hash_size ||
-      HashOf(bytes.substr(0, bytes.size() - hash_size)) !=
-          bytes.substr(bytes.size() - hash_size)) {
+  if (!TakeHash(bytes)) {
     return absl::DataLossError("The hash of a recipe is wrong");
   }
-  bytes.remove_suffix(hash_size);
 
   Decoder decoder = {.left = bytes};
   bool known = decoder.Bytes(kMagic.size()) == kMagic;

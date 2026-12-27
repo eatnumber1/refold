@@ -20,6 +20,9 @@ checks before it writes, and takes for granted that
 - an object that Get gives again (Store::Kept) has the bytes that it would make
   now: each call that changes the store forgets them all first, and again at its
   end;
+- a file outside the store that was located (Store::Locate) stays as it is and
+  where it is. Its bytes are then `bytes` here, as if they were put: what Get
+  answers for one that is gone or changed is not here;
 - there is memory enough for all that lies under an object, which store.cc does
   not limit yet. How many files are open it does limit (refold/file_pool.h).
 
@@ -85,7 +88,7 @@ def Store.withRecipe (store : Store) (id : Id) (recipe : Option Recipe) :
 /-- What changes a store. -/
 inductive Step (gate : GateCode) (search : ComeUponCode) :
     Store → Store → Prop where
-  /-- Put. `known`: what the store has by this id already is the same. -/
+  /-- Put, and Locate. `known`: what the store has by this id already is the same. -/
   | put {store id content} (known : ∀ old, Gets store id old → old = content) :
     Step gate search store (store.withBytes id (some content))
   /-- One recipe of a Commit. A plan is several, each checked with those before

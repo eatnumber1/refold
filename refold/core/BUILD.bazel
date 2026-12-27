@@ -30,6 +30,34 @@ cc_library(
     ],
 )
 
+# Without a proof: it is bounds-checked by std::string_view, and what is read
+# with it is checked by a hash first.
+cc_library(
+    name = "encoding",
+    srcs = ["encoding.cc"],
+    hdrs = ["encoding.h"],
+)
+
+# Without a proof yet. What it says of a file's bytes is only an id, and
+# whoever reads the bytes checks them against that.
+cc_library(
+    name = "manifest",
+    srcs = ["manifest.cc"],
+    hdrs = ["manifest.h"],
+    deps = [
+        ":bytes",
+        ":encoding",
+        ":recipe",
+        "//refold:hash",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 cc_library(
     name = "gate",
     srcs = ["gate.cc"],
@@ -90,6 +118,7 @@ cc_library(
     srcs = ["recipe.cc"],
     hdrs = ["recipe.h"],
     deps = [
+        ":encoding",
         "//refold:hash",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
@@ -111,6 +140,26 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "manifest_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["manifest_test.cc"],
+    deps = [
+        ":bytes",
+        ":manifest",
+        ":recipe",
+        "//refold:hash",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

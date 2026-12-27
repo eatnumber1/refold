@@ -11,12 +11,25 @@
 #include <utility>
 
 #include "refold/h264_headers.h"
+#include "refold/h264_history.h"
+#include "refold/h264_measures.h"
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/mixing_coder.h"
 
 namespace refold {
 namespace {
+
+using h264_measures::All;
+using h264_measures::kScan4x4;
+using h264_measures::kScan8x8;
+using h264_measures::LastOf;
+using h264_measures::LevelAt;
+using h264_measures::Magnitude;
+using h264_measures::Rough;
+using h264_measures::RoughWithSign;
+using h264_measures::Spot;
+using h264_measures::SumAround;
 
 // The kinds of bits.
 enum Kind : uint32_t {
@@ -48,172 +61,17 @@ enum Kind : uint32_t {
 };
 static_assert(kEndOfKinds <= H264Model::kKinds);
 
-// The type of a macroblock that is not there.
-constexpr int32_t kNoType = 63;
 // Coefficients from here on are coded as a number.
 constexpr int32_t kLongFrom = 15;
 
-// The place of each 4x4 block in the order of coding, and the other way.
-constexpr std::array<uint8_t, 16> kColumns = {0, 1, 0, 1, 2, 3, 2, 3,
-                                              0, 1, 0, 1, 2, 3, 2, 3};
-constexpr std::array<uint8_t, 16> kRows = {0, 0, 1, 1, 0, 0, 1, 1,
-                                           2, 2, 3, 3, 2, 2, 3, 3};
-constexpr std::array<uint8_t, 16> kBlocks = {0, 1, 4,  5,  2,  3,  6,  7,
-                                             8, 9, 12, 13, 10, 11, 14, 15};
-
-struct Spot {
-  uint8_t column = 0;
-  uint8_t row = 0;
-};
-
-// Where each coefficient of a square block stands, in scanning order (the
-// zig-zag scan, 8.5.6 and 8.5.7).
-template <size_t kSide>
-constexpr std::array<Spot, kSide * kSide> MakeScan() {
-  std::array<Spot, kSide * kSide> scan;
-  Spot spot;
-  bool goes_up = true;
-  for (Spot &place : scan) {
-    place = spot;
-    uint8_t &ahead = goes_up ? spot.column : spot.row;
-    uint8_t &back = goes_up ? spot.row : spot.column;
-    if (ahead == kSide - 1) {
-      ++back;
-      goes_up = !goes_up;
-    } else if (back == 0) {
-      ++ahead;
-      goes_up = !goes_up;
-    } else {
-      ++ahead;
-      --back;
-    }
-  }
-  return scan;
-}
-constexpr std::array<Spot, 16> kScan4x4 = MakeScan<4>();
-constexpr std::array<Spot, 64> kScan8x8 = MakeScan<8>();
-
-// One number for some.
-template <class... Values>
-uint32_t All(Values... values) {
-  uint32_t hash = 0;
-  ((hash = (hash ^ (static_cast<uint32_t>(values) + 64)) * 0x2545'F491U +
-           (hash >> 17)),
-   ...);
-  return hash;
-}
-
-uint32_t Magnitude(int32_t value) {
-  return value < 0 ? 0U - static_cast<uint32_t>(value)
-                   : static_cast<uint32_t>(value);
-}
-
-// Its size in rough steps: 0, 1, 2, up to 4, up to 7, up to 15 and so on.
-int32_t Rough(int32_t value) {
-  uint32_t size = Magnitude(value);
-  if (size < 3) return static_cast<int32_t>(size);
-  return size < 5 ? 3 : std::bit_width(size) + 1;
-}
-
-int32_t RoughWithSign(int32_t value) {
-  return value < 0 ? -Rough(value) : Rough(value);
-}
-
-uint8_t Short(int32_t value) {
-  return static_cast<uint8_t>(std::min(Magnitude(value), 255U));
-}
-
-int32_t CountOf(std::span<const uint8_t> levels) {
-  return static_cast<int32_t>(
-      std::ranges::count_if(levels, [](uint8_t level) { return level != 0; }));
-}
-
-// The level at `at`, at most 15, or -1.
-int32_t LevelAt(std::span<const uint8_t> levels, size_t at) {
-  return at < levels.size() ? std::min<int32_t>(levels[at], 15) : -1;
-}
-
-// Of those around `at`, in scanning order.
-int32_t SumAround(std::span<const uint8_t> levels, size_t at) {
-  int32_t sum = 0;
-  for (size_t i = at < 2 ? 0 : at - 2; i < std::min(levels.size(), at + 3);
-       ++i) {
-    sum += levels[i];
-  }
-  return sum;
-}
-
-int32_t LastOf(std::span<const uint8_t> levels) {
-  for (size_t i = levels.size(); i > 0; --i) {
-    if (levels[i - 1] != 0) return static_cast<int32_t>(i - 1);
-  }
-  return -1;
-}
-
 }  // namespace
 
-bool H264Model::Knows(const H264Sequence &sequence) {
-  return size_t{sequence.width} * sequence.height *
-             (sequence.has_fields ? 2 : 1) <=
-         kMostMacroblocks;
-}
-
 void H264Model::Begin(const H264ParameterSets::Slice &slice) {
-  const H264Sequence &sequence = slice.sequence;
-  size_t end =
-      size_t{sequence.width} * sequence.height * (sequence.has_fields ? 2 : 1);
-  ++slice_;
-  if (width_ != sequence.width || end_ != end) {
-    // Nothing of another size helps.
-    width_ = sequence.width;
-    end_ = end;
-    begin_ = slice_;
-    before_begin_ = slice_;
-    // They only grow, and what is in them is too old to be used: a stream may
-    // change its size with every slice, and clearing them would take long.
-    if (picture_.size() < end) {
-      picture_.resize(end);
-      before_.resize(end);
-    }
-  } else if (slice.header.first_macroblock == 0) {
-    std::swap(picture_, before_);
-    before_begin_ = begin_;
-    begin_ = slice_;
-  }
+  history_.Begin(slice);
   slice_type_ = static_cast<uint32_t>(slice.header.type);
   slice_quantizer_ = slice.header.quantizer;
   quantizer_ = slice.header.quantizer;
-  least_quantizer_ = -6 * static_cast<int32_t>(sequence.luma_bits - 8);
-}
-
-void H264Model::Enter(const H264Place &place) {
-  now_ = &picture_[place.macroblock];
-  *now_ = {};
-  now_->slice = slice_;
-  now_->quantizer = quantizer_;
-  left_ = place.left == nullptr ? nullptr : &picture_[place.macroblock - 1];
-  above_ =
-      place.above == nullptr ? nullptr : &picture_[place.macroblock - width_];
-  const Seen &earlier = before_[place.macroblock];
-  earlier_ = earlier.slice >= before_begin_ ? &earlier : nullptr;
-}
-
-// The macroblock that is so many to the right and below, if it is of this
-// slice.
-const H264Model::Seen *H264Model::At(const H264Place &place, int32_t columns,
-                                     int32_t rows) const {
-  auto column = static_cast<int32_t>(place.macroblock % width_) + columns;
-  auto row = static_cast<int32_t>(place.macroblock / width_) + rows;
-  if (column < 0 || column >= static_cast<int32_t>(width_) || row < 0) {
-    return nullptr;
-  }
-  const Seen &seen =
-      picture_[static_cast<size_t>(row) * width_ + static_cast<size_t>(column)];
-  return seen.slice == slice_ ? &seen : nullptr;
-}
-
-int32_t H264Model::TypeOf(const Seen *seen) {
-  return seen == nullptr ? kNoType : seen->macroblock.type;
+  least_quantizer_ = -6 * static_cast<int32_t>(slice.sequence.luma_bits - 8);
 }
 
 bool H264Model::Bit(bool value, uint32_t kind, uint32_t set,
@@ -277,32 +135,34 @@ uint32_t H264Model::Tree(uint32_t value, uint32_t bits, uint32_t kind,
 }
 
 bool H264Model::Skipped(const H264Place &place, uint32_t near, bool value) {
-  Enter(place);
-  auto is_skipped = [](const Seen *seen) {
+  history_.Enter(place, quantizer_);
+  auto is_skipped = [](const H264Seen *seen) {
     return seen != nullptr && seen->macroblock.type == kH264Skipped;
   };
-  const Seen *right = At(place, 1, -1);
+  const H264Seen *right = history_.At(1, -1);
   int32_t corners =
-      (is_skipped(right) ? 1 : 0) + (is_skipped(At(place, -1, -1)) ? 2 : 0);
-  int32_t left = TypeOf(left_);
-  int32_t above = TypeOf(above_);
-  int32_t coded = earlier_ == nullptr ? 0
-                                      : earlier_->macroblock.luma +
-                                            16 * earlier_->macroblock.chroma;
+      (is_skipped(right) ? 1 : 0) + (is_skipped(history_.At(-1, -1)) ? 2 : 0);
+  int32_t left = H264History::TypeOf(history_.left());
+  int32_t above = H264History::TypeOf(history_.above());
+  int32_t coded = history_.earlier() == nullptr
+                      ? 0
+                      : history_.earlier()->macroblock.luma +
+                            16 * history_.earlier()->macroblock.chroma;
   value = Bit(value, kSkipped, near,
               {All(near), All(left, above), All(near, corners),
-               All(TypeOf(earlier_), near), All(left, above, TypeOf(right)),
+               All(H264History::TypeOf(history_.earlier()), near),
+               All(left, above, H264History::TypeOf(right)),
                All(coded, near, corners), 0});
-  if (value) now_->macroblock.type = kH264Skipped;
+  if (value) history_.now().macroblock.type = kH264Skipped;
   return value;
 }
 
 bool H264Model::EndOfSlice(const H264Place &place, bool value) {
   // The walk is done with it.
-  now_->macroblock = *place.now;
+  history_.now().macroblock = *place.now;
   // Most slices end with the picture, and others often with a row.
-  bool is_last = place.macroblock + 1 == end_;
-  bool ends_row = (place.macroblock + 1) % width_ == 0;
+  bool is_last = place.macroblock + 1 == history_.size();
+  bool ends_row = (place.macroblock + 1) % history_.width() == 0;
   uint32_t set = is_last ? 2 : ends_row ? 1 : 0;
   return Bit(value, kEnd, set, {set});
 }
@@ -321,41 +181,48 @@ bool H264Model::Transform8x8(const H264Place &place, uint32_t near,
                              bool value) {
   int32_t type = place.now->type;
   int32_t luma = place.now->luma;
-  int32_t before = earlier_ == nullptr            ? 2
-                   : earlier_->macroblock.has_8x8 ? 1
-                                                  : 0;
-  return Bit(
-      value, kTransform, near,
-      {All(near), All(near, type), All(near, luma), All(before, near),
-       All(TypeOf(left_), TypeOf(above_), near), All(type, luma, near), 0});
+  int32_t before = history_.earlier() == nullptr            ? 2
+                   : history_.earlier()->macroblock.has_8x8 ? 1
+                                                            : 0;
+  return Bit(value, kTransform, near,
+             {All(near), All(near, type), All(near, luma), All(before, near),
+              All(H264History::TypeOf(history_.left()),
+                  H264History::TypeOf(history_.above()), near),
+              All(type, luma, near), 0});
 }
 
 uint8_t H264Model::Type(const H264Place &place, uint32_t near, uint8_t value) {
   // A slice of I does not say what is skipped.
-  if (slice_type_ == static_cast<uint32_t>(H264SliceType::kI)) Enter(place);
-  int32_t left = TypeOf(left_);
-  int32_t above = TypeOf(above_);
-  int32_t before = TypeOf(earlier_);
-  int32_t coded = earlier_ == nullptr ? 0
-                                      : earlier_->macroblock.luma +
-                                            16 * earlier_->macroblock.chroma;
+  if (slice_type_ == static_cast<uint32_t>(H264SliceType::kI)) {
+    history_.Enter(place, quantizer_);
+  }
+  int32_t left = H264History::TypeOf(history_.left());
+  int32_t above = H264History::TypeOf(history_.above());
+  int32_t before = H264History::TypeOf(history_.earlier());
+  int32_t coded = history_.earlier() == nullptr
+                      ? 0
+                      : history_.earlier()->macroblock.luma +
+                            16 * history_.earlier()->macroblock.chroma;
   return static_cast<uint8_t>(Tree(
       value, 6, kType, near,
       {All(near), All(left, above), All(left, 1), All(above, 2), All(before, 3),
-       All(left, above, TypeOf(At(place, 1, -1))), All(coded, before), 0}));
+       All(left, above, H264History::TypeOf(history_.At(1, -1))),
+       All(coded, before), 0}));
 }
 
 uint8_t H264Model::QuarterType(const H264Place &place, uint8_t value) {
   uint32_t at = place.block;
   auto type_of = [&](uint32_t quarter) {
-    return at > quarter ? int32_t{now_->quarter_types[quarter]} : 20;
+    return at > quarter ? int32_t{history_.now().quarter_types[quarter]} : 20;
   };
-  int32_t last = at == 0 ? 20 : now_->quarter_types[at - 1];
+  int32_t last = at == 0 ? 20 : history_.now().quarter_types[at - 1];
   value = static_cast<uint8_t>(
       Tree(value, 4, kQuarterType, at,
            {All(at), All(last), All(at, type_of(0), type_of(1), type_of(2)),
-            All(TypeOf(left_), TypeOf(above_)), 0}));
-  now_->quarter_types[at] = value;
+            All(H264History::TypeOf(history_.left()),
+                H264History::TypeOf(history_.above())),
+            0}));
+  history_.now().quarter_types[at] = value;
   return value;
 }
 
@@ -367,22 +234,22 @@ uint32_t H264Model::Reference(const H264Place &place, uint32_t near,
     return macroblock == nullptr ? -3
                                  : int32_t{macroblock->references[list][at]};
   };
-  auto of_seen = [&](const Seen *seen, uint32_t at) {
+  auto of_seen = [&](const H264Seen *seen, uint32_t at) {
     return of(seen == nullptr ? nullptr : &seen->macroblock, at);
   };
   int32_t left = quarter % 2 == 1 ? of(place.now, quarter - 1)
                                   : of(place.left, quarter + 1);
   int32_t above = quarter / 2 == 1 ? of(place.now, quarter - 2)
                                    : of(place.above, quarter + 2);
-  int32_t corner = of_seen(At(place, 1, -1), 2);
+  int32_t corner = of_seen(history_.At(1, -1), 2);
   int32_t type = place.now->type;
   int32_t first = quarter == 0 ? 9 : of(place.now, 0);
   return Unary(
       value, 32, kReference, near,
       {All(near, list), All(left, above, list), All(left, above, corner, list),
        All(left, list, 1), All(above, list, 2), All(type, quarter, list),
-       All(of_seen(earlier_, quarter), list, 3), All(left, above, type, list),
-       All(first, quarter, list, 4), 0});
+       All(of_seen(history_.earlier(), quarter), list, 3),
+       All(left, above, type, list), All(first, quarter, list, 4), 0});
 }
 
 int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
@@ -395,16 +262,16 @@ int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
                ? 0
                : int32_t{macroblock->motion[in_list][block][coordinate]};
   };
-  auto of_seen = [&](const Seen *seen, uint32_t block) {
+  auto of_seen = [&](const H264Seen *seen, uint32_t block) {
     return of(seen == nullptr ? nullptr : &seen->macroblock, list, block);
   };
   int32_t left = place.column > 0 ? of(place.now, list, at - 1)
                                   : of(place.left, list, at + 3);
   int32_t above = place.row > 0 ? of(place.now, list, at - 4)
                                 : of(place.above, list, at + 12);
-  int32_t before = of_seen(earlier_, at);
+  int32_t before = of_seen(history_.earlier(), at);
   int32_t other_list = of(place.now, 1 - list, at);
-  int32_t corner = of_seen(At(place, 1, -1), 12);
+  int32_t corner = of_seen(history_.At(1, -1), 12);
   int32_t horizontal = coordinate == 0 ? 0 : horizontal_;
   auto sum = Rough(static_cast<int32_t>(Magnitude(left) + Magnitude(above)));
   auto size = static_cast<int32_t>(place.columns * 8 + place.rows);
@@ -453,34 +320,24 @@ int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
   return moved;
 }
 
-// 1 to 9 for the modes of a block, and others for what has none.
-int32_t H264Model::ModeOf(const Seen *seen, uint32_t column,
-                          uint32_t row) const {
-  if (seen == nullptr) return 20;
-  // The walk's own is not here before the macroblock ends.
-  int32_t type = seen == now_ ? kH264Intra : seen->macroblock.type;
-  if (type < kH264Intra || type >= kH264Skipped) return 21;
-  if (type != kH264Intra) return 22 + (type - kH264Intra - 1) % 4;
-  return seen->modes[kBlocks[size_t{row} * 4 + column]] + 1;
-}
-
 int8_t H264Model::IntraMode(const H264Place &place, int8_t value) {
   uint32_t block = place.block;
-  uint32_t column = kColumns[block];
-  uint32_t row = kRows[block];
-  int32_t left =
-      column > 0 ? ModeOf(now_, column - 1, row) : ModeOf(left_, 3, row);
-  int32_t above =
-      row > 0 ? ModeOf(now_, column, row - 1) : ModeOf(above_, column, 3);
-  int32_t last = block == 0 ? 20 : now_->modes[block - 1];
+  uint32_t column = kH264Columns[block];
+  uint32_t row = kH264Rows[block];
+  int32_t left = column > 0 ? history_.ModeOf(&history_.now(), column - 1, row)
+                            : history_.ModeOf(history_.left(), 3, row);
+  int32_t above = row > 0 ? history_.ModeOf(&history_.now(), column, row - 1)
+                          : history_.ModeOf(history_.above(), column, 3);
+  int32_t last = block == 0 ? 20 : history_.now().modes[block - 1];
   uint32_t is_8x8 = place.now->has_8x8 ? 1 : 0;
   uint32_t mode = Tree(
       static_cast<uint32_t>(value + 1), 4, kMode, is_8x8,
       {All(is_8x8), All(left, above, is_8x8), All(left, is_8x8, 1),
        All(above, is_8x8, 2), All(block, is_8x8, 3), All(last, is_8x8, 4), 0});
   value = static_cast<int8_t>(static_cast<int32_t>(mode) - 1);
-  std::ranges::fill(
-      std::span(now_->modes).subspan(block, place.now->has_8x8 ? 4 : 1), value);
+  std::ranges::fill(std::span(history_.now().modes)
+                        .subspan(block, place.now->has_8x8 ? 4 : 1),
+                    value);
   return value;
 }
 
@@ -490,7 +347,7 @@ uint8_t H264Model::ChromaMode(const H264Place &place, uint32_t near,
     return macroblock == nullptr ? 5 : int32_t{macroblock->chroma_mode};
   };
   int32_t type = place.now->type;
-  int32_t mode = type == kH264Intra ? now_->modes[0] : type;
+  int32_t mode = type == kH264Intra ? history_.now().modes[0] : type;
   return static_cast<uint8_t>(
       Tree(value, 2, kChromaMode, near,
            {All(near), All(of(place.left), of(place.above)), All(type, 1),
@@ -501,7 +358,7 @@ bool H264Model::HasLuma(const H264Place &place, uint32_t near, bool value) {
   uint32_t quarter = place.block;
   const H264Macroblock &now = *place.now;
   // How many blocks have coefficients.
-  auto blocks_of = [](const Seen *seen) {
+  auto blocks_of = [](const H264Seen *seen) {
     return seen == nullptr ? 17 : std::popcount(seen->macroblock.has_ac[0]);
   };
   auto luma_of = [](const H264Macroblock *macroblock) {
@@ -509,7 +366,8 @@ bool H264Model::HasLuma(const H264Place &place, uint32_t near, bool value) {
   };
   int32_t type = now.type;
   int32_t luma = now.luma;
-  int32_t before = earlier_ == nullptr ? 16 : earlier_->macroblock.luma;
+  int32_t before =
+      history_.earlier() == nullptr ? 16 : history_.earlier()->macroblock.luma;
   auto motion_of = [&](size_t list) {
     return Rough(now.motion[list][0][0]) + Rough(now.motion[list][0][1]);
   };
@@ -518,39 +376,41 @@ bool H264Model::HasLuma(const H264Place &place, uint32_t near, bool value) {
       {All(near, type), All(near, quarter, luma, 1),
        All(luma_of(place.left), luma_of(place.above), quarter, luma),
        All(before, quarter, near, 2),
-       All(blocks_of(left_) / 2, blocks_of(above_) / 2, quarter, luma, 3),
-       All(blocks_of(earlier_) / 2, near, 4), All(type, quarter, near, luma),
+       All(blocks_of(history_.left()) / 2, blocks_of(history_.above()) / 2,
+           quarter, luma, 3),
+       All(blocks_of(history_.earlier()) / 2, near, 4),
+       All(type, quarter, near, luma),
        All(now.references[0][quarter], now.references[1][quarter], near, 5),
        All(motion_of(0), motion_of(1), near, 6), 0});
 }
 
 uint8_t H264Model::HasChroma(const H264Place &place, uint32_t near,
                              uint32_t near_all, uint8_t value) {
-  auto of = [](const Seen *seen) {
+  auto of = [](const H264Seen *seen) {
     return seen == nullptr ? 3 : int32_t{seen->macroblock.chroma};
   };
   const H264Macroblock &now = *place.now;
   int32_t luma = now.luma;
-  int32_t before = of(earlier_);
+  int32_t before = of(history_.earlier());
   return static_cast<uint8_t>(
       Unary(value, 2, kHasChroma, near,
             {All(near, near_all), All(near, near_all, luma),
              All(now.type, near, near_all, 1), All(before, near, near_all, 2),
-             All(of(left_), of(above_), of(At(place, 1, -1)),
-                 std::popcount(now.luma)),
+             All(of(history_.left()), of(history_.above()),
+                 of(history_.At(1, -1)), std::popcount(now.luma)),
              All(before, luma, now.is_intra() ? 1 : 0, 3), 0}));
 }
 
 int32_t H264Model::QuantizerChange(const H264Place &place, bool after_change,
                                    int32_t value) {
-  auto of = [&](const Seen *seen) {
+  auto of = [&](const H264Seen *seen) {
     return seen == nullptr ? 100 : seen->quantizer - quantizer_;
   };
   const H264Macroblock &now = *place.now;
   int32_t changed = quantizer_ - slice_quantizer_;
-  int32_t left = of(left_);
-  int32_t above = of(above_);
-  int32_t before = of(earlier_);
+  int32_t left = of(history_.left());
+  int32_t above = of(history_.above());
+  int32_t before = of(history_.earlier());
   uint32_t after = after_change ? 1 : 0;
   // 1, -1, 2, -2 and so on.
   uint32_t code =
@@ -567,91 +427,8 @@ int32_t H264Model::QuantizerChange(const H264Place &place, bool after_change,
   int32_t range = 52 - least_quantizer_;
   quantizer_ = (quantizer_ + value - least_quantizer_ + 4 * range) % range +
                least_quantizer_;
-  now_->quantizer = quantizer_;
+  history_.now().quantizer = quantizer_;
   return value;
-}
-
-// The block at a place in a macroblock. If it is divided otherwise, only the
-// count is known, of about as large a part.
-H264Model::Neighbour H264Model::LumaOf(const Seen *seen, uint32_t column,
-                                       uint32_t row, bool is_8x8) {
-  if (seen == nullptr || seen->macroblock.type == kH264Samples) return {};
-  size_t block = kBlocks[size_t{row} * 4 + column];
-  size_t quarter = block / 4 * 4;
-  std::span<const uint8_t> all = seen->luma;
-  bool other_is_8x8 = seen->macroblock.has_8x8;
-  if (is_8x8) {
-    std::span<const uint8_t> levels = all.subspan(quarter * 16, 64);
-    return {.levels = other_is_8x8 ? levels : std::span<const uint8_t>(),
-            .count = CountOf(levels)};
-  }
-  if (other_is_8x8) {
-    return {.levels = {},
-            .count = (CountOf(all.subspan(quarter * 16, 64)) + 3) / 4};
-  }
-  std::span<const uint8_t> levels = all.subspan(block * 16, 16);
-  return {.levels = levels, .count = CountOf(levels)};
-}
-
-H264Model::Neighbours H264Model::NeighboursOf(const H264Place &place,
-                                              H264Block kind, uint32_t rows,
-                                              size_t size) const {
-  Neighbours result;
-  uint32_t block = place.block;
-  auto known = [](std::span<const uint8_t> levels) {
-    return Neighbour{.levels = levels, .count = CountOf(levels)};
-  };
-  auto each = [&](auto of) {
-    if (left_ != nullptr) result.left = of(*left_);
-    if (above_ != nullptr) result.above = of(*above_);
-    if (earlier_ != nullptr) result.before = of(*earlier_);
-  };
-  if (kind == H264Block::kLumaDc) {
-    each([&](const Seen &seen) {
-      return seen.macroblock.is_whole_intra() ? known(seen.luma_dc)
-                                              : Neighbour();
-    });
-  } else if (kind == H264Block::kChromaDc) {
-    size_t plane = place.plane - 1;
-    each([&](const Seen &seen) {
-      return known(std::span(seen.chroma_dc[plane]).first(size));
-    });
-    if (plane == 1) {
-      result.other = known(std::span(now_->chroma_dc[0]).first(size));
-    }
-  } else if (kind == H264Block::kChromaAc) {
-    size_t plane = place.plane - 1;
-    auto of = [&](const Seen *seen, uint32_t at, size_t in_plane) {
-      return seen == nullptr ? Neighbour()
-                             : known(std::span(seen->chroma[in_plane])
-                                         .subspan(size_t{at} * 16 + 1, 15));
-    };
-    result.left = block % 2 == 1 ? of(now_, block - 1, plane)
-                                 : of(left_, block + 1, plane);
-    result.above = block >= 2 ? of(now_, block - 2, plane)
-                              : of(above_, rows * 2 - 2 + block, plane);
-    result.before = of(earlier_, block, plane);
-    if (plane == 1) result.other = of(now_, block, 0);
-  } else {
-    bool is_8x8 = kind == H264Block::kLuma8x8;
-    uint32_t step = is_8x8 ? 2 : 1;
-    uint32_t column = kColumns[block];
-    uint32_t row = kRows[block];
-    // The walk's own is not in now_ before the macroblock ends.
-    Seen *now = now_;
-    now->macroblock.has_8x8 = is_8x8;
-    result.left = column > 0 ? LumaOf(now, column - step, row, is_8x8)
-                             : LumaOf(left_, 4 - step, row, is_8x8);
-    result.above = row > 0 ? LumaOf(now, column, row - step, is_8x8)
-                           : LumaOf(above_, column, 4 - step, is_8x8);
-    result.before = LumaOf(earlier_, column, row, is_8x8);
-    if (kind == H264Block::kLumaAc) {
-      for (Neighbour *one : {&result.left, &result.above, &result.before}) {
-        if (!one->levels.empty()) one->levels = one->levels.subspan(1);
-      }
-    }
-  }
-  return result;
 }
 
 bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
@@ -664,7 +441,7 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
   bool is_8x8 = kind == H264Block::kLuma8x8;
   bool is_chroma_dc = kind == H264Block::kChromaDc;
   bool is_dc = is_chroma_dc || kind == H264Block::kLumaDc;
-  Neighbours near = NeighboursOf(place, kind, rows, size);
+  H264History::Neighbours near = history_.NeighboursOf(place, kind, rows, size);
   int32_t left = near.left.count;
   int32_t above = near.above.count;
 
@@ -691,7 +468,7 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
   int32_t blocks = 0;
   if (!is_dc) {
     for (uint32_t i = 0; i < block; ++i) {
-      uint32_t at = plane == 0 ? kRows[i] * 4U + kColumns[i] : i;
+      uint32_t at = plane == 0 ? kH264Rows[i] * 4U + kH264Columns[i] : i;
       blocks += now.has_ac[place.plane] >> at & 1;
     }
   }
@@ -722,7 +499,9 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
     if (!has_any) return false;
   }
 
-  auto last_of = [](const Neighbour &one) { return LastOf(one.levels); };
+  auto last_of = [](const H264History::Neighbour &one) {
+    return LastOf(one.levels);
+  };
   int32_t last_left = last_of(near.left);
   int32_t last_above = last_of(near.above);
   int32_t step = is_8x8 ? 3 : 0;
@@ -848,17 +627,7 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
     levels[y][x] = std::min(level, 15);
   }
 
-  std::span<uint8_t> seen;
-  if (kind == H264Block::kLumaDc) {
-    seen = now_->luma_dc;
-  } else if (is_chroma_dc) {
-    seen = now_->chroma_dc[place.plane - 1];
-  } else {
-    seen = plane == 0 ? std::span<uint8_t>(now_->luma)
-                      : std::span<uint8_t>(now_->chroma[place.plane - 1]);
-    seen = seen.subspan(size_t{block} * 16 + skipped);
-  }
-  std::ranges::transform(values, seen.begin(), Short);
+  history_.Keep(place, kind, values);
   return true;
 }
 

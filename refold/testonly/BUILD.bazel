@@ -6,6 +6,18 @@ package(
     default_visibility = ["//refold:__pkg__"],
 )
 
+cc_library(
+    name = "fake_disc",
+    srcs = ["fake_disc.cc"],
+    hdrs = ["fake_disc.h"],
+    deps = [
+        "//refold:cd_sector",
+        "//refold:cd_sheet",
+        "//refold:chd_track",
+        "@absl//absl/log:check",
+    ],
+)
+
 cc_binary(
     name = "make_members",
     srcs = ["make_members_main.cc"],

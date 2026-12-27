@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "libchdr",
+    srcs = glob([
+        "src/*.c",
+        "src/*.h",
+    ]) + [
+        "deps/lzma-25.01/src/LzmaDec.c",
+        "deps/miniz-3.1.1/miniz.c",
+        "deps/miniz-3.1.1/miniz.h",
+    ],
+    hdrs = glob(["include/libchdr/*.h"]),
+    includes = ["include"],
+    # Its copy of zstd has the names of the real one, so that no program could
+    # link both. The other copies have names of their own.
+    local_defines = ["CHDR_SYSTEM_ZSTD"],
+    # Included, not compiled on their own.
+    textual_hdrs = glob([
+        "deps/lzma-25.01/include/**/*.h",
+        "deps/lzma-25.01/src/real/*.c",
+        "include/dr_libs/*.h",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = ["@zstd"],
+)

@@ -63,4 +63,31 @@ void Crc32::Update(std::span<const uint8_t> data) {
 
 uint32_t Crc32::value() const { return CRC_GET_DIGEST(state_); }
 
+Sha1::Sha1() { Sha1_Init(&state_); }
+
+void Sha1::Update(std::span<const uint8_t> data) {
+  Sha1_Update(&state_, data.data(), data.size());
+}
+
+Sha1Digest Sha1::Finish() {
+  Sha1Digest digest;
+  Sha1_Final(&state_, digest.data());
+  return digest;
+}
+
+Sha1Digest Sha1Of(std::span<const uint8_t> data) {
+  Sha1 sha1;
+  sha1.Update(data);
+  return sha1.Finish();
+}
+
+Sha256Digest Sha256Of(std::span<const uint8_t> data) {
+  CSha256 state;
+  Sha256_Init(&state);
+  Sha256_Update(&state, data.data(), data.size());
+  Sha256Digest digest;
+  Sha256_Final(&state, digest.data());
+  return digest;
+}
+
 }  // namespace refold

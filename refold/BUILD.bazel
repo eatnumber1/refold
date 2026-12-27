@@ -92,6 +92,7 @@ cc_library(
     name = "cd_sector",
     srcs = ["cd_sector.cc"],
     hdrs = ["cd_sector.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
@@ -103,12 +104,73 @@ cc_library(
     name = "cd_sheet",
     srcs = ["cd_sheet.cc"],
     hdrs = ["cd_sheet.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "chd_reader",
+    srcs = ["chd_reader.cc"],
+    hdrs = ["chd_reader.h"],
+    deps = [
+        ":cd_sheet",
+        ":chd_track",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@libchdr",
+    ],
+)
+
+cc_library(
+    name = "chd_track",
+    srcs = ["chd_track.cc"],
+    hdrs = ["chd_track.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":cd_sheet",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "chd_writer",
+    srcs = ["chd_writer.cc"],
+    hdrs = ["chd_writer.h"],
+    deps = [
+        ":byte_source",
+        ":cd_sector",
+        ":cd_sheet",
+        ":chd_track",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@flac",
+        "@lzma_sdk",
+        "@zlib",
     ],
 )
 
@@ -325,6 +387,74 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "chd_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["chd_test.cc"],
+    deps = [
+        ":byte_source",
+        ":cd_sector",
+        ":cd_sheet",
+        ":chd_reader",
+        ":chd_track",
+        ":chd_writer",
+        "//refold/testonly:fake_disc",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+        "@libchdr",
+        "@lzma_sdk",
+    ],
+)
+
+cc_test(
+    name = "chdman_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["chdman_test.cc"],
+    data = ["@mame//:chdman"],
+    env = {"CHDMAN": "$(rootpath @mame//:chdman)"},
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":chd_reader",
+        ":chd_track",
+        ":chd_writer",
+        "//refold/testonly:fake_disc",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock/testonly:process",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "chd_track_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["chd_track_test.cc"],
+    deps = [
+        ":cd_sheet",
+        ":chd_track",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

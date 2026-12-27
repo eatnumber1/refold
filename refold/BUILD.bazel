@@ -716,6 +716,91 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "packing_ways",
+    srcs = ["packing_ways.cc"],
+    hdrs = ["packing_ways.h"],
+    deps = [
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@xz//:lzma",
+        "@zpaq",
+    ],
+)
+
+cc_test(
+    name = "packing_ways_test",
+    size = "small",
+    srcs = ["packing_ways_test.cc"],
+    deps = [
+        ":packing_ways",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "gamecube_files",
+    srcs = ["gamecube_files.cc"],
+    hdrs = ["gamecube_files.h"],
+    deps = [
+        ":gamecube_padding",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "gamecube_files_test",
+    size = "small",
+    srcs = ["gamecube_files_test.cc"],
+    deps = [
+        "//refold/testonly:fake_gamecube",
+        "@absl//absl/strings:str_format",
+        ":gamecube_files",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_binary(
+    name = "measure_packing",
+    srcs = ["measure_packing_main.cc"],
+    deps = [
+        ":clocks",
+        ":file_bytes",
+        ":gamecube_files",
+        ":gcz",
+        ":packing_ways",
+        "//refold/core:bytes",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/flags:flag",
+        "@absl//absl/flags:parse",
+        "@absl//absl/flags:usage",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/synchronization",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@nlohmann_json//:json",
+    ],
+)
+
 cc_binary(
     name = "measure_7z",
     srcs = ["measure_7z_main.cc"],

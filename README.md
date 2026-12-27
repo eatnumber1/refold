@@ -328,6 +328,15 @@ that file system has to have `O_TMPFILE`, and room for the block.
 all of it back, and says every difference from what was recorded
 (`refold/compare_trees.h`), such as an owner that only root may give.
 
+`refold/measure_packing_main.cc` compares ways to pack the files of GameCube discs
+(`refold/packing_ways.h`), for each kind of file by itself. It only reads the discs, and
+its output names neither them nor their files, and has rounded sizes. For a disc, 64 MiB of each kind are
+packed in each way, which takes a few minutes for each kind:
+
+```bash
+bazel run -c opt //refold:measure_packing -- --jobs=4 ISO_OR_GCZ...
+```
+
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that

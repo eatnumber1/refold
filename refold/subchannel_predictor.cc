@@ -94,6 +94,24 @@ SubchannelSector SubchannelPredictor::Predict(SubchannelKind kind) const {
   return sector;
 }
 
+SubchannelKind SubchannelPredictor::KindOf(
+    std::span<const uint8_t, kSubchannelBytes> actual) const {
+  SubchannelKind best = SubchannelKind::kPlace;
+  int most = -1;
+  for (uint8_t i = 0; i < kSubchannelKinds; ++i) {
+    SubchannelKind kind = static_cast<SubchannelKind>(i);
+    SubchannelSector predicted = Predict(kind);
+    int right = 0;
+    for (size_t at = 0; at < kSubchannelBytes; ++at) {
+      if (predicted[at] == actual[at]) ++right;
+    }
+    if (right <= most) continue;
+    most = right;
+    best = kind;
+  }
+  return best;
+}
+
 void SubchannelPredictor::Update(
     std::span<const uint8_t, kSubchannelBytes> actual) {
   int ones = 0;

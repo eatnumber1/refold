@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "refold/core/bytes.h"
 #include "refold/sdk.h"
 #include "refold/subchannel_predictor.h"
+#include "refold/subchannel_sector.h"
 
 namespace refold {
 namespace {
@@ -77,15 +79,6 @@ size_t BlockSize(uint64_t size, uint64_t block) {
                                                            : kBlockBytes);
 }
 
-SubchannelSector Difference(const SubchannelSector &a,
-                            std::span<const uint8_t, kSubchannelBytes> b) {
-  SubchannelSector difference;
-  absl::c_transform(a, b, difference.begin(), [](uint8_t x, uint8_t y) {
-    return static_cast<uint8_t>(x ^ y);
-  });
-  return difference;
-}
-
 // The kinds and the differences.
 Buffer PredictedForm(std::span<const uint8_t> original) {
   size_t sectors = original.size() / kSubchannelBytes;
@@ -95,19 +88,9 @@ Buffer PredictedForm(std::span<const uint8_t> original) {
   for (size_t i = 0; i < sectors; ++i) {
     std::span<const uint8_t, kSubchannelBytes> sector =
         original.subspan(i * kSubchannelBytes).first<kSubchannelBytes>();
-    SubchannelSector best;
-    std::ptrdiff_t most = -1;
-    for (uint8_t kind = 0; kind < kSubchannelKinds; ++kind) {
-      SubchannelSector difference = Difference(
-          predictor.Predict(static_cast<SubchannelKind>(kind)), sector);
-      std::ptrdiff_t zeros = absl::c_count(difference, 0);
-      if (zeros <= most) continue;
-      most = zeros;
-      best = difference;
-      out[i] = kind;
-    }
-    out.insert(out.end(), best.begin(), best.end());
-    predictor.Update(sector);
+    SplitSubchannel split = SplitSubchannelSector(predictor, sector);
+    out[i] = split.kind;
+    out.insert(out.end(), split.difference.begin(), split.difference.end());
   }
   std::span<const uint8_t> rest = original.subspan(sectors * kSubchannelBytes);
   out.insert(out.end(), rest.begin(), rest.end());
@@ -121,14 +104,12 @@ absl::Status Restore(std::span<const uint8_t> form, std::span<uint8_t> out) {
   form = form.subspan(sectors);
   SubchannelPredictor predictor;
   for (uint8_t kind : kinds) {
-    if (kind >= kSubchannelKinds) {
+    std::optional<SubchannelSector> sector = RebuildSubchannelSector(
+        predictor, kind, form.first<kSubchannelBytes>());
+    if (!sector.has_value()) {
       return absl::DataLossError("unknown kind of a sector's subchannel data");
     }
-    SubchannelSector sector =
-        Difference(predictor.Predict(static_cast<SubchannelKind>(kind)),
-                   form.first<kSubchannelBytes>());
-    predictor.Update(sector);
-    absl::c_copy(sector, out.begin());
+    absl::c_copy(*sector, out.begin());
     form = form.subspan(kSubchannelBytes);
     out = out.subspan(kSubchannelBytes);
   }

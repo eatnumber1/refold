@@ -12,10 +12,15 @@
 //   info         the program that wrote it, and the file systems
 //   inode ends   for each inode, a number: where it ends in the inodes
 //   inodes       one after another, from inode 1, the root
-//   entries      for each entry, two numbers: where its name ends in the names,
-//                and its inode. Those of one directory are together, by name.
+//   entries      for each entry, three numbers: where its name ends in the
+//                names, its inode, and its place in the order in which the file
+//                system listed the directory. Those of one directory are
+//                together, by name.
 //   names        one after another
 //   hash         the BLAKE3 of all before it
+//
+// Not recorded: quotas and locks, which are of users and processes, and whether
+// a file system keeps checksums of its own.
 #ifndef REFOLD_CORE_MANIFEST_H_
 #define REFOLD_CORE_MANIFEST_H_
 
@@ -74,7 +79,8 @@ struct Inode {
   uint64_t size = 0;
   // Of 512 bytes, as in st_blocks.
   uint64_t blocks = 0;
-  // All of them: a file may have names outside the tree too.
+  // As the file system says. A file may have names outside the tree too, and
+  // more in it than links, where a directory is mounted at two places.
   uint64_t links = 0;
   TimeStamp modified;
   TimeStamp accessed;
@@ -93,14 +99,18 @@ struct Inode {
   std::vector<Attribute> attributes;
   // Of a symbolic link.
   std::string target;
-  // Of a regular file: its bytes. Without them the file stays where it is, for
-  // `not_kept`.
+  // Of a regular file, which always has it: its bytes. If the store does not
+  // keep them, because the file stays where it is, `not_kept` says why.
   std::optional<ObjectId> content;
   std::string not_kept;
   // Of a regular file with holes: where it has data, in ascending order.
   std::optional<std::vector<Stretch>> data;
-  // Regular files with the same number, not 0, share extents.
+  // Regular files with the same number, not 0, share extents. The groups are
+  // numbered from 1 in the order of their first inodes.
   uint64_t shares = 0;
+  // Of a file with fs-verity, what FS_IOC_MEASURE_VERITY gives: the number of
+  // the algorithm in decimal, ':' and the digest in hexadecimal.
+  std::string verity;
 
   bool operator==(const Inode &) const = default;
 };
@@ -109,6 +119,8 @@ struct Entry {
   // Any bytes but '/' and NUL.
   std::string name;
   uint64_t inode = 0;
+  // In the order in which the file system listed the directory, from 0.
+  uint64_t place = 0;
   bool operator==(const Entry &) const = default;
 };
 
@@ -117,11 +129,16 @@ struct FileSystem {
   uint32_t major = 0;
   uint32_t minor = 0;
   uint64_t type = 0;
+  // As /proc/self/mountinfo names it, and its options there, such as those for
+  // compression. Empty if they were not found.
+  std::string name;
+  std::string options;
   bool operator==(const FileSystem &) const = default;
 };
 
 struct ManifestInfo {
   std::string written_by;
+  // In the order of the first inode of each.
   std::vector<FileSystem> file_systems;
   // What could not be looked for, such as attributes that only root sees.
   std::vector<std::string> not_looked_for;
@@ -136,8 +153,10 @@ struct Tree {
     std::vector<Entry> entries;
   };
   ManifestInfo info;
-  // Inode n is nodes[n - 1]; the root is inode 1. A directory comes after the
-  // one that it is in.
+  // Inode n is nodes[n - 1]; the root is inode 1. The others have the order in
+  // which they are first named by the directories, taken in this same order: so
+  // there is one way to write a tree. A directory that is mounted at two places
+  // is two of them.
   std::vector<Node> nodes;
 };
 
@@ -146,7 +165,8 @@ absl::StatusOr<std::string> EncodeManifest(const Tree &tree);
 
 // Any number of threads may use one at once. kDataLoss from any of them for
 // what EncodeManifest does not write: never a crash, nor a name that leads out
-// of the tree.
+// of the tree. Only CheckWhole finds a directory that is in itself: whoever
+// walks the tree has to call that first.
 class Manifest {
  public:
   static constexpr uint64_t kRoot = 1;
@@ -180,24 +200,29 @@ class Manifest {
   explicit Manifest(std::shared_ptr<const Bytes> bytes)
       : bytes_(std::move(bytes)) {}
 
+  // One of the parts that lie one after another, whose ends are elsewhere.
+  struct Parts {
+    // Where the number is that says where the first one ends, and how far the
+    // next number is.
+    uint64_t ends = 0;
+    uint64_t step = 0;
+    uint64_t begin = 0;
+    uint64_t size = 0;
+    uint64_t largest = 0;
+  };
+
   absl::StatusOr<std::string> Read(uint64_t offset, uint64_t size) const;
-  // The stretch of a part whose end the numbers at `ends`, `step` bytes apart,
-  // give: from the end of the one before to its own.
-  absl::StatusOr<std::string> ReadPart(uint64_t ends, uint64_t step,
-                                       uint64_t index, uint64_t parts,
-                                       uint64_t parts_size) const;
+  absl::StatusOr<Stretch> FindPart(const Parts &parts, uint64_t index) const;
+  absl::StatusOr<std::string> ReadPart(const Parts &parts,
+                                       uint64_t index) const;
 
   std::shared_ptr<const Bytes> bytes_;
   ManifestInfo info_;
   uint64_t inodes_ = 0;
   uint64_t entries_ = 0;
-  uint64_t inodes_size_ = 0;
-  uint64_t names_size_ = 0;
-  // Where each part begins.
-  uint64_t inode_ends_at_ = 0;
-  uint64_t inodes_at_ = 0;
+  Parts inode_parts_;
+  Parts name_parts_;
   uint64_t entries_at_ = 0;
-  uint64_t names_at_ = 0;
   uint64_t hash_at_ = 0;
 };
 

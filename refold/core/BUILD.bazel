@@ -51,6 +51,7 @@ cc_library(
         ":recipe",
         "//refold:hash",
         "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_set",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -152,6 +153,7 @@ cc_test(
     srcs = ["manifest_test.cc"],
     deps = [
         ":bytes",
+        ":encoding",
         ":manifest",
         ":recipe",
         "//refold:hash",
@@ -172,8 +174,10 @@ cc_test(
     srcs = ["recipe_test.cc"],
     deps = [
         ":recipe",
+        "//refold:hash",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
         "@googletest//:gtest_main",
     ],
 )

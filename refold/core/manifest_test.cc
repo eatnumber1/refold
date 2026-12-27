@@ -22,6 +22,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/hash.h"
@@ -63,7 +64,6 @@ Inode FullFile() {
   inode.accessed = {.seconds = 6, .nanoseconds = 1};
   inode.changed = {.seconds = 7, .nanoseconds = 2};
   inode.born = {.seconds = 8, .nanoseconds = 3};
-  inode.file_system = 1;
   inode.number = UINT64_MAX;
   inode.flags = 0x80000;
   inode.extended_flags = ExtendedFlags{
@@ -72,12 +72,24 @@ Inode FullFile() {
                       {.name = "user.empty", .value = ""}};
   inode.content = ObjectId{.hash = {1, 2, 3}};
   inode.data = {{.offset = 0, .size = 4096}, {.offset = 8192, .size = 1}};
-  inode.shares = 9;
+  inode.shares = 1;
+  inode.verity = "1:00ff";
   return inode;
 }
 
 // a, a file; b, a directory with a second name of a, a device and a link.
+// Then one of each other type, of which the socket is on another file system.
 Tree SomeTree() {
+  auto of_type = [](uint32_t type) {
+    Inode inode;
+    inode.mode = type | 0600;
+    inode.links = 1;
+    return inode;
+  };
+  Inode disk = of_type(S_IFBLK);
+  disk.major = 8;
+  Inode socket = of_type(S_IFSOCK);
+  socket.file_system = 1;
   Inode device;
   device.mode = S_IFCHR | 0600;
   device.links = 1;
@@ -88,24 +100,38 @@ Tree SomeTree() {
   link.links = 1;
   link.target = "../\xFF";
   Inode loose = File();
-  loose.content = std::nullopt;
+  loose.shares = 1;
   loose.not_kept = "it is to stay";
   return {.info = {.written_by = "test",
-                   .file_systems = {{.major = 8, .minor = 1, .type = 0xEF53},
-                                    {.major = 0, .minor = 40, .type = 2}},
+                   .file_systems = {{.major = 8,
+                                     .minor = 1,
+                                     .type = 0xEF53,
+                                     .name = "ext4",
+                                     .options = "rw"},
+                                    {.major = 0,
+                                     .minor = 40,
+                                     .type = 2,
+                                     .name = "",
+                                     .options = ""}},
                    .not_looked_for = {"trusted attributes"}},
           .nodes = {{.inode = Directory(),
-                     .entries = {{.name = "a", .inode = 2},
-                                 {.name = "b", .inode = 3}}},
+                     .entries = {{.name = "a", .inode = 2, .place = 1},
+                                 {.name = "b", .inode = 3, .place = 0}}},
                     {.inode = FullFile(), .entries = {}},
                     {.inode = Directory(),
-                     .entries = {{.name = "\x01", .inode = 4},
-                                 {.name = "a again", .inode = 2},
-                                 {.name = "loose", .inode = 6},
-                                 {.name = "\xFE\xFF", .inode = 5}}},
+                     .entries = {{.name = "\x01", .inode = 4, .place = 6},
+                                 {.name = "a again", .inode = 2, .place = 5},
+                                 {.name = "disk", .inode = 5, .place = 4},
+                                 {.name = "fifo", .inode = 6, .place = 3},
+                                 {.name = "loose", .inode = 7, .place = 2},
+                                 {.name = "socket", .inode = 8, .place = 1},
+                                 {.name = "\xFE\xFF", .inode = 9}}},
                     {.inode = device, .entries = {}},
-                    {.inode = link, .entries = {}},
-                    {.inode = loose, .entries = {}}}};
+                    {.inode = disk, .entries = {}},
+                    {.inode = of_type(S_IFIFO), .entries = {}},
+                    {.inode = loose, .entries = {}},
+                    {.inode = socket, .entries = {}},
+                    {.inode = link, .entries = {}}}};
 }
 
 TEST(ManifestTest, GivesBackEveryFieldOfEveryInode) {
@@ -135,7 +161,7 @@ TEST(ManifestTest, GivesBackEveryFieldOfEveryInode) {
     }
   }
   EXPECT_THAT(manifest->Get(0), StatusIs(absl::StatusCode::kNotFound));
-  EXPECT_THAT(manifest->Get(7), StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(manifest->Get(10), StatusIs(absl::StatusCode::kNotFound));
 }
 
 // How many bytes are read.
@@ -161,7 +187,9 @@ TEST(ManifestTest, FindsANameInALargeDirectoryWithFewReads) {
                .nodes = {{.inode = Directory(), .entries = {}}}};
   for (uint64_t i = 0; i < 20'000; ++i) {
     tree.nodes.front().entries.push_back(
-        {.name = absl::StrCat("file ", 100'000 + i), .inode = i + 2});
+        {.name = absl::StrCat("file ", 100'000 + i),
+         .inode = i + 2,
+         .place = i});
     tree.nodes.push_back({.inode = File(), .entries = {}});
   }
   ASSERT_OK_AND_ASSIGN(std::string bytes, EncodeManifest(tree));
@@ -172,6 +200,36 @@ TEST(ManifestTest, FindsANameInALargeDirectoryWithFewReads) {
   ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
   EXPECT_THAT(manifest->Find(root, "file 112345"), IsOkAndHolds(12'347));
   EXPECT_LT(read, 2'000);
+}
+
+TEST(ManifestTest, TakesMoreNamesThanLinks) {
+  // As a directory that is mounted at two places gives.
+  Tree tree = SomeTree();
+  tree.nodes[1].inode.links = 0;
+  EXPECT_THAT(EncodeManifest(tree), IsOk());
+}
+
+std::string HashOf(std::string_view bytes) {
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(bytes));
+  return ObjectId{.hash = hash.Digest()}.Hex();
+}
+
+TEST(ManifestTest, ItsFormStaysAsItIs) {
+  // If this fails, the change needs a new number in the magic, and the code has
+  // to read the old form too.
+  ASSERT_OK_AND_ASSIGN(std::string bytes, EncodeManifest(SomeTree()));
+  EXPECT_EQ(HashOf(bytes),
+            "5bd19415be842037a409f1b60b2e86a44985169e5584e50ec96a6301785601bc");
+}
+
+// The same bytes with a right hash.
+std::string Rehashed(std::string bytes) {
+  bytes.resize(bytes.size() - 32);
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(bytes));
+  for (uint8_t byte : hash.Digest()) bytes.push_back(static_cast<char>(byte));
+  return bytes;
 }
 
 TEST(ManifestTest, DoesNotWriteATreeThatIsNone) {
@@ -194,7 +252,7 @@ TEST(ManifestTest, DoesNotWriteATreeThatIsNone) {
              tree.nodes[0].entries[1].name = std::string("b\0c", 3);
            }},
           {"an entry of nothing",
-           [](Tree &tree) { tree.nodes[2].entries[0].inode = 7; }},
+           [](Tree &tree) { tree.nodes[2].entries[0].inode = 10; }},
           {"the root in itself",
            [](Tree &tree) { tree.nodes[2].entries[0].inode = 1; }},
           {"an inode without a name",
@@ -206,19 +264,71 @@ TEST(ManifestTest, DoesNotWriteATreeThatIsNone) {
              tree.nodes[0].entries.pop_back();
              tree.nodes[2].entries[0].inode = 3;
            }},
-          {"more names than links",
-           [](Tree &tree) { tree.nodes[1].inode.links = 1; }},
+          {"inodes not in the order of their names",
+           [](Tree &tree) {
+             std::swap(tree.nodes[2].entries[2].inode,
+                       tree.nodes[2].entries[3].inode);
+           }},
+          {"a long name",
+           [](Tree &tree) {
+             tree.nodes[0].entries[1].name = std::string(4097, 'b');
+           }},
+          {"an empty name",
+           [](Tree &tree) { tree.nodes[0].entries[0].name = ""; }},
+          {"a mode of more bits",
+           [](Tree &tree) { tree.nodes[1].inode.mode |= 0x10000; }},
+          {"a map on what is no file",
+           [](Tree &tree) {
+             tree.nodes[5].inode.data = std::vector<Stretch>();
+             tree.nodes[5].inode.size = 1;
+           }},
+          {"a target of what is no link",
+           [](Tree &tree) { tree.nodes[1].inode.target = "a"; }},
+          {"the number of what is no device",
+           [](Tree &tree) { tree.nodes[1].inode.minor = 1; }},
+          {"a file that shares with none",
+           [](Tree &tree) { tree.nodes[6].inode.shares = 0; }},
+          {"a group that is not the next",
+           [](Tree &tree) {
+             tree.nodes[1].inode.shares = 2;
+             tree.nodes[6].inode.shares = 2;
+           }},
+          {"a file system of nothing",
+           [](Tree &tree) { tree.nodes[7].inode.file_system = 0; }},
+          {"file systems in another order",
+           [](Tree &tree) { tree.nodes[0].inode.file_system = 1; }},
+          {"a wrong time of birth",
+           [](Tree &tree) {
+             tree.nodes[1].inode.born->nanoseconds = 1'000'000'000;
+           }},
+          {"an attribute twice",
+           [](Tree &tree) {
+             tree.nodes[1].inode.attributes[1].name = "security.x";
+           }},
+          {"an attribute without a name",
+           [](Tree &tree) { tree.nodes[1].inode.attributes[0].name = ""; }},
+          {"a map without holes",
+           [](Tree &tree) {
+             tree.nodes[1].inode.data = {
+                 {.offset = 0, .size = tree.nodes[1].inode.size}};
+           }},
+          {"a map of an empty file",
+           [](Tree &tree) {
+             tree.nodes[6].inode.data = std::vector<Stretch>();
+           }},
           {"entries of a file",
            [](Tree &tree) {
-             tree.nodes[1].entries = {{.name = "x", .inode = 2}};
+             tree.nodes[1].entries = {{.name = "x", .inode = 3}};
            }},
           {"no type", [](Tree &tree) { tree.nodes[1].inode.mode = 0644; }},
-          {"neither content nor a reason",
+          {"no content",
            [](Tree &tree) { tree.nodes[1].inode.content = std::nullopt; }},
           {"content of a directory",
            [](Tree &tree) { tree.nodes[2].inode.content = ObjectId(); }},
+          {"a directory that is not kept",
+           [](Tree &tree) { tree.nodes[2].inode.not_kept = "x"; }},
           {"a link to nowhere",
-           [](Tree &tree) { tree.nodes[4].inode.target = ""; }},
+           [](Tree &tree) { tree.nodes[8].inode.target = ""; }},
           {"another file system",
            [](Tree &tree) { tree.nodes[1].inode.file_system = 2; }},
           {"data beyond the end",
@@ -284,10 +394,50 @@ TEST(ManifestTest, FindsAnyChangedByteAndSurvivesIt) {
   }
 }
 
+TEST(ManifestTest, ReadsNoMoreThanANameForAName) {
+  ASSERT_OK_AND_ASSIGN(std::string bytes, EncodeManifest(SomeTree()));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
+                       Manifest::Open(InMemory(bytes)));
+  ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
+  // The names are made far longer, and the first one is to have all of that.
+  constexpr uint64_t kMore = 1 << 20;
+  constexpr size_t kNamesSizeAt = 18 + 2 * 8;
+  constexpr size_t kEntries = 9 * 24;
+  size_t names = bytes.find("ab\x01");
+  ASSERT_NE(names, std::string::npos);
+  auto add = [&](size_t at) {
+    Decoder decoder = {.left = std::string_view(bytes).substr(at)};
+    std::string number;
+    AppendNumber(number, decoder.Number() + kMore);
+    bytes.replace(at, number.size(), number);
+  };
+  bytes.insert(bytes.size() - 32, std::string(kMore, 'x'));
+  add(kNamesSizeAt);
+  add(names - kEntries);
+  uint64_t read = 0;
+  ASSERT_OK_AND_ASSIGN(manifest, Manifest::Open(std::make_shared<Metered>(
+                                     Rehashed(bytes), read)));
+  EXPECT_THAT(manifest->GetEntry(root, 0),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_LT(read, 1'000);
+}
+
+TEST(ManifestTest, FindsBytesOfNothing) {
+  ASSERT_OK_AND_ASSIGN(std::string bytes, EncodeManifest(SomeTree()));
+  bytes.insert(bytes.size() - 32, "x");
+  ++bytes[18 + 2 * 8];
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
+                       Manifest::Open(InMemory(Rehashed(bytes))));
+  EXPECT_THAT(manifest->CheckWhole(),
+              StatusIs(absl::StatusCode::kDataLoss,
+                       testing::HasSubstr("bytes of nothing")));
+}
+
 TEST(ManifestTest, FindsAMissingEnd) {
   ASSERT_OK_AND_ASSIGN(std::string bytes, EncodeManifest(SomeTree()));
   for (size_t size = 0; size < bytes.size(); ++size) {
-    EXPECT_THAT(Manifest::Open(InMemory(bytes.substr(0, size))), Not(IsOk()));
+    EXPECT_THAT(Manifest::Open(InMemory(bytes.substr(0, size))),
+                StatusIs(absl::StatusCode::kDataLoss));
   }
   EXPECT_THAT(Manifest::Open(InMemory(bytes + "x")),
               StatusIs(absl::StatusCode::kDataLoss));
@@ -299,12 +449,8 @@ TEST(ManifestTest, ATreeThatIsNoneIsRefusedWithARightHashToo) {
   size_t name = bytes.find("loose");
   ASSERT_NE(name, std::string::npos);
   bytes[name] = 'Z';
-  bytes.resize(bytes.size() - 32);
-  Blake3 hash;
-  hash.Update(bedrock::BlobOf(bytes));
-  for (uint8_t byte : hash.Digest()) bytes.push_back(static_cast<char>(byte));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
-                       Manifest::Open(InMemory(bytes)));
+                       Manifest::Open(InMemory(Rehashed(bytes))));
   EXPECT_THAT(manifest->CheckWhole(),
               StatusIs(absl::StatusCode::kDataLoss,
                        testing::HasSubstr("not in its place")));

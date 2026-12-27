@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -32,11 +33,15 @@ namespace {
 constexpr std::string_view kMagic = "refold manifest 1\n";
 constexpr uint64_t kNumber = 8;
 constexpr uint64_t kHeader = 5 * kNumber;
-constexpr uint64_t kEntry = 2 * kNumber;
+constexpr uint64_t kEntry = 3 * kNumber;
 constexpr uint64_t kHash = 32;
 constexpr size_t kBlock = size_t{1} << 20;
 // No file system has longer names.
 constexpr uint64_t kLongestName = 4096;
+// Of an inode and of the info. An inode is large only by its map of holes: this
+// is one of 16 million. A damaged size must not take all of the memory.
+constexpr uint64_t kLargestRecord = uint64_t{1} << 28;
+constexpr uint32_t kModeBits = S_IFMT | 07777;
 
 absl::Status Damaged(std::string_view what) {
   return absl::DataLossError(absl::StrCat("A manifest is damaged: ", what));
@@ -91,6 +96,8 @@ std::string EncodeInfo(const ManifestInfo &info) {
     AppendNumber(out, file_system.major);
     AppendNumber(out, file_system.minor);
     AppendNumber(out, file_system.type);
+    AppendText(out, file_system.name);
+    AppendText(out, file_system.options);
   });
   AppendList(out, info.not_looked_for,
              [&](const std::string &what) { AppendText(out, what); });
@@ -106,6 +113,8 @@ std::optional<ManifestInfo> DecodeInfo(std::string_view bytes) {
     file_system.major = decoder.Number32();
     file_system.minor = decoder.Number32();
     file_system.type = decoder.Number();
+    file_system.name = decoder.Text();
+    file_system.options = decoder.Text();
     return file_system;
   });
   TakeList(decoder, info.not_looked_for,
@@ -159,48 +168,64 @@ std::string EncodeInode(const Inode &inode, uint64_t first_entry,
     });
   });
   AppendNumber(out, inode.shares);
+  AppendText(out, inode.verity);
   return out;
 }
 
-// Whether `data` ascends without touching itself and ends within the file.
+// Whether it ascends, leaves a hole somewhere, and ends within the file.
 bool IsMap(const std::vector<Stretch> &data, uint64_t size) {
   uint64_t end = 0;
-  bool first = true;
+  bool has_hole = false;
   for (const Stretch &stretch : data) {
     if (stretch.size == 0 || stretch.offset > size ||
-        stretch.size > size - stretch.offset ||
-        (!first && stretch.offset <= end)) {
+        stretch.size > size - stretch.offset || stretch.offset < end ||
+        (stretch.offset == end && end != 0)) {
       return false;
     }
+    has_hole = has_hole || stretch.offset != end;
     end = stretch.offset + stretch.size;
-    first = false;
+  }
+  return has_hole || end != size;
+}
+
+bool AreAttributes(const std::vector<Attribute> &attributes) {
+  std::string_view before;
+  for (const Attribute &attribute : attributes) {
+    if (attribute.name <= before ||
+        attribute.name.find('\0') != std::string::npos) {
+      return false;
+    }
+    before = attribute.name;
   }
   return true;
 }
 
-// Whether everything in it fits its type.
+// Whether it is what a file system can have, written in the one way.
 bool IsSound(const Inode &inode, const ManifestInfo &info) {
   bool is_file = S_ISREG(inode.mode);
+  bool is_device = S_ISCHR(inode.mode) || S_ISBLK(inode.mode);
   constexpr uint32_t kNanoseconds = 1'000'000'000;
   auto is_time = [](const TimeStamp &time) {
     return time.nanoseconds < kNanoseconds;
   };
-  return (is_file || S_ISDIR(inode.mode) || S_ISLNK(inode.mode) ||
-          S_ISCHR(inode.mode) || S_ISBLK(inode.mode) || S_ISFIFO(inode.mode) ||
-          S_ISSOCK(inode.mode)) &&
-         is_time(inode.modified) && is_time(inode.accessed) &&
-         is_time(inode.changed) && is_time(inode.born.value_or(TimeStamp())) &&
-         inode.file_system < info.file_systems.size() &&
-         absl::c_is_sorted(
-             inode.attributes,
-             [](const Attribute &a, const Attribute &b) {
-               return a.name < b.name;
-             }) &&
-         S_ISLNK(inode.mode) == !inode.target.empty() &&
-         (is_file ? inode.content.has_value() == inode.not_kept.empty()
-                  : !inode.content.has_value() && inode.not_kept.empty()) &&
-         (!inode.data.has_value() ||
-          (is_file && IsMap(*inode.data, inode.size)));
+  if ((inode.mode & ~kModeBits) != 0 ||
+      !(is_file || is_device || S_ISDIR(inode.mode) || S_ISLNK(inode.mode) ||
+        S_ISFIFO(inode.mode) || S_ISSOCK(inode.mode)) ||
+      !is_time(inode.modified) || !is_time(inode.accessed) ||
+      !is_time(inode.changed) || !is_time(inode.born.value_or(TimeStamp())) ||
+      inode.file_system >= info.file_systems.size() ||
+      !AreAttributes(inode.attributes) ||
+      S_ISLNK(inode.mode) != !inode.target.empty() ||
+      inode.target.find('\0') != std::string::npos ||
+      (!is_device && (inode.major != 0 || inode.minor != 0)) ||
+      is_file != inode.content.has_value()) {
+    return false;
+  }
+  if (!is_file) {
+    return inode.not_kept.empty() && !inode.data.has_value() &&
+           inode.shares == 0 && inode.verity.empty();
+  }
+  return !inode.data.has_value() || IsMap(*inode.data, inode.size);
 }
 
 std::optional<Manifest::Found> DecodeInode(std::string_view bytes) {
@@ -258,88 +283,104 @@ std::optional<Manifest::Found> DecodeInode(std::string_view bytes) {
     return data;
   });
   inode.shares = decoder.Number();
+  inode.verity = decoder.Text();
   if (!decoder.ok || !decoder.left.empty()) return std::nullopt;
   return found;
 }
 
-// The checks of a whole tree, node by node.
+// The checks of a whole tree, for which each inode and then its entries are
+// given in their order.
 class TreeCheck {
  public:
   TreeCheck(const ManifestInfo &info, uint64_t inodes)
-      : info_(info), names_(static_cast<size_t>(inodes)) {
-    if (!names_.empty()) names_.front() = 1;
-  }
+      : info_(info), inodes_(inodes) {}
 
-  absl::Status Add(uint64_t number, const Inode &inode) {
-    if (!IsSound(inode, info_)) return Wrong(number, "it contradicts itself");
-    if (number == Manifest::kRoot && !S_ISDIR(inode.mode)) {
-      return Wrong(number, "the root is no directory");
+  absl::Status Add(const Inode &inode) {
+    ++number_;
+    if (!IsSound(inode, info_)) return Wrong("it contradicts itself");
+    if (number_ == Manifest::kRoot && !S_ISDIR(inode.mode)) {
+      return Wrong("the root is no directory");
+    }
+    if (number_ > named_) return Wrong("it has no name before it");
+    if (S_ISDIR(inode.mode) && named_again_.contains(number_)) {
+      return Wrong("it is a directory with two names");
     }
     is_directory_.push_back(S_ISDIR(inode.mode));
-    links_.push_back(inode.links);
+    if (inode.file_system > file_systems_) {
+      return Wrong("its file system is not the next one");
+    }
+    if (inode.file_system == file_systems_) ++file_systems_;
+    if (inode.shares > sharing_.size() + 1) {
+      return Wrong("its group of shared extents is not the next one");
+    }
+    if (inode.shares == sharing_.size() + 1) sharing_.push_back(0);
+    if (inode.shares != 0) ++sharing_[static_cast<size_t>(inode.shares - 1)];
+    before_.clear();
     return absl::OkStatus();
   }
-  // Those of one directory in their order.
-  absl::Status AddEntry(uint64_t directory, const Entry &entry,
-                        const std::string &before) {
-    if (!IsName(entry.name) || entry.name <= before) {
-      return Wrong(directory, "a name in it is wrong or not in its place");
+  // Of the inode before.
+  absl::Status AddEntry(const Entry &entry) {
+    if (!is_directory_.back()) {
+      return Wrong("it has entries and is no directory");
     }
-    if (entry.inode <= Manifest::kRoot || entry.inode > names_.size()) {
-      return Wrong(directory, "a name in it is of nothing");
+    if (!IsName(entry.name) || entry.name <= before_) {
+      return Wrong("a name in it is wrong or not in its place");
     }
-    ++names_[static_cast<size_t>(entry.inode - 1)];
-    edges_.push_back({.directory = directory, .inode = entry.inode});
+    before_ = entry.name;
+    if (entry.inode <= Manifest::kRoot || entry.inode > inodes_ ||
+        entry.inode > named_ + 1) {
+      return Wrong("a name in it is not of the next inode, nor one before it");
+    }
+    if (entry.inode == named_ + 1) {
+      ++named_;
+      return absl::OkStatus();
+    }
+    // With one name each, given by one before it, every directory is below the
+    // root.
+    named_again_.insert(entry.inode);
+    if (entry.inode <= number_ &&
+        is_directory_[static_cast<size_t>(entry.inode - 1)]) {
+      return Wrong("a directory in it has another name");
+    }
     return absl::OkStatus();
   }
   absl::Status Finish() const {
-    if (names_.empty()) return Damaged("it has no root");
-    for (size_t i = 0; i < names_.size(); ++i) {
-      if (names_[i] == 0) return Wrong(i + 1, "it has no name");
-      if (names_[i] > (is_directory_[i] ? 1 : links_[i])) {
-        return Wrong(i + 1, "it has more names than links");
-      }
+    if (number_ == 0) return Damaged("it has no root");
+    if (named_ != inodes_) return Damaged("an inode has no name");
+    if (file_systems_ != info_.file_systems.size()) {
+      return Damaged("a file system has no inodes");
     }
-    // With one name each, and that in a directory before it, every directory
-    // is below the root.
-    for (const Edge &edge : edges_) {
-      if (is_directory_[static_cast<size_t>(edge.inode - 1)] &&
-          edge.inode <= edge.directory) {
-        return Wrong(edge.inode, "it comes before the directory it is in");
-      }
+    if (absl::c_linear_search(sharing_, 1)) {
+      return Damaged("a file shares extents with none");
     }
     return absl::OkStatus();
   }
 
  private:
-  struct Edge {
-    uint64_t directory;
-    uint64_t inode;
-  };
-  static absl::Status Wrong(uint64_t inode, std::string_view what) {
-    return Damaged(absl::StrCat("inode ", inode, ": ", what));
+  absl::Status Wrong(std::string_view what) const {
+    return Damaged(absl::StrCat("inode ", number_, ": ", what));
   }
 
   const ManifestInfo &info_;
-  std::vector<uint64_t> names_;
+  uint64_t inodes_;
+  // The inode that was added last.
+  uint64_t number_ = 0;
+  // How many have a name. They are named in their order.
+  uint64_t named_ = Manifest::kRoot;
+  absl::flat_hash_set<uint64_t> named_again_;
   std::vector<bool> is_directory_;
-  std::vector<uint64_t> links_;
-  std::vector<Edge> edges_;
+  std::string before_;
+  uint64_t file_systems_ = 0;
+  // How many files are in each group.
+  std::vector<uint64_t> sharing_;
 };
 
 absl::Status CheckTree(const Tree &tree) {
   TreeCheck check(tree.info, tree.nodes.size());
-  uint64_t number = 0;
   for (const Tree::Node &node : tree.nodes) {
-    ++number;
-    RETURN_IF_ERROR(check.Add(number, node.inode));
-    if (!node.entries.empty() && !S_ISDIR(node.inode.mode)) {
-      return Damaged("what is no directory has entries");
-    }
-    std::string before;
+    RETURN_IF_ERROR(check.Add(node.inode));
     for (const Entry &entry : node.entries) {
-      RETURN_IF_ERROR(check.AddEntry(number, entry, before));
-      before = entry.name;
+      RETURN_IF_ERROR(check.AddEntry(entry));
     }
   }
   return check.Finish();
@@ -356,18 +397,26 @@ absl::StatusOr<std::string> EncodeManifest(const Tree &tree) {
     return absl::InvalidArgumentError(status.message());
   }
   std::string info = EncodeInfo(tree.info);
+  if (info.size() > kLargestRecord) {
+    return absl::InvalidArgumentError("The info is too large for a manifest");
+  }
   std::string inode_ends;
   std::string inodes;
   std::string entries;
   std::string names;
   for (const Tree::Node &node : tree.nodes) {
-    inodes +=
+    std::string inode =
         EncodeInode(node.inode, entries.size() / kEntry, node.entries.size());
+    if (inode.size() > kLargestRecord) {
+      return absl::InvalidArgumentError("An inode is too large for a manifest");
+    }
+    inodes += inode;
     AppendNumber(inode_ends, inodes.size());
     for (const Entry &entry : node.entries) {
       names += entry.name;
       AppendNumber(entries, names.size());
       AppendNumber(entries, entry.inode);
+      AppendNumber(entries, entry.place);
     }
   }
   std::string out(kMagic);
@@ -396,17 +445,23 @@ absl::StatusOr<std::unique_ptr<Manifest>> Manifest::Open(
     std::shared_ptr<const Bytes> bytes) {
   auto manifest = std::unique_ptr<Manifest>(new Manifest(std::move(bytes)));
   if (manifest->bytes_->size() < kMagic.size() + kHeader) {
-    return absl::InvalidArgumentError("This is no manifest");
+    return Damaged("its first bytes are not those of one");
   }
   ASSIGN_OR_RETURN(std::string header,
                    manifest->Read(0, kMagic.size() + kHeader));
   Decoder decoder = {.left = header};
   if (decoder.Bytes(kMagic.size()) != kMagic) {
-    return absl::InvalidArgumentError("This is no manifest");
+    return Damaged("its first bytes are not those of one");
   }
   uint64_t info_size = decoder.Number();
-  manifest->inodes_size_ = decoder.Number();
-  manifest->names_size_ = decoder.Number();
+  Parts &inodes = manifest->inode_parts_;
+  Parts &names = manifest->name_parts_;
+  inodes.step = kNumber;
+  inodes.size = decoder.Number();
+  inodes.largest = kLargestRecord;
+  names.step = kEntry;
+  names.size = decoder.Number();
+  names.largest = kLongestName;
   manifest->inodes_ = decoder.Number();
   manifest->entries_ = decoder.Number();
 
@@ -421,14 +476,15 @@ absl::StatusOr<std::unique_ptr<Manifest>> Manifest::Open(
     return true;
   };
   uint64_t info_at = 0;
-  if (!take(info_size, 1, info_at) ||
-      !take(manifest->inodes_, kNumber, manifest->inode_ends_at_) ||
-      !take(manifest->inodes_size_, 1, manifest->inodes_at_) ||
+  if (info_size > kLargestRecord || !take(info_size, 1, info_at) ||
+      !take(manifest->inodes_, kNumber, inodes.ends) ||
+      !take(inodes.size, 1, inodes.begin) ||
       !take(manifest->entries_, kEntry, manifest->entries_at_) ||
-      !take(manifest->names_size_, 1, manifest->names_at_) ||
+      !take(names.size, 1, names.begin) ||
       !take(kHash, 1, manifest->hash_at_) || left != 0) {
     return Damaged("its parts do not make up its size");
   }
+  names.ends = manifest->entries_at_;
   ASSIGN_OR_RETURN(std::string info, manifest->Read(info_at, info_size));
   std::optional<ManifestInfo> decoded = DecodeInfo(info);
   if (!decoded.has_value()) return Damaged("its beginning");
@@ -436,33 +492,39 @@ absl::StatusOr<std::unique_ptr<Manifest>> Manifest::Open(
   return manifest;
 }
 
-absl::StatusOr<std::string> Manifest::ReadPart(uint64_t ends, uint64_t step,
-                                               uint64_t index, uint64_t parts,
-                                               uint64_t parts_size) const {
+absl::StatusOr<Stretch> Manifest::FindPart(const Parts &parts,
+                                           uint64_t index) const {
   uint64_t begin = 0;
   uint64_t end = 0;
   if (index == 0) {
-    ASSIGN_OR_RETURN(std::string bytes, Read(ends, kNumber));
+    ASSIGN_OR_RETURN(std::string bytes, Read(parts.ends, kNumber));
     end = Decoder{.left = bytes}.Number();
   } else {
-    ASSIGN_OR_RETURN(std::string bytes,
-                     Read(ends + (index - 1) * step, step + kNumber));
+    ASSIGN_OR_RETURN(
+        std::string bytes,
+        Read(parts.ends + (index - 1) * parts.step, parts.step + kNumber));
     begin = Decoder{.left = bytes}.Number();
-    end = Decoder{.left =
-                      std::string_view(bytes).substr(static_cast<size_t>(step))}
+    end = Decoder{.left = std::string_view(bytes).substr(
+                      static_cast<size_t>(parts.step))}
               .Number();
   }
-  if (begin > end || end > parts_size) return Damaged("the end of a part");
-  return Read(parts + begin, end - begin);
+  if (begin > end || end > parts.size || end - begin > parts.largest) {
+    return Damaged("the end of a part");
+  }
+  return Stretch{.offset = begin, .size = end - begin};
+}
+
+absl::StatusOr<std::string> Manifest::ReadPart(const Parts &parts,
+                                               uint64_t index) const {
+  ASSIGN_OR_RETURN(Stretch part, FindPart(parts, index));
+  return Read(parts.begin + part.offset, part.size);
 }
 
 absl::StatusOr<Manifest::Found> Manifest::Get(uint64_t inode) const {
   if (inode < kRoot || inode > inodes_) {
     return absl::NotFoundError(absl::StrCat("There is no inode ", inode));
   }
-  ASSIGN_OR_RETURN(
-      std::string bytes,
-      ReadPart(inode_ends_at_, kNumber, inode - 1, inodes_at_, inodes_size_));
+  ASSIGN_OR_RETURN(std::string bytes, ReadPart(inode_parts_, inode - 1));
   std::optional<Found> found = DecodeInode(bytes);
   if (!found.has_value() || !IsSound(found->inode, info_) ||
       found->first_entry > entries_ ||
@@ -480,11 +542,12 @@ absl::StatusOr<Entry> Manifest::GetEntry(const Found &directory,
   }
   uint64_t at = directory.first_entry + index;
   Entry entry;
-  ASSIGN_OR_RETURN(entry.name,
-                   ReadPart(entries_at_, kEntry, at, names_at_, names_size_));
-  ASSIGN_OR_RETURN(std::string inode,
-                   Read(entries_at_ + at * kEntry + kNumber, kNumber));
-  entry.inode = Decoder{.left = inode}.Number();
+  ASSIGN_OR_RETURN(entry.name, ReadPart(name_parts_, at));
+  ASSIGN_OR_RETURN(std::string numbers,
+                   Read(entries_at_ + at * kEntry + kNumber, 2 * kNumber));
+  Decoder decoder = {.left = numbers};
+  entry.inode = decoder.Number();
+  entry.place = decoder.Number();
   if (!IsName(entry.name) || entry.inode <= kRoot || entry.inode > inodes_) {
     return Damaged("an entry of a directory");
   }
@@ -521,18 +584,27 @@ absl::Status Manifest::CheckWhole() const {
   ASSIGN_OR_RETURN(std::string recorded, Read(hash_at_, kHash));
   if (recorded != TextOf(hash.Digest())) return Damaged("its hash is wrong");
 
+  // No part may have an end that belongs to nothing.
+  auto is_used_up = [&](const Parts &parts,
+                        uint64_t count) -> absl::StatusOr<bool> {
+    if (count == 0) return parts.size == 0;
+    ASSIGN_OR_RETURN(Stretch last, FindPart(parts, count - 1));
+    return last.offset + last.size == parts.size;
+  };
+  ASSIGN_OR_RETURN(bool inodes_used, is_used_up(inode_parts_, inodes_));
+  ASSIGN_OR_RETURN(bool names_used, is_used_up(name_parts_, entries_));
+  if (!inodes_used || !names_used) return Damaged("bytes of nothing");
+
   TreeCheck check(info_, inodes_);
   uint64_t next_entry = 0;
   for (uint64_t number = kRoot; number <= inodes_; ++number) {
     ASSIGN_OR_RETURN(Found found, Get(number));
-    RETURN_IF_ERROR(check.Add(number, found.inode));
+    RETURN_IF_ERROR(check.Add(found.inode));
     if (found.first_entry != next_entry) return Damaged("entries of nothing");
     next_entry += found.entries;
-    std::string before;
     for (uint64_t i = 0; i < found.entries; ++i) {
       ASSIGN_OR_RETURN(Entry entry, GetEntry(found, i));
-      RETURN_IF_ERROR(check.AddEntry(number, entry, before));
-      before = std::move(entry.name);
+      RETURN_IF_ERROR(check.AddEntry(entry));
     }
   }
   if (next_entry != entries_) return Damaged("entries of nothing");

@@ -18,6 +18,9 @@ struct StoredFile {
   std::string name;
   ObjectId id;
   uint64_t size = 0;
+  // What the sheet calls it, if it names it with the extension of another kind
+  // of audio file (FindOtherForms).
+  std::string named_as;
 };
 
 struct StoredDisc {

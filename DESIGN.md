@@ -396,8 +396,10 @@ that nothing is lost to a later tool:
 - **The device number** (`st_dev`): the mount has its own.
 - **Directory entry order:** depends on the source filesystem's
   internals. The view uses a stable order of its own.
-- **Filesystem-level state:** compression, checksums, encryption and
-  fs-verity of the source filesystem, quotas, open file locks.
+- **Filesystem-level state:** the type and the mount options of each source
+  filesystem, compression among them, and the fs-verity digest of a file.
+  Not recorded: whether the filesystem keeps checksums of its own, quotas
+  and open file locks, which are not of the tree.
 
 Security-relevant attributes need a decision at mount time, not at
 ingest: whether `security.*` labels and capabilities are honoured or

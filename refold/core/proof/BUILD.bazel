@@ -161,6 +161,45 @@ core_proof(
 )
 
 core_proof(
+    name = "choice_number",
+    src = "//refold:choice_number.h",
+    lib = "//refold:choice_number",
+    plants = [
+        (
+            "the_largest_forgotten",
+            "written",
+            "while (count < 32)",
+            "while (count < 31)",
+        ),
+        (
+            "a_value_that_is_changed",
+            "written",
+            "uint64_t{value} + 1",
+            "uint64_t{value ^ (value >> 31 << 3)} + 1",
+        ),
+        (
+            "a_context_of_the_value",
+            "asked-the-same",
+            "{context * 40 + count, count}",
+            "{context * 40 + count, count == 31 ? static_cast<uint32_t>(more & 1) : count}",
+        ),
+        (
+            "a_bit_that_is_not_the_one_read",
+            "number",
+            "      bit = coder.PlainBit(bit);",
+            "      coder.PlainBit(bit);",
+        ),
+        (
+            "bits_in_another_order",
+            "written-bits",
+            "value >> (count - 1) & 1",
+            "value >> (count / 2) & 1",
+        ),
+    ],
+    source = "choice_number_proof.cc",
+)
+
+core_proof(
     name = "coder_range",
     src = "//refold:coder_range.h",
     lib = "//refold:coder_range",

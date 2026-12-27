@@ -2,6 +2,7 @@
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
+load(":type_names.bzl", "type_lists")
 
 package(
     default_testonly = True,
@@ -40,12 +41,25 @@ cc_binary(
     deps = ["@absl//absl/strings:str_format"],
 )
 
+cc_library(
+    name = "output_file",
+    testonly = False,
+    srcs = ["output_file.cc"],
+    hdrs = ["output_file.h"],
+    deps = [
+        "@absl//absl/status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
 # What commit_header.bzl runs.
 cc_binary(
     name = "commit_header",
     testonly = False,
     srcs = ["commit_header_main.cc"],
     deps = [
+        ":output_file",
         "@absl//absl/status",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
@@ -53,6 +67,100 @@ cc_binary(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:subprocess",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+# The check of type_names.bzl. Its test is made of shared_names_main.cc.
+exports_files(["shared_names_main.cc"])
+
+cc_library(
+    name = "type_names_lib",
+    testonly = False,
+    srcs = ["type_names.cc"],
+    hdrs = ["type_names.h"],
+    deps = [
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+    ],
+)
+
+cc_binary(
+    name = "type_names",
+    testonly = False,
+    srcs = ["type_names_main.cc"],
+    deps = [
+        ":output_file",
+        ":type_names_lib",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+    ],
+)
+
+# What it has to find. Nothing links both.
+[
+    cc_library(
+        name = name,
+        srcs = [name + ".cc"],
+        hdrs = ["shared_name.h"],
+    )
+    for name in ("shared_name_1", "shared_name_2")
+]
+
+# As shared_names_test makes it.
+cc_binary(
+    name = "shared_names",
+    srcs = ["shared_names_main.cc"],
+    deps = [
+        ":type_names_lib",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+cc_library(
+    name = "above_shared_names",
+    implementation_deps = [":shared_name_2"],
+    deps = [":shared_name_1"],
+)
+
+type_lists(
+    name = "above_shared_names_types",
+    targets = [":above_shared_names"],
+)
+
+type_lists(
+    name = "shared_name_types",
+    targets = [
+        ":shared_name_1",
+        ":shared_name_2",
+    ],
+)
+
+cc_test(
+    name = "type_names_test",
+    size = "small",
+    srcs = ["type_names_test.cc"],
+    data = [
+        ":above_shared_names_types",
+        ":shared_name_types",
+        ":shared_names",
+    ],
+    env = {"LISTS": "$(rootpaths :above_shared_names_types)"},
+    deps = [
+        ":type_names_lib",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 

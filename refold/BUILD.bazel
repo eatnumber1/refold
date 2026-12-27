@@ -695,6 +695,27 @@ cc_library(
 )
 
 cc_library(
+    name = "share_extents",
+    srcs = ["share_extents.cc"],
+    hdrs = ["share_extents.h"],
+    deps = [
+        ":hash",
+        "//refold/core:manifest",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "shared_extents",
     srcs = ["shared_extents.cc"],
     hdrs = ["shared_extents.h"],
@@ -809,6 +830,7 @@ cc_library(
         ":file_metadata",
         ":record",
         ":set_flags",
+        ":share_extents",
         ":store",
         ":tree_paths",
         "//refold/core:bytes",
@@ -2308,6 +2330,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:fd_raw",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",

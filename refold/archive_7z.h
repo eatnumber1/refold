@@ -61,6 +61,8 @@ struct Member {
   // The last characters of its name, such as ".bin"; "?" for one that is not
   // ASCII.
   std::string name_end;
+  // VolumeSet of its name.
+  uint64_t volume_set = 0;
 };
 
 // One compressed stream, which holds many files in a solid archive. Each coder

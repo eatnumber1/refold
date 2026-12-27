@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <initializer_list>
 #include <span>
@@ -172,6 +173,45 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
                                                  HasSubstr(R"(/\\xfe.7z")"))));
 }
 
+TEST(Measure7zTest, MeasuresSetsOfVolumes) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string list = absl::StrCat(directory, "/sets");
+  constexpr std::string_view kNul("\0", 1);
+  std::string sets;
+  for (int part : {2, 1, 3, 4}) {
+    absl::StrAppend(
+        &sets,
+        TestFilePath(absl::StrCat(
+            "test_read_format_rar5_multiarchive_solid.part0", part, ".rar")),
+        kNul);
+  }
+  absl::StrAppend(&sets, kNul, TestFilePath("copy.7z"), kNul, kNul);
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first, Measure7z({from, json}));
+  EXPECT_EQ(WEXITSTATUS(first.wait_status), 0);
+  EXPECT_THAT(first.output,
+              AllOf(HasSubstr("2 archives, 2 blocks measured"),
+                    HasSubstr("| volumes of all archives | 4 |")));
+  // It is known again, and not read.
+  ASSERT_OK_AND_ASSIGN(int64_t size,
+                       bedrock::FileSize(absl::StrCat(directory, "/out.json")));
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun again, Measure7z({from, json}));
+  EXPECT_EQ(again.output, first.output);
+  EXPECT_THAT(bedrock::FileSize(absl::StrCat(directory, "/out.json")),
+              ::absl_testing::IsOkAndHolds(size));
+
+  // A list of paths alone would be one archive.
+  sets.pop_back();
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun wrong, Measure7z({from}));
+  EXPECT_EQ(WEXITSTATUS(wrong.wait_status), 2);
+}
+
 TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
   constexpr int kOpenFiles = RLIMIT_NOFILE;
   ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
@@ -206,7 +246,7 @@ TEST(Measure7zTest, GoesOnAfterAnArchiveItCannotMeasure) {
   EXPECT_THAT(run.output,
               AllOf(HasSubstr("4 archives, 1 blocks measured"),
                     HasSubstr("| input or output | 1 | 0 |"),
-                    HasSubstr("| not a 7z or zip archive | 1 | 0 |"),
+                    HasSubstr("| not a 7z, zip, rar or tar archive | 1 | 0 |"),
                     HasSubstr("| unsupported (BZip2) | 0 | 1 |")));
 }
 
@@ -282,9 +322,10 @@ TEST(Measure7zTest, AFileThatIsNoRegularOneDoesNotStopIt) {
   ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
                        Measure7z({fifo, TestFilePath("copy.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output,
-              AllOf(HasSubstr("2 archives, 1 blocks measured"),
-                    HasSubstr("| not a 7z or zip archive | 1 | 0 |")));
+  EXPECT_THAT(
+      run.output,
+      AllOf(HasSubstr("2 archives, 1 blocks measured"),
+            HasSubstr("| not a 7z, zip, rar or tar archive | 1 | 0 |")));
 }
 
 TEST(Measure7zTest, AnArchiveThatWasAwayIsNotMeasuredAgain) {

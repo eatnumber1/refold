@@ -29,16 +29,16 @@
 namespace refold {
 namespace {
 
-// The length of the signature that a 7z archive begins with. That of a zip
-// archive is shorter.
-constexpr size_t kSignature = 6;
+// Enough of a file's front to know an archive: tar's mark is at 257.
+constexpr size_t kSignature = 262;
 // Enough of a file's front for MayBeRawCdImage: a sync pattern.
 constexpr size_t kCdFront = 12;
 constexpr uint64_t kSectorWithSubchannels = 2448;
 
 // Whether SurveyArchive knows the format.
 bool IsSurveyed(const ContentType &type) {
-  return type.name == "7z" || type.name == "zip";
+  return type.name == "7z" || type.name == "zip" || type.name == "rar" ||
+         type.name == "tar";
 }
 
 bool IsNamedLikeAnImage(std::string_view name) {
@@ -91,8 +91,10 @@ void MemberScanner::Copy(std::span<const uint8_t> data) {
   if (!copy_.has_value()) {
     // The first call with the whole signature decides. All that came before
     // it is in front_, and so is a part of `data`.
-    if (done_ >= kSignature || front_.size() < kSignature ||
-        !IsSurveyed(ContentTypeOf(std::span(front_).first(kSignature)))) {
+    size_t needed = static_cast<size_t>(
+        std::min<uint64_t>(members_.front().size, kSignature));
+    if (done_ >= needed || front_.size() < needed ||
+        !IsSurveyed(ContentTypeOf(std::span(front_).first(needed)))) {
       return;
     }
     if (!MayOpen()) return;
@@ -163,6 +165,7 @@ absl::Status MemberScanner::Complete() {
                         .blake3 = blake3_.Hex(),
                         .type = type,
                         .archive = std::move(copy_),
+                        .volume_set = member.volume_set,
                         .cd_image = std::move(cd_image),
                         .may_have_subchannels = may_have_subchannels});
   } else {
@@ -174,6 +177,17 @@ absl::Status MemberScanner::Complete() {
     count.bytes += member.size;
   }
   members_ = members_.subspan(1);
+  Reset();
+  return absl::OkStatus();
+}
+
+void MemberScanner::Begin(std::span<const Member> members, uint64_t held) {
+  members_ = members;
+  spool_left_ = spool_.limit - std::min(spool_.limit, held);
+  Reset();
+}
+
+void MemberScanner::Reset() {
   done_ = 0;
   crc32_ = Crc32();
   blake3_ = Blake3();
@@ -181,7 +195,6 @@ absl::Status MemberScanner::Complete() {
   copy_.reset();
   cd_scanner_.reset();
   cd_status_ = absl::OkStatus();
-  return absl::OkStatus();
 }
 
 }  // namespace refold

@@ -155,6 +155,24 @@ genrule(
     cmd = "head -c 7056 /dev/zero > $@",
 )
 
+# From libarchive's tests: compressed archives, which only WinRAR makes.
+RAR_SAMPLES = [
+    "test_read_format_rar5_compressed.rar",
+    "test_read_format_rar5_multiple_files_solid.rar",
+    "test_read_format_rar_compress_best.rar",
+    "test_read_format_rar_ppmd_lzss_conversion.rar",
+]
+
+RAR4_VOLUMES = [
+    "test_rar_multivolume_multiple_files.part{}.rar".format(i)
+    for i in range(1, 7)
+]
+
+RAR5_VOLUMES = [
+    "test_read_format_rar5_multiarchive_solid.part0{}.rar".format(i)
+    for i in range(1, 5)
+]
+
 # Each archive's 7-Zip switches and members. -mmt=1: more threads could split
 # the streams in another way on another machine. -mtm-: no member's time, so
 # that the archives differ only where encryption makes them.
@@ -194,10 +212,36 @@ ARCHIVES = {
     "riscv": ("-m0=RISCV -m1=LZMA2", ["code.bin"]),
     "separate": ("-m0=LZMA2 -ms=off", ["noise.bin", "text.txt"]),
     "silence": ("-m0=LZMA2", ["silence.bin"]),
+    "rar_volumes": ("-m0=LZMA2", RAR4_VOLUMES[::-1] + RAR5_VOLUMES),
     "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
     # 7-Zip stores what it cannot compress.
     "stored": ("-m0=LZMA2", ["noise.bin"]),
 }
+
+[
+    genrule(
+        name = name + "_sample",
+        srcs = ["@libarchive_samples//:libarchive/test/" + name + ".uu"],
+        outs = [name],
+        cmd = "$(execpath :uudecode) $< $@",
+        tools = [":uudecode"],
+    )
+    for name in RAR_SAMPLES + RAR4_VOLUMES + RAR5_VOLUMES
+]
+
+cc_binary(
+    name = "uudecode",
+    srcs = ["uudecode_main.cc"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
 
 [
     genrule(
@@ -293,7 +337,7 @@ filegroup(
         "deep.7z",
         "forty.7z",
         "names.7z",
-    ],
+    ] + RAR_SAMPLES + RAR4_VOLUMES + RAR5_VOLUMES,
 )
 
 cc_library(
@@ -340,4 +384,23 @@ cc_library(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
+)
+
+cc_library(
+    name = "fake_rar",
+    srcs = ["fake_rar.cc"],
+    hdrs = ["fake_rar.h"],
+    deps = [
+        ":fake_zip",
+        "//refold:sdk",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "fake_tar",
+    srcs = ["fake_tar.cc"],
+    hdrs = ["fake_tar.h"],
+    deps = ["@absl//absl/strings:str_format"],
 )

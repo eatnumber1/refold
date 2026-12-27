@@ -110,8 +110,10 @@ TEST_F(JournalTest, WhatMayGoBetterIsTriedAgain) {
 
 TEST_F(JournalTest, AFormatThatAnOlderVersionDidNotKnowIsTriedAgain) {
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Journal> journal, Open());
-  ASSERT_THAT(journal->AddArchive(Version(), {{"reason", "not 7z"}}), IsOk());
-  EXPECT_FALSE(journal->IsFinished(Version()));
+  for (const char *reason : {"not 7z", "not a 7z or zip archive"}) {
+    ASSERT_THAT(journal->AddArchive(Version(), {{"reason", reason}}), IsOk());
+    EXPECT_FALSE(journal->IsFinished(Version()));
+  }
   ASSERT_THAT(journal->AddArchive(Version(), {{"reason", "damaged"}}), IsOk());
   EXPECT_TRUE(journal->IsFinished(Version()));
   // What no version writes is no reason to end.

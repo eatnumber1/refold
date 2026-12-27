@@ -24,6 +24,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/fields.h"
 #include "refold/member_name.h"
 #include "refold/sdk.h"
 
@@ -49,48 +50,6 @@ constexpr size_t kMostMembers = 1'000'000;
 constexpr size_t kMostExtraFields = 16;
 // A field with this value has the true one in the zip64 field.
 constexpr uint32_t kIn64 = 0xFFFFFFFF;
-
-// Takes little-endian numbers from the front of bytes. Past their end it gives
-// zeros, and says so.
-class Fields {
- public:
-  explicit Fields(std::span<const uint8_t> bytes) : bytes_(bytes) {}
-
-  uint16_t U16() { return static_cast<uint16_t>(Number(2)); }
-  uint32_t U32() { return static_cast<uint32_t>(Number(4)); }
-  uint64_t U64() { return Number(8); }
-  std::span<const uint8_t> Take(size_t count) {
-    if (count > bytes_.size()) {
-      is_short_ = true;
-      count = 0;
-    }
-    std::span<const uint8_t> taken = bytes_.first(count);
-    bytes_ = bytes_.subspan(count);
-    return taken;
-  }
-
-  size_t size() const { return bytes_.size(); }
-  bool is_short() const { return is_short_; }
-
- private:
-  uint64_t Number(size_t count) {
-    uint64_t value = 0;
-    std::span<const uint8_t> bytes = Take(count);
-    for (size_t i = bytes.size(); i > 0; --i) value = value << 8 | bytes[i - 1];
-    return value;
-  }
-
-  std::span<const uint8_t> bytes_;
-  bool is_short_ = false;
-};
-
-absl::StatusOr<std::vector<uint8_t>> ReadAt(const bedrock::FileDescriptor &file,
-                                            uint64_t offset, uint64_t size) {
-  std::vector<uint8_t> bytes(size);
-  FileSource source(file, offset, size);
-  RETURN_IF_ERROR(ReadUpTo(source, bytes).status());
-  return bytes;
-}
 
 // The end record, and where the directory is by it.
 struct End {
@@ -222,6 +181,7 @@ ZipMember ReadEntry(Fields &fields, ArchiveFacts &facts,
 
   std::u16string name = Widened(name_bytes);
   member.name_end = NameEnd(name);
+  member.volume_set = VolumeSet(name);
   member.directory = name.ends_with(u'/');
   if (IsUnsafeName(name)) ++facts.unsafe_names;
   if (!names.insert(absl::HashOf(name)).second) ++facts.duplicate_names;
@@ -433,7 +393,8 @@ absl::StatusOr<ZipLocalHeader> ReadLocalHeader(
   header.block.packed_size = packed_size;
   header.block.members.push_back({.size = member.unpacked_size,
                                   .crc32 = member.crc32,
-                                  .name_end = member.name_end});
+                                  .name_end = member.name_end,
+                                  .volume_set = member.volume_set});
   return header;
 }
 

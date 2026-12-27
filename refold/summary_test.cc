@@ -165,6 +165,44 @@ TEST(SummaryTest, CountsTheMembersThatHaveNoRecordOfTheirOwn) {
   EXPECT_THAT(text, HasSubstr("| 4 KiB | 5 | 2.0 |\n"));
 }
 
+TEST(SummaryTest, AddsUpRarArchives) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  Json archive = {{"format", "rar"},
+                  {"version", 5},
+                  {"volumes", 3},
+                  {"recovery_record", true},
+                  {"blocks", 1}};
+  summary.AddArchive(archive);
+  Json block = Block("RAR 5", kMebi);
+  block["members"] = {{{"size", 1}}};
+  block["member_count"] = 1;
+  block["reason"] = "damaged";
+  block["failed_members"] = {{"encrypted", 2}, {"not reached", 4}};
+  block["coders"] = {{{"method", "RAR 5 method 3"},
+                      {"dictionary", 32 * kMebi},
+                      {"members", 7},
+                      {"unpacked", kMebi}}};
+  // As a record of the volumes that lay in the block.
+  Json inside = Block("RAR 4", 2 * kMebi);
+  block["volume_sets"] = {{{"format", "rar"},
+                           {"version", 4},
+                           {"volumes", 2},
+                           {"block_records", {inside}}}};
+  summary.AddBlock(block);
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("1 archives, 1 blocks measured, "));
+  EXPECT_THAT(text, HasSubstr("| damaged (RAR 5) | 0 | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| members: encrypted (RAR 5) | 0 | 2 |\n"));
+  EXPECT_THAT(text, HasSubstr("| members: not reached (RAR 5) | 0 | 4 |\n"));
+  EXPECT_THAT(text,
+              HasSubstr("| RAR 5 method 3, dictionary 32 MiB | 7 | 1.0 |\n"));
+  EXPECT_THAT(text, HasSubstr("| of RAR 5 or later | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| volumes of all archives | 3 |\n"));
+  EXPECT_THAT(text, HasSubstr("| volumes of all archives | 2 |\n"));
+  EXPECT_THAT(text, HasSubstr("| with a recovery record | 1 |\n"));
+  EXPECT_FALSE(summary.is_complete());
+}
+
 TEST(SummaryTest, CountsTheBlocksInsideThatWereTooMany) {
   Summary summary(std::vector<uint64_t>{kMebi});
   Json block = Block("Copy", kMebi);

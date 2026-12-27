@@ -8,8 +8,9 @@ far is `measure_7z`, the tool of its first milestone.
 
 `measure_7z` answers whether an index into a long 7z block is small enough to
 be worth keeping ([the design](DESIGN.md), "Sparse checkpoints for long
-streams"), and what else a collection of 7z and zip archives holds. Each member
-of a zip archive counts as a block. For each block of each archive it
+streams"), and what else a collection of 7z, zip, rar and tar archives holds. Each
+member of a zip archive counts as a block, and so does a whole rar or tar
+archive. For each block of each archive it
 
 - decodes the whole block, checks it against the CRC-32s in the archive, and
   takes the time and the decoder's memory;
@@ -17,7 +18,8 @@ of a zip archive counts as a block. For each block of each archive it
   Deflate streams;
 - finds the settings with which zlib makes a Deflate stream again, bit for bit;
 - hashes each member, recognises its type by its content, and does all of this
-  again for a member that is itself a 7z or zip archive;
+  again for a member that is itself such an archive, also one of rar in several
+  volumes;
 - counts the sectors of a member that is a raw image of a CD, and how many can
   be made again from their user data.
 
@@ -38,11 +40,14 @@ nice -n 19 ionice -c3 bazel-bin/refold/measure_7z \
 
 `paths` has archives and directories, each ended by a NUL byte, as `find
 -print0` writes them. They can also be arguments. A directory is searched for
-names that end in `.7z` or `.zip`. The other options:
+names that end in `.7z`, `.zip`, `.rar` or `.tar`. The volumes of a rar archive
+have to be given together, with `--sets_from`: one that is given alone is not
+unpacked. The other options:
 
 | option | default | |
 |---|---|---|
 | `--spacing` | `4MiB,16MiB,32MiB,64MiB,128MiB,256MiB,1GiB` | distances between checkpoints |
+| `--sets_from` | | a file of archives in several volumes: the path of each volume ended by a NUL byte, in any order, and each archive by one more |
 | `--jobs` | 1 | archives measured at the same time |
 | `--memory` | `4GiB` | about the most that all jobs take together; a block that needs more is not measured |
 | `--spool_dir` | `/var/tmp` | where archives inside archives are copied to |
@@ -88,11 +93,22 @@ headers say of it. In the record of a Deflate stream, `zlib` lists the
 makes. If more than the first 64 MiB of the output would have to be compared,
 `complete` is false.
 
+A rar or tar archive has one block, which is unpacked by
+[libarchive](https://www.libarchive.org/) from front to back. Its record has the
+`packed_blake3` of each volume, and for rar the settings of the members, each
+with how many `members` have it. `failed_members` counts by reason those that
+could not be unpacked; those behind a fault that libarchive does not get past
+are `not reached`. What it cannot unpack by the word of the headers is not read
+at all: a solid archive of RAR 4, one of RAR 7, or one with a dictionary of more
+than 64 MiB. Volumes that lie in another archive are `in_volume_set`, and the
+records of the archives that they make are in the `volume_sets` of the block or
+group that has them.
+
 Those of blocks and archives begin with the archive's `path` (with what is not printable
 ASCII escaped), `size` and `modified_ns`. What was not measured has a `reason`
 and a `detail`. The record of a block has its coders and their settings, the
 times, a `spacings` list and a `members` list. A member has no name, only its
-size, CRC-32, BLAKE3 hash, type and, if it is a 7z or zip archive, an `archive` with
+size, CRC-32, BLAKE3 hash, type and, if it is an archive, an `archive` with
 that archive's record and, in `block_records`, those of its blocks. An image of
 a CD has a `cd_image` with the counts of
 [cd_image_scanner.h](refold/cd_image_scanner.h). After the first 100,000
@@ -140,10 +156,16 @@ members took 5 s: each is compressed again with 18 settings of zlib.
   which is read again from the archive.
 - Methods other than Copy, Deflate, Deflate64, LZMA, LZMA2, PPMd (in 7z), Delta,
   BCJ2 and the branch filters are counted as not measured, and so are encrypted archives,
-  multi-volume archives and blocks of more than four coders.
+  multi-volume archives other than rar and blocks of more than four coders.
 - An image of a CD that begins with audio and has subchannel data in the same
   file is not recognised. Members that may be one, by name and size, are counted
   and have `may_have_subchannels` in their record.
+- A rar or tar archive gets no index: its checkpoints are not measured. The
+  memory of its decoder, at most 64 MiB for the dictionary, or 256 MiB if RAR 4
+  used PPMd, is not counted against the limit, and the record has the
+  dictionary's part.
+- The members of a RAR 2 archive are not unpacked if they are compressed, and
+  neither are compressed tar archives.
 - Members that are archives of other kinds are counted, but not opened.
 - The 7-Zip SDK passes over access times, so no record says whether an archive
   has them.

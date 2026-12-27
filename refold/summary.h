@@ -97,6 +97,14 @@ class Summary {
     // Archives' members with each kind of extra field.
     absl::btree_map<uint64_t, uint64_t> extra_fields;
   };
+  struct RarTotals {
+    uint64_t archives = 0;
+    uint64_t version5 = 0;
+    uint64_t in_volumes = 0;
+    uint64_t volumes = 0;
+    uint64_t with_recovery_record = 0;
+    uint64_t locked = 0;
+  };
   // Deflate streams that zlib made again, or could not.
   struct ZlibTotals {
     Count streams;
@@ -137,10 +145,12 @@ class Summary {
     absl::btree_map<std::pair<std::string, std::string>, Count> types;
     CdTotals cd;
     ZipTotals zip;
+    RarTotals rar;
     ZlibTotals zlib;
   };
 
   static void AddArchiveTo(Totals &totals, const Json &archive);
+  void AddNested(const Json &archive);
   void AddBlockTo(Totals &totals, const Json &block);
   static void AddSettings(Totals &totals, const Json &block);
   static void AddSpacing(Totals &totals, const std::string &method,
@@ -151,6 +161,7 @@ class Summary {
   static void AddCdImage(Totals &totals, const Json &image);
   static void AddZlib(ZlibTotals &zlib, const Json &match, uint64_t packed);
   static std::string ZipMarkdown(const ZipTotals &zip);
+  static std::string RarMarkdown(const RarTotals &rar);
   static std::string ZlibMarkdown(const ZlibTotals &zlib);
   static std::string CdMarkdown(const CdTotals &cd);
   static std::string MarkdownOf(const Totals &totals);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// measure_7z: what refold has to know of a collection of 7z archives, in one
+// measure_7z: what refold has to know of a collection of archives, in one
 // pass over them: what decoding costs, how large indexes of checkpoints would
 // be, and what the archives hold. It only reads them. README.md says how to run
 // it.
@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -29,6 +28,7 @@
 #include "absl/flags/usage.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
@@ -55,6 +55,9 @@ ABSL_FLAG(std::string, json, "",
           "summary does not; a run goes on from what is in it");
 ABSL_FLAG(std::string, paths_from, "",
           "a file of more archives and directories, each path ended by a NUL");
+ABSL_FLAG(std::string, sets_from, "",
+          "a file of rar archives in several volumes: the path of each volume "
+          "ended by a NUL, and each archive by one more");
 ABSL_FLAG(int, jobs, 1, "how many archives to measure at the same time");
 ABSL_FLAG(std::string, memory, "4GiB",
           "about how much memory all the jobs may take together");
@@ -77,14 +80,15 @@ struct Settings {
   uint64_t spool_limit = 0;
   size_t jobs = 1;
   std::vector<std::string> paths;
+  // The volumes of one archive each.
+  std::vector<std::vector<std::string>> sets;
 };
 
-absl::StatusOr<std::vector<std::string>> ReadPaths(const std::string &file) {
+absl::StatusOr<std::string> ReadText(const std::string &file) {
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor fd,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, file, O_RDONLY));
-  ASSIGN_OR_RETURN(std::string text, bedrock::ReadAll(fd));
-  return absl::StrSplit(text, '\0', absl::SkipEmpty());
+  return bedrock::ReadAll(fd);
 }
 
 absl::StatusOr<Settings> ReadSettings(std::span<char *const> arguments) {
@@ -109,10 +113,25 @@ absl::StatusOr<Settings> ReadSettings(std::span<char *const> arguments) {
   settings.jobs = static_cast<size_t>(absl::GetFlag(FLAGS_jobs));
   settings.paths.assign(arguments.begin(), arguments.end());
   if (std::string file = absl::GetFlag(FLAGS_paths_from); !file.empty()) {
-    ASSIGN_OR_RETURN(std::vector<std::string> more, ReadPaths(file));
+    ASSIGN_OR_RETURN(std::string text, ReadText(file));
+    std::vector<std::string> more =
+        absl::StrSplit(text, '\0', absl::SkipEmpty());
     settings.paths.insert(settings.paths.end(), more.begin(), more.end());
   }
-  if (settings.paths.empty() && absl::GetFlag(FLAGS_json).empty()) {
+  if (std::string file = absl::GetFlag(FLAGS_sets_from); !file.empty()) {
+    ASSIGN_OR_RETURN(std::string text, ReadText(file));
+    constexpr std::string_view kEnd("\0\0", 2);
+    // Without it, a list of single paths would be taken for one archive.
+    if (!absl::EndsWith(text, kEnd)) {
+      return absl::InvalidArgumentError(
+          "--sets_from does not end with two NULs");
+    }
+    for (std::string_view set : absl::StrSplit(text, kEnd, absl::SkipEmpty())) {
+      settings.sets.push_back(absl::StrSplit(set, '\0', absl::SkipEmpty()));
+    }
+  }
+  if (settings.paths.empty() && settings.sets.empty() &&
+      absl::GetFlag(FLAGS_json).empty()) {
     return absl::InvalidArgumentError("no archive or directory is named");
   }
   return settings;
@@ -126,13 +145,15 @@ class Run {
       bedrock::TerminationFlag &stop)
       : options_(options), journal_(journal), stop_(stop) {}
 
-  // Until all of `paths` are done, `stop` is set, or a record cannot be
+  // Until all the archives are done, `stop` is set, or a record cannot be
   // written, which is the error.
-  absl::Status Measure(std::span<const std::string> paths, size_t jobs) {
-    std::vector<std::string> archives;
-    for (const std::string &path : paths) {
+  absl::Status Measure(const Settings &settings) {
+    std::vector<std::vector<std::string>> archives = settings.sets;
+    for (const std::string &path : settings.paths) {
       ArchivePaths found = FindArchives(path, stop_);
-      absl::c_move(found.paths, std::back_inserter(archives));
+      for (std::string &one : found.paths) {
+        archives.push_back({std::move(one)});
+      }
       for (const absl::Status &error : found.errors) {
         RETURN_IF_ERROR(journal_.AddFailure(bedrock::EscapeBytes(path),
                                             FailureRecord(error)));
@@ -161,36 +182,46 @@ class Run {
       }
     };
     std::vector<std::thread> threads;
-    for (size_t i = 0; i < jobs; ++i) threads.emplace_back(work);
+    for (size_t i = 0; i < settings.jobs; ++i) threads.emplace_back(work);
     for (std::thread &thread : threads) thread.join();
     absl::MutexLock lock(mutex_);
     return status_;
   }
 
  private:
-  absl::Status MeasureOne(const std::string &path) {
-    FileVersion version = {.path = bedrock::EscapeBytes(path)};
-    absl::StatusOr<bedrock::FileDescriptor> file =
-        // Without O_NONBLOCK, a FIFO would keep it waiting for a writer.
-        bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
-                                  O_RDONLY | O_NONBLOCK);
-    if (!file.ok()) {
-      return journal_.AddFailure(version.path, FailureRecord(file.status()));
+  // The archive goes by the name of its first volume.
+  absl::Status MeasureOne(std::span<const std::string> volumes) {
+    FileVersion version = {.path = bedrock::EscapeBytes(volumes.front())};
+    std::vector<bedrock::FileDescriptor> files;
+    for (const std::string &path : volumes) {
+      absl::StatusOr<bedrock::FileDescriptor> file =
+          // Without O_NONBLOCK, a FIFO would keep it waiting for a writer.
+          bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
+                                    O_RDONLY | O_NONBLOCK);
+      if (!file.ok()) {
+        return journal_.AddFailure(version.path, FailureRecord(file.status()));
+      }
+      ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(*file));
+      if (!S_ISREG(stat.st_mode)) {
+        return journal_.AddFailure(
+            version.path,
+            FailureRecord(absl::InvalidArgumentError("Not a regular file")));
+      }
+      version.size += static_cast<uint64_t>(stat.st_size);
+      int64_t modified_ns =
+          absl::ToInt64Nanoseconds(absl::DurationFromTimespec(stat.st_mtim));
+      version.modified_ns = files.empty()
+                                ? modified_ns
+                                : std::max(version.modified_ns, modified_ns);
+      files.push_back(*std::move(file));
     }
-    ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(*file));
-    if (!S_ISREG(stat.st_mode)) {
-      return journal_.AddFailure(
-          version.path,
-          FailureRecord(absl::InvalidArgumentError("Not a regular file")));
-    }
-    version.size = static_cast<uint64_t>(stat.st_size);
-    version.modified_ns =
-        absl::ToInt64Nanoseconds(absl::DurationFromTimespec(stat.st_mtim));
+    std::vector<const bedrock::FileDescriptor *> pointers;
+    for (const bedrock::FileDescriptor &file : files) pointers.push_back(&file);
     if (journal_.IsFinished(version)) return absl::OkStatus();
     ASSIGN_OR_RETURN(
         Json record,
-        SurveyArchive(
-            *file, options_,
+        SurveyVolumes(
+            pointers, options_,
             {.find_block =
                  [&](size_t block) {
                    // One that cannot be read is measured again.
@@ -255,7 +286,7 @@ int Main(std::span<char *const> arguments) {
       .stop = &stop};
   Run run(options, **journal, stop);
   // Whatever ends the run, what it has measured is printed: it may be hours.
-  absl::Status measured = run.Measure(settings->paths, settings->jobs);
+  absl::Status measured = run.Measure(*settings);
   if (!measured.ok()) {
     absl::FPrintF(stderr, "measure_7z: the records: %s\n", measured.ToString());
   }
@@ -283,9 +314,10 @@ int Main(std::span<char *const> arguments) {
 
 int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
-      "surveys 7z archives\n"
+      "surveys 7z, zip, rar and tar archives\n"
       "usage: measure_7z [--json=FILE] [--paths_from=FILE] [--jobs=N] "
-      "[--memory=SIZE] [--spacing=SIZE,...] [ARCHIVE_OR_DIRECTORY...]");
+      "[--sets_from=FILE] [--memory=SIZE] [--spacing=SIZE,...] "
+      "[ARCHIVE_OR_DIRECTORY...]");
   std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
   return refold::Main(std::span<char *const>(arguments).subspan(1));
 }

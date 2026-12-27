@@ -19,6 +19,7 @@
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -43,6 +44,8 @@ std::string Extra(uint64_t id, std::string_view bytes) {
                       bytes);
 }
 
+// Made here, because no program of these writes two members of one name, or
+// extra fields of our choice.
 TEST(ReadZipArchiveTest, DescribesTheMembers) {
   FakeZip zip = {
       .members = {
@@ -102,67 +105,120 @@ TEST(ReadZipArchiveTest, DescribesTheMembers) {
   EXPECT_EQ(header.block.coders[0].method, Method::kCopy);
 }
 
+TEST(ReadZipArchiveTest, ReadsTheFieldsOfInfoZip) {
+  std::vector<ZippedFile> members = {
+      {.name = "directory/"},
+      {.name = "directory/a.bin", .contents = std::string(100, 'a')},
+      {.name = "empty"}};
+  std::string bytes = Zip(members, ZipProgram::kInfoZip);
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       OpenBytes(bytes, ::testing::TempDir()));
+  ASSERT_OK_AND_ASSIGN(ZipArchive archive, ReadZipArchive(file));
+  ASSERT_THAT(archive.members, SizeIs(3));
+  EXPECT_EQ(archive.facts.directories, 1);
+  EXPECT_EQ(archive.facts.empty_files, 1);
+  EXPECT_EQ(archive.facts.with_modification_time, 3);
+  const ZipMember &a = archive.members[1];
+  // Unix, and version 3.0 of the program.
+  EXPECT_EQ(a.made_by, 0x031E);
+  // The times, and the numbers of the user and the group.
+  EXPECT_THAT(a.extra_fields, ElementsAre(0x5455, 0x7875));
+  ASSERT_OK_AND_ASSIGN(ZipLocalHeader header, ReadLocalHeader(file, a));
+  EXPECT_THAT(header.extra_fields, ElementsAre(0x5455, 0x7875));
+  EXPECT_TRUE(header.matches_directory);
+  EXPECT_EQ(header.packed_begin + a.packed_size, a.end);
+}
+
 TEST(ReadZipArchiveTest, ReadsWhatIsWrittenInOtherWays) {
-  FakeZip zip = {.members = {{.name = "a", .contents = "aaaaaaaaaaaa"},
-                             {.name = "b", .contents = "bbb"}}};
-  ASSERT_OK_AND_ASSIGN(ZipArchive plain, Read(zip.Bytes()));
+  std::vector<ZippedFile> members = {{.name = "a", .contents = "aaaaaaaaaaaa"},
+                                     {.name = "b", .contents = "bbb"}};
+  std::string bytes = Zip(members, ZipProgram::kInfoZip);
+  ASSERT_OK_AND_ASSIGN(ZipArchive plain, Read(bytes));
 
   // Behind a program that unpacks it, all is that much further on.
   ASSERT_OK_AND_ASSIGN(ZipArchive behind,
-                       Read(absl::StrCat("a program", zip.Bytes())));
+                       Read(absl::StrCat("a program", bytes)));
   EXPECT_EQ(behind.facts.packed_begin, 9);
   EXPECT_EQ(behind.members[1].begin, plain.members[1].begin + 9);
   EXPECT_EQ(behind.members[1].end, plain.members[1].end + 9);
 
   // What looks like an end record in the comment is none.
-  zip.comment = "PK\x05\x06 and more than twenty bytes after it";
-  EXPECT_THAT(Read(zip.Bytes())->members, SizeIs(2));
+  std::string comment = "PK\x05\x06 and more than twenty bytes after it\n";
+  EXPECT_THAT(
+      Read(Zip(members, ZipProgram::kInfoZip, {"-z"}, comment))->members,
+      SizeIs(2));
 
   // Sizes that stand behind the member are known from the directory.
-  zip.members[0].descriptor = true;
-  ASSERT_OK_AND_ASSIGN(ZipArchive streamed, Read(zip.Bytes()));
+  ASSERT_OK_AND_ASSIGN(ZipArchive streamed,
+                       Read(Zip(members, ZipProgram::kInfoZip, {"-fd"})));
   EXPECT_EQ(streamed.members[0].packed_size, plain.members[0].packed_size);
   EXPECT_EQ(streamed.members[0].flags, 8);
 
-  zip.members[1].zip64 = true;
-  zip.zip64 = true;
+  // Numbers of 64 bits, for small members too.
+  std::string wide = Zip(members, ZipProgram::kInfoZip, {"-fz"});
+  EXPECT_FALSE(plain.zip64);
+  EXPECT_FALSE(plain.members[1].zip64);
   for (std::string_view front : {"", "a program"}) {
-    ASSERT_OK_AND_ASSIGN(ZipArchive large,
-                         Read(absl::StrCat(front, zip.Bytes())));
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::FileDescriptor file,
+        OpenBytes(absl::StrCat(front, wide), ::testing::TempDir()));
+    ASSERT_OK_AND_ASSIGN(ZipArchive large, ReadZipArchive(file));
     EXPECT_TRUE(large.zip64);
-    EXPECT_FALSE(large.members[0].zip64);
     EXPECT_TRUE(large.members[1].zip64);
     EXPECT_EQ(large.members[1].packed_size, plain.members[1].packed_size);
     EXPECT_EQ(large.members[1].unpacked_size, 3);
-    EXPECT_EQ(large.members[1].begin, streamed.members[1].begin + front.size());
+    EXPECT_EQ(large.members[1].begin,
+              front.size() + wide.find("PK\x03\x04", 4));
+    ASSERT_OK_AND_ASSIGN(ZipLocalHeader header,
+                         ReadLocalHeader(file, large.members[1]));
+    EXPECT_TRUE(header.matches_directory);
+    EXPECT_EQ(header.block.packed_size, plain.members[1].packed_size);
   }
-  EXPECT_THAT(Read(FakeZip().Bytes())->members, IsEmpty());
+  EXPECT_THAT(Read(Zip({}, ZipProgram::k7Zip))->members, IsEmpty());
+}
+
+// Made here, because a program writes a packed size and a place of 64 bits only
+// in a zip of over 4 GiB.
+TEST(ReadZipArchiveTest, ReadsEveryNumberThatDoesNotFit) {
+  FakeZip zip = {.members = {{.name = "a", .contents = "aaaaaaaaaaaa"},
+                             {.name = "b", .contents = "bbb"}}};
+  ASSERT_OK_AND_ASSIGN(ZipArchive plain, Read(zip.Bytes()));
+  zip.members[1].zip64 = true;
+  zip.zip64 = true;
+  ASSERT_OK_AND_ASSIGN(ZipArchive large, Read(zip.Bytes()));
+  EXPECT_FALSE(large.members[0].zip64);
+  EXPECT_TRUE(large.members[1].zip64);
+  EXPECT_EQ(large.members[1].packed_size, plain.members[1].packed_size);
+  EXPECT_EQ(large.members[1].unpacked_size, 3);
+  EXPECT_EQ(large.members[1].begin, plain.members[1].begin);
 }
 
 TEST(ReadZipArchiveTest, ChecksTheMarkOfTorrentZip) {
-  FakeZip zip = {.members = {{.name = "a", .contents = "a", .level = 9}},
-                 .torrentzip = true};
-  std::string bytes = zip.Bytes();
+  std::vector<ZippedFile> members = {{.name = "a", .contents = "a"}};
+  std::string bytes = Zip(members, ZipProgram::kTorrentZip);
   EXPECT_EQ(Read(bytes)->mark, ZipMark::kTorrentZip);
   EXPECT_EQ(Read(bytes)->comment_bytes, 22);
   // A change of the directory after it was marked.
   bytes[bytes.find("PK\x01\x02") + 12] ^= 1;
   EXPECT_EQ(Read(bytes)->mark, ZipMark::kStaleTorrentZip);
-  zip.torrentzip = false;
-  zip.comment = "TORRENTZIPPED-";
-  EXPECT_EQ(Read(zip.Bytes())->mark, ZipMark::kStaleTorrentZip);
-  zip.comment = "torrents";
-  EXPECT_EQ(Read(zip.Bytes())->mark, ZipMark::kNone);
+  auto with_comment = [&](std::string_view comment) {
+    return Zip(members, ZipProgram::kInfoZip, {"-z"}, comment);
+  };
+  EXPECT_EQ(Read(with_comment("TORRENTZIPPED-\n"))->mark,
+            ZipMark::kStaleTorrentZip);
+  EXPECT_EQ(Read(with_comment("torrents\n"))->mark, ZipMark::kNone);
 }
 
 TEST(ReadZipArchiveTest, RefusesWhatItCannotRead) {
   EXPECT_THAT(Read("no archive at all, but longer than an end record"),
               StatusIs(absl::StatusCode::kInvalidArgument));
   EXPECT_THAT(Read(""), StatusIs(absl::StatusCode::kInvalidArgument));
-  FakeZip zip = {.members = {{.name = "a", .contents = "aaaa"}}, .disk = 1};
-  EXPECT_THAT(Read(zip.Bytes()), StatusIs(absl::StatusCode::kUnimplemented));
-  zip.disk = 0;
-  std::string bytes = zip.Bytes();
+  std::vector<ZippedFile> members = {{.name = "a", .contents = "aaaa"}};
+  std::string bytes = Zip(members, ZipProgram::kInfoZip);
+  // The number of this disk, behind the signature of the end record.
+  std::string later_disk = bytes;
+  later_disk[later_disk.size() - 18] = 1;
+  EXPECT_THAT(Read(later_disk), StatusIs(absl::StatusCode::kUnimplemented));
   size_t directory = bytes.find("PK\x01\x02");
   // A part of the file is missing.
   EXPECT_THAT(Read(std::string_view(bytes).substr(20)),
@@ -180,12 +236,12 @@ TEST(ReadZipArchiveTest, RefusesWhatItCannotRead) {
   damaged[damaged.size() - 12] = 2;
   EXPECT_THAT(Read(damaged), StatusIs(absl::StatusCode::kDataLoss));
   // The first of the two signatures of zip64.
-  zip.zip64 = true;
-  damaged = zip.Bytes();
+  damaged = Zip(members, ZipProgram::kInfoZip, {"-fz"});
   damaged[damaged.find("PK\x06\x06")] ^= 1;
   EXPECT_THAT(Read(damaged), StatusIs(absl::StatusCode::kDataLoss));
 }
 
+// Made here, because no program writes so many.
 TEST(ReadZipArchiveTest, KeepsAFewExtraFieldsOfAMember) {
   std::string extra;
   for (uint64_t id = 100; id < 200; ++id) extra += Extra(id, "");
@@ -202,7 +258,7 @@ TEST(ReadZipArchiveTest, KeepsAFewExtraFieldsOfAMember) {
 }
 
 TEST(ReadZipArchiveTest, RefusesMoreThanAMillionMembers) {
-  // The same entry of a directory each time.
+  // The same entry of a directory each time, which no program writes.
   std::string one = FakeZip{.members = {{.name = "a", .level = {}}}}.Bytes();
   size_t begin = one.find("PK\x01\x02");
   std::string entry = one.substr(begin, 47);
@@ -218,6 +274,7 @@ TEST(ReadZipArchiveTest, RefusesMoreThanAMillionMembers) {
               StatusIs(absl::StatusCode::kUnimplemented, HasSubstr("million")));
 }
 
+// Made here, because no program puts members in one place.
 TEST(ReadLocalHeaderTest, RefusesAMemberThatHasNoRoom) {
   auto header_of = [](const FakeZip &zip,
                       size_t index) -> absl::StatusOr<ZipLocalHeader> {

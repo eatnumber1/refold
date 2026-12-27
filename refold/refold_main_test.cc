@@ -28,7 +28,7 @@
 #include "refold/functions.h"
 #include "refold/planner.h"
 #include "refold/store.h"
-#include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_zip.h"
 
 namespace refold {
 namespace {
@@ -169,8 +169,10 @@ TEST_F(RefoldTest, IngestsATreeFromItsArchives) {
   ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
   ASSERT_THAT(bedrock::WriteStringToFile(tree + "/a", "some bytes"), IsOk());
   ASSERT_THAT(bedrock::WriteStringToFile(tree + "/b", "others"), IsOk());
-  FakeZip zip = {.members = {{.name = "x", .contents = "some bytes"}}};
-  ASSERT_THAT(bedrock::WriteStringToFile(archive, zip.Bytes()), IsOk());
+  std::vector<ZippedFile> members = {{.name = "x", .contents = "some bytes"}};
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(archive, Zip(members, ZipProgram::kInfoZip)),
+      IsOk());
   ASSERT_OK_AND_ASSIGN(
       Result ingest,
       Refold({absl::StrCat("--archives=", archive), "ingest", tree}));

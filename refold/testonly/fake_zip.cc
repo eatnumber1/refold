@@ -11,7 +11,6 @@
 #include "absl/log/check.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -68,21 +67,17 @@ std::string FakeZip::Bytes() const {
     uint64_t method = member.method.value_or(member.level.has_value() ? 8 : 0);
     uint64_t crc32 = member.crc32.value_or(Crc32Of(member.contents));
     uint64_t offset = member.offset.value_or(bytes.size());
-    uint64_t flags = member.flags | (member.descriptor ? 8U : 0U);
     std::string sizes =
         absl::StrCat(LittleEndian(crc32, 4), LittleEndian(packed.size(), 4),
                      LittleEndian(member.contents.size(), 4));
     // The version needed, the flags, the method and the time.
     std::string begin =
-        absl::StrCat(LittleEndian(20, 2), LittleEndian(flags, 2),
+        absl::StrCat(LittleEndian(20, 2), LittleEndian(member.flags, 2),
                      LittleEndian(method, 2), LittleEndian(0x21'0000, 4));
-    absl::StrAppend(&bytes, "PK\x03\x04", begin,
-                    member.descriptor ? std::string(12, '\0') : sizes,
+    absl::StrAppend(&bytes, "PK\x03\x04", begin, sizes,
                     LittleEndian(member.name.size(), 2),
                     LittleEndian(member.local_extra.size(), 2), member.name,
                     member.local_extra, packed);
-    if (member.descriptor) absl::StrAppend(&bytes, "PK\x07\x08", sizes);
-
     std::string extra = member.extra;
     if (member.zip64) {
       absl::StrAppend(&extra, LittleEndian(1, 2), LittleEndian(24, 2),
@@ -113,14 +108,11 @@ std::string FakeZip::Bytes() const {
     count = 0xFFFF;
     directory_offset = kIn64;
   }
-  std::string text =
-      torrentzip ? absl::StrFormat("TORRENTZIPPED-%08X", Crc32Of(directory))
-                 : comment;
-  absl::StrAppend(
-      &bytes, "PK\x05\x06", LittleEndian(disk, 2), LittleEndian(disk, 2),
-      LittleEndian(count, 2), LittleEndian(count, 2),
-      LittleEndian(zip64 ? kIn64 : directory.size(), 4),
-      LittleEndian(directory_offset, 4), LittleEndian(text.size(), 2), text);
+  // Neither a number of a disk nor a comment.
+  absl::StrAppend(&bytes, "PK\x05\x06", LittleEndian(0, 4),
+                  LittleEndian(count, 2), LittleEndian(count, 2),
+                  LittleEndian(zip64 ? kIn64 : directory.size(), 4),
+                  LittleEndian(directory_offset, 4), LittleEndian(0, 2));
   return bytes;
 }
 

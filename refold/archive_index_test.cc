@@ -32,6 +32,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
+#include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -144,15 +145,20 @@ TEST_F(ArchiveIndexTest, FindsStoredFilesWithoutUnpackingABlock) {
 
 TEST_F(ArchiveIndexTest, FindsTheMembersOfAZip) {
   std::string long_text(100'000, 'x');
-  FakeZip zip = {.members = {{.name = "a", .contents = long_text},
-                             {.name = "b", .contents = "stored", .level = {}},
-                             {.name = "again", .contents = long_text},
-                             {.name = "empty", .contents = ""},
-                             {.name = "directory/", .contents = ""}}};
-  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", zip.Bytes()));
-  EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
-  Make({long_text, "stored"}, 2);
-  EXPECT_FALSE(index_->Has(Id("")));
+  // Info-ZIP and 7-Zip store what Deflate makes no smaller.
+  std::vector<ZippedFile> members = {{.name = "a", .contents = long_text},
+                                     {.name = "b", .contents = "stored"},
+                                     {.name = "again", .contents = long_text},
+                                     {.name = "empty"},
+                                     {.name = "directory/"}};
+  for (ZipProgram program :
+       {ZipProgram::kInfoZip, ZipProgram::k7Zip, ZipProgram::kTorrentZip}) {
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", Zip(members, program)));
+    EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+    Make({long_text, "stored"}, 2);
+    EXPECT_FALSE(index_->Has(Id("")));
+  }
 }
 
 TEST_F(ArchiveIndexTest, FindsWhatIsInArchivesInArchives) {
@@ -200,6 +206,7 @@ TEST_F(ArchiveIndexTest, UsesADamagedBlockUpToTheDamage) {
 }
 
 TEST_F(ArchiveIndexTest, UsesTheOtherMembersOfADamagedZip) {
+  // Made here, because no program writes these faults.
   FakeZip zip = {
       .members = {
           {.name = "a", .contents = std::string(1000, 'a')},
@@ -341,18 +348,18 @@ TEST_P(RarIndexTest, FindsManyVolumesInAnArchive) {
                    .contents = content}}}.Volumes(40);
   ASSERT_THAT(volumes, SizeIs(250));
   FakeRar rar = {.format = GetParam()};
-  FakeZip zip;
+  std::vector<ZippedFile> zipped;
   for (size_t i = 0; i < volumes.size(); ++i) {
     std::string name = absl::StrCat("x.part", i + 1, ".rar");
     rar.members.push_back({.name = name, .contents = volumes[i]});
-    zip.members.push_back({.name = name, .contents = volumes[i]});
+    zipped.push_back({.name = name, .contents = volumes[i]});
   }
   ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
   EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
   EXPECT_TRUE(index_->Has(Id(content)));
   // Each compressed alone, they would be as many open files.
   index_ = std::make_unique<ArchiveIndex>(root_);
-  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", zip.Bytes()));
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", Zip(zipped, ZipProgram::kInfoZip)));
   EXPECT_THAT(index_->archives()[0].problems,
               testing::Contains(HasSubstr("Too many volumes")));
 }
@@ -611,7 +618,8 @@ TEST_F(ArchiveIndexTest, StopsAtArchivesInArchivesWithoutEnd) {
   std::string content = "at the bottom";
   std::string bytes = content;
   for (int i = 0; i < 20; ++i) {
-    bytes = FakeZip{.members = {{.name = "a", .contents = bytes}}}.Bytes();
+    std::vector<ZippedFile> members = {{.name = "a", .contents = bytes}};
+    bytes = Zip(members, ZipProgram::kInfoZip);
   }
   ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", bytes));
   EXPECT_THAT(index_->archives()[0].problems,

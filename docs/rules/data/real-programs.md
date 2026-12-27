@@ -41,8 +41,10 @@ Rar archives come from RARLAB's own program, the only one that writes them. russ
 Like every program here it is a pinned Bazel external and is not checked in.
 
 `//refold/testonly` runs the pinned 7-Zip (`third_party/7zip`), and `real_tar`
-there GNU tar and its compressors for the members that a test gives.
+there GNU tar and its compressors for the members that a test gives. `real_zip`
+does the same with Info-ZIP, 7-Zip and TorrentZip.
 `third_party/mame` has chdman for CHD.
-`fake_zip` and `fake_rar` there are stand-ins from before this rule.
+`fake_zip` is for zips that no program writes. `fake_rar` is a stand-in from
+before this rule.
 Whoever changes a test that uses one moves it to the real program, or states the
 reason.

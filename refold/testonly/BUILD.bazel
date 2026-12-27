@@ -99,6 +99,16 @@ cc_binary(
 )
 
 cc_library(
+    name = "disk_recorder",
+    srcs = ["disk_recorder.cc"],
+    hdrs = ["disk_recorder.h"],
+    deps = [
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "fake_subchannel",
     srcs = ["fake_subchannel.cc"],
     hdrs = ["fake_subchannel.h"],

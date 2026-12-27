@@ -945,8 +945,8 @@ convert it.
 "We do need to come up with a scheme that allows us to apply better
 compression algorithms in newer versions of Refold" (russ, 2026-12-27).
 What is stored today must stay readable for ever, and yet get smaller
-with every better codec. Not built yet but for the versions of functions
-and `proved_by`.
+with every better codec. Of this, `upgrade`, the two modes and the models
+are not built yet.
 
 **What is frozen** is what turns stored bytes back into the original:
 decoders, predictors, and the writers that pack a zip or rar again
@@ -1006,7 +1006,8 @@ freed the store is larger than before, by the new form.
 an object. Alone it lists what it would delete, and `--delete` does it:
 
 - **Roots.** The store marks what it was asked to keep: what `put`,
-  `locate` and `recompress` were given, and each manifest. An object is
+  `locate` and `recompress` were given, and each manifest. `forget` takes such
+  a mark away. An object is
   *needed* if a root is, is named by a needed manifest, or is an input of
   the recipe of a needed object. All others may go.
 - **Proof first.** Every object that has a former form is read from the
@@ -1016,6 +1017,8 @@ an object. Alone it lists what it would delete, and `--delete` does it:
   that nothing needs.
 - An object that was given back its bytes by `restore` has no former form,
   and keeps them.
+- No conversion makes an object need a file outside the store that it did
+  without: the file may go away. Such a recipe is proved and then not taken.
 - That deleting what is not needed leaves every root as it was is an
   argument about graphs, which Lean checks (section 7.1).
 
@@ -1260,7 +1263,8 @@ Each proof states its bounds, and has a planted bug that it must find.
 | Not proven | Covered by |
 |---|---|
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
-| preflate, zlib and the LZMA libraries, at any size: nothing of them is proven yet, though point 6 asks for it. Nor is what refold does around them, such as where a run of a Deflate stream ends | the commit gate refuses whatever wrong bytes come out of them. They run in the same process, though, so it does not cover one that writes over other memory. Against that there is no proof: there are tests of every stream of 2 bytes, of every wrong bit in a small zip and of random damage, which also ran under the address sanitizer; and when a file is made again, a hash is checked before preflate gets a record |
+| preflate, zlib, FLAC, libarchive and the LZMA libraries, at any size: nothing of them is proven yet, though point 6 asks for it. Nor is what refold does around them, such as where a run of a Deflate stream ends | the commit gate and the check of every read refuse whatever wrong bytes come out of them, and they run where they can reach nothing else (below). There are also tests of every stream of 2 bytes, of every wrong bit in a small zip and of random damage, which also ran under the address sanitizer; and when a file is made again, a hash is checked before preflate gets a record |
+| that nothing else in the process that decides has a fault of memory: the hash, Abseil, the reading of recipes and notes | crux-llvm for the steps that are proven; tests |
 | that the premises and the models in Lean say what the C++ does | reading them beside each other; the full round trip of every conversion, before it commits |
 | that the bytes a `Bytes` reads are the same each time, and those of the file | the full round trip; the hash |
 | that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | the check of every read (section 7.0); pinned outputs; frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
@@ -1274,6 +1278,33 @@ on this machine, on this day. The proof shows that the code which decided
 so cannot be fooled, and that a unit cannot be lost for some input that
 nobody has met yet. **Neither replaces the other: no proof lets a
 conversion skip its round trip.**
+
+**A process of its own for what is not proven.** A library that writes
+over other memory could change what the gate compares or what `gc` holds
+for needed, and no check in the same memory is safe from that. So every
+function that unpacks or packs runs in another process
+(`refold/isolated.h`). Before the function starts, that process gives up,
+through seccomp, every file of refold, every name on every disk, the
+network, and the right to signal, start or change a process. It asks for its
+inputs, and refold reads and checks them. It gives bytes back, and refold
+hashes and compares those itself, in memory that the library never had. All
+that a fault can do then is to give wrong bytes, which the hash finds, or
+no bytes. This holds for a library of any size and for faults that nobody
+thought of, which a bounded proof of the library would not; such a proof is
+still what shows that every sound input converts.
+
+What decides about deleting has to be sound itself. `gc` is a run of its own
+that never calls a borrowed codec in its own process, and it reads the
+stored bytes from the disk again and makes every object again before anything
+goes. A run that packs, such as `ingest` or `recompress`, does call
+some while it looks for a form, before it commits. So nothing it did is
+relied on when something is deleted: before originals outside the store
+are removed, `verify` has to pass in a run of its own.
+
+What this rests on: the kernel's separation of processes and its seccomp
+filter, and the short code that answers the other process, which takes
+nothing that it says for granted. `isolated_test` tries what a library
+gone wrong could try, and sends 504 answers that make no sense.
 
 **Lean 4 puts the steps together** (russ, 2026-12-26), in
 `refold/core/proof/lean`. A theorem there takes what crux-llvm shows of a
@@ -1300,6 +1331,10 @@ step, and holds for files of any length that 64 bits can count:
   repair; that a function stays in the program and gives the same bytes
   each time; that two contents never have one id; and that there are
   files and memory enough for all that lies under an object.
+- `no_root_is_lost`: nor does `gc --delete` change anything of an object that
+  the store was asked to keep, however often it comes between those. It rests
+  on the set of what is needed having the roots and the inputs of each
+  recipe in it, which `Store::Free` checks before it removes anything.
 
 Two things stay by hand: that a premise says what the check in C++ says,
 and that the model of a loop is that loop. A test fails if the code of
@@ -1479,6 +1514,8 @@ Reading without a mount:
   whole tree again and reports every difference. Until views have names, it
   takes the id of a manifest. It does not share extents between files yet.
 - `ls`, `stat`: names and recorded metadata from a manifest.
+- `forget OBJECT`: what `put`, `locate`, `recompress` or `ingest` kept is no
+  longer asked for. `gc` can then remove it.
 - `functions`: each function and version that the store's recipes need, how
   often, and whether this refold has it.
 - `explain OBJECT|VIEW:PATH`: the chain of recipes and stored objects a

@@ -185,7 +185,12 @@ absl::StatusOr<StoredDisc> DiscRecompressor::Run(std::string_view path) {
     }
     RETURN_IF_ERROR(Add(file, pieces, forms.named_as[place]));
   }
-  if (!options_.dry_run) RETURN_IF_ERROR(planner_.Commit());
+  if (!options_.dry_run) {
+    RETURN_IF_ERROR(planner_.Commit());
+    for (const StoredFile &file : stored_.files) {
+      RETURN_IF_ERROR(store_.AddRoot(file.id));
+    }
+  }
   return std::move(stored_);
 }
 
@@ -226,7 +231,12 @@ absl::StatusOr<StoredZip> RecompressZip(Store &store, const std::string &path,
     return absl::AbortedError("the archive changed as it was read");
   }
   stored.stored_bytes = plan->stored_bytes();
-  RETURN_IF_ERROR(options.dry_run ? plan->Try() : plan->Commit(store));
+  if (options.dry_run) {
+    RETURN_IF_ERROR(plan->Try());
+  } else {
+    RETURN_IF_ERROR(plan->Commit(store));
+    RETURN_IF_ERROR(store.AddRoot(stored.id));
+  }
   return stored;
 }
 

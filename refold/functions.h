@@ -15,8 +15,10 @@ namespace refold {
 std::shared_ptr<const Function> JoinFunction();
 
 // A store that is opened without one of them cannot read what that one makes.
-// Old versions stay in it for good. `scratch` is a directory for files without
-// a name, as large as what is unpacked (refold/spool.h).
+// Old versions stay in it for good. All but the few that only put bytes in
+// another order run in processes of their own (refold/isolated.h). `scratch` is
+// a directory for files without a name, as large as what is unpacked
+// (refold/spool.h).
 Functions AllFunctions(const std::string &scratch);
 
 }  // namespace refold

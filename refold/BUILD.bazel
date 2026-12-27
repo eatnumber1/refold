@@ -2747,6 +2747,7 @@ cc_test(
     shard_count = 4,
     deps = [
         ":byte_source",
+        ":rar3_code_lengths",
         ":rar3_decoder",
         ":rar3_format",
         ":rar3_ppmd_writer",

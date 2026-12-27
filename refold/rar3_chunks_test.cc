@@ -384,6 +384,23 @@ TEST(Rar3ChunksTest, CutsWhereBlocksAreMany) {
   EXPECT_EQ(file.Finish().size(), 2);
 }
 
+// It would take much memory for few bytes.
+TEST(Rar3ChunksTest, RefusesToReadMoreBlocksThanAChunkHas) {
+  for (size_t more : {0U, 1U}) {
+    Rar3Chunk chunk;
+    for (size_t i = 0; i < kRar3MostLzBlocks + more; ++i) {
+      chunk.events.push_back({.kind = Rar3Event::Kind::kLzHeader});
+      chunk.events.push_back({.kind = Rar3Event::Kind::kLzEnd, .value = 1});
+      chunk.lz_headers.push_back(PlainHeader());
+    }
+    chunk.events.push_back({.kind = Rar3Event::Kind::kStop});
+    absl::Status status =
+        DecodeRar3Chunk(EncodeRar3Chunk(chunk, {}), {}).status();
+    EXPECT_EQ(status.code(),
+              more == 0 ? absl::StatusCode::kOk : absl::StatusCode::kDataLoss);
+  }
+}
+
 constexpr Rar3PpmdHeader kNewModel = {.flags = kRar3PpmdNewModel | 7};
 
 void PutPpmd(SaidFile &file, int count) {

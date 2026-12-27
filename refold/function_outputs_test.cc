@@ -4,7 +4,8 @@
 //
 // If this fails, the change must not be released. What makes other bytes, or
 // reads another form, is a new version of the function beside the old one, with
-// a line of its own here. An output that changed is never put right here.
+// a line of its own here. An output that changed is never put right here. A
+// line goes only with its function, when the owner says that no store needs it.
 //
 // An input may change alone where a program of ours packs it, and packs it
 // better now. The function still has to read what the old one packed, which
@@ -328,66 +329,7 @@ absl::StatusOr<std::vector<Use>> UsesOfGcz() {
 
 // What refold wrote on 2026-12-27 for an I, a P and two B slices of 6 random
 // macroblocks each, with their lengths and "sound" before each.
-absl::StatusOr<std::vector<Use>> UsesOfH264Pack1() {
-  std::string rest;
-  std::string record;
-  if (!absl::HexStringToBytes(
-          "0000000967640028ac1b94d6400000000468ee38b0736f756e64736f756e6473"
-          "6f756e64736f756e64",
-          &rest) ||
-      !absl::HexStringToBytes(
-          "42f5b24472bcbb4bcef580dfe1cd72938f1d18cfb50236a9ee05da195ea91150"
-          "81cc78098719c9f7e2e7ff9ecd8840ff9d6fba459a346a3b9eb8500079e930f7"
-          "f895d1a671e561c64b827dbd89fa836a75c6756cf60236d3474da7921f14c77a"
-          "06c52ef667f045fefe9f3043f0c98960774abe383797922ce190fca3245043b6"
-          "749b54e669629424e7fc3b86091d013def0c3b5f8584c64d76e9e6efe87972f1"
-          "cd5ea4ea7d83a76eb360e4061662bf91235d2ba52463c563fa056cb6e1d450e2"
-          "d8bcf7542b162ff9d100b8621e9b0a4469b5022f400747e61ddea5ccb9507dba"
-          "c6b8fafea45d0d2191bc195f55c010bea27f68af73a2ddfd3527db7e926e8bbc"
-          "71e98a6a17fbea8cabd4e9f86882f80690f9ac1d613c20e45497907df1d508e6"
-          "837a9a90cc56f028bce269a5756fed29a9cf02f8870e92dd984230d023679550"
-          "3180510b38a0a3beae5b4ee492c884983d5b03205db909ee3efc457046ef3afa"
-          "9a0cfde206eccd88c6e1345e7f98f10a97da99d769c84ce41c654cc0060004f6"
-          "c5fcba1deff1645f54b320a08e8b45fad6456c8181f0038ef9400f54c18708cd"
-          "0c67aefc21612b383be2f4a43a1c66bed3c499e1834065dc6ca3a83076706f51"
-          "43091695c6b254069bac12c382693371c9dcf6e37a9ac2681ac5df8ede396b03"
-          "86b9e00f19406255b202eecdec64bf04cb6f3ca9a727aaacc8606142cef59142"
-          "48e091bccfc07e697431bcb7ee424804988d17d211ab623e5054045ac8a06676"
-          "9c218a1108b7f09f8ffb7e14b469083fe0e5ae8e1a2e0bd08b2825057014eebd"
-          "09bedfb520e1edf8abc7578af43c918ef8bc28db06cd44d9c9217906d83bca3c"
-          "eae50994b2411653cb77ab6d5aada89cba687659df8a0bff13d217e31faafb62"
-          "4fd885f34b84655b25c86b6b6dfe1b477b2f657e7d1c4ae073e1842915480de0"
-          "a18675a30a03d46b80a718539f659b9d441013531f7f66f4a0453c808ae4e74a"
-          "4a832402925cb2585e80730cf520f3b0b73cc7ccac1e27991d19c4937d569f07"
-          "9c47e47dfbbf3cd823eae1ca3492d0d01efd50052030e6acc396490914ecf8e9"
-          "957c3a4ca60363c0003010cb1e7c749c7b5e27a624b73e959adfc797a02cd019"
-          "f8ac43f510f71e95a5f17a7c4507fbeb1d8f638001ae5227ce6c1833fe04f283"
-          "f96196dee1a2fadd743a6bbd2aaf0950514aae71dced0aa1daf984d8c1248273"
-          "0f8c8a86e645e176231cc509e35cac5a841cc710b7b40f1874f20bf5a40f0631"
-          "c232fd578681843276cbb7769a3166bf471f355fcc70404ff5951801ab4d8259"
-          "15eda375d9685be0d9e44a2e8b5908c9a504a9c4e73f1ea52c0797596c3f8b2e"
-          "1d174487d195daec952f3254a9b30bcd53a6a23625abdae3b42bfb9b80fb5a0b"
-          "09740cc3cead8c5d1662d9182dc7edb3a407d4c4b847541a7bd1f4cc9d555098"
-          "cc7363dfa619c1e868cfffd7c1df4f3fcb5f23b788f75979eb431e1f8f5a6e02"
-          "505e79c4693f3e8959aa9c8214414f83b7ce1365b2b4add83c24363cf4b7d02e"
-          "8f49c5806bf3211d30ad8dda93f020694bb88819e4b94eaf19e97ea3765211cc"
-          "685c1611def2e676586371f8e345d49e586a9b964458c94878817d801dfd1d18"
-          "3bb2c41c9c1c08f29391d100c2475da153b813a00122d5dc2eb93e352564aac5"
-          "4a93c2a2ddf58008f0186b0cf3bfbcdaf5e4d99a442253f54d3ee370eafe1109"
-          "ea448a11d3e3a638978adca8daf7c7eaa893fbe234c3262e5a29cf1c589facd1"
-          "145cad3558187d6e3d9c7d5ccb18dae608086ef0e2cfe6df82620ca41bbb6a08"
-          "9b78e5e73d9dc4c124018ec1d8971f38a8e8ec92f4b69913211d000000000000"
-          "00070800000000000000640028ac1b94d640080300000000000000ee38b00029"
-          "9809c107f9ad86940300008d03d8028b9fddfb033b00000000000000bf19ab4a"
-          "2dd066b3fadb63fc59a915a4508cb98bf30afacb180122fb62de8a7a",
-          &record)) {
-    return absl::InternalError("not hexadecimal");
-  }
-  return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
-}
-
-// The same file, packed by version 2.
-absl::StatusOr<std::vector<Use>> UsesOfH264Pack2() {
+absl::StatusOr<std::vector<Use>> UsesOfH264Pack() {
   std::string rest;
   std::string record;
   if (!absl::HexStringToBytes(
@@ -460,8 +402,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
-  ASSIGN_OR_RETURN(uses["h264-pack 1"], UsesOfH264Pack1());
-  ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack2());
+  ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -507,9 +448,6 @@ constexpr Pin kPins[] = {
     {"gcz 1",
      "03509e996acca267f31560e36cc78487d0947bcd11d70e6769a8a513e7ac8728",
      "1511f3cdb7082b2a7d8e22c90cdc710498a7729c274e432b1d4e8c361b310c00"},
-    {"h264-pack 1",
-     "9eaf33f7b0e90d816715174be2280a6185e8adcd60eb2d0e77ad37dfe659b803",
-     "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
     {"h264-pack 2",
      "b1ccf4d5de0d46fe94ac4c1547ac34254fbf695c470a82b97f869625865f3c34",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},

@@ -57,7 +57,7 @@ Functions AllFunctions(const std::string &scratch) {
                 UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction(),
                 DeflatePackFunction(), Rar4PackFunction(), SubchannelFunction(),
                 GameCubeDiscFunction(), GczFunction(), CdImageFunction(),
-                H264PackFunction(), H264PackFunction1()},
+                H264PackFunction()},
                kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {

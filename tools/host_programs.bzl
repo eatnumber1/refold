@@ -2,16 +2,29 @@
 """The check that no build step or test uses a program of the machine it runs on.
 
 .bazelrc applies `no_host_programs` to every target that a build names, so
-`bazel test //...` fails for one that uses such a program. It does not see what a
-target tagged `manual` does or one of another repository, such as those of the
-BUILD files in third_party, nor what a step's own program runs or loads
+`bazel test //...` fails for one that uses such a program, or that depends on a
+target of another repository that does. It does not see what a target tagged
+`manual` does or a toolchain, nor what a step's own program runs or loads
 (README.md, "What the build takes from the machine").
 """
 
 HostPrograms = provider(
     "What of a target uses a program of the host.",
-    fields = {"found": "a list of sentences, empty if nothing does"},
+    fields = {
+        "found": "a list of sentences, empty if nothing does",
+        "elsewhere": "a depset of structs with a `label` and its `found`: what " +
+                     "the target depends on in other repositories",
+    },
 )
+
+# What may use the host's shell until it is changed there: the kernels that
+# bedrock's guests boot. The kernel's own makefiles run it. All but 6.18 are for
+# manual tests.
+_KNOWN = [
+    Label("@bedrock//third_party/linux:qemu_%s_%s" % (release, step))
+    for release in ("6_12", "6_18", "latest")
+    for step in ("build", "config", "fragment", "provides")
+]
 
 # What files are called that a program of the host would have to run. A script
 # with another name is not seen: a rule can't read a file.
@@ -29,13 +42,24 @@ def _packed_for_a_guest(ctx):
         return ["srcs"]
     return []
 
+def _run_by_actions(target):
+    found = []
+    for action in target.actions:
+        # A path of the host, or a name that is looked up on its PATH.
+        argv = action.argv
+        if argv and (argv[0].startswith("/") or "/" not in argv[0]):
+            found.append("%s runs %s of the host" % (action.mnemonic, argv[0]))
+    return found
+
 def _found(target, ctx):
-    # What another module does in its own repository is not ours to change.
-    if target.label.repo_name:
-        return []
     kind = ctx.rule.kind
     if kind == "genrule":
         return ["a genrule runs its command in the host's shell"]
+
+    # Another module may hold a script that nothing here runs, so there only what
+    # its steps run counts.
+    if target.label.repo_name:
+        return _run_by_actions(target)
     if kind.startswith(("sh_", "py_")):
         return ["a %s runs in the host's shell or python" % kind]
     found = []
@@ -47,12 +71,8 @@ def _found(target, ctx):
             if (file.is_source and not file.owner.repo_name and
                 file.extension in _SCRIPTS):
                 found.append("%s is a script" % file.basename)
+    found.extend(_run_by_actions(target))
     for action in target.actions:
-        # A path of the host, or a name that is looked up on its PATH.
-        argv = action.argv
-        if argv and (argv[0].startswith("/") or "/" not in argv[0]):
-            found.append("%s runs %s of the host" % (action.mnemonic, argv[0]))
-
         # A script that the rule writes, such as a test's.
         content = action.content
         if content and content.startswith("#!"):
@@ -62,12 +82,43 @@ def _found(target, ctx):
             ))
     return found
 
+def _dependencies(ctx):
+    targets = []
+    for name in dir(ctx.rule.attr):
+        # refold/testonly/pc/packages.bzl: it takes what the genrules of the
+        # packages read, not what they make, so they never run.
+        if ctx.rule.kind == "debian_tar" and name == "packages":
+            continue
+        value = getattr(ctx.rule.attr, name)
+        if type(value) == "dict":
+            value = value.keys() + value.values()
+        for each in value if type(value) == "list" else [value]:
+            if type(each) == "Target" and HostPrograms in each:
+                targets.append(each)
+    return targets
+
 def _host_programs_impl(target, ctx):
-    return [HostPrograms(found = _found(target, ctx))]
+    found = _found(target, ctx)
+    here = []
+    if found and target.label.repo_name:
+        here = [struct(label = target.label, found = tuple(found))]
+    return [HostPrograms(
+        found = found,
+        elsewhere = depset(
+            here,
+            transitive = [
+                each[HostPrograms].elsewhere
+                for each in _dependencies(ctx)
+            ],
+        ),
+    )]
 
 host_programs = aspect(
     doc = "Finds what a target uses of the host, and does not fail.",
     implementation = _host_programs_impl,
+    # Without it, an aspect stops at a file that a genrule makes.
+    apply_to_generating_rules = True,
+    attr_aspects = ["*"],
     provides = [HostPrograms],
 )
 
@@ -77,10 +128,16 @@ def _no_host_programs_impl(target, _ctx):
         fail(("%s: %s; fix: run a pinned program with run_in_directory " +
               "(//tools:run_in_directory.bzl) or run_binary of bazel_skylib") %
              (target.label, "; ".join(found)))
+    for each in target[HostPrograms].elsewhere.to_list():
+        if each.label not in _KNOWN:
+            fail(("%s depends on %s: %s; fix: change it in its repository or " +
+                  "do without it") %
+                 (target.label, each.label, "; ".join(each.found)))
     return []
 
 no_host_programs = aspect(
     doc = "Does not build a target that uses a program of the host.",
     implementation = _no_host_programs_impl,
+    apply_to_generating_rules = True,
     requires = [host_programs],
 )

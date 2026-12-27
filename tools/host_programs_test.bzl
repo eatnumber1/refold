@@ -5,7 +5,11 @@ load(":host_programs.bzl", "HostPrograms", "host_programs")
 load(":verdict.bzl", "VERDICT_ATTRS", "verdict")
 
 def _found_test_impl(ctx):
-    found = ctx.attr.target[HostPrograms].found
+    programs = ctx.attr.target[HostPrograms]
+    found = programs.found + [
+        "%s: %s" % (each.label, "; ".join(each.found))
+        for each in programs.elsewhere.to_list()
+    ]
     if found == ctx.attr.finds:
         return verdict(ctx, "")
     return verdict(ctx, "found %s, expected %s" % (found, ctx.attr.finds))

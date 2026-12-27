@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# What `configure` finds on Linux with --disable-asm --disable-thread and
+# without the libraries that read other kinds of video.
+write_file(
+    name = "config",
+    out = "config.h",
+    content = [
+        "#define HAVE_%s %d" % (name, value)
+        for value, names in {
+            0: [
+                "AARCH64",
+                "ALTIVEC",
+                "ALTIVEC_H",
+                "ARMV6",
+                "ARMV6T2",
+                "ARM_INLINE_ASM",
+                "AS_FUNC",
+                "AVS",
+                "BEOSTHREAD",
+                "CPU_COUNT",
+                "FFMS",
+                "GPAC",
+                "INTEL_DISPATCHER",
+                "LAVF",
+                "LSMASH",
+                "MMX",
+                "MSA",
+                "NEON",
+                "OPENCL",
+                "POSIXTHREAD",
+                "SWSCALE",
+                "THREAD",
+                "VSX",
+                "WIN32THREAD",
+                "WINRT",
+                "X86_INLINE_ASM",
+            ],
+            1: [
+                "BITDEPTH10",
+                "BITDEPTH8",
+                "CLOCK_GETTIME",
+                "GPL",
+                "INTERLACED",
+                "LOG2F",
+                "MALLOC_H",
+                "STRTOK_R",
+            ],
+        }.items()
+        for name in names
+    ] + [
+        "#define STACK_ALIGNMENT 16",
+        "#define SYS_LINUX 1",
+        "#define fseek fseeko",
+        "#define ftell ftello",
+        "",
+    ],
+)
+
+write_file(
+    name = "x264_config",
+    out = "x264_config.h",
+    content = [
+        "#define X264_BIT_DEPTH 0",
+        "#define X264_CHROMA_FORMAT 0",
+        "#define X264_GPL 1",
+        "#define X264_INTERLACED 1",
+        "#define X264_POINTVER \"0.164.3108\"",
+        "#define X264_VERSION \"\"",
+        "",
+    ],
+)
+
+_COPTS = [
+    # Its warnings are not ours to fix: it is used as it is.
+    "-w",
+    "-std=gnu99",
+    "-D_GNU_SOURCE",
+]
+
+cc_library(
+    name = "headers",
+    hdrs = glob([
+        "*.h",
+        "common/*.h",
+        "encoder/*.h",
+        "filters/**/*.h",
+        "input/*.h",
+        "output/*.h",
+    ]) + [
+        ":config",
+        ":x264_config",
+    ],
+    # These are included by others of them, once for each number of bits.
+    textual_hdrs = glob([
+        "common/*.c",
+        "encoder/*.c",
+    ]),
+    includes = ["."],
+)
+
+# Its code is compiled once for samples of 8 bits and once for more.
+[
+    cc_library(
+        name = "encoder_%d" % bits,
+        srcs = [
+            "common/%s.c" % name
+            for name in [
+                "bitstream",
+                "cabac",
+                "common",
+                "dct",
+                "deblock",
+                "frame",
+                "macroblock",
+                "mc",
+                "mvpred",
+                "pixel",
+                "predict",
+                "quant",
+                "rectangle",
+                "set",
+                "vlc",
+            ]
+        ] + [
+            "encoder/%s.c" % name
+            for name in [
+                "analyse",
+                "cabac",
+                "cavlc",
+                "encoder",
+                "lookahead",
+                "macroblock",
+                "me",
+                "ratecontrol",
+                "set",
+            ]
+        ] + [
+            "filters/video/cache.c",
+            "filters/video/depth.c",
+        ],
+        copts = _COPTS,
+        local_defines = [
+            "BIT_DEPTH=%d" % bits,
+            "HIGH_BIT_DEPTH=%d" % (1 if bits > 8 else 0),
+        ],
+        deps = [":headers"],
+    )
+    for bits in [
+        8,
+        10,
+    ]
+]
+
+cc_binary(
+    name = "x264",
+    # Only to make what tests read (README.md).
+    testonly = True,
+    srcs = [
+        "autocomplete.c",
+        "common/base.c",
+        "common/cpu.c",
+        "common/osdep.c",
+        "common/tables.c",
+        "encoder/api.c",
+        "filters/filters.c",
+        "filters/video/crop.c",
+        "filters/video/fix_vfr_pts.c",
+        "filters/video/internal.c",
+        "filters/video/resize.c",
+        "filters/video/select_every.c",
+        "filters/video/source.c",
+        "filters/video/video.c",
+        "input/input.c",
+        "input/raw.c",
+        "input/timecode.c",
+        "input/y4m.c",
+        "output/flv.c",
+        "output/flv_bytestream.c",
+        "output/matroska.c",
+        "output/matroska_ebml.c",
+        "output/raw.c",
+        "x264.c",
+    ],
+    copts = _COPTS,
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = [
+        "-static",
+        "-lm",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":encoder_10",
+        ":encoder_8",
+        ":headers",
+    ],
+)

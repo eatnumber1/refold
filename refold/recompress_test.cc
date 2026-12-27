@@ -182,6 +182,40 @@ TEST_F(RecompressTest, TheRestOfADamagedDiscIsStored) {
   ExpectWhole(disc);
 }
 
+TEST_F(RecompressTest, TracksThatWereCompressedAreStoredWithTheDisc) {
+  ASSERT_NO_FATAL_FAILURE(Copy("waves.cue"));
+  ASSERT_NO_FATAL_FAILURE(Copy("waves_1.iso"));
+  ASSERT_NO_FATAL_FAILURE(Write("waves_2.ape", Noise(5000)));
+  ASSERT_NO_FATAL_FAILURE(Copy("waves_3.wav"));
+  ASSERT_OK_AND_ASSIGN(StoredDisc disc, Recompress("waves.cue"));
+  ASSERT_THAT(NamesOf(disc), ElementsAre("waves.cue", "waves_1.iso",
+                                         "waves_2.ape", "waves_3.wav"));
+  EXPECT_EQ(disc.files[2].named_as, "waves_2.wav");
+  EXPECT_EQ(disc.files[3].named_as, "");
+  EXPECT_THAT(disc.missing, IsEmpty());
+  EXPECT_THAT(store_->IsStored(disc.files[2].id), IsOkAndHolds(true));
+  ExpectWhole(disc);
+}
+
+TEST_F(RecompressTest, ATrackThatIsAWaveFileInsteadGoesIntoTheChd) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string sheet,
+      bedrock::ReadFileToString(absl::StrCat(kDiscs, "waves.cue")));
+  constexpr std::string_view kTrack = "waves_2.wav";
+  size_t name_at = sheet.find(kTrack);
+  ASSERT_NE(name_at, std::string::npos);
+  sheet.replace(name_at, kTrack.size(), "waves_2.mp3");
+  ASSERT_NO_FATAL_FAILURE(Write("waves.cue", sheet));
+  for (std::string_view name : {"waves_1.iso", "waves_2.wav", "waves_3.wav"}) {
+    ASSERT_NO_FATAL_FAILURE(Copy(name));
+  }
+  ASSERT_OK_AND_ASSIGN(StoredDisc disc, Recompress("waves.cue"));
+  ASSERT_THAT(disc.files, SizeIs(4));
+  EXPECT_EQ(disc.files[2].named_as, "waves_2.mp3");
+  EXPECT_THAT(store_->IsStored(disc.files[2].id), IsOkAndHolds(false));
+  ExpectWhole(disc);
+}
+
 TEST_F(RecompressTest, WhatDoesNotGetSmallerStaysAsItIs) {
   std::string image = Noise(50 * 2352);
   std::string subchannel = Noise(50 * 96);

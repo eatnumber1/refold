@@ -16,6 +16,7 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -36,6 +37,10 @@ using TrackType = CdSheet::TrackType;
 
 // Where a raw data sector has its mode.
 constexpr uint64_t kModeAt = 15;
+
+// Of audio files, the lossless ones first.
+constexpr std::string_view kAudioExtensions[] = {
+    ".wav", ".aif", ".aiff", ".ape", ".flac", ".wv", ".tta", ".mp3", ".ogg"};
 
 // The pieces that are in the CHD, one after the other.
 class ImageSource : public ByteSource {
@@ -207,6 +212,43 @@ absl::StatusOr<std::vector<std::optional<size_t>>> FindDiscFiles(
     }
   }
   return found;
+}
+
+std::vector<std::optional<size_t>> FindOtherForms(
+    const CdSheet &sheet, std::span<const std::optional<size_t>> found,
+    std::span<const std::string> names) {
+  std::vector<std::optional<size_t>> forms(found.size());
+  // Whose each one is, and which ones two tracks could have.
+  absl::flat_hash_map<size_t, std::string_view> taken;
+  absl::flat_hash_set<size_t> unclear;
+  for (size_t i = 0; i < found.size(); ++i) {
+    const CdSheet::File &file = sheet.files[i];
+    if (found[i].has_value() || file.kind != CdSheet::FileKind::kAudioFile) {
+      continue;
+    }
+    std::string_view stem = BaseName(file.name);
+    for (std::string_view extension : kAudioExtensions) {
+      if (absl::EndsWithIgnoreCase(stem, extension)) {
+        stem.remove_suffix(extension.size());
+        break;
+      }
+    }
+    for (std::string_view extension : kAudioExtensions) {
+      absl::StatusOr<std::optional<size_t>> place =
+          FindDiscFile(absl::StrCat(stem, extension), names);
+      if (!place.ok()) break;
+      if (!place->has_value() || absl::c_linear_search(found, *place)) continue;
+      forms[i] = *place;
+      if (taken.try_emplace(**place, file.name).first->second != file.name) {
+        unclear.insert(**place);
+      }
+      break;
+    }
+  }
+  for (std::optional<size_t> &form : forms) {
+    if (form.has_value() && unclear.contains(*form)) form.reset();
+  }
+  return forms;
 }
 
 absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet, DiscFiles files) {

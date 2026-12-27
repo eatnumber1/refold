@@ -51,11 +51,13 @@ struct Packable {
 std::vector<std::vector<size_t>> PackingGroups(std::span<const Packable> things,
                                                uint64_t most_bytes);
 
-// Plans one of the contents that is a container itself, in a plan of its own.
-// Whether that is any smaller is not its concern. nullopt if it is none.
+// Plans one of the contents that is a container itself, in a plan of its own,
+// or several that may be the volumes of one rar archive, in their order. nullopt
+// if it is none, or if several are no smaller than each planned alone. Whether
+// a plan of one is any smaller is not its concern.
 using ContainerPlanner =
     absl::FunctionRef<absl::StatusOr<std::optional<ObjectPlan>>(
-        const Content &content)>;
+        std::span<const Content> volumes)>;
 
 // The image of a disc in another form than a CHD.
 struct DiscImage {
@@ -65,8 +67,8 @@ struct DiscImage {
 };
 // Plans the image of `forms` as any other content, by what it is, and if that
 // is smaller than the CHD, makes the pieces of its files those of kImage.
-// nullopt if the CHD is no larger, or nothing is made from one. `bytes_of` gives
-// the files, by their index in the forms.
+// nullopt if the CHD is no larger, or nothing is made from one. `bytes_of`
+// gives the files, by their index in the forms.
 absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
     DiscForms &forms,
     absl::FunctionRef<std::shared_ptr<const Bytes>(size_t)> bytes_of,

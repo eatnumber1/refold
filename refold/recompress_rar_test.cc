@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -91,8 +92,7 @@ class RecompressRarTest : public testing::Test {
 
   // A sweep would remove what was stored and not asked for.
   void ExpectAllIsNeeded() {
-    ASSERT_OK_AND_ASSIGN(std::vector<Store::Spare> spares,
-                         store_->FindSpare());
+    ASSERT_OK_AND_ASSIGN(std::vector<Store::Spare> spares, store_->FindSpare());
     for (const Store::Spare &spare : spares) {
       EXPECT_TRUE(spare.is_needed) << spare.id.Hex();
     }
@@ -188,6 +188,98 @@ TEST_F(RecompressRarTest, VolumesAreFoundByTheirOldNames) {
   StoredRar stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(paths[1], paths, stored));
   EXPECT_GE(stored.facts.rars.rebuilt_members, 4);
+}
+
+// In the order of their names, or not.
+TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
+  std::string old_name = OtherRar("volumes_of_disc_old");
+  std::string stem = old_name.substr(0, old_name.size() - 3);
+  for (std::vector<std::string> paths :
+       {std::vector<std::string>{stem + "r01", stem + "r00", old_name},
+        VolumesOfRealRar("volumes_of_disc")}) {
+    ASSERT_EQ(paths.size(), 3);
+    std::vector<std::shared_ptr<const Bytes>> volumes;
+    std::vector<ZippedFile> files = {{.name = "d/"}};
+    for (const std::string &path : paths) {
+      ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
+      files.push_back(
+          {.name = "d/" + path.substr(path.rfind('/') + 1), .contents = bytes});
+      volumes.push_back(InMemory(bytes));
+    }
+    if (paths[2] == old_name) std::ranges::reverse(volumes);
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                         Scratch::Make(root_, uint64_t{1} << 30));
+    ContainerFacts loose;
+    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
+                         PlanRarVolumes(volumes, scratch, loose));
+    ASSERT_TRUE(plan.has_value());
+
+    std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("a.zip", zip));
+    ASSERT_OK_AND_ASSIGN(
+        StoredContainer stored,
+        RecompressContainer(*store_, path, {.scratch = root_}));
+    EXPECT_EQ(stored.facts.rars.archives, 1);
+    EXPECT_EQ(stored.facts.rars.rebuilt_members, loose.rars.rebuilt_members);
+    EXPECT_LT(stored.stored_bytes, plan->stored_bytes() + 2'000);
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                         store_->Get(stored.id));
+    EXPECT_THAT(ReadAll(*read), IsOkAndHolds(zip));
+  }
+}
+
+// The text goes over both volumes. Alone neither unpacks it, and as PPMd it is
+// smaller than what xz makes of it. The zip in the first gains either way.
+TEST_F(RecompressRarTest, VolumesInsideAnArchiveAreAloneWhereThatIsSmaller) {
+  std::vector<ZippedFile> files;
+  uint64_t most = 1000;
+  for (char number : {'1', '2'}) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes,
+                         bedrock::ReadFileToString(TestFilePath(absl::StrCat(
+                             "rar/volumes_of_text/volumes_of_text.part",
+                             std::string(1, number), ".rar"))));
+    files.push_back(
+        {.name = absl::StrCat("a.part", std::string(1, number), ".rar"),
+         .contents = bytes});
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                         Scratch::Make(root_, uint64_t{1} << 30));
+    ContainerFacts facts;
+    std::vector<std::shared_ptr<const Bytes>> volume = {InMemory(bytes)};
+    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
+                         PlanRarVolumes(volume, scratch, facts));
+    most += plan.has_value()
+                ? std::min<uint64_t>(plan->stored_bytes(), bytes.size())
+                : bytes.size();
+  }
+  std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
+  ASSERT_OK_AND_ASSIGN(std::string zipped, Write("a.zip", zip));
+  ASSERT_OK_AND_ASSIGN(
+      StoredContainer stored,
+      RecompressContainer(*store_, zipped, {.scratch = root_}));
+  EXPECT_LT(stored.stored_bytes, most);
+  EXPECT_EQ(stored.facts.rars.archives, 2);
+  EXPECT_THAT(store_->Verify(stored.id), IsOk());
+}
+
+// Each is planned alone, as the others do not follow it.
+TEST_F(RecompressRarTest, VolumesInsideAnArchiveMayBeMissing) {
+  std::vector<std::string> paths = VolumesOfRealRar("rar_4_20_m3_volumes");
+  std::vector<ZippedFile> files;
+  for (size_t i : {size_t{0}, size_t{2}}) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes,
+                         bedrock::ReadFileToString(paths[i]));
+    files.push_back(
+        {.name = absl::StrCat("a.part", i + 1, ".rar"), .contents = bytes});
+  }
+  std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
+  ASSERT_OK_AND_ASSIGN(std::string path, Write("a.zip", zip));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       RecompressContainer(*store_, path, {.scratch = root_}));
+  EXPECT_EQ(stored.facts.rars.archives, 2);
+  EXPECT_EQ(stored.facts.rars.unreadable_archives, 0);
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                       store_->Get(stored.id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(zip));
 }
 
 TEST_F(RecompressRarTest, TheLastVolumeMayHaveNoNumber) {
@@ -328,15 +420,65 @@ TEST_F(RecompressRarTest, OneThatWasStoredWholeIsUpgraded) {
   // By a refold that knew no rar.
   ASSERT_THAT(store_->NoteTried(id, "contents", 1), IsOk());
   uint64_t saved = 0;
-  ASSERT_THAT(Upgrade(*store_, AllCandidates(),
-                      {.scratch = root_, .apply = true},
-                      [&](const ObjectId &one,
-                          const absl::StatusOr<Upgraded> &result) {
-                        if (one == id && result.ok()) saved = result->saved;
-                        return result.status();
-                      }),
-              IsOk());
+  ASSERT_THAT(
+      Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+              [&](const ObjectId &one, const absl::StatusOr<Upgraded> &result) {
+                if (one == id && result.ok()) saved = result->saved;
+                return result.status();
+              }),
+      IsOk());
   EXPECT_GT(saved, 0);
+  EXPECT_THAT(store_->FindRecipe(id), IsOkAndHolds(Optional(_)));
+  EXPECT_THAT(store_->Verify(id), IsOk());
+}
+
+// Neither a file that is no rar nor a volume that comes twice has a place in
+// the set. Each is planned alone then, and counted once.
+TEST_F(RecompressRarTest, WhatIsNoSetInsideAnArchiveIsPlannedAlone) {
+  std::vector<ZippedFile> files;
+  for (const std::string &path : VolumesOfRealRar("rar_4_20_m3_volumes")) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
+    files.push_back(
+        {.name = path.substr(path.rfind('/') + 1), .contents = bytes});
+  }
+  uint64_t volumes = files.size();
+  std::string stem = files[0].name.substr(0, files[0].name.find('.'));
+  std::vector<ZippedFile> with_junk = files;
+  with_junk.push_back({.name = stem + ".part77.rar", .contents = "no rar"});
+  std::vector<ZippedFile> with_one_twice = files;
+  with_one_twice.push_back(
+      {.name = stem + ".part77.rar", .contents = files[1].contents});
+  for (const auto &[members, archives] :
+       {std::pair(with_junk, volumes),
+        std::pair(with_one_twice, volumes + 1)}) {
+    std::string zip = Zip(members, ZipProgram::kInfoZip, {"-X", "-0"});
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("a.zip", zip));
+    ASSERT_OK_AND_ASSIGN(
+        StoredContainer stored,
+        RecompressContainer(*store_, path, {.scratch = root_}));
+    EXPECT_EQ(stored.facts.rars.archives, archives);
+    EXPECT_THAT(store_->Verify(stored.id), IsOk());
+  }
+}
+
+// Before, each volume was planned alone, which found nothing.
+TEST_F(RecompressRarTest, VolumesThatWereStoredWholeAreUpgraded) {
+  std::vector<ZippedFile> files;
+  for (const std::string &path : VolumesOfRealRar("volumes_of_disc")) {
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
+    files.push_back(
+        {.name = path.substr(path.rfind('/') + 1), .contents = bytes});
+  }
+  std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
+  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(zip)));
+  ASSERT_THAT(store_->AddRoot(id), IsOk());
+  ASSERT_THAT(store_->NoteTried(id, "contents", 5), IsOk());
+  ASSERT_THAT(
+      Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+              [&](const ObjectId &, const absl::StatusOr<Upgraded> &result) {
+                return result.status();
+              }),
+      IsOk());
   EXPECT_THAT(store_->FindRecipe(id), IsOkAndHolds(Optional(_)));
   EXPECT_THAT(store_->Verify(id), IsOk());
 }

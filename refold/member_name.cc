@@ -56,4 +56,10 @@ uint64_t VolumeSet(std::u16string_view name) {
   return absl::HashOf(stem) | 1;
 }
 
+uint64_t VolumeSet(std::string_view name) {
+  std::u16string units;
+  for (char unit : name) units.push_back(static_cast<uint8_t>(unit));
+  return VolumeSet(units);
+}
+
 }  // namespace refold

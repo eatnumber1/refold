@@ -262,6 +262,7 @@ class Recorder {
         tree_.info.file_systems[static_cast<size_t>(inode.file_system)].type ==
             BTRFS_SUPER_MAGIC;
     if (is_placeholder) {
+      has_placeholder_ = true;
       // The same tree has to give the same manifest.
       inode.modified = {};
       inode.accessed = {};
@@ -405,6 +406,12 @@ class Recorder {
       notes.push_back(absl::StrCat("fs-verity digests on file system ", i,
                                    ": it does not say whether it has any"));
     }
+    if (has_placeholder_) {
+      notes.emplace_back(
+          "the times of the empty directories that btrfs snapshots have in "
+          "place of subvolumes: btrfs makes them up, and they are recorded as "
+          "0");
+    }
     if (has_special_) {
       notes.emplace_back(
           "the inode flags of symbolic links, FIFOs, sockets and devices");
@@ -428,6 +435,7 @@ class Recorder {
   // The file systems that do not say.
   std::set<uint64_t> no_extents_;
   std::set<uint64_t> no_verity_;
+  bool has_placeholder_ = false;
   bool has_special_ = false;
   bool failure_has_path_ = false;
 };

@@ -53,6 +53,18 @@ class H264Decoder {
   // from it only after End().
   std::shared_ptr<const H264Frame> frame() const { return frame_; }
 
+  // For a model, before the coefficients of a block are given: from then until
+  // the next call, frame() has the samples that the block is predicted as, and
+  // all that come before it. Of kLumaDc that is the whole of luma, and of
+  // chroma all of both planes. Blocks have to be asked for in their order, and
+  // any may be left out.
+  //
+  // The pictures are the same whether it is called or not, if each slice comes
+  // to its end. One that stops within a macroblock leaves there what was asked
+  // for. So whoever keeps such a picture has to ask alike when writing and
+  // reading.
+  void Foresee(const H264Place &place, H264Block kind);
+
   // Those of H264Syntax.
   bool Skipped(const H264Place &place, uint32_t near, bool value);
   bool EndOfSlice(const H264Place &place, bool value);
@@ -85,6 +97,8 @@ class H264Decoder {
     std::array<uint8_t, 4> quarter_types = {};
     std::array<int32_t, 16> luma_dc = {};
     std::array<int32_t, 256> luma = {};
+    // Which blocks of it were given, by their numbers.
+    uint32_t has_luma = 0;
     std::array<std::array<int32_t, 8>, 2> chroma_dc = {};
     std::array<std::array<int32_t, 128>, 2> chroma = {};
     std::vector<uint8_t> samples;
@@ -132,8 +146,15 @@ class H264Decoder {
   void MakeInterArea(uint32_t column, uint32_t row, uint32_t size);
   void SampleInter(const H264Motion &motion, size_t plane, size_t x, size_t y,
                    uint32_t width, uint32_t height);
-  void MakeLuma();
-  void MakeChroma(size_t plane);
+  // What follows from the elements before the coefficients: the motion and what
+  // is predicted as a whole.
+  void Prepare();
+  H264Area LumaArea(uint32_t block);
+  // Up to this block, with the coefficients of those before. 16 is the end.
+  void PredictLuma(uint32_t block);
+  void AddLuma(uint32_t block);
+  void PredictChroma();
+  void AddChroma(size_t plane);
   void MakeSamples();
   H264Around AroundBlock(uint32_t column, uint32_t row, uint32_t size) const;
   H264Around AroundMacroblock() const;
@@ -142,6 +163,11 @@ class H264Decoder {
   uint32_t bits(size_t plane) const {
     return plane == 0 ? slice_.sequence.luma_bits : slice_.sequence.chroma_bits;
   }
+
+  uint32_t chroma_height() const {
+    return slice_.sequence.chroma == 1 ? 8 : 16;
+  }
+  uint32_t luma_step() const { return now_->has_8x8 ? 4 : 1; }
 
   H264References references_;
   bool is_open_ = false;
@@ -170,6 +196,13 @@ class H264Decoder {
   size_t row_ = 0;
   Contents contents_;
   int32_t quantizer_ = 0;
+  bool is_prepared_ = false;
+  // The blocks of luma before this are predicted, and all but the last of them
+  // have their coefficients.
+  static constexpr uint32_t kAllOfLuma = 17;
+  uint32_t luma_end_ = 0;
+  std::array<int32_t, 16> luma_dc_ = {};
+  bool has_chroma_ = false;
   bool has_motion_ = false;
   bool has_direct_ = false;
   H264Motion direct_;

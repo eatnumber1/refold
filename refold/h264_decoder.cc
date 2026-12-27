@@ -198,6 +198,9 @@ void H264Decoder::Enter(const H264Place &place) {
   column_ = macroblock_ % slice_.sequence.width;
   row_ = macroblock_ / slice_.sequence.width;
   contents_ = {};
+  is_prepared_ = false;
+  luma_end_ = 0;
+  has_chroma_ = false;
   has_motion_ = false;
   has_direct_ = false;
 }
@@ -254,10 +257,12 @@ bool H264Decoder::Coefficients(const H264Place &place, H264Block kind, uint32_t,
       to = contents_.luma_dc;
       break;
     case H264Block::kLumaAc:
+      contents_.has_luma |= 1U << place.block;
       to = std::span(contents_.luma).subspan(block + 1);
       break;
     case H264Block::kLuma4x4:
     case H264Block::kLuma8x8:
+      contents_.has_luma |= 1U << place.block;
       to = std::span(contents_.luma).subspan(block);
       break;
     case H264Block::kChromaDc:
@@ -665,69 +670,116 @@ void H264Decoder::MakeInter() {
   }
 }
 
-void H264Decoder::MakeLuma() {
-  uint32_t bits = slice_.sequence.luma_bits;
-  int32_t quantizer = quantizer_ + 6 * static_cast<int32_t>(bits - 8);
-  bool is_intra = now_->is_intra();
-  bool is_whole = now_->is_whole_intra();
-  std::array<int32_t, 16> dc = {};
-  if (is_whole) {
-    auto mode = static_cast<H264WholeMode>((now_->type - kH264Intra - 1) % 4);
-    PredictH264Luma(mode, AroundMacroblock(), bits, AreaOf(0, 0, 0, 16, 16));
-    dc = TransformH264LumaDc(contents_.luma_dc, scales_, quantizer);
-  }
-  size_t row_of_blocks = frame_->blocks_in_row;
-  uint32_t step = now_->has_8x8 ? 4 : 1;
-  for (uint32_t block = 0; block < 16; block += step) {
-    uint32_t column = ColumnOf(block);
-    uint32_t row = RowOf(block);
-    uint32_t size = now_->has_8x8 ? 8 : 4;
-    H264Area area = AreaOf(0, size_t{column} * 4, size_t{row} * 4, size, size);
-    if (is_intra && !is_whole) {
-      int8_t mode =
-          modes_[(row_ * 4 + row) * row_of_blocks + column_ * 4 + column];
-      PredictH264Block(static_cast<H264Mode>(mode),
-                       AroundBlock(column, row, size / 4), bits, area);
-    }
-    size_t place = size_t{row} * 4 + column;
-    bool has_values = (now_->has_ac[0] >> place & 1) != 0;
-    std::span<const int32_t, 256> luma = contents_.luma;
-    if (now_->has_8x8) {
-      if (!has_values) continue;
-      AddH264Block8x8(luma.subspan(size_t{block} * 16).first<64>(), scales_,
-                      is_intra ? 0 : 1, quantizer, bits, area);
-    } else if (has_values || dc[place] != 0) {
-      AddH264Block4x4(luma.subspan(size_t{block} * 16).first<16>(),
-                      is_whole ? std::optional(dc[place]) : std::nullopt,
-                      scales_, is_intra ? 0 : 3, quantizer, bits, area);
-    }
+void H264Decoder::Foresee(const H264Place &place, H264Block kind) {
+  if (kind == H264Block::kChromaDc || kind == H264Block::kChromaAc) {
+    PredictChroma();
+  } else {
+    PredictLuma(kind == H264Block::kLumaDc ? 0 : place.block);
   }
 }
 
-void H264Decoder::MakeChroma(size_t plane) {
-  uint32_t bits = slice_.sequence.chroma_bits;
-  uint32_t height = slice_.sequence.chroma == 1 ? 8 : 16;
-  bool is_intra = now_->is_intra();
-  if (is_intra) {
-    static constexpr std::array<H264WholeMode, 4> kModes = {
-        H264WholeMode::kMean, H264WholeMode::kHorizontal,
-        H264WholeMode::kVertical, H264WholeMode::kPlane};
-    PredictH264Chroma(kModes[now_->chroma_mode], AroundMacroblock(), bits,
-                      AreaOf(plane, 0, 0, 8, height));
+void H264Decoder::Prepare() {
+  if (is_prepared_) return;
+  is_prepared_ = true;
+  BeginMotion();
+  if (now_->type != kH264Intra) {
+    int8_t mode =
+        now_->is_intra() ? static_cast<int8_t>(H264Mode::kMean) : int8_t{-1};
+    for (size_t row = 0; row < 4; ++row) {
+      size_t at = (row_ * 4 + row) * frame_->blocks_in_row + column_ * 4;
+      std::fill_n(modes_.begin() + static_cast<ptrdiff_t>(at), 4, mode);
+    }
   }
+  if (now_->is_whole_intra()) {
+    auto mode = static_cast<H264WholeMode>((now_->type - kH264Intra - 1) % 4);
+    PredictH264Luma(mode, AroundMacroblock(), bits(0), AreaOf(0, 0, 0, 16, 16));
+  } else if (!now_->is_intra()) {
+    MakeInter();
+  }
+}
+
+H264Area H264Decoder::LumaArea(uint32_t block) {
+  uint32_t size = now_->has_8x8 ? 8 : 4;
+  return AreaOf(0, size_t{ColumnOf(block)} * 4, size_t{RowOf(block)} * 4, size,
+                size);
+}
+
+void H264Decoder::PredictLuma(uint32_t block) {
+  Prepare();
+  while (block >= luma_end_) {
+    if (luma_end_ > 0) AddLuma(luma_end_ - luma_step());
+    if (luma_end_ == 16) {
+      // Its last one has its coefficients too.
+      luma_end_ = kAllOfLuma;
+      return;
+    }
+    uint32_t next = luma_end_;
+    luma_end_ += luma_step();
+    // The others are predicted as a whole.
+    if (!now_->is_intra() || now_->is_whole_intra()) continue;
+    uint32_t column = ColumnOf(next);
+    uint32_t row = RowOf(next);
+    int8_t mode =
+        modes_[(row_ * 4 + row) * frame_->blocks_in_row + column_ * 4 + column];
+    PredictH264Block(static_cast<H264Mode>(mode),
+                     AroundBlock(column, row, now_->has_8x8 ? 2 : 1), bits(0),
+                     LumaArea(next));
+  }
+}
+
+void H264Decoder::AddLuma(uint32_t block) {
+  bool is_intra = now_->is_intra();
+  bool is_whole = now_->is_whole_intra();
+  int32_t quantizer = quantizer_ + 6 * static_cast<int32_t>(bits(0) - 8);
+  if (is_whole && block == 0) {
+    luma_dc_ = TransformH264LumaDc(contents_.luma_dc, scales_, quantizer);
+  }
+  int32_t dc =
+      is_whole ? luma_dc_[size_t{RowOf(block)} * 4 + ColumnOf(block)] : 0;
+  if ((contents_.has_luma >> block & 1) == 0 && dc == 0) return;
+  auto luma =
+      std::span(std::as_const(contents_.luma)).subspan(size_t{block} * 16);
+  if (now_->has_8x8) {
+    AddH264Block8x8(luma.first<64>(), scales_, is_intra ? 0 : 1, quantizer,
+                    bits(0), LumaArea(block));
+  } else {
+    AddH264Block4x4(luma.first<16>(),
+                    is_whole ? std::optional(dc) : std::nullopt, scales_,
+                    is_intra ? 0 : 3, quantizer, bits(0), LumaArea(block));
+  }
+}
+
+void H264Decoder::PredictChroma() {
+  // All of luma, with its coefficients.
+  PredictLuma(16);
+  if (has_chroma_ || slice_.sequence.chroma == 0) return;
+  has_chroma_ = true;
+  if (!now_->is_intra()) return;
+  static constexpr std::array<H264WholeMode, 4> kModes = {
+      H264WholeMode::kMean, H264WholeMode::kHorizontal,
+      H264WholeMode::kVertical, H264WholeMode::kPlane};
+  for (size_t plane = 1; plane <= 2; ++plane) {
+    PredictH264Chroma(kModes[now_->chroma_mode], AroundMacroblock(),
+                      bits(plane), AreaOf(plane, 0, 0, 8, chroma_height()));
+  }
+}
+
+void H264Decoder::AddChroma(size_t plane) {
   if (now_->chroma == 0) return;
   int32_t quantizer =
-      H264ChromaQuantizer(
-          quantizer_, slice_.parameters.chroma_quantizers[plane - 1], bits) +
-      6 * static_cast<int32_t>(bits - 8);
-  size_t kind = (is_intra ? 0 : 3) + plane;
+      H264ChromaQuantizer(quantizer_,
+                          slice_.parameters.chroma_quantizers[plane - 1],
+                          bits(plane)) +
+      6 * static_cast<int32_t>(bits(plane) - 8);
+  size_t kind = (now_->is_intra() ? 0 : 3) + plane;
+  size_t blocks = chroma_height() / 2;
   std::array<int32_t, 8> dc = TransformH264ChromaDc(
-      std::span(contents_.chroma_dc[plane - 1]).first(height / 2), scales_,
-      kind, quantizer);
+      std::span(contents_.chroma_dc[plane - 1]).first(blocks), scales_, kind,
+      quantizer);
   std::span<const int32_t, 128> chroma = contents_.chroma[plane - 1];
-  for (size_t block = 0; block < height / 2; ++block) {
+  for (size_t block = 0; block < blocks; ++block) {
     AddH264Block4x4(chroma.subspan(block * 16).first<16>(), dc[block], scales_,
-                    kind, quantizer, bits,
+                    kind, quantizer, bits(plane),
                     AreaOf(plane, block % 2 * 4, block / 2 * 4, 4, 4));
   }
 }
@@ -737,8 +789,7 @@ void H264Decoder::MakeSamples() {
   for (size_t plane = 0; plane < 3; ++plane) {
     if (frame_->planes[plane].samples.empty()) continue;
     H264Area area = plane == 0 ? AreaOf(0, 0, 0, 16, 16)
-                               : AreaOf(plane, 0, 0, 8,
-                                        slice_.sequence.chroma == 1 ? 8 : 16);
+                               : AreaOf(plane, 0, 0, 8, chroma_height());
     for (size_t y = 0; y < area.height; ++y) {
       for (uint16_t &sample : area.Row(y)) {
         sample = static_cast<uint16_t>(from.Bits(bits(plane)));
@@ -748,27 +799,15 @@ void H264Decoder::MakeSamples() {
 }
 
 bool H264Decoder::EndOfSlice(const H264Place &, bool value) {
-  H264Edges &edges = edges_[macroblock_];
-  BeginMotion();
-  // Not before: a macroblock that comes twice must not know itself.
+  Prepare();
   bool is_samples = now_->type == kH264Samples;
-  bool has_modes = now_->type == kH264Intra;
-  if (!has_modes) {
-    int8_t mode =
-        now_->is_intra() ? static_cast<int8_t>(H264Mode::kMean) : int8_t{-1};
-    for (size_t row = 0; row < 4; ++row) {
-      size_t at = (row_ * 4 + row) * frame_->blocks_in_row + column_ * 4;
-      std::fill_n(modes_.begin() + static_cast<ptrdiff_t>(at), 4, mode);
-    }
-  }
   if (is_samples) {
     MakeSamples();
   } else {
-    if (!now_->is_intra()) MakeInter();
-    MakeLuma();
+    PredictChroma();
     if (slice_.sequence.chroma != 0) {
-      MakeChroma(1);
-      MakeChroma(2);
+      AddChroma(1);
+      AddChroma(2);
     }
   }
   const H264SliceHeader &header = slice_.header;
@@ -776,15 +815,17 @@ bool H264Decoder::EndOfSlice(const H264Place &, bool value) {
   // lowest quantizer that there is. It is x264 that predicted from its
   // pictures.
   int32_t lowest = -6 * static_cast<int32_t>(slice_.sequence.luma_bits - 8);
-  edges = {.slice = slices_,
-           .is_intra = now_->is_intra(),
-           .has_8x8 = now_->has_8x8,
-           .has_coefficients = now_->has_ac[0],
-           .quantizer = is_samples ? lowest : quantizer_,
-           .mode = header.deblocking,
-           .offsets = {header.deblocking_offsets[0] * 2,
-                       header.deblocking_offsets[1] * 2},
-           .chroma_quantizers = slice_.parameters.chroma_quantizers};
+  // Not before: a macroblock that comes twice must not know itself.
+  edges_[macroblock_] = {
+      .slice = slices_,
+      .is_intra = now_->is_intra(),
+      .has_8x8 = now_->has_8x8,
+      .has_coefficients = now_->has_ac[0],
+      .quantizer = is_samples ? lowest : quantizer_,
+      .mode = header.deblocking,
+      .offsets = {header.deblocking_offsets[0] * 2,
+                  header.deblocking_offsets[1] * 2},
+      .chroma_quantizers = slice_.parameters.chroma_quantizers};
   now_ = nullptr;
   return value;
 }

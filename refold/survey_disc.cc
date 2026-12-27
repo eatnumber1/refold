@@ -136,7 +136,8 @@ std::string_view TypeName(CdSheet::TrackType type) {
   }
 }
 
-absl::StatusOr<DiscSheet> ReadSheet(const LooseFile &file, uint64_t size) {
+absl::StatusOr<DiscSheet> ReadSheet(const SurveyedDiscFile &file,
+                                    uint64_t size) {
   if (size > kMostSheetBytes) {
     return absl::InvalidArgumentError("too long for a sheet");
   }
@@ -149,14 +150,14 @@ absl::StatusOr<DiscSheet> ReadSheet(const LooseFile &file, uint64_t size) {
 // The names of the files for a sheet in `directory`. Of several with one name,
 // but for its case, only those in that directory keep it.
 std::vector<std::string> NamesFor(std::string_view directory,
-                                  std::span<const LooseFile> files) {
+                                  std::span<const SurveyedDiscFile> files) {
   absl::flat_hash_set<std::string> own;
-  for (const LooseFile &file : files) {
+  for (const SurveyedDiscFile &file : files) {
     if (file.directory == directory)
       own.insert(absl::AsciiStrToLower(file.name));
   }
   std::vector<std::string> names;
-  for (const LooseFile &file : files) {
+  for (const SurveyedDiscFile &file : files) {
     bool is_other = file.directory != directory &&
                     own.contains(absl::AsciiStrToLower(file.name));
     names.push_back(is_other ? "" : file.name);
@@ -300,7 +301,7 @@ absl::StatusOr<Json> SubchannelJson(ByteSource &source, uint64_t size,
                      : FailureRecord(packed.status());
 }
 
-absl::StatusOr<Json> FileJson(const LooseFile &file, uint64_t size,
+absl::StatusOr<Json> FileJson(const SurveyedDiscFile &file, uint64_t size,
                               Contents contents,
                               const MeasureOptions &options) {
   Json json = {{"size", size}};
@@ -337,14 +338,14 @@ bool IsNamedLikeDiscFile(std::string_view name) {
          absl::EndsWithIgnoreCase(name, ".iso");
 }
 
-absl::StatusOr<Json> SurveyDisc(std::span<const LooseFile> files,
+absl::StatusOr<Json> SurveyDisc(std::span<const SurveyedDiscFile> files,
                                 const MeasureOptions &options,
                                 SurveyCallbacks callbacks) {
   Json json = {{"format", kLooseFormat},
                {"files", files.size()},
                {"sheets", Json::array()}};
   std::vector<uint64_t> sizes;
-  for (const LooseFile &file : files) {
+  for (const SurveyedDiscFile &file : files) {
     absl::StatusOr<struct stat> stat = bedrock::syscalls::fstat(*file.file);
     if (!stat.ok()) {
       json.update(FailureRecord(stat.status()));

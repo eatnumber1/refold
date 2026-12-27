@@ -16,7 +16,8 @@
 
 namespace refold {
 
-struct LooseFile {
+// One of the files of a set.
+struct SurveyedDiscFile {
   // A sheet's names are looked for in its own directory first.
   std::string directory;
   std::string name;
@@ -34,7 +35,7 @@ inline constexpr std::string_view kLooseFormat = "loose CD image";
 // among the files, and there may be several or none. No image is read as long
 // as a sheet cannot be, since the sheet says how. An error is kCancelled or
 // on_block's.
-absl::StatusOr<Json> SurveyDisc(std::span<const LooseFile> files,
+absl::StatusOr<Json> SurveyDisc(std::span<const SurveyedDiscFile> files,
                                 const MeasureOptions &options,
                                 SurveyCallbacks callbacks);
 

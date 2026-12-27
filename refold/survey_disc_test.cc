@@ -61,7 +61,7 @@ absl::StatusOr<Surveyed> Survey(const std::vector<Contents> &contents,
                      OpenBytes(one.bytes, ::testing::TempDir()));
     opened.push_back(std::move(file));
   }
-  std::vector<LooseFile> files;
+  std::vector<SurveyedDiscFile> files;
   for (size_t i = 0; i < contents.size(); ++i) {
     files.push_back({.directory = contents[i].directory,
                      .name = contents[i].name,
@@ -281,7 +281,7 @@ TEST(SurveyDiscTest, TriesAgainWhatCannotBeRead) {
   SurveyCallbacks callbacks = {.find_block = find_block, .on_block = on_block};
 
   // The sheet would say how to read the image.
-  std::vector<LooseFile> files = {
+  std::vector<SurveyedDiscFile> files = {
       {.directory = "", .name = "a.raw", .file = &good},
       {.directory = "", .name = "a.cue", .file = &write_only}};
   ASSERT_OK_AND_ASSIGN(Json set, SurveyDisc(files, options, callbacks));

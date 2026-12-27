@@ -102,6 +102,17 @@ void SwapSamples(std::span<uint8_t> sector) {
   }
 }
 
+// Copies what `unit`, one of many of its size, has from `offset` to the start
+// of `out`, and moves both on.
+void CopyPart(std::span<const uint8_t> unit, uint64_t &offset,
+              std::span<uint8_t> &out) {
+  unit = unit.subspan(offset % unit.size());
+  unit = unit.first(std::min(unit.size(), out.size()));
+  absl::c_copy(unit, out.begin());
+  out = out.subspan(unit.size());
+  offset += unit.size();
+}
+
 }  // namespace
 
 const core_file_callbacks ChdReader::kCallbacks = {
@@ -250,6 +261,7 @@ absl::Status ChdReader::ReadTracks(
                                      text.substr(0, text.find('\0'))));
       frames += track.padded_frames();
       image_bytes_ += track.image_bytes();
+      subchannel_bytes_ += track.subchannel_bytes();
       tracks_.push_back(track);
     }
     offset = NumberAt(entry, 8, 8);
@@ -322,6 +334,12 @@ absl::Status ChdReader::LoadHunk(uint64_t hunk) {
   return absl::OkStatus();
 }
 
+absl::StatusOr<std::span<const uint8_t>> ChdReader::LoadFrame(uint64_t frame) {
+  RETURN_IF_ERROR(LoadHunk(frame / hunk_frames_));
+  return std::span(hunk_).subspan(frame % hunk_frames_ * kChdFrameBytes,
+                                  kChdFrameBytes);
+}
+
 absl::Status ChdReader::Read(uint64_t offset, std::span<uint8_t> out) {
   if (offset > image_bytes_ || out.size() > image_bytes_ - offset) {
     return absl::OutOfRangeError("a read past the end of the image in a CHD");
@@ -330,24 +348,36 @@ absl::Status ChdReader::Read(uint64_t offset, std::span<uint8_t> out) {
   for (const ChdTrack &track : tracks_) {
     // `offset` is from the start of the track here.
     while (!out.empty() && offset < track.image_bytes()) {
-      uint64_t frame = first_frame + offset / track.sector_bytes;
-      RETURN_IF_ERROR(LoadHunk(frame / hunk_frames_));
+      ASSIGN_OR_RETURN(std::span<const uint8_t> frame,
+                       LoadFrame(first_frame + offset / track.sector_bytes));
       std::array<uint8_t, kChdSectorBytes> sector;
-      absl::c_copy(std::span(hunk_).subspan(
-                       frame % hunk_frames_ * kChdFrameBytes, sector.size()),
-                   sector.begin());
+      absl::c_copy(frame.first(sector.size()), sector.begin());
       if (track.type == CdSheet::TrackType::kAudio) SwapSamples(sector);
-
-      std::span<const uint8_t> wanted =
-          std::span(sector).first(track.sector_bytes);
-      wanted = wanted.subspan(offset % track.sector_bytes);
-      wanted = wanted.first(std::min(wanted.size(), out.size()));
-      absl::c_copy(wanted, out.begin());
-      out = out.subspan(wanted.size());
-      offset += wanted.size();
+      CopyPart(std::span(sector).first(track.sector_bytes), offset, out);
     }
     if (out.empty()) return absl::OkStatus();
     offset -= track.image_bytes();
+    first_frame += track.padded_frames();
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ChdReader::ReadSubchannel(uint64_t offset,
+                                       std::span<uint8_t> out) {
+  if (offset > subchannel_bytes_ || out.size() > subchannel_bytes_ - offset) {
+    return absl::OutOfRangeError(
+        "a read past the end of the subchannel data in a CHD");
+  }
+  uint64_t first_frame = 0;
+  for (const ChdTrack &track : tracks_) {
+    // `offset` is from the start of the track's data here.
+    while (!out.empty() && offset < track.subchannel_bytes()) {
+      ASSIGN_OR_RETURN(std::span<const uint8_t> frame,
+                       LoadFrame(first_frame + offset / kChdSubchannelBytes));
+      CopyPart(frame.subspan(kChdSectorBytes), offset, out);
+    }
+    if (out.empty()) return absl::OkStatus();
+    offset -= track.subchannel_bytes();
     first_frame += track.padded_frames();
   }
   return absl::OkStatus();

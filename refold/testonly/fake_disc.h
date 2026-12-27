@@ -23,9 +23,14 @@ struct FakeDisc {
   std::vector<ChdTrack> tracks;
   // The bytes of the sheet's files, one after the other.
   std::vector<uint8_t> image;
+  // Empty but for a CloneCD image.
+  std::vector<uint8_t> subchannel;
 };
 
 absl::StatusOr<FakeDisc> LoadDisc(std::string_view name);
+
+// The one CloneCD image.
+absl::StatusOr<FakeDisc> LoadCloneCdDisc();
 
 }  // namespace refold
 

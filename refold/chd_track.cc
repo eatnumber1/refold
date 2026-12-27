@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <span>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -55,6 +57,17 @@ constexpr TypeName kTypeNames[] = {
     {"AUDIO", TrackType::kAudio, 2352},
 };
 
+struct SubchannelName {
+  std::string_view name;
+  ChdTrack::Subchannel subchannel;
+};
+
+constexpr SubchannelName kSubchannelNames[] = {
+    {"NONE", ChdTrack::Subchannel::kNone},
+    {"RW", ChdTrack::Subchannel::kRw},
+    {"RW_RAW", ChdTrack::Subchannel::kRwRaw},
+};
+
 std::optional<uint64_t> CountOf(
     const absl::flat_hash_map<std::string_view, std::string_view> &values,
     std::string_view key, std::string_view otherwise) {
@@ -78,6 +91,13 @@ absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
     return absl::InvalidArgumentError(
         absl::StrCat("track ", number, " has an impossible length"));
   }
+  const SubchannelName *subchannel =
+      absl::c_find_if(kSubchannelNames, [&](const SubchannelName &known) {
+        return known.subchannel == track.subchannel;
+      });
+  if (subchannel == std::end(kSubchannelNames)) {
+    return absl::InvalidArgumentError("unknown subchannel data");
+  }
   for (const TypeName &type : kTypeNames) {
     if (type.type != track.type || type.sector_bytes != track.sector_bytes) {
       continue;
@@ -86,10 +106,10 @@ absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
     // for any other.
     std::string gap_type =
         track.pregap_in_image ? absl::StrCat("V", type.name) : "MODE1";
-    return absl::StrCat("TRACK:", number, " TYPE:", type.name,
-                        " SUBTYPE:NONE FRAMES:", track.sectors,
-                        " PREGAP:", track.pregap, " PGTYPE:", gap_type,
-                        " PGSUB:NONE POSTGAP:", track.postgap);
+    return absl::StrCat(
+        "TRACK:", number, " TYPE:", type.name, " SUBTYPE:", subchannel->name,
+        " FRAMES:", track.sectors, " PREGAP:", track.pregap,
+        " PGTYPE:", gap_type, " PGSUB:NONE POSTGAP:", track.postgap);
   }
   return absl::InvalidArgumentError(
       absl::StrCat("a CHD has no type for track ", number));
@@ -111,9 +131,13 @@ absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text) {
     return absl::DataLossError(
         absl::StrCat("the CHD's text for track ", number, " is damaged"));
   }
-  if (values["SUBTYPE"] != "NONE") {
-    return absl::UnimplementedError(
-        absl::StrCat("track ", number, " of the CHD has subchannel data"));
+  const SubchannelName *subchannel =
+      absl::c_find_if(kSubchannelNames, [&](const SubchannelName &known) {
+        return known.name == values["SUBTYPE"];
+      });
+  if (subchannel == std::end(kSubchannelNames)) {
+    return absl::DataLossError(absl::StrCat(
+        "track ", number, " of the CHD has unknown subchannel data"));
   }
   for (const TypeName &type : kTypeNames) {
     if (type.name != values["TYPE"]) continue;
@@ -123,7 +147,8 @@ absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text) {
         .sectors = *sectors,
         .pregap = *pregap,
         .pregap_in_image = *pregap != 0 && values["PGTYPE"].starts_with('V'),
-        .postgap = *postgap};
+        .postgap = *postgap,
+        .subchannel = subchannel->subchannel};
   }
   return absl::DataLossError(
       absl::StrCat("track ", number, " of the CHD has an unknown type"));

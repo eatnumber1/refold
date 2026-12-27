@@ -149,6 +149,7 @@ libraries that no program uses yet:
 - `refold/chd_reader.h` reads a CD image out of a CHD, MAME's compressed format,
   at any offset. Tests compare it and `refold/chd_writer.h`, which writes one,
   with MAME's own tool, chdman. It is how refold stores discs, for now.
+  Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
 
 ## BuildBuddy
 

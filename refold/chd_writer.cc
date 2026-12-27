@@ -463,12 +463,15 @@ class Frames {
  public:
   explicit Frames(Writer &writer) : writer_(writer) {}
 
-  // The next frame. `sector` has at most kChdSectorBytes.
-  absl::Status Add(std::span<const uint8_t> sector) {
+  // The next frame. `sector` has at most kChdSectorBytes, and `subchannel` all
+  // or none of its bytes.
+  absl::Status Add(std::span<const uint8_t> sector,
+                   std::span<const uint8_t> subchannel) {
     std::span<uint8_t> frame =
         std::span(hunk_).subspan(used_ * kChdFrameBytes, kChdFrameBytes);
     absl::c_fill(frame, uint8_t{0});
     absl::c_copy(sector, frame.begin());
+    absl::c_copy(subchannel, frame.subspan(kChdSectorBytes).begin());
     sha1_.Update(frame);
     ++count_;
     if (++used_ < kChdHunkFrames) return absl::OkStatus();
@@ -496,24 +499,39 @@ class Frames {
   Sha1 sha1_;
 };
 
+// Fills `out` from `source`, which must not end before.
+absl::Status ReadNext(ByteSource &source, std::span<uint8_t> out) {
+  ASSIGN_OR_RETURN(size_t count, ReadUpTo(source, out));
+  if (count == out.size()) return absl::OkStatus();
+  return absl::InvalidArgumentError("the image is shorter than its tracks");
+}
+
+absl::Status CheckEnd(ByteSource &source) {
+  std::array<uint8_t, 1> more;
+  ASSIGN_OR_RETURN(size_t left, source.Read(more));
+  if (left == 0) return absl::OkStatus();
+  return absl::InvalidArgumentError("the image is longer than its tracks");
+}
+
 absl::Status AddTrack(const ChdTrack &track, ByteSource &image,
-                      Frames &frames) {
+                      ByteSource *absl_nullable subchannel, Frames &frames) {
   std::array<uint8_t, kChdSectorBytes> buffer;
   std::span<uint8_t> sector = std::span(buffer).first(track.sector_bytes);
+  std::array<uint8_t, kChdSubchannelBytes> subchannel_buffer;
+  std::span<uint8_t> channels = subchannel_buffer;
+  if (track.subchannel == ChdTrack::Subchannel::kNone) channels = {};
   for (uint64_t i = 0; i < track.sectors; ++i) {
-    ASSIGN_OR_RETURN(size_t count, ReadUpTo(image, sector));
-    if (count != sector.size()) {
-      return absl::InvalidArgumentError("the image is shorter than its tracks");
-    }
+    RETURN_IF_ERROR(ReadNext(image, sector));
     if (track.type == CdSheet::TrackType::kAudio) {
       for (size_t j = 0; j < sector.size(); j += 2) {
         std::swap(sector[j], sector[j + 1]);
       }
     }
-    RETURN_IF_ERROR(frames.Add(sector));
+    if (!channels.empty()) RETURN_IF_ERROR(ReadNext(*subchannel, channels));
+    RETURN_IF_ERROR(frames.Add(sector, channels));
   }
   for (uint64_t i = track.sectors; i < track.padded_frames(); ++i) {
-    RETURN_IF_ERROR(frames.Add({}));
+    RETURN_IF_ERROR(frames.Add({}, {}));
   }
   return absl::OkStatus();
 }
@@ -522,26 +540,32 @@ absl::Status AddTrack(const ChdTrack &track, ByteSource &image,
 
 absl::StatusOr<uint64_t> WriteChd(std::span<const ChdTrack> tracks,
                                   ByteSource &image,
+                                  ByteSource *absl_nullable subchannel,
                                   const bedrock::FileDescriptor &out) {
   if (tracks.empty() || tracks.size() > kChdMaxTracks) {
     return absl::InvalidArgumentError("a CD has from 1 to 99 tracks");
   }
   uint64_t total = 0;
-  for (const ChdTrack &track : tracks) total += track.padded_frames();
+  bool has_subchannel = false;
+  for (const ChdTrack &track : tracks) {
+    total += track.padded_frames();
+    if (track.subchannel != ChdTrack::Subchannel::kNone) has_subchannel = true;
+  }
   if (total > kChdMaxFrames) {
     return absl::InvalidArgumentError("the image is far longer than a CD");
+  }
+  if (has_subchannel != (subchannel != nullptr)) {
+    return absl::InvalidArgumentError(
+        "subchannel data without a track that has it, or a track without its");
   }
   Writer writer(out);
   RETURN_IF_ERROR(writer.AddTracks(tracks));
   Frames frames(writer);
   for (const ChdTrack &track : tracks) {
-    RETURN_IF_ERROR(AddTrack(track, image, frames));
+    RETURN_IF_ERROR(AddTrack(track, image, subchannel, frames));
   }
-  std::array<uint8_t, 1> more;
-  ASSIGN_OR_RETURN(size_t left, image.Read(more));
-  if (left != 0) {
-    return absl::InvalidArgumentError("the image is longer than its tracks");
-  }
+  RETURN_IF_ERROR(CheckEnd(image));
+  if (subchannel != nullptr) RETURN_IF_ERROR(CheckEnd(*subchannel));
   return frames.Finish();
 }
 

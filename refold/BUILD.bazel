@@ -146,6 +146,7 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":cd_sheet",
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",

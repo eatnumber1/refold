@@ -19,7 +19,8 @@ namespace refold {
 // A CHD of a CD has frames of a sector and its subchannel data, 8 to a hunk,
 // which is what is compressed together. A shorter sector has zeros after it.
 inline constexpr size_t kChdSectorBytes = 2352;
-inline constexpr size_t kChdFrameBytes = kChdSectorBytes + 96;
+inline constexpr size_t kChdSubchannelBytes = 96;
+inline constexpr size_t kChdFrameBytes = kChdSectorBytes + kChdSubchannelBytes;
 inline constexpr size_t kChdHunkFrames = 8;
 inline constexpr size_t kChdHunkBytes = kChdFrameBytes * kChdHunkFrames;
 // Each track is filled up to a multiple of this many frames.
@@ -30,6 +31,15 @@ inline constexpr size_t kChdMaxTracks = 99;
 inline constexpr uint64_t kChdMaxFrames = uint64_t{1} << 24;
 
 struct ChdTrack {
+  // The names say what the bytes are, and nothing here depends on it.
+  enum class Subchannel : uint8_t {
+    kNone,
+    // Corrected data of the channels R to W, each byte with a bit of each.
+    kRw,
+    // All channels as they were read, 12 bytes of each: a CloneCD .sub file.
+    kRwRaw,
+  };
+
   CdSheet::TrackType type = CdSheet::TrackType::kAudio;
   uint32_t sector_bytes = 0;
   // The sectors that the image has of the track.
@@ -38,8 +48,12 @@ struct ChdTrack {
   uint64_t pregap = 0;
   bool pregap_in_image = false;
   uint64_t postgap = 0;
+  Subchannel subchannel = Subchannel::kNone;
 
   uint64_t image_bytes() const { return sectors * sector_bytes; }
+  uint64_t subchannel_bytes() const {
+    return subchannel == Subchannel::kNone ? 0 : sectors * kChdSubchannelBytes;
+  }
   uint64_t padded_frames() const {
     return (sectors + kChdTrackPadding - 1) / kChdTrackPadding *
            kChdTrackPadding;
@@ -53,8 +67,7 @@ struct ChdTrack {
 absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
                                            const ChdTrack &track);
 
-// The track of such a text. kDataLoss if it is not one, or not for `number`;
-// kUnimplemented for a track with subchannel data.
+// The track of such a text. kDataLoss if it is not one, or not for `number`.
 absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text);
 
 // The tracks of a sheet whose files have the lengths `file_bytes`. Their image

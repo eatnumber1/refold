@@ -122,7 +122,10 @@ class H264PackWriter {
 };
 
 // "h264-pack": the file, from the rest and the record. It has no parameters.
+// H264PackWriter writes for version 2.
 std::shared_ptr<const Function> H264PackFunction();
+// Version 1, for records that were stored before. Reading takes twice as long.
+std::shared_ptr<const Function> H264PackFunction1();
 
 }  // namespace refold
 

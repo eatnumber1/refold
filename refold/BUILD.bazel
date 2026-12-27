@@ -549,6 +549,18 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_model_1",
+    srcs = ["h264_model_1.cc"],
+    hdrs = ["h264_model_1.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+        ":mixing_coder_1",
+    ],
+)
+
+cc_library(
     name = "h264_nal",
     srcs = ["h264_nal.cc"],
     hdrs = ["h264_nal.h"],
@@ -563,10 +575,12 @@ cc_library(
         ":chunk_table",
         ":h264_headers",
         ":h264_model",
+        ":h264_model_1",
         ":h264_nal",
         ":h264_slice",
         ":h264_syntax",
         ":mixing_coder",
+        ":mixing_coder_1",
         ":shared_blocks",
         "//refold/core:bytes",
         "//refold/core:encoding",
@@ -1883,6 +1897,18 @@ cc_library(
         ":bit_coder",
         ":choice_number",
         ":logits",
+        ":mixing_step",
+    ],
+)
+
+cc_library(
+    name = "mixing_coder_1",
+    srcs = ["mixing_coder_1.cc"],
+    hdrs = ["mixing_coder_1.h"],
+    deps = [
+        ":bit_coder",
+        ":choice_number",
+        ":logits",
     ],
 )
 
@@ -2723,6 +2749,28 @@ cc_test(
 )
 
 cc_test(
+    name = "h264_model_1_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_model_1_test.cc"],
+    deps = [
+        ":h264_headers",
+        ":h264_model_1",
+        ":h264_nal",
+        ":h264_slice",
+        ":h264_syntax",
+        ":mixing_coder_1",
+        "//refold/testonly:h264_payloads",
+        "//refold/testonly:h264_random_elements",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "h264_pack_test",
     size = "small",
     timeout = "short",
@@ -3430,6 +3478,18 @@ cc_test(
     srcs = ["mixing_coder_test.cc"],
     deps = [
         ":mixing_coder",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "mixing_coder_1_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["mixing_coder_1_test.cc"],
+    deps = [
+        ":mixing_coder_1",
         "@absl//absl/strings",
         "@googletest//:gtest_main",
     ],

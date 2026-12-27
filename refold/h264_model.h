@@ -107,6 +107,17 @@ class H264Model {
                           size_t size) const;
 
   bool Bit(bool value, uint32_t kind, uint32_t set, Contexts contexts);
+
+  // The rows of some contexts, by their first cells (MixingCoder::Row). `which`
+  // is below 256 and tells rows of the same contexts apart.
+  struct Rows {
+    std::array<uint32_t, MixingCoder::kMostContexts> at = {};
+    size_t count = 0;
+  };
+  Rows RowsOf(uint32_t kind, uint32_t which, Contexts contexts);
+  uint32_t RowOf(uint32_t kind, uint32_t place, uint32_t context);
+  bool BitIn(const Rows &rows, uint32_t cell, bool value, uint32_t kind,
+             uint32_t set);
   // A number of at most `most`, in unary.
   uint32_t Unary(uint32_t value, uint32_t most, uint32_t kind, uint32_t set,
                  Contexts contexts);

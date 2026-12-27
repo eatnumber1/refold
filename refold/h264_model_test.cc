@@ -219,12 +219,12 @@ TEST(H264ModelTest, KnowsPicturesUpToTheLargestOfLevel52) {
 TEST(H264ModelTest, WritesTheSameBytesForGood) {
   std::mt19937 random(7);
   std::vector<uint8_t> packed = Pack(WildSlices(random, 60));
-  EXPECT_THAT(packed, SizeIs(105'574U));
+  EXPECT_THAT(packed, SizeIs(105'550U));
   // The end shows what came before.
   packed.erase(packed.begin(), packed.end() - 32);
   EXPECT_THAT(
       absl::BytesToHexString(std::string(packed.begin(), packed.end())),
-      Eq("4b33c86cca19ff3881a9ddaddbe0c29454280d7e8095db192e02c986f68d9c5c"));
+      Eq("a78f35c551da547721475cddcca5581155aefb325b346071c7eabc790f6b6b99"));
 }
 
 }  // namespace

@@ -819,6 +819,12 @@ other. Longer ones save more: 1 MB takes 0.24 points less than 500 kB, and 250 k
 0.26 more, on six streams (2026-12-27). A chunk begins with a picture, so it is
 longer where a picture is, up to four times that.
 
+`h264-pack` has two versions, which differ only in the coder and the model.
+Version 2 reads and packs in about 0.6 of the time and takes 0.04% of the video
+more, for it keeps what it knows of one number in one line of the processor's
+cache. New records are of version 2. Version 1 was written for less than a
+day.
+
 Sound has many bytes that could be the start of a slice, most with a length of
 megabytes. Such a one is followed only until it shows that it is none, which takes a
 few kilobytes, and how much may be read in vain grows with how far the search is.
@@ -1301,7 +1307,10 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    not proven to undo itself, as it learns from all that came before and has
    megabytes of memory. What speaks for it is how it is built: the same lines
    write and read, the coder foresees a bit before it is given the bit, and
-   its step is proven for any chance. A poor guess costs space and no data. The
+   its step is proven for any chance. Its arithmetic is in integers and the
+   same on every machine: `mixing_step_proof.cc` proves that of its counters
+   defined for all values, and `mixing_step_test.cc` tries every opinion with
+   every error. A poor guess costs space and no data. The
    tests have slices with the largest numbers that there are, and the round
    trip of each stream covers the rest. The record around it
    (`h264_pack.cc`) has no proof either, for the same reason: it is coded with

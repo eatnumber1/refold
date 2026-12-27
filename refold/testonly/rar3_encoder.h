@@ -55,6 +55,9 @@ struct Rar3Block {
   bool ppmd = false;
   // For PPMd: whether it goes on with the model of the one before.
   bool keep_model = false;
+  // What says that a byte with the value of the escape is itself. RAR writes 1,
+  // and a decoder takes 6 and more for the same.
+  uint8_t itself = 1;
   // Is for all but the first `lead` bytes.
   std::optional<Rar3Filter> filter = {};
   size_t lead = 0;
@@ -104,8 +107,8 @@ class Rar3Encoder {
   void EndBlock();
   Rar3FilterCall FilterCall(const Rar3Block &block, size_t length);
   void AddLz(std::string_view bytes, const std::vector<std::string> &filters);
-  void AddPpmd(std::string_view bytes, const std::vector<std::string> &filters,
-               bool keep_model);
+  void AddPpmd(const Rar3Block &block, std::string_view bytes,
+               const std::vector<std::string> &filters);
   void PpmdSymbol(uint8_t symbol);
   void WriteCodes(const std::vector<Item> &items);
   void WriteItems(const std::vector<Item> &items);

@@ -409,5 +409,9 @@ cc_library(
     name = "fake_tar",
     srcs = ["fake_tar.cc"],
     hdrs = ["fake_tar.h"],
-    deps = ["@absl//absl/strings:str_format"],
+    deps = [
+        "@absl//absl/log:absl_check",
+        "@absl//absl/strings:str_format",
+        "@libarchive//libarchive",
+    ],
 )

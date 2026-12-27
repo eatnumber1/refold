@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace refold {
 
@@ -19,6 +20,9 @@ struct FakeTarMember {
 };
 
 std::string FakeTar(std::span<const FakeTarMember> members);
+
+// The bytes packed by "gzip", "bzip2", "xz" or "zstd", as libarchive does it.
+std::string Compressed(std::string_view bytes, const std::string &program);
 
 }  // namespace refold
 

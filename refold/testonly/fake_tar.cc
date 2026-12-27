@@ -7,7 +7,10 @@
 #include <string>
 #include <string_view>
 
+#include "absl/log/absl_check.h"
 #include "absl/strings/str_format.h"
+#include "archive.h"
+#include "archive_entry.h"
 
 namespace refold {
 
@@ -55,6 +58,30 @@ std::string FakeTar(std::span<const FakeTarMember> members) {
   }
   bytes.resize(bytes.size() + 2 * kBlock);
   return bytes;
+}
+
+std::string Compressed(std::string_view bytes, const std::string &program) {
+  // Of random bytes, too.
+  std::string packed(2 * bytes.size() + 10'000, '\0');
+  size_t used = 0;
+  struct archive *archive = archive_write_new();
+  ABSL_CHECK_EQ(archive_write_set_format_raw(archive), ARCHIVE_OK);
+  ABSL_CHECK_EQ(archive_write_add_filter_by_name(archive, program.c_str()),
+                ARCHIVE_OK);
+  ABSL_CHECK_EQ(archive_write_set_bytes_in_last_block(archive, 1), ARCHIVE_OK);
+  ABSL_CHECK_EQ(
+      archive_write_open_memory(archive, packed.data(), packed.size(), &used),
+      ARCHIVE_OK);
+  struct archive_entry *entry = archive_entry_new();
+  archive_entry_set_filetype(entry, AE_IFREG);
+  ABSL_CHECK_EQ(archive_write_header(archive, entry), ARCHIVE_OK);
+  ABSL_CHECK_EQ(archive_write_data(archive, bytes.data(), bytes.size()),
+                static_cast<la_ssize_t>(bytes.size()));
+  ABSL_CHECK_EQ(archive_write_close(archive), ARCHIVE_OK);
+  archive_entry_free(entry);
+  archive_write_free(archive);
+  packed.resize(used);
+  return packed;
 }
 
 }  // namespace refold

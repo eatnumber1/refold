@@ -40,7 +40,8 @@ nice -n 19 ionice -c3 bazel-bin/refold/measure_7z \
 
 `paths` has archives and directories, each ended by a NUL byte, as `find
 -print0` writes them. They can also be arguments. A directory is searched for
-names that end in `.7z`, `.zip`, `.rar` or `.tar`. The volumes of a rar archive
+names that end in `.7z`, `.zip`, `.rar`, `.tar`, or in what a compressed tar
+archive is called, such as `.tar.gz` or `.txz`. The volumes of a rar archive
 have to be given together, with `--sets_from`: one that is given alone is not
 unpacked. That list also takes [loose CD images](#loose-cd-images). The other
 options:
@@ -105,7 +106,18 @@ than 64 MiB, or one with metadata of itself (RAR's `-ams`). `links` counts the
 symbolic and hard links, which have no contents. A sparse file in a tar archive
 is unpacked with its holes, if all holes of the archive are less than 256 GiB.
 `bytes_after_end` counts the bytes behind the end of a tar archive that are not
-zero: there may be another one, which was not read. Volumes that lie in another archive are `in_volume_set`, and the
+zero: there may be another one, which was not read.
+
+A tar archive may be compressed with gzip, bzip2, xz or zstd. Its archive record
+then has the `compression`, and its block the `tar_bytes` that the file unpacks
+to and their `unpacked_blake3`, which is that of the same archive without
+compression. `packed_after_end` counts bytes behind the compressed data. For gzip,
+`gzip` has what the header says of the program, and `zlib` is as for a member of
+a zip archive; it can match only a file that gzip made in one piece. A compressed
+file that holds no tar archive is only recognised, and as a member just counted;
+so is a member that is damaged before the archive's first file.
+
+Volumes that lie in another archive are `in_volume_set`, and the
 records of the archives that they make are in the `volume_sets` of the block or
 group that has them, or of the 7z archive if they lie in several of its blocks.
 A run that goes on with such an archive reads those blocks again.
@@ -197,12 +209,13 @@ members took 5 s: each is compressed again with 18 settings of zlib.
 - An image of a CD that begins with audio and has subchannel data in the same
   file is not recognised. Members that may be one, by name and size, are counted
   and have `may_have_subchannels` in their record.
-- A rar or tar archive gets no index: its checkpoints are not measured. The
-  memory of its decoder, at most 64 MiB for the dictionary, or 256 MiB if RAR 4
-  used PPMd, is not counted against the limit, and the record has the
-  dictionary's part.
-- The members of a RAR 2 archive are not unpacked if they are compressed, and
-  neither are compressed tar archives.
+- A rar or tar archive gets no index: its checkpoints are not measured, those of
+  a compressed tar archive neither. The memory of its decoder, at most 64 MiB for
+  the dictionary, or 256 MiB if RAR 4 used PPMd, is not counted against the limit,
+  and the record has the dictionary's part. For a tar archive compressed with xz
+  or zstd it is the dictionary's size, which is not in the record. One of over
+  1 GiB is unsupported.
+- The members of a RAR 2 archive are not unpacked if they are compressed.
 - Members that are archives of other kinds are counted, but not opened.
 - The 7-Zip SDK passes over access times, so no record says whether an archive
   has them.

@@ -137,8 +137,7 @@ absl::Status LibarchiveReader::Error(la_ssize_t result) {
   }
   can_go_on_ = result == ARCHIVE_FAILED || result == ARCHIVE_WARN;
   const char *text = archive_error_string(archive_.get());
-  // It gives none for a member of RAR 5 whose only extra record is one that it
-  // does not know, such as that of encryption.
+  // It does not always give one.
   std::string_view message = text == nullptr ? "Something unsupported" : text;
   std::string all = absl::StrCat("libarchive: ", message);
   // It has one number for all that is wrong with a file.

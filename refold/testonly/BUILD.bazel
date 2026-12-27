@@ -587,3 +587,37 @@ filegroup(
         ]
     ],
 )
+
+# RAR and all that it is run with.
+program_directory(
+    name = "rar_programs",
+    programs = {
+        "@debian//:root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2": "ld-linux-x86-64.so.2",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libc.so.6": "libc.so.6",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libgcc_s.so.1": "libgcc_s.so.1",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libm.so.6": "libm.so.6",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libpthread.so.0": "libpthread.so.0",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libstdc++.so.6": "libstdc++.so.6",
+        "@rar_6//:root/usr/bin/rar": "rar",
+    },
+)
+
+cc_library(
+    name = "real_rar",
+    srcs = ["real_rar.cc"],
+    hdrs = ["real_rar.h"],
+    data = [":rar_programs"],
+    deps = [
+        ":test_archives",
+        "//refold:rar_archive",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/log:absl_check",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)

@@ -10,20 +10,28 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/str_split.h"
 #include "absl/time/time.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/termination_signals.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/hash.h"
+#include "refold/member_scanner.h"
+#include "refold/memory_budget.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
@@ -32,9 +40,22 @@ using ::testing::Field;
 using ::testing::Gt;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
-using ::testing::Not;
 
 constexpr uint64_t kKibi = 1024;
+
+absl::StatusOr<BlockReport> Measure(const bedrock::FileDescriptor &file,
+                                    const Block &block,
+                                    std::vector<uint64_t> spacings,
+                                    const bedrock::TerminationFlag &stop = {},
+                                    uint64_t memory_limit = uint64_t{1} << 30) {
+  MemoryBudget memory(memory_limit);
+  return MeasureBlock(
+      file, block,
+      {.spacings = std::move(spacings),
+       .spool = {.directory = ::testing::TempDir(), .limit = 1024 * kKibi},
+       .memory = &memory,
+       .stop = &stop});
+}
 
 absl::StatusOr<BlockReport> Measure(std::string_view name,
                                     std::vector<uint64_t> spacings,
@@ -42,14 +63,12 @@ absl::StatusOr<BlockReport> Measure(std::string_view name,
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file, OpenTestFile(name));
   ASSIGN_OR_RETURN(Archive7z archive, ReadArchive7z(file));
   RETURN_IF_ERROR(archive.blocks[0].status());
-  return MeasureBlock(file, *archive.blocks[0], spacings, stop);
+  return Measure(file, *archive.blocks[0], std::move(spacings), stop);
 }
 
 TEST(MeasureBlockTest, MeasuresOnlySpacingsShorterThanTheBlock) {
   ASSERT_OK_AND_ASSIGN(BlockReport report,
                        Measure("lzma.7z", {100'000, 700'000, 1'000'000}));
-  EXPECT_EQ(report.method, "LZMA");
-  EXPECT_EQ(report.unpacked_size, 700'000);
   EXPECT_EQ(report.checked_bytes, 700'000);
   EXPECT_EQ(report.decoder_memory, 65'536);
   EXPECT_GT(report.decode_cpu, absl::ZeroDuration());
@@ -92,12 +111,11 @@ TEST(MeasureBlockTest, ADamagedMemberIsAnError) {
   ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
   ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
   *block.members[1].crc32 ^= 1;
-  bedrock::TerminationFlag stop;
-  EXPECT_THAT(MeasureBlock(file, block, {}, stop),
+  EXPECT_THAT(Measure(file, block, {}),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("CRC-32")));
   // One without a CRC is not checked, and is not counted as if it were.
   block.members[1].crc32.reset();
-  EXPECT_THAT(MeasureBlock(file, block, {}, stop),
+  EXPECT_THAT(Measure(file, block, {}),
               IsOkAndHolds(Field(&BlockReport::checked_bytes, 100'000)));
 }
 
@@ -106,106 +124,87 @@ TEST(MeasureBlockTest, ABlockOfAnotherSizeThanItsHeaderSaysIsAnError) {
   ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
   ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
   --block.coders[0].unpacked_size;
-  bedrock::TerminationFlag stop;
-  EXPECT_THAT(MeasureBlock(file, block, {}, stop),
-              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(Measure(file, block, {}), StatusIs(absl::StatusCode::kDataLoss));
 }
 
-TEST(MeasureBlockTest, StopsInEitherPartWhenItIsToldTo) {
+TEST(MeasureBlockTest, StopsWhenItIsToldTo) {
   bedrock::TerminationFlag stop;
   stop.Set();
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("lzma.7z"));
-  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
-  ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
-  BlockReport report = {.method = "LZMA",
-                        .unpacked_size = block.unpacked_size(),
-                        .resets = {},
-                        .spacings = {}};
-  EXPECT_THAT(MeasureCheckpoints(file, block, std::vector<uint64_t>{100'000},
-                                 stop, report),
-              StatusIs(absl::StatusCode::kCancelled));
   EXPECT_THAT(Measure("lzma.7z", {100'000}, stop),
               StatusIs(absl::StatusCode::kCancelled));
 }
 
-BlockReport Report(std::string method, uint64_t unpacked_size) {
-  return {.method = std::move(method),
-          .packed_size = 1024 * kKibi,
-          .unpacked_size = unpacked_size,
-          .decoder_memory = 512 * kKibi,
-          .decode_cpu = absl::Seconds(2),
-          .checked_bytes = unpacked_size,
-          .resets = {},
-          .spacings = {}};
+// The bytes that this thread has read so far.
+absl::StatusOr<uint64_t> BytesRead() {
+  ASSIGN_OR_RETURN(std::string text,
+                   bedrock::ReadFileToString("/proc/thread-self/io"));
+  uint64_t count = 0;
+  std::vector<std::string_view> words =
+      absl::StrSplit(text, absl::ByAnyChar(" \n"));
+  if (words.size() < 2 || words[0] != "rchar:" ||
+      !absl::SimpleAtoi(words[1], &count)) {
+    return absl::InternalError(text);
+  }
+  return count;
 }
 
-TEST(SummaryTest, AddsUpTheBlocksOfEachMethod) {
-  Summary summary({1024 * kKibi, 100});
-  summary.AddArchive();
-  BlockReport report = Report("LZMA2", 4096 * kKibi);
-  report.resets = {.dictionary = 1, .state = 2, .longest_run = 2048 * kKibi};
-  report.spacings = {{.spacing = 1024 * kKibi,
-                      .index = {.checkpoints = 3,
-                                .full_window_bytes = 3072 * kKibi,
-                                .needed_bytes = 256 * kKibi,
-                                .ranges = 10,
-                                .range_table_bytes = 128 * kKibi,
-                                .state_bytes = 128 * kKibi}}};
-  summary.AddBlock(report);
-  summary.AddBlock(report);
-  summary.AddBlock(Report("PPMD", 512 * kKibi));
-  std::string text = summary.Markdown();
-  EXPECT_THAT(text, HasSubstr("1 archives, 3 blocks measured, 8.5 MiB"));
-  EXPECT_THAT(text,
-              HasSubstr("| LZMA2 | 2 | 2.0 | 8.0 | 4.0 | 0.5 | 4.0 | 2 |\n"));
-  EXPECT_THAT(text, HasSubstr("| 1 MiB | 1 | 33.33% | 5.88% |\n"));
-  EXPECT_THAT(text, HasSubstr("| 100 B | 0 | 0.00% | 0.00% |\n"));
-  EXPECT_THAT(text, HasSubstr("| 1 MiB | LZMA2 | 2 | 6 | 6.0 | 0.5 | 20 | "
-                              "1.0 | 12.50% |\n"));
-  EXPECT_THAT(text, HasSubstr("| LZMA2 | 2 | 4 | 2.0 |\n"));
+TEST(MeasureBlockTest, ReadsEachPackedByteOnce) {
+  // BCJ2 has four streams, two of them through LZMA decoders of their own.
+  for (std::string_view name : {"lzma2.7z", "bcj2.7z", "ppmd.7z"}) {
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile(name));
+    ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
+    ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
+    ASSERT_OK_AND_ASSIGN(uint64_t before, BytesRead());
+    ASSERT_THAT(Measure(file, block, {10'000}), IsOk());
+    ASSERT_OK_AND_ASSIGN(uint64_t after, BytesRead());
+    EXPECT_GE(after - before, block.packed_size) << name;
+    // The file of the count is itself read, in less than this.
+    EXPECT_LT(after - before, block.packed_size + 1000) << name;
+  }
 }
 
-TEST(SummaryTest, SaysWhatWasNotMeasuredWithoutNames) {
-  Summary summary({kKibi});
-  summary.AddFailure(absl::NotFoundError("/secret/name"));
-  Block block = {
-      .coders = {{.method = Method::kBzip2, .props = {}, .inputs = {}}},
-      .inputs = {},
-      .members = {}};
-  summary.AddFailure(block, absl::UnimplementedError("x"));
-  std::string text = summary.Markdown();
-  EXPECT_THAT(text, HasSubstr("| NOT_FOUND | 1 |\n"));
-  EXPECT_THAT(text, HasSubstr("| UNIMPLEMENTED (BZip2) | 1 |\n"));
-  EXPECT_THAT(text, Not(HasSubstr("secret")));
-  // Nothing was unpacked, which no share can be of.
-  EXPECT_THAT(text, HasSubstr("| 1 KiB | 0 | - | - |\n"));
+TEST(MeasureBlockTest, HashesThePackedStreams) {
+  ASSERT_OK_AND_ASSIGN(std::string noise,
+                       bedrock::ReadFileToString(TestFilePath("noise.bin")));
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(noise));
+  // Copy: the packed bytes are the member's.
+  ASSERT_OK_AND_ASSIGN(BlockReport report, Measure("copy.7z", {}));
+  EXPECT_THAT(report.packed_hashes, ElementsAre(hash.Hex()));
+  EXPECT_THAT(report.members,
+              ElementsAre(Field(&MemberReport::blake3, hash.Hex())));
+  ASSERT_OK_AND_ASSIGN(report, Measure("bcj2.7z", {}));
+  EXPECT_THAT(report.packed_hashes, ::testing::SizeIs(4));
 }
 
-TEST(JsonTest, HasTheFiguresOfABlock) {
-  BlockReport report = Report("LZMA", 2000);
-  report.spacings = {{.spacing = 1000,
-                      .index = {.checkpoints = 1,
-                                .full_window_bytes = 1000,
-                                .needed_bytes = 30,
-                                .ranges = 2,
-                                .range_table_bytes = 4,
-                                .state_bytes = 5}}};
+TEST(MeasureBlockTest, WithTooLittleMemoryItLeavesOutZstdFirst) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("lzma.7z"));
+  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
+  ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
+  ASSERT_OK_AND_ASSIGN(BlockReport report, Measure(file, block, {100'000}));
+  EXPECT_EQ(report.spacings[0].index.compressed_checkpoints, 6);
+  constexpr uint64_t kMebi = 1024 * kKibi;
+  ASSERT_OK_AND_ASSIGN(report, Measure(file, block, {100'000}, {}, 17 * kMebi));
+  EXPECT_EQ(report.spacings[0].index.checkpoints, 6);
+  EXPECT_EQ(report.spacings[0].index.compressed_checkpoints, 0);
+  EXPECT_THAT(Measure(file, block, {100'000}, {}, kMebi),
+              StatusIs(absl::StatusCode::kResourceExhausted));
+}
+
+TEST(SegmentTimesTest, DividesAStepInProportion) {
+  // 1 s for each of the first two steps of 10, and 3 s for the 5 bytes left.
+  std::vector<absl::Duration> time_up_to = {absl::ZeroDuration(),
+                                            absl::Seconds(1), absl::Seconds(2),
+                                            absl::Seconds(5)};
   EXPECT_THAT(
-      BlockJson("a.7z", 3, report),
-      AllOf(HasSubstr(R"({"archive":"a.7z","block":3,"method":"LZMA",)"),
-            HasSubstr(R"("unpacked":2000,"checked":2000,)"),
-            HasSubstr(R"("decode_cpu_seconds":2.000,)"),
-            HasSubstr(R"("spacings":[{"spacing":1000,"checkpoints":1,)"),
-            HasSubstr(R"("needed_bytes":30,"ranges":2,)"),
-            HasSubstr(R"("index_bytes":39}]})")));
-}
-
-TEST(JsonTest, EscapesANameThatIsNotText) {
-  // In the JSON each backslash of the escaped name is doubled.
-  EXPECT_THAT(FailureJson("a\"\\\n\xFF", absl::NotFoundError("gone")),
-              R"({"archive":"a\\\"\\\\\\n\\xff","error":"NOT_FOUND: gone"})");
-  EXPECT_THAT(FailureJson("a", 2, absl::DataLossError("bad")),
-              R"({"archive":"a","block":2,"error":"DATA_LOSS: bad"})");
+      SegmentTimes(time_up_to, 10, 25, 10),
+      ElementsAre(absl::Seconds(1), absl::Seconds(1), absl::Seconds(3)));
+  EXPECT_THAT(SegmentTimes(time_up_to, 10, 25, 15),
+              ElementsAre(absl::Seconds(1.5), absl::Seconds(3.5)));
+  EXPECT_THAT(
+      SegmentTimes(time_up_to, 10, 25, 5),
+      ElementsAre(absl::Seconds(0.5), absl::Seconds(0.5), absl::Seconds(0.5),
+                  absl::Seconds(0.5), absl::Seconds(3)));
 }
 
 TEST(ParseSizeTest, TakesBinaryUnits) {

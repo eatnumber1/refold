@@ -119,8 +119,8 @@ CheckpointMeter Meter(
     uint64_t spacing, uint64_t window, uint64_t size,
     CheckpointMeter::CheckpointCallback on_checkpoint =
         [](uint64_t, std::span<const ByteRange>) {}) {
-  absl::StatusOr<CheckpointMeter> meter =
-      CheckpointMeter::Create(spacing, window, size, std::move(on_checkpoint));
+  absl::StatusOr<CheckpointMeter> meter = CheckpointMeter::Create(
+      spacing, window, size, nullptr, std::move(on_checkpoint));
   EXPECT_THAT(meter, IsOk());
   return *std::move(meter);
 }

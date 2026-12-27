@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/summary.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
+#include "absl/strings/str_join.h"
+#include "refold/survey.h"
+
+namespace refold {
+namespace {
+
+constexpr double kMebibyte = 1 << 20;
+
+std::string TextIn(const Json &object, std::string_view field) {
+  auto found = object.find(field);
+  return found != object.end() && found->is_string() ? found->get<std::string>()
+                                                     : "";
+}
+
+std::string Mebibytes(uint64_t bytes) {
+  return absl::StrFormat("%.1f", static_cast<double>(bytes) / kMebibyte);
+}
+
+std::string Percent(uint64_t part, uint64_t whole) {
+  if (whole == 0) return "-";
+  return absl::StrFormat(
+      "%.2f%%", 100 * static_cast<double>(part) / static_cast<double>(whole));
+}
+
+template <typename... Cells>
+std::string Row(const Cells &...cells) {
+  return absl::StrCat("| ", absl::StrJoin({absl::StrCat(cells)...}, " | "),
+                      " |\n");
+}
+
+// A table's first two rows.
+template <typename... Cells>
+std::string Head(const Cells &...cells) {
+  std::string head = Row(cells...);
+  for (size_t i = 0; i < sizeof...(cells); ++i) absl::StrAppend(&head, "|---");
+  return absl::StrCat(head, "|\n");
+}
+
+}  // namespace
+
+std::string SizeText(uint64_t size) {
+  constexpr uint64_t kKibi = 1024;
+  if (size == 0) return "0 B";
+  if (size % (kKibi * kKibi * kKibi) == 0) {
+    return absl::StrCat(size / (kKibi * kKibi * kKibi), " GiB");
+  }
+  if (size % (kKibi * kKibi) == 0) {
+    return absl::StrCat(size / (kKibi * kKibi), " MiB");
+  }
+  if (size % kKibi == 0) return absl::StrCat(size / kKibi, " KiB");
+  return absl::StrCat(size, " B");
+}
+
+Summary::Summary(std::span<const uint64_t> spacings) {
+  for (uint64_t spacing : spacings) {
+    given_.spacings[spacing];
+    nested_.spacings[spacing];
+  }
+}
+
+void Summary::AddArchive(const Json &archive) { AddArchiveTo(given_, archive); }
+
+void Summary::AddBlock(const Json &block) { AddBlockTo(given_, block); }
+
+bool Summary::is_complete() const {
+  return given_.unfinished == 0 && given_.failures.empty() &&
+         nested_.failures.empty();
+}
+
+void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
+  ++totals.archives;
+  if (archive.is_null()) {
+    ++totals.unfinished;
+    return;
+  }
+  if (Has(archive, "reason")) {
+    ++totals.failures[TextIn(archive, "reason")].first;
+  }
+  if (Has(archive, "solid")) ++totals.solid;
+  if (Has(archive, "encrypted")) ++totals.encrypted;
+  totals.header_bytes += NumberIn(archive, "header_bytes");
+  totals.files += NumberIn(archive, "files");
+  totals.empty_files += NumberIn(archive, "empty_files");
+  totals.directories += NumberIn(archive, "directories");
+  totals.with_modification_time += NumberIn(archive, "with_modification_time");
+  totals.with_creation_time += NumberIn(archive, "with_creation_time");
+  totals.with_attributes += NumberIn(archive, "with_attributes");
+  if (NumberIn(archive, "duplicate_names") > 0) ++totals.with_duplicate_names;
+  if (NumberIn(archive, "unsafe_names") > 0) ++totals.with_unsafe_names;
+}
+
+void Summary::AddBlockTo(Totals &totals, const Json &block) {
+  if (Has(block, "reason")) {
+    std::string method = TextIn(block, "method");
+    std::string reason = TextIn(block, "reason");
+    if (!method.empty()) absl::StrAppend(&reason, " (", method, ")");
+    ++totals.failures[reason].second;
+    return;
+  }
+  uint64_t unpacked = NumberIn(block, "unpacked");
+  ++totals.blocks;
+  totals.packed += NumberIn(block, "packed");
+  totals.unpacked += unpacked;
+  totals.checked += NumberIn(block, "checked");
+  std::string name = TextIn(block, "method");
+  MethodTotals &method = totals.methods[name];
+  ++method.blocks;
+  method.packed += NumberIn(block, "packed");
+  method.unpacked += unpacked;
+  method.largest_block = std::max(method.largest_block, unpacked);
+  method.largest_memory =
+      std::max(method.largest_memory, NumberIn(block, "decoder_memory"));
+  method.cpu_seconds += RealIn(block, "decode_cpu_seconds");
+  method.wall_seconds += RealIn(block, "decode_wall_seconds");
+  method.dictionary_resets += NumberIn(block, "dictionary_resets");
+  method.state_resets += NumberIn(block, "state_resets");
+  method.longest_run =
+      std::max(method.longest_run, NumberIn(block, "longest_run"));
+  AddSettings(totals, block);
+  for (auto &[spacing, by_spacing] : totals.spacings) {
+    if (unpacked > spacing) continue;
+    ++by_spacing.short_blocks.number;
+    by_spacing.short_blocks.bytes += unpacked;
+  }
+  for (const Json &spacing : block.value("spacings", Json::array())) {
+    AddSpacing(totals, name, unpacked, spacing);
+  }
+  for (const Json &member : block.value("members", Json::array())) {
+    AddMember(totals, member);
+  }
+}
+
+void Summary::AddSettings(Totals &totals, const Json &block) {
+  for (const Json &coder : block.value("coders", Json::array())) {
+    std::string setting = TextIn(coder, "method");
+    if (coder.contains("dictionary")) {
+      absl::StrAppend(&setting, ", dictionary ",
+                      SizeText(NumberIn(coder, "dictionary")));
+    }
+    if (coder.contains("order")) {
+      absl::StrAppend(&setting, ", order ", NumberIn(coder, "order"),
+                      ", memory ", SizeText(NumberIn(coder, "memory")));
+    }
+    if (coder.contains("distance")) {
+      absl::StrAppend(&setting, ", distance ", NumberIn(coder, "distance"));
+    }
+    Count &count = totals.settings[setting];
+    ++count.number;
+    count.bytes += NumberIn(coder, "unpacked");
+  }
+}
+
+void Summary::AddSpacing(Totals &totals, const std::string &method,
+                         uint64_t unpacked, const Json &spacing) {
+  IndexTotals &index =
+      totals.spacings[NumberIn(spacing, "spacing")].by_method[method];
+  ++index.blocks;
+  index.unpacked += unpacked;
+  index.checkpoints += NumberIn(spacing, "checkpoints");
+  index.full_windows += NumberIn(spacing, "full_window_bytes");
+  index.ranges += NumberIn(spacing, "ranges");
+  index.index += NumberIn(spacing, "index_bytes");
+  index.largest =
+      std::max(index.largest, NumberIn(spacing, "largest_checkpoint_bytes"));
+  index.zstd_checkpoints += NumberIn(spacing, "zstd_checkpoints");
+  index.zstd_from += NumberIn(spacing, "zstd_from_bytes");
+  index.zstd += NumberIn(spacing, "zstd_bytes");
+  index.movable += NumberIn(spacing, "movable_checkpoints");
+  index.moved_index += NumberIn(spacing, "moved_index_bytes");
+  index.typical_seconds += RealIn(spacing, "typical_segment_cpu_seconds");
+  index.worst_seconds = std::max(index.worst_seconds,
+                                 RealIn(spacing, "worst_segment_cpu_seconds"));
+}
+
+void Summary::AddMember(Totals &totals, const Json &member) {
+  uint64_t size = NumberIn(member, "size");
+  size_t bucket = (static_cast<size_t>(std::bit_width(size)) + 1) / 2;
+  for (Count *count :
+       {&std::span(totals.member_sizes)[bucket],
+        &totals.types[{TextIn(member, "kind"), TextIn(member, "type")}]}) {
+    ++count->number;
+    count->bytes += size;
+  }
+  auto archive = member.find("archive");
+  if (archive == member.end()) return;
+  AddArchiveTo(nested_, *archive);
+  for (const Json &block : archive->value("block_records", Json::array())) {
+    AddBlockTo(nested_, block);
+  }
+}
+
+std::string Summary::Markdown() const {
+  std::string out = absl::StrCat("# 7z survey\n\n", MarkdownOf(given_));
+  if (nested_.archives > 0) {
+    absl::StrAppend(&out,
+                    "\n# 7z archives inside them, however deep\n\n"
+                    "The tables above count each as one member.\n\n",
+                    MarkdownOf(nested_));
+  }
+  return out;
+}
+
+std::string Summary::MarkdownOf(const Totals &totals) {
+  std::string out = absl::StrFormat(
+      "%d archives, %d blocks measured, %s MiB packed, %s MiB unpacked, of\n"
+      "which %s had a CRC-32 in the archive and matched it.\n",
+      totals.archives, totals.blocks, Mebibytes(totals.packed),
+      Mebibytes(totals.unpacked), Percent(totals.checked, totals.unpacked));
+  if (totals.unfinished > 0) {
+    absl::StrAppendFormat(&out,
+                          "\n%d of the archives are not finished; their "
+                          "finished blocks are counted.\n",
+                          totals.unfinished);
+  }
+  if (!totals.failures.empty()) {
+    absl::StrAppend(&out, "\n## Not measured\n\n",
+                    Head("reason", "archives", "blocks"));
+    for (const auto &[reason, count] : totals.failures) {
+      absl::StrAppend(&out, Row(reason, count.first, count.second));
+    }
+  }
+
+  absl::StrAppend(
+      &out, "\n## Archives\n\n", Head("what", "number"),
+      Row("solid archives", totals.solid),
+      Row("archives with an encrypted block", totals.encrypted),
+      Row("archives with a name twice", totals.with_duplicate_names),
+      Row("archives with an unsafe name", totals.with_unsafe_names),
+      Row("files and directories", totals.files),
+      Row("directories", totals.directories),
+      Row("empty files", totals.empty_files),
+      Row("with a modification time", totals.with_modification_time),
+      Row("with a creation time", totals.with_creation_time),
+      Row("with attributes", totals.with_attributes),
+      Row("bytes of headers", totals.header_bytes));
+
+  absl::StrAppend(
+      &out,
+      "\n## Decoding whole blocks\n\n"
+      "Speed is unpacked MiB for each second of processor time.\n\n",
+      Head("method", "blocks", "packed MiB", "unpacked MiB",
+           "largest block MiB", "most decoder memory MiB", "CPU s", "wall s",
+           "MiB/s"));
+  for (const auto &[name, method] : totals.methods) {
+    double speed =
+        static_cast<double>(method.unpacked) / kMebibyte / method.cpu_seconds;
+    absl::StrAppend(
+        &out,
+        Row(name, method.blocks, Mebibytes(method.packed),
+            Mebibytes(method.unpacked), Mebibytes(method.largest_block),
+            Mebibytes(method.largest_memory),
+            absl::StrFormat("%.1f", method.cpu_seconds),
+            absl::StrFormat("%.1f", method.wall_seconds),
+            method.cpu_seconds > 0 ? absl::StrFormat("%.0f", speed) : "-"));
+  }
+
+  absl::StrAppend(&out, "\n## Settings of the coders\n\n",
+                  Head("setting", "coders", "unpacked MiB"));
+  for (const auto &[setting, count] : totals.settings) {
+    absl::StrAppend(&out, Row(setting, count.number, Mebibytes(count.bytes)));
+  }
+
+  absl::StrAppend(&out,
+                  "\n## Blocks that need no index\n\n"
+                  "Blocks no longer than the spacing, of every method.\n\n",
+                  Head("checkpoint every", "blocks", "of blocks", "of bytes"));
+  for (const auto &[spacing, by_spacing] : totals.spacings) {
+    const Count &count = by_spacing.short_blocks;
+    absl::StrAppend(&out, Row(SizeText(spacing), count.number,
+                              Percent(count.number, totals.blocks),
+                              Percent(count.bytes, totals.unpacked)));
+  }
+
+  absl::StrAppend(
+      &out,
+      "\n## Index size\n\n"
+      "Of the LZMA and LZMA2 streams in blocks longer than the spacing. The\n"
+      "index is the needed bytes, the table of their ranges and the decoder\n"
+      "states. zstd, at its default level, takes the needed bytes and the\n"
+      "table of each checkpoint, where they fit in the memory that is kept\n"
+      "for it. A checkpoint is moved to a dictionary reset at it or less than\n"
+      "half a spacing before it.\n\n",
+      Head("checkpoint every", "method", "blocks", "checkpoints",
+           "full windows MiB", "ranges", "index MiB", "index of unpacked",
+           "largest checkpoint MiB", "with zstd, of before",
+           "checkpoints with zstd", "moved", "index if moved, of unpacked"));
+  for (const auto &[spacing, by_spacing] : totals.spacings) {
+    for (const auto &[name, index] : by_spacing.by_method) {
+      absl::StrAppend(
+          &out,
+          Row(SizeText(spacing), name, index.blocks, index.checkpoints,
+              Mebibytes(index.full_windows), index.ranges,
+              Mebibytes(index.index), Percent(index.index, index.unpacked),
+              Mebibytes(index.largest), Percent(index.zstd, index.zstd_from),
+              index.zstd_checkpoints, index.movable,
+              Percent(index.moved_index, index.unpacked)));
+    }
+  }
+
+  absl::StrAppend(
+      &out,
+      "\n## Decoding from one checkpoint to the next\n\n"
+      "Processor seconds for one spacing of a block's output: the mean of the\n"
+      "blocks' medians, and the most of any block.\n\n",
+      Head("checkpoint every", "method", "typical s", "worst s"));
+  for (const auto &[spacing, by_spacing] : totals.spacings) {
+    for (const auto &[name, index] : by_spacing.by_method) {
+      absl::StrAppend(
+          &out,
+          Row(SizeText(spacing), name,
+              absl::StrFormat("%.3f", index.typical_seconds /
+                                          static_cast<double>(index.blocks)),
+              absl::StrFormat("%.3f", index.worst_seconds)));
+    }
+  }
+
+  absl::StrAppend(
+      &out,
+      "\n## LZMA2 resets\n\n"
+      "Counted in the measured blocks, without the reset that begins each\n"
+      "stream. A checkpoint at a dictionary reset stores nothing; one at a\n"
+      "state reset stores no decoder state. The longest run is the most\n"
+      "output with no dictionary reset in it.\n\n",
+      Head("method", "dictionary resets", "state resets", "longest run MiB"));
+  for (const auto &[name, method] : totals.methods) {
+    if (method.longest_run == 0) continue;
+    absl::StrAppend(&out,
+                    Row(name, method.dictionary_resets, method.state_resets,
+                        Mebibytes(method.longest_run)));
+  }
+
+  absl::StrAppend(&out, "\n## Members by size\n\n",
+                  Head("smaller than", "members", "MiB"));
+  uint64_t limit = 1;
+  for (const Count &count : totals.member_sizes) {
+    if (count.number > 0) {
+      absl::StrAppend(&out, Row(limit == 0 ? "16 EiB" : SizeText(limit),
+                                count.number, Mebibytes(count.bytes)));
+    }
+    limit *= 4;
+  }
+
+  absl::StrAppend(&out, "\n## Members by type\n\n",
+                  Head("kind", "type", "members", "MiB"));
+  for (const auto &[type, count] : totals.types) {
+    absl::StrAppend(&out, Row(type.first, type.second, count.number,
+                              Mebibytes(count.bytes)));
+  }
+  return out;
+}
+
+}  // namespace refold

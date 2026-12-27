@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <span>
 #include <utility>
@@ -37,16 +38,22 @@ CheckpointMeter Meter(
     uint64_t spacing, uint64_t window, uint64_t size,
     CheckpointMeter::CheckpointCallback on_checkpoint =
         [](uint64_t, std::span<const ByteRange>) {}) {
-  absl::StatusOr<CheckpointMeter> meter =
-      CheckpointMeter::Create(spacing, window, size, std::move(on_checkpoint));
+  absl::StatusOr<CheckpointMeter> meter = CheckpointMeter::Create(
+      spacing, window, size, nullptr, std::move(on_checkpoint));
   EXPECT_THAT(meter, IsOk());
   return *std::move(meter);
+}
+
+// What bytes they are matters to a store alone.
+void Read(CheckpointMeter &meter, uint64_t position, uint64_t distance,
+          uint64_t length) {
+  meter.OnRead(position, distance, std::vector<uint8_t>(length));
 }
 
 TEST(CheckpointMeterTest, AReadFromBeforeTheCheckpointIsNeeded) {
   Checkpoints checkpoints;
   CheckpointMeter meter = Meter(100, 1000, 200, AppendTo(checkpoints));
-  meter.OnRead(150, 130, 10);
+  Read(meter, 150, 130, 10);
   meter.Finish();
   EXPECT_THAT(checkpoints,
               ElementsAre(Pair(100, ElementsAre(ByteRange{20, 30}))));
@@ -56,10 +63,10 @@ TEST(CheckpointMeterTest, AReadFromBeforeTheCheckpointIsNeeded) {
 TEST(CheckpointMeterTest, WhatTheSegmentMadeItselfIsNotNeeded) {
   Checkpoints checkpoints;
   CheckpointMeter meter = Meter(100, 1000, 200, AppendTo(checkpoints));
-  meter.OnRead(50, 50, 20);
-  meter.OnRead(150, 50, 10);
+  Read(meter, 50, 50, 20);
+  Read(meter, 150, 50, 10);
   // From 95 on, of which 5 bytes lie before the checkpoint.
-  meter.OnRead(160, 65, 20);
+  Read(meter, 160, 65, 20);
   meter.Finish();
   EXPECT_THAT(checkpoints,
               ElementsAre(Pair(100, ElementsAre(ByteRange{95, 100}))));
@@ -69,7 +76,7 @@ TEST(CheckpointMeterTest, ACopyOfItselfReadsOnlyTheBytesBeforeIt) {
   Checkpoints checkpoints;
   CheckpointMeter meter = Meter(100, 1000, 200, AppendTo(checkpoints));
   // The last three bytes before the checkpoint, over and over.
-  meter.OnRead(100, 3, 50);
+  Read(meter, 100, 3, 50);
   meter.Finish();
   EXPECT_THAT(checkpoints,
               ElementsAre(Pair(100, ElementsAre(ByteRange{97, 100}))));
@@ -78,7 +85,7 @@ TEST(CheckpointMeterTest, ACopyOfItselfReadsOnlyTheBytesBeforeIt) {
 TEST(CheckpointMeterTest, AMatchOverACheckpointIsSplitThere) {
   Checkpoints checkpoints;
   CheckpointMeter meter = Meter(100, 1000, 300, AppendTo(checkpoints));
-  meter.OnRead(190, 190, 20);
+  Read(meter, 190, 190, 20);
   meter.Finish();
   EXPECT_THAT(checkpoints,
               ElementsAre(Pair(100, ElementsAre(ByteRange{0, 10})),
@@ -88,10 +95,10 @@ TEST(CheckpointMeterTest, AMatchOverACheckpointIsSplitThere) {
 TEST(CheckpointMeterTest, BytesReadTwiceCountOnceAndNeighboursAreOneRange) {
   Checkpoints checkpoints;
   CheckpointMeter meter = Meter(1000, 1000, 2000, AppendTo(checkpoints));
-  meter.OnRead(1000, 1000, 10);
-  meter.OnRead(1010, 1005, 10);
-  meter.OnRead(1020, 1005, 5);
-  meter.OnRead(1025, 625, 1);
+  Read(meter, 1000, 1000, 10);
+  Read(meter, 1010, 1005, 10);
+  Read(meter, 1020, 1005, 5);
+  Read(meter, 1025, 625, 1);
   meter.Finish();
   EXPECT_THAT(checkpoints,
               ElementsAre(Pair(
@@ -119,7 +126,7 @@ TEST(CheckpointMeterTest, ACheckpointStoresTheStateOfItsPlace) {
   meter.OnState(150, 10);
   // A checkpoint just where the state changes has the new one.
   meter.OnState(300, 100);
-  meter.OnRead(310, 5, 1);
+  Read(meter, 310, 5, 1);
   meter.OnState(410, 1000);
   meter.Finish();
   EXPECT_EQ(meter.index_size().checkpoints, 4);
@@ -128,7 +135,7 @@ TEST(CheckpointMeterTest, ACheckpointStoresTheStateOfItsPlace) {
 
 TEST(CheckpointMeterTest, AStateThatChangesTwiceAtACheckpointIsTheLast) {
   CheckpointMeter meter = Meter(100, 1000, 150);
-  meter.OnRead(100, 5, 1);
+  Read(meter, 100, 5, 1);
   meter.OnState(100, 1);
   meter.OnState(100, 10);
   meter.Finish();
@@ -143,7 +150,7 @@ TEST(CheckpointMeterTest, AWindowThatDoesNotFitInMemoryIsAnError) {
 
 TEST(CheckpointMeterTest, AStreamNoLongerThanTheSpacingHasNoCheckpoint) {
   CheckpointMeter meter = Meter(100, 1000, 100);
-  meter.OnRead(50, 50, 50);
+  Read(meter, 50, 50, 50);
   meter.Finish();
   EXPECT_EQ(meter.index_size(), IndexSize());
 }
@@ -175,7 +182,7 @@ TEST(CheckpointMeterTest, AgreesWithOneFlagForEachByte) {
   while (position < kSize) {
     uint64_t distance = 1 + random() % std::min(position, kWindow);
     uint64_t length = std::min<uint64_t>(1 + random() % 273, kSize - position);
-    meter.OnRead(position, distance, length);
+    Read(meter, position, distance, length);
     for (uint64_t i = position; i < position + length; ++i) {
       uint64_t segment = i / kSpacing;
       if (i - distance < segment * kSpacing) {
@@ -198,6 +205,84 @@ TEST(CheckpointMeterTest, AgreesWithOneFlagForEachByte) {
     needed_bytes += static_cast<uint64_t>(std::ranges::count(flags, true));
   }
   EXPECT_EQ(meter.index_size().needed_bytes, needed_bytes);
+}
+
+TEST(CheckpointMeterTest, KeepsTheSizeOfTheLargestCheckpoint) {
+  CheckpointMeter meter = Meter(100, 1000, 350);
+  Read(meter, 100, 50, 10);
+  Read(meter, 200, 50, 30);
+  Read(meter, 300, 50, 20);
+  meter.Finish();
+  // The bytes, and two numbers for where they are: a distance over 127 from
+  // the start takes two bytes.
+  EXPECT_EQ(meter.index_size().TotalBytes(), 60 + 2 + 3 + 3);
+  EXPECT_EQ(meter.index_size().largest_bytes, 30 + 3);
+}
+
+TEST(CheckpointMeterTest, MovesACheckpointToAResetJustBeforeIt) {
+  CheckpointMeter meter = Meter(100, 1000, 550);
+  meter.OnState(0, 7);
+  // 49 before the first checkpoint, 50 before the second, at the third, and
+  // after the fourth.
+  meter.OnDictionaryReset(51, 1);
+  Read(meter, 110, 20, 5);
+  meter.OnState(110, 7);
+  meter.OnDictionaryReset(150, 1);
+  Read(meter, 205, 10, 5);
+  meter.OnState(205, 7);
+  meter.OnDictionaryReset(300, 2);
+  Read(meter, 400, 50, 5);
+  meter.OnState(400, 7);
+  meter.OnDictionaryReset(410, 1000);
+  meter.OnState(420, 7);
+  meter.Finish();
+  const IndexSize &size = meter.index_size();
+  EXPECT_EQ(size.checkpoints, 5);
+  EXPECT_EQ(size.movable_checkpoints, 2);
+  // The first and the third take only the state at their resets.
+  uint64_t first = 5 + 2 + 1;
+  EXPECT_EQ(size.TotalBytes() - size.moved_total_bytes, first - 1);
+}
+
+TEST(CheckpointMeterTest, CompressesTheNeededBytesOfEachCheckpoint) {
+  absl::StatusOr<std::unique_ptr<NeededByteStore>> store =
+      NeededByteStore::Create(100'000);
+  ASSERT_THAT(store, IsOk());
+  absl::StatusOr<CheckpointMeter> meter =
+      CheckpointMeter::Create(10'000, 10'000, 30'000, store->get());
+  ASSERT_THAT(meter, IsOk());
+  std::mt19937 random(1);
+  std::vector<uint8_t> noise(5'000);
+  std::ranges::generate(noise, [&] { return static_cast<uint8_t>(random()); });
+  // The first needs bytes that zstd can do nothing with, read twice and out of
+  // order, the second as many that are all the same.
+  std::span<const uint8_t> bytes = noise;
+  meter->OnRead(10'000, 7'500, bytes.subspan(2'500));
+  meter->OnRead(13'000, 13'000, bytes);
+  meter->OnRead(20'000, 9'000, std::vector<uint8_t>(5'000));
+  meter->Finish();
+  const IndexSize &size = meter->index_size();
+  EXPECT_EQ(size.needed_bytes, 10'000);
+  EXPECT_EQ(size.compressed_checkpoints, 2);
+  EXPECT_EQ(size.compressed_from_bytes, 10'000 + size.range_table_bytes);
+  EXPECT_GT(size.compressed_bytes, 5'000);
+  EXPECT_LT(size.compressed_bytes, 5'100);
+}
+
+TEST(CheckpointMeterTest, ACheckpointThatTheStoreCannotHoldIsNotCompressed) {
+  absl::StatusOr<std::unique_ptr<NeededByteStore>> store =
+      NeededByteStore::Create(1'000);
+  ASSERT_THAT(store, IsOk());
+  absl::StatusOr<CheckpointMeter> meter =
+      CheckpointMeter::Create(10'000, 10'000, 30'000, store->get());
+  ASSERT_THAT(meter, IsOk());
+  Read(*meter, 10'000, 9'000, 5'000);
+  // What the first gave up is there again for the second.
+  Read(*meter, 20'000, 9'000, 500);
+  meter->Finish();
+  EXPECT_EQ(meter->index_size().needed_bytes, 5'500);
+  EXPECT_EQ(meter->index_size().compressed_checkpoints, 1);
+  EXPECT_LT(meter->index_size().compressed_from_bytes, 600);
 }
 
 }  // namespace

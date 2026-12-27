@@ -11,8 +11,10 @@
 #include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/status/statusor.h"
+#include "zstd.h"
 
 namespace refold {
 
@@ -38,12 +40,59 @@ struct IndexSize {
   uint64_t range_table_bytes = 0;
   // The decoder's own state: probabilities, range coder and distances.
   uint64_t state_bytes = 0;
+  // The most that one of the checkpoints takes.
+  uint64_t largest_bytes = 0;
+  // Checkpoints whose needed bytes and range table were compressed with zstd,
+  // each by itself, what those took before, and what they take after.
+  uint64_t compressed_checkpoints = 0;
+  uint64_t compressed_from_bytes = 0;
+  uint64_t compressed_bytes = 0;
+  // Checkpoints with a dictionary reset at them, or less than half a spacing
+  // before, and what all the checkpoints take if those stand at the resets.
+  uint64_t movable_checkpoints = 0;
+  uint64_t moved_total_bytes = 0;
 
   uint64_t TotalBytes() const {
     return needed_bytes + range_table_bytes + state_bytes;
   }
   IndexSize &operator+=(const IndexSize &other);
   friend bool operator==(const IndexSize &, const IndexSize &) = default;
+};
+
+// Keeps the needed bytes of checkpoints until they are compressed, for all the
+// meters of one stream. Not thread-safe.
+class NeededByteStore {
+ public:
+  // The meters together keep about `limit` bytes; a checkpoint that needs more
+  // is not compressed.
+  static absl::StatusOr<std::unique_ptr<NeededByteStore>> Create(
+      uint64_t limit);
+  // The memory beyond `limit` that a store takes.
+  static uint64_t FixedMemory();
+
+ private:
+  friend class CheckpointMeter;
+  struct FreeContext {
+    void operator()(ZSTD_CCtx *absl_nonnull context) const {
+      ZSTD_freeCCtx(context);
+    }
+  };
+
+  explicit NeededByteStore(uint64_t limit);
+
+  bool Take(uint64_t bytes);
+  void Give(uint64_t bytes) { left_ += bytes; }
+  // Between Begin and End, Add gets the bytes in order; End returns the
+  // compressed size.
+  void Add(std::span<const uint8_t> bytes);
+  uint64_t End();
+  void Compress(ZSTD_EndDirective directive);
+
+  uint64_t left_;
+  std::unique_ptr<ZSTD_CCtx, FreeContext> context_;
+  std::vector<uint8_t> staged_;
+  std::vector<uint8_t> out_;
+  uint64_t compressed_ = 0;
 };
 
 // Told of every read of the dictionary, in the order of the output, it finds
@@ -58,20 +107,26 @@ class CheckpointMeter {
 
   // `window` is the farthest that a read goes back, and `size` the length of
   // the stream. `spacing` is not 0. kResourceExhausted if there is no memory
-  // for a bit for each byte of the window.
+  // for a bit for each byte of the window. With a `store`, which must outlive
+  // the meter, it also compresses the checkpoints.
   static absl::StatusOr<CheckpointMeter> Create(
       uint64_t spacing, uint64_t window, uint64_t size,
+      NeededByteStore *absl_nullable store = nullptr,
       CheckpointCallback on_checkpoint = [](uint64_t,
                                             std::span<const ByteRange>) {});
 
   // From `position` on, the decoder's state takes `bytes`. `position` never
-  // goes down from one call of this or OnRead to the next.
+  // goes down from one call of these three to the next.
   void OnState(uint64_t position, uint64_t bytes);
 
-  // The output bytes [position, position + length) were each made from the
-  // byte `distance` before them. `position` never goes down from one call to
-  // the next, and `distance` is at most the window and `position`.
-  void OnRead(uint64_t position, uint64_t distance, uint64_t length);
+  // Nothing from `position` on reads the dictionary before it, and a state
+  // saved there takes `bytes`.
+  void OnDictionaryReset(uint64_t position, uint64_t bytes);
+
+  // The output from `position` was made from `bytes`, which lie `distance`
+  // before it. `distance` is at most the window and `position`.
+  void OnRead(uint64_t position, uint64_t distance,
+              std::span<const uint8_t> bytes);
 
   // The stream has ended: completes the checkpoints that are left.
   void Finish();
@@ -83,9 +138,24 @@ class CheckpointMeter {
  private:
   CheckpointMeter(uint64_t spacing, uint64_t window, uint64_t size,
                   std::unique_ptr<uint64_t[]> needed, size_t words,
+                  NeededByteStore *absl_nullable store,
                   CheckpointCallback on_checkpoint);
 
-  void Need(ByteRange range);
+  // A stretch of kept bytes: where it begins in the window, and in `kept_`.
+  // It ends where the next one begins there.
+  struct Piece {
+    uint32_t window;
+    uint32_t kept;
+  };
+
+  // Completes the checkpoints whose stretch of output ends before `position`.
+  void Advance(uint64_t position);
+  // `bytes` lie from `position` on.
+  void Need(uint64_t position, std::span<const uint8_t> bytes);
+  void Keep(uint32_t window, std::span<const uint8_t> bytes);
+  void ForgetKept();
+  // The compressed size of the range table and the kept bytes.
+  uint64_t CompressKept(std::span<const uint8_t> table);
   void CompleteSegment();
   std::vector<ByteRange> TakeNeeded();
 
@@ -105,6 +175,19 @@ class CheckpointMeter {
   // The size of the decoder's state at the checkpoint, and now.
   uint64_t checkpoint_state_ = 0;
   uint64_t state_ = 0;
+  // The last dictionary reset up to the checkpoint, and up to now. The start of
+  // the stream is none. Each with the size of the state there.
+  uint64_t checkpoint_reset_ = 0;
+  uint64_t checkpoint_reset_state_ = 0;
+  uint64_t reset_ = 0;
+  uint64_t reset_state_ = 0;
+  NeededByteStore *absl_nullable store_;
+  // The needed bytes in the order that they were first read in, until they are
+  // too many for the store.
+  bool keeping_;
+  std::vector<uint8_t> kept_;
+  std::vector<Piece> pieces_;
+  uint64_t taken_ = 0;
   IndexSize index_size_;
 };
 

@@ -63,6 +63,10 @@ ARCHIVES = {
     # c=16m: one dictionary for the whole block, whose chunks each go on from
     # the state of the one before.
     "mixed": ("-m0=LZMA2:d=64k:c=16m", ["mixed.bin"]),
+    # Archives inside an archive, one of them two deep. 7-Zip puts a block's
+    # members in the order of their names.
+    "nested": ("-m0=LZMA2", ["copy.7z", "separate.7z", "text.txt"]),
+    "nested_twice": ("-m0=LZMA2", ["nested.7z", "noise.bin"]),
     "ppc": ("-m0=PPC -m1=LZMA2", ["code.bin"]),
     "ppmd": ("-m0=PPMd", ["text.txt"]),
     "repeated": ("-m0=LZMA:d=1m", ["noise.bin", "noise_again.bin"]),
@@ -85,9 +89,28 @@ ARCHIVES = {
     for name, (switches, members) in ARCHIVES.items()
 ]
 
+# Names that 7-Zip only gives to a file that is in an archive already: one of
+# another file, and two outside the directory it is unpacked to.
+genrule(
+    name = "names_archive",
+    outs = ["names.7z"],
+    cmd = """
+zip=$$PWD/$(execpath @7zip//:7zzs_bin)
+out=$$PWD/$@
+cd $$(mktemp -d)
+mkdir directory
+touch empty
+for name in drive: same other up root dots..; do echo $$name > $$name; done
+touch -d @1000000000 *
+$$zip a -bso0 -bsp0 -mmt=1 $$out *
+$$zip rn -bso0 -bsp0 $$out other same up ../up root /root
+""",
+    tools = ["@7zip//:7zzs_bin"],
+)
+
 filegroup(
     name = "archives",
-    srcs = [name + ".7z" for name in ARCHIVES],
+    srcs = [name + ".7z" for name in ARCHIVES] + ["names.7z"],
 )
 
 cc_library(

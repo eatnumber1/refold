@@ -42,6 +42,9 @@ ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
           "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
           "not checked: only a whole object can be");
+ABSL_FLAG(std::vector<std::string>, archives, {},
+          "for ingest: archives, or directories that have some, separated by "
+          "commas; a file of the tree that one of them has is made from it");
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize and restore: say what "
           "would be written, and write nothing");
@@ -88,14 +91,32 @@ std::vector<std::string> Escaped(std::vector<std::string> texts) {
 }
 
 absl::Status Ingest(Store &store, std::string_view path) {
+  std::vector<std::string> archives = absl::GetFlag(FLAGS_archives);
+  bool has_archives = !archives.empty();
   ASSIGN_OR_RETURN(IngestedTree tree,
-                   IngestTree(store, absl::GetFlag(FLAGS_store),
-                              std::string(path), absl::GetFlag(FLAGS_dry_run)));
-  return WriteLine({{"tree", bedrock::EscapeBytes(path)},
-                    {"manifest", tree.manifest.Hex()},
-                    {"inodes", tree.inodes},
-                    {"size", tree.bytes},
-                    {"not_looked_for", Escaped(tree.not_looked_for)}});
+                   IngestTree(store, std::string(path),
+                              {.store_path = absl::GetFlag(FLAGS_store),
+                               .archives = std::move(archives),
+                               .dry_run = absl::GetFlag(FLAGS_dry_run)}));
+  for (const SearchedArchive &archive : tree.archives) {
+    RETURN_IF_ERROR(WriteLine({{"archive", bedrock::EscapeBytes(archive.path)},
+                               {"object", archive.id.Hex()},
+                               {"files", archive.files},
+                               {"stored", archive.is_stored},
+                               {"problems", Escaped(archive.problems)}}));
+  }
+  for (const LooseFile &file : tree.loose) {
+    RETURN_IF_ERROR(WriteLine({{"path", bedrock::EscapeBytes(file.path)},
+                               {"size", file.size},
+                               {"loose", bedrock::EscapeBytes(file.reason)}}));
+  }
+  Json line = {{"tree", bedrock::EscapeBytes(path)},
+               {"manifest", tree.manifest.Hex()},
+               {"inodes", tree.inodes},
+               {"size", tree.bytes},
+               {"not_looked_for", Escaped(tree.not_looked_for)}};
+  if (has_archives) line["size_from_archives"] = tree.from_archives;
+  return WriteLine(line);
 }
 
 absl::Status Materialize(Store &store, std::string_view text,
@@ -300,7 +321,7 @@ int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
-      "       refold --store=DIR ingest TREE...\n"
+      "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR recompress SHEET...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"

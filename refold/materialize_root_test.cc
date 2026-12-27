@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What a tree can have that takes root to make: other owners, devices,
-// trusted.* and security.* attributes, flags that lock a file, and project ids.
-//
-// It needs a guest, which refold does not have yet, so it is run by hand
-// (README.md, "Tests").
+// trusted.* and security.* attributes, flags that lock a file, project ids, and
+// fs-verity. It runs in guests (testonly/guest.bzl).
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <linux/fsverity.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
@@ -39,8 +38,10 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::bedrock::DirFd;
 using ::testing::IsEmpty;
+using ::testing::SizeIs;
 
 constexpr int kLocks = FS_IMMUTABLE_FL | FS_APPEND_FL;
 
@@ -130,14 +131,16 @@ class MaterializeRootTest : public testing::Test {
     ASSERT_THAT(SetFlagsOf(At(name), flags | flag), IsOk());
     locked_.emplace_back(name);
   }
-  // Makes the copy, which must have all that `CompareTrees` looks at.
-  void MakeCopy() {
-    ASSERT_OK_AND_ASSIGN(
+  absl::StatusOr<MaterializedTree> IngestAndMaterialize() {
+    ASSIGN_OR_RETURN(
         IngestedTree tree,
         IngestTree(*store_, root_ + "/tree", {.store_path = root_ + "/store"}));
-    ASSERT_OK_AND_ASSIGN(MaterializedTree made,
-                         MaterializeTree(*store_, tree.manifest,
-                                         root_ + "/copy", /*dry_run=*/false));
+    return MaterializeTree(*store_, tree.manifest, root_ + "/copy",
+                           /*dry_run=*/false);
+  }
+  // Makes the copy, which must have all that `CompareTrees` looks at.
+  void MakeCopy() {
+    ASSERT_OK_AND_ASSIGN(MaterializedTree made, IngestAndMaterialize());
     EXPECT_THAT(made.differences, IsEmpty());
   }
   // Asks the kernel, and not the code that recorded both.
@@ -289,6 +292,32 @@ TEST_F(MaterializeRootTest, GivesTheProjectBack) {
       bedrock::syscalls::ioctl<FS_IOC_FSGETXATTR>(file, &extended).status(),
       IsOk());
   EXPECT_EQ(extended.fsx_projid, kProject);
+}
+
+// A sealed file comes back with its bytes, and the difference is told.
+TEST_F(MaterializeRootTest, SaysThatACopyIsNotSealed) {
+  constexpr uint32_t kBlockSize = 4096;
+  ASSERT_NO_FATAL_FAILURE(Write("sealed"));
+  {
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                         OpenToRead(At("sealed")));
+    struct fsverity_enable_arg verity = {};
+    verity.version = 1;
+    verity.hash_algorithm = FS_VERITY_HASH_ALG_SHA256;
+    verity.block_size = kBlockSize;
+    absl::Status status =
+        bedrock::syscalls::ioctl_named(file, "FS_IOC_ENABLE_VERITY",
+                                       FS_IOC_ENABLE_VERITY, &verity)
+            .status();
+    if (!status.ok()) GTEST_SKIP() << status;
+  }
+
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, IngestAndMaterialize());
+  ASSERT_THAT(made.differences, SizeIs(1));
+  EXPECT_EQ(made.differences[0].path, "./sealed");
+  EXPECT_EQ(made.differences[0].what, "fs-verity digest");
+  EXPECT_THAT(bedrock::ReadFileToString(Copy("sealed")),
+              IsOkAndHolds("some bytes"));
 }
 
 }  // namespace

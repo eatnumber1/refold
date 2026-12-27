@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
 load("//tools:commit_header.bzl", "commit_header")
 load("//tools:type_names.bzl", "shared_names_test")
@@ -4255,13 +4256,17 @@ cc_test(
     ],
 )
 
-# Run by hand, as root (README.md, "Tests"): refold has no guest yet to run it in.
-cc_test(
+guest_test(
     name = "materialize_root_test",
-    size = "small",
-    timeout = "short",
     srcs = ["materialize_root_test.cc"],
-    tags = ["manual"],
+    skips = {
+        "btrfs": {
+            "MaterializeRootTest.GivesTheProjectBack": "btrfs has no project ids",
+        },
+        "xfs": {
+            "MaterializeRootTest.SaysThatACopyIsNotSealed": "XFS has no fs-verity yet",
+        },
+    },
     deps = [
         ":functions",
         ":ingest",
@@ -4280,9 +4285,40 @@ cc_test(
     ],
 )
 
-built_test(
-    name = "materialize_root_test_builds_test",
-    targets = [":materialize_root_test"],
+# materialize_test again: the host's file system may lack what some of it needs,
+# such as shared extents.
+guest_test(
+    name = "materialize_guest_test",
+    srcs = ["materialize_test.cc"],
+    skips = {
+        "ext4": {
+            "MaterializeTest.RepeatedContentsStayInLargeExtents": "ext4 shares no extents",
+            "MaterializeTest.SharesTheExtentsThatWereShared": "ext4 shares no extents",
+        },
+    },
+    deps = [
+        ":compare_trees",
+        ":functions",
+        ":ingest",
+        ":materialize",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_test(

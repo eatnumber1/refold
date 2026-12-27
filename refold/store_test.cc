@@ -29,6 +29,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/hash_tree.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
@@ -144,6 +145,15 @@ Recipe Appended(std::string_view whole, std::vector<ObjectId> inputs,
           .inputs = std::move(inputs)};
 }
 
+// Three parts and a bit, none of which is as another.
+std::string LargeContent() {
+  std::string content;
+  while (content.size() <= 3 * kPartBytes) {
+    absl::StrAppend(&content, content.size(), " ");
+  }
+  return content;
+}
+
 class StoreTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -155,7 +165,8 @@ class StoreTest : public testing::Test {
 
   absl::Status Reopen() {
     store_ = nullptr;
-    ASSIGN_OR_RETURN(store_, Store::Open(path_, OurFunctions()));
+    ASSIGN_OR_RETURN(store_, Store::Open(path_, OurFunctions(),
+                                         Store::IfMissing::kMake, version_));
     return absl::OkStatus();
   }
   Functions OurFunctions() {
@@ -200,6 +211,7 @@ class StoreTest : public testing::Test {
   bool broken_ = false;
   int reads_ = 0;
   int opened_ = 0;
+  std::string version_ = "first";
   std::string path_;
   std::unique_ptr<Store> store_;
 };
@@ -355,8 +367,8 @@ TEST_F(StoreTest, SharesWhatAFunctionKeepsItsWorkIn) {
   EXPECT_THAT(store_->Verify(IdOf("abab1")),
               StatusIs(absl::StatusCode::kDataLoss));
   ASSERT_THAT(Reopen(), IsOk());
-  // A read alone does not find damage, and what it left is not used again.
-  EXPECT_THAT(Read("abab1"), IsOkAndHolds("xyxy1"));
+  // What a read left that failed is not used again.
+  EXPECT_THAT(Read("abab1"), StatusIs(absl::StatusCode::kDataLoss));
   ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
   EXPECT_THAT(Read("abab1"), IsOkAndHolds("abab1"));
 }
@@ -526,8 +538,19 @@ TEST_F(StoreTest, KnowsWhatNeedsNoLocatedFile) {
   Damage(FileOf("objects", "dama"));
   EXPECT_THAT(
       store_->ProveWhole({IdOf("ab"), IdOf("abx"), IdOf("abc"), IdOf("abcd"),
-                          IdOf("dama"), IdOf("damage"), IdOf("unknown")}),
+                          IdOf("dama"), IdOf("damage"), IdOf("unknown")},
+                         /*dry_run=*/false),
       IsOkAndHolds(UnorderedElementsAre(IdOf("ab"), IdOf("abx"))));
+
+  // One that is whole but could not be read is made readable.
+  std::string content = LargeContent();
+  ASSERT_THAT(store_->Put(*InMemory(content)), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("hashes", content)), IsOk());
+  for (bool dry_run : {true, false}) {
+    EXPECT_THAT(store_->ProveWhole({IdOf(content)}, dry_run),
+                IsOkAndHolds(UnorderedElementsAre(IdOf(content))));
+    EXPECT_EQ(Read(content).ok(), !dry_run);
+  }
 }
 
 TEST_F(StoreTest, LocatesOnlyARegularFile) {
@@ -567,14 +590,15 @@ TEST_F(StoreTest, IsMadeOnAnEmptyFileSystemAndAfterACrash) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, left), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
     EXPECT_THAT(bedrock::ReadFileToString(marker),
-                IsOkAndHolds("refold store 1\n"));
+                IsOkAndHolds("refold store 2\n"));
     ASSERT_THAT(bedrock::syscalls::rmdir(other + "/objects"), IsOk());
     ASSERT_THAT(bedrock::syscalls::rmdir(other + "/recipes"), IsOk());
     ASSERT_THAT(bedrock::syscalls::rmdir(other + "/places"), IsOk());
+    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/hashes"), IsOk());
   }
   EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
   // Only the marker was, or a copy left out what was empty.
-  for (std::string_view part : {"/objects", "/recipes", "/places"}) {
+  for (std::string_view part : {"/objects", "/recipes", "/places", "/hashes"}) {
     ASSERT_THAT(bedrock::syscalls::rmdir(absl::StrCat(other, part)), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
   }
@@ -585,8 +609,8 @@ TEST_F(StoreTest, AMarkerThatIsNotItsOwnIsLeftAlone) {
   std::string marker = other + "/refold-store";
   ASSERT_THAT(bedrock::syscalls::mkdir(other, 0777), IsOk());
   for (std::string_view text :
-       {"refold store 2\n", "refold store 10\n", "somebody's",
-        "refold store 1\nand a line that somebody added\n"}) {
+       {"refold store 1\n", "refold store 20\n", "somebody's",
+        "refold store 2\nand a line that somebody added\n"}) {
     ASSERT_THAT(bedrock::WriteStringToFile(marker, text), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()),
                 StatusIs(absl::StatusCode::kFailedPrecondition,
@@ -636,6 +660,7 @@ TEST_F(StoreTest, MakesAnObjectByItsRecipe) {
   ASSERT_THAT(CommitOne(recipe, InMemory("abc")), IsOk());
   ASSERT_THAT(Reopen(), IsOk());
   EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  recipe.proved_by = "first";
   EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
   EXPECT_THAT(store_->Verify(IdOf("abc")), IsOk());
@@ -678,7 +703,8 @@ TEST_F(StoreTest, RefusesAFunctionThatLeavesABlockUnread) {
 TEST_F(StoreTest, RefusesARecipeThatFitsOnlyADamagedInput) {
   ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
   Damage(FileOf("objects", "ab"));
-  ASSERT_THAT(Read("ab"), IsOkAndHolds("ac"));
+  ASSERT_THAT(bedrock::ReadFileToString(FileOf("objects", "ab")),
+              IsOkAndHolds("ac"));
   EXPECT_THAT(CommitOne(Appended("acd", {IdOf("ab")}, "d"), InMemory("acd")),
               StatusIs(absl::StatusCode::kDataLoss));
 }
@@ -695,6 +721,7 @@ TEST_F(StoreTest, ANewRecipeTakesThePlaceOfTheOld) {
   ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
   Recipe recipe = Appended("abc", {IdOf("ab")}, "c");
   ASSERT_THAT(CommitOne(recipe), IsOk());
+  recipe.proved_by = "first";
   EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
 }
@@ -839,6 +866,127 @@ TEST_F(StoreTest, ADamagedOrMisplacedRecipeIsAnError) {
   EXPECT_THAT(Read("xyz"), StatusIs(absl::StatusCode::kDataLoss));
   Damage(FileOf("recipes", "xyz"));
   EXPECT_THAT(Read("xyz"), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, GivesNoDamagedByte) {
+  std::string content = LargeContent();
+  for (std::string_view whole :
+       {std::string_view("abc"), std::string_view(content)}) {
+    ASSERT_THAT(store_->Put(*InMemory(whole)), IsOk());
+    // The last byte.
+    Damage(FileOf("objects", whole));
+    EXPECT_THAT(Read(whole),
+                StatusIs(absl::StatusCode::kDataLoss,
+                         HasSubstr("its stored bytes are damaged")));
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                         store_->Get(IdOf(whole)));
+    EXPECT_THAT(ReadText(*bytes, whole.size() - 3, 2),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
+  // The parts before it are whole.
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       store_->Get(IdOf(content)));
+  EXPECT_THAT(ReadText(*bytes, kPartBytes - 5, kPartBytes + 10),
+              IsOkAndHolds(content.substr(kPartBytes - 5, kPartBytes + 10)));
+}
+
+// What was read of it before has another size.
+TEST_F(StoreTest, AFileThatGrewIsCheckedAgain) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       store_->Get(IdOf("abc")));
+  EXPECT_THAT(ReadText(*bytes, 0, 1), IsOkAndHolds("a"));
+  std::string file = FileOf("objects", "abc");
+  ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "abcdefgh"), IsOk());
+  ASSERT_OK_AND_ASSIGN(bytes, store_->Get(IdOf("abc")));
+  for (size_t offset : {0U, 2U, 3U, 5U}) {
+    EXPECT_THAT(ReadText(*bytes, offset, 2),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
+}
+
+TEST_F(StoreTest, AFileThatLostItsBytesIsNotAnEmptyOne) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("objects", "abc")), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "abc"), ""), IsOk());
+  EXPECT_THAT(store_->Get(IdOf("abc")), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// What two versions of refold would do that make other bytes by one recipe.
+TEST_F(StoreTest, NamesTheVersionsWhenARecipeMakesOtherBytes) {
+  std::string content = LargeContent();
+  std::string first = content.substr(0, 100);
+  ASSERT_THAT(store_->Put(*InMemory(first)), IsOk());
+  ASSERT_THAT(CommitOne(Appended(content, {IdOf(first)}, content.substr(100)),
+                        InMemory(content)),
+              IsOk());
+  broken_ = true;
+  version_ = "second";
+  ASSERT_THAT(Reopen(), IsOk());
+  auto says_which =
+      StatusIs(absl::StatusCode::kDataLoss,
+               testing::AllOf(HasSubstr(IdOf(content).Hex()),
+                              HasSubstr("version 1 of append"),
+                              HasSubstr("which refold first proved to make it"),
+                              HasSubstr("this is refold second")));
+  EXPECT_THAT(Read(content), says_which);
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       store_->Get(IdOf(content)));
+  EXPECT_THAT(ReadText(*bytes, content.size() - 1, 1), says_which);
+  EXPECT_THAT(store_->Verify(IdOf(content)), says_which);
+  EXPECT_THAT(store_->Restore(IdOf(content)), says_which);
+  EXPECT_THAT(store_->IsStored(IdOf(content)), IsOkAndHolds(false));
+}
+
+TEST_F(StoreTest, AReadSaysWhichInputIsDamaged) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  Damage(FileOf("objects", "ab"));
+  EXPECT_THAT(Read("abc"),
+              StatusIs(absl::StatusCode::kDataLoss,
+                       testing::AllOf(HasSubstr(IdOf("ab").Hex()),
+                                      HasSubstr("stored bytes are damaged"))));
+  // One that is shorter now makes an object of another size.
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("objects", "ab")), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab"), "a"), IsOk());
+  EXPECT_THAT(Read("abc"),
+              StatusIs(absl::StatusCode::kDataLoss,
+                       testing::AllOf(HasSubstr(IdOf("ab").Hex()),
+                                      HasSubstr("stored bytes are damaged"))));
+}
+
+TEST_F(StoreTest, VerifyMakesLostHashesAgain) {
+  std::string content = LargeContent();
+  std::string more = content + "more";
+  std::string located = content + "located";
+  std::string outside = path_ + ".outside";
+  ASSERT_THAT(store_->Put(*InMemory(content)), IsOk());
+  ASSERT_THAT(CommitOne(Appended(more, {IdOf(content)}, "more")), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(outside, located), IsOk());
+  ASSERT_THAT(store_->Locate(outside), IsOk());
+  for (const std::string &one : {content, more, located}) {
+    std::string file = FileOf("hashes", one);
+    ASSERT_OK_AND_ASSIGN(std::string hashes, bedrock::ReadFileToString(file));
+    // The last of them are the two under the id.
+    ASSERT_NO_FATAL_FAILURE(Damage(file));
+    EXPECT_THAT(Read(one), StatusIs(absl::StatusCode::kFailedPrecondition));
+    EXPECT_THAT(store_->Verify(IdOf(one)), IsOk());
+    EXPECT_THAT(Read(one), IsOkAndHolds(one));
+
+    ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+    EXPECT_THAT(Read(one), StatusIs(absl::StatusCode::kFailedPrecondition,
+                                    HasSubstr("until it is verified")));
+    EXPECT_THAT(store_->Verify(IdOf(one)), IsOk());
+    EXPECT_THAT(bedrock::ReadFileToString(file), IsOkAndHolds(hashes));
+  }
+  // Never from bytes that are not the object's.
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("hashes", content)), IsOk());
+  Damage(FileOf("objects", content));
+  EXPECT_THAT(store_->Verify(IdOf(content)),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(bedrock::ReadFileToString(FileOf("hashes", content)),
+              StatusIs(absl::StatusCode::kNotFound));
 }
 
 }  // namespace

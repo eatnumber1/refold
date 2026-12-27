@@ -37,12 +37,12 @@
 #include "refold/ingest.h"
 #include "refold/materialize.h"
 #include "refold/recompress.h"
+#include "refold/refold_commit.h"
 #include "refold/store.h"
 
 ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
-          "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
-          "not checked: only a whole object can be");
+          "for cat: BEGIN-END, the bytes from BEGIN to before END");
 ABSL_FLAG(std::vector<std::string>, archives, {},
           "for ingest: archives, or directories that have some, separated by "
           "commas; a file of the tree that one of them has is made from it");
@@ -243,7 +243,8 @@ absl::Status Explain(Store &store, std::string_view text) {
           {"function", recipe->function},
           {"version", recipe->version},
           {"parameters", bedrock::EscapeBytes(recipe->parameters)},
-          {"inputs", std::move(inputs)}};
+          {"inputs", std::move(inputs)},
+          {"proved_by", bedrock::EscapeBytes(recipe->proved_by)}};
     }
     RETURN_IF_ERROR(WriteLine(line));
   }
@@ -332,7 +333,8 @@ int Main(Arguments arguments) {
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
       path, AllFunctions(path),
-      makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail);
+      makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail,
+      kRefoldCommit);
   if (!store.ok()) return Fail(store.status(), kBadUsage);
 
   std::vector<std::string> objects(arguments.begin() + 1, arguments.end());

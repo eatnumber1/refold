@@ -191,7 +191,7 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
 
   ASSIGN_OR_RETURN(ArchiveIndex::Plan plan,
                    index.PlanOf(wanted, [&](const auto &ids) {
-                     return store.ProveWhole(ids);
+                     return store.ProveWhole(ids, options.dry_run);
                    }));
   for (const ArchiveIndex::Archive &archive : index.archives()) {
     ingested.archives.push_back(

@@ -23,7 +23,7 @@ namespace refold {
 namespace {
 
 // The number is the version of this form.
-constexpr std::string_view kMagic = "refold recipe 1\n";
+constexpr std::string_view kMagic = "refold recipe 2\n";
 
 std::string TextOf(std::span<const uint8_t> bytes) {
   return {bytes.begin(), bytes.end()};
@@ -84,6 +84,7 @@ std::string EncodeRecipe(const Recipe &recipe) {
   AppendText(out, recipe.function);
   AppendNumber(out, recipe.version);
   AppendText(out, recipe.parameters);
+  AppendText(out, recipe.proved_by);
   AppendNumber(out, recipe.inputs.size());
   for (const ObjectId &input : recipe.inputs) AppendId(out, input);
   AppendHash(out);
@@ -104,6 +105,7 @@ absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes) {
   recipe.function = decoder.Text();
   recipe.version = decoder.Number32();
   recipe.parameters = decoder.Text();
+  recipe.proved_by = decoder.Text();
   uint64_t inputs = decoder.Number();
   if (!known || !decoder.ok || decoder.left.size() % hash_size != 0 ||
       decoder.left.size() / hash_size != inputs) {

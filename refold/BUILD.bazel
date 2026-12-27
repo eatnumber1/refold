@@ -577,6 +577,8 @@ cc_library(
     srcs = ["store.cc"],
     hdrs = ["store.h"],
     deps = [
+        ":checked_bytes",
+        "//refold/core:hash_tree",
         "//refold/core:place",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -947,9 +949,24 @@ cc_library(
     ],
 )
 
+# The commit, as tools/workspace_status.sh has it. Only the program has it, so
+# that no test of the library runs again for each commit.
+genrule(
+    name = "refold_commit",
+    outs = ["refold_commit.h"],
+    cmd = """
+commit=$$(sed -n 's/^STABLE_REFOLD_COMMIT //p' bazel-out/stable-status.txt)
+echo "inline constexpr char kRefoldCommit[] = \\"$${commit:-unknown}\\";" > $@
+""",
+    stamp = 1,
+)
+
 cc_binary(
     name = "refold",
-    srcs = ["refold_main.cc"],
+    srcs = [
+        "refold_main.cc",
+        ":refold_commit.h",
+    ],
     # No header of a library that it does not depend on itself.
     features = ["layering_check"],
     deps = [
@@ -1474,6 +1491,7 @@ cc_test(
     timeout = "short",
     srcs = ["store_test.cc"],
     deps = [
+        "//refold/core:hash_tree",
         "//refold/core:place",
         ":hash",
         ":store",
@@ -2455,6 +2473,8 @@ cc_test(
         ":ingest",
         ":materialize",
         ":store",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
         "//refold/core:manifest",
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
@@ -2581,6 +2601,76 @@ cc_test(
         "//refold/testonly:test_archives",
         ":store",
         ":functions",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "checked_bytes",
+    srcs = ["checked_bytes.cc"],
+    hdrs = ["checked_bytes.h"],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:hash_tree",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "function_outputs_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["function_outputs_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":archive_functions",
+        ":byte_source",
+        ":chd_writer",
+        ":disc_functions",
+        ":functions",
+        ":hash",
+        ":rar_archive",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_disc",
+        "//refold/testonly:file_bytes",
+        "//refold/testonly:rar3_files",
+        "//refold/testonly:test_archives",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "checked_bytes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["checked_bytes_test.cc"],
+    deps = [
+        ":checked_bytes",
+        "//refold/core:bytes",
+        "//refold/core:hash_tree",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

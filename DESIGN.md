@@ -953,11 +953,9 @@ both:
   decodes from each checkpoint to the next and compares the output with
   the baseline's. A debug build poisons dictionary positions that no
   checkpoint filled and aborts on any read of one.
-- **At run time:** when a member is decoded in full (baseline, or a
-  sequential read from its first byte to its last), its CRC is checked
-  and a mismatch returns `EIO` and marks the archive bad. Random reads
-  through checkpoints rely on the equivalence proof plus the archive
-  identity check; `verify` can be rerun at any time.
+- **At run time:** no byte is given out before it was checked against the
+  original's hash ("Every read is checked", below). A mismatch returns
+  `EIO`.
 - **Failure is always loud:** a missing or changed archive, an unreadable
   index, a cache error: `EIO` for the affected files, one log line, a
   nonzero `status`. Never zeros, never short reads, never stale data.
@@ -967,6 +965,51 @@ both:
   separate step the operator takes after `verify` passed on the mounted
   view (`list-loose`, section 10). Until then loose tree and view
   coexist, with the view mounted elsewhere for comparison.
+
+### 7.0 Every read is checked
+
+The id of an object is the BLAKE3 of the original. It is compared not only
+by `verify` but by every read, of `cat`, `materialize`, `restore`,
+`recompress` and the daemon alike (russ, 2026-12-27: "when a file is
+reconstructed, check it against the stored checksum"), because the store
+gives out nothing else (`Store::Get`).
+
+- **A part of a file too.** BLAKE3 is a tree of hashes, whose top is the
+  id. When an object is stored, located or gets a recipe, the store keeps
+  the hashes from parts of 256 KiB upwards (`refold/core/hash_tree.h`).
+  A read makes the whole parts that it touches and goes down the tree from
+  the id to each of them. The cost of a read is still constant, but for
+  the way down, which is as long as the logarithm of the size. The kept
+  hashes are not trusted: damaged ones prove nothing, and `verify` makes
+  them again.
+- **The size of a part** weighs space against what a small read costs.
+  Kept hashes take 64 bytes for each part. Measured on 2026-12-27, one
+  thread:
+
+  | part | kept, of the object | to check one part |
+  |---|---|---|
+  | 16 KiB | 0.39% | 4 us |
+  | 64 KiB | 0.098% | 20 us |
+  | 256 KiB | 0.024% | 87 us |
+  | 1 MiB | 0.006% | 254 us |
+
+  The check itself is cheap at any size. What a small read pays for is
+  making the whole part, some milliseconds of LZMA for 256 KiB. That is
+  less than one seek of a disk, and 1 MiB would be more.
+- **Each layer is checked,** the inputs of a recipe as well as what it
+  makes. So an error can say what is wrong. If the bytes of a stored
+  object differ, the disk damaged them. If the inputs are right and the
+  output is not, the function makes something else than it did.
+- **Two versions of refold** that make different bytes by one recipe are
+  the worst bug there could be. A recipe has the commit of the refold that
+  proved it, and the error names the object, the function with its version,
+  that commit and the one that runs now.
+- **Before a release** `function_outputs_test` finds such a change. For
+  every function and version it pins the hash of what it is given and of
+  what it makes, and it fails for a function that has no pin.
+- **No file has its name too early:** `materialize` and `restore` write
+  under another name, and give the file its own only when all bytes
+  passed.
 
 ### 7.1 What is proven
 
@@ -1062,7 +1105,7 @@ Each proof states its bounds, and has a planted bug that it must find.
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
 | that the premises and the models in Lean say what the C++ does | reading them beside each other; the full round trip of every conversion, before it commits |
 | that the bytes a `Bytes` reads are the same each time, and those of the file | the full round trip; the hash |
-| that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
+| that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | the check of every read (section 7.0); pinned outputs; frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |
 | the machine code: the proof reads LLVM bitcode, built with other flags than the program | the same round trip, made by the program that will serve the bytes; its tests |
 | crux-llvm, its model of memory, the solver and the stand-ins | the planted bugs; the round trip |
 | the disk, the memory and the kernel | at the commit, the stored objects are synced and read back; afterwards the strong hash, checked on read and by `verify`. A hash finds damage and repairs none: that takes parity or a second copy, which is not refold's |
@@ -1089,6 +1132,9 @@ step, and holds for files of any length that 64 bits can count:
   recipe under the new one needs it.
 - `commit_makes`: what a commit took, the store answers with the bytes
   of the original that the gate compared.
+- `check_proves`: whatever the kept hashes say, a part that passes the check
+  of a read is the original's, as long as no two contents have one hash.
+  `check_passes`: with the hashes that were kept, every part passes.
 - `nothing_is_lost`: whatever is put, committed, restored and removed, in
   any order and at any depth, the store still answers every object that
   it answered before, with the same bytes. It takes for granted that the

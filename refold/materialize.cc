@@ -26,6 +26,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/escape.h"
 #include "bedrock/span_of.h"
@@ -228,6 +229,15 @@ class Materializer {
       ASSIGN_OR_RETURN(bedrock::FileDescriptor opened, OpenToRead(parent));
       SetFlags(opened, tree_.nodes[directory].inode, WhichFlags::kOfNew);
     }
+    // A file has this one until its bytes were checked.
+    std::string new_name = "refold-new";
+    while (absl::c_any_of(tree_.nodes[directory].entries,
+                          // Some file systems have one name for the two.
+                          [&](const Entry &entry) {
+                            return absl::EqualsIgnoreCase(entry.name, new_name);
+                          })) {
+      new_name += "_";
+    }
     // The first name of an inode is the one that it is numbered by, and is made
     // first: these are in the order of names, as the numbers are.
     for (const Entry &entry : tree_.nodes[directory].entries) {
@@ -236,7 +246,7 @@ class Materializer {
       if (node == made_) {
         paths_.Add(directory, entry.name);
         ++made_;
-        status = MakeNode(parent, entry.name, node);
+        status = MakeNode(parent, entry.name, new_name, node);
       } else if (is_made_[node]) {
         status = MakeLink(parent, entry.name, node);
       }
@@ -246,18 +256,29 @@ class Materializer {
   }
 
   absl::Status MakeNode(const bedrock::FileDescriptor &parent,
-                        const std::string &name, size_t node) {
+                        const std::string &name, const std::string &new_name,
+                        size_t node) {
     const Inode &inode = tree_.nodes[node].inode;
     mode_t type = inode.mode & S_IFMT;
     if (type == S_IFDIR) {
       RETURN_IF_ERROR(bedrock::syscalls::mkdirat(parent, name, kOurDirectory));
     } else if (type == S_IFREG) {
-      ASSIGN_OR_RETURN(absl::Status lost, MakeFile(parent, name, node));
+      ASSIGN_OR_RETURN(absl::Status lost, MakeFile(parent, new_name, node));
       if (!lost.ok()) {
         // Its other names are left out with it.
         differences_.push_back(Lost(paths_.PathOf(node), lost));
-        return bedrock::syscalls::unlinkat(parent, name, 0);
+        return bedrock::syscalls::unlinkat(parent, new_name, 0);
       }
+      // Not in place of one that this file system takes for the same name.
+      absl::Status other =
+          bedrock::syscalls::fstatat(parent, name, AT_SYMLINK_NOFOLLOW)
+              .status();
+      if (other.ok()) {
+        return absl::AlreadyExistsError("There is a file of that name");
+      }
+      RETURN_IF_ERROR(bedrock::OkIfErrno(other, ENOENT));
+      RETURN_IF_ERROR(
+          bedrock::syscalls::renameat2(parent, new_name, parent, name, 0));
     } else if (type == S_IFLNK) {
       RETURN_IF_ERROR(bedrock::syscalls::symlinkat(inode.target, parent, name));
     } else {

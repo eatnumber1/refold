@@ -326,6 +326,10 @@ TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {
   EXPECT_TRUE(cat.output == image);
   ASSERT_OK_AND_ASSIGN(cat, Refold({"--range=100000-100010", "cat", id.Hex()}));
   EXPECT_EQ(cat.output, image.substr(100'000, 10));
+  // The build has told it which commit it is.
+  ASSERT_OK_AND_ASSIGN(Result explain, Refold({"explain", id.Hex()}));
+  EXPECT_THAT(explain.output, testing::ContainsRegex(
+                                  "\"proved_by\":\"[0-9a-f]{40}(-changed)?\""));
   ASSERT_OK_AND_ASSIGN(Result restore, Refold({"restore", id.Hex()}));
   EXPECT_EQ(restore.status, 0);
   ASSERT_OK_AND_ASSIGN(Result verify, Refold({"verify"}));

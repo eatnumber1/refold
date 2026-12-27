@@ -116,6 +116,18 @@ cc_library(
 )
 
 cc_library(
+    name = "place",
+    srcs = ["place.cc"],
+    hdrs = ["place.h"],
+    deps = [
+        ":encoding",
+        ":recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_library(
     name = "recipe",
     srcs = ["recipe.cc"],
     hdrs = ["recipe.h"],
@@ -163,6 +175,22 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "place_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["place_test.cc"],
+    deps = [
+        ":place",
+        ":recipe",
+        "//refold:hash",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
         "@googletest//:gtest_main",
     ],
 )

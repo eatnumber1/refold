@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/ingest.h"
 
+#include <sys/stat.h>
+
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
@@ -40,6 +43,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
+using ::testing::EndsWith;
 using ::testing::Field;
 using ::testing::IsEmpty;
 
@@ -107,11 +111,12 @@ TEST_F(IngestTest, MakesFilesFromTheArchivesThatHaveThem) {
         ElementsAre(
             AllOf(Field(&SearchedArchive::path, root_ + "/archives/a/solid.7z"),
                   Field(&SearchedArchive::files, 2),
-                  Field(&SearchedArchive::is_stored, true),
+                  Field(&SearchedArchive::is_needed, true),
+                  Field(&SearchedArchive::is_stored, false),
                   Field(&SearchedArchive::problems, IsEmpty())),
             AllOf(Field(&SearchedArchive::path, root_ + "/archives/unused.7z"),
                   Field(&SearchedArchive::files, 0),
-                  Field(&SearchedArchive::is_stored, false))));
+                  Field(&SearchedArchive::is_needed, false))));
     EXPECT_THAT(
         tree.loose,
         ElementsAre(AllOf(Field(&LooseFile::path, "./edited"),
@@ -121,7 +126,8 @@ TEST_F(IngestTest, MakesFilesFromTheArchivesThatHaveThem) {
   }
   EXPECT_EQ(IsStored(Text("noise.bin")), false);
   EXPECT_EQ(IsStored(Text("text.txt")), false);
-  EXPECT_EQ(IsStored(Text("lzma.7z")), true);
+  // It is where it was.
+  EXPECT_EQ(IsStored(Text("lzma.7z")), false);
   EXPECT_EQ(IsStored("edited after it was unpacked"), true);
   EXPECT_EQ(IsStored(Text("arm.7z")), std::nullopt);
 }
@@ -134,6 +140,132 @@ TEST_F(IngestTest, TheTreeMayHaveTheArchiveItself) {
   EXPECT_THAT(tree.loose, IsEmpty());
   EXPECT_EQ(IsStored(Text("copy.7z")), true);
   EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, NothingIsLostWithTheTree) {
+  Write("tree/a/copy.7z", Text("copy.7z"));
+  Write("tree/noise", Text("noise.bin"));
+  // By another way to it, too.
+  ASSERT_THAT(bedrock::syscalls::symlinkat(
+                  root_ + "/tree/a", bedrock::DirFd::kCwd, root_ + "/link"),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(IngestedTree tree,
+                       IngestTree(*store_, root_ + "/tree",
+                                  {.store_path = root_ + "/store",
+                                   .archives = {root_ + "/link"}}));
+  EXPECT_THAT(tree.archives,
+              ElementsAre(AllOf(Field(&SearchedArchive::is_needed, true),
+                                Field(&SearchedArchive::is_stored, true))));
+  bedrock::RemoveAll(root_ + "/tree");
+  EXPECT_EQ(IsStored(Text("copy.7z")), true);
+  EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, WhatIsInTheStoreIsNotTiedToALocatedArchive) {
+  Write("tree/copy.7z", Text("copy.7z"));
+  Write("tree/noise", Text("noise.bin"));
+  ASSERT_THAT(IngestTree(*store_, root_ + "/tree",
+                         {.store_path = root_ + "/store",
+                          .archives = {root_ + "/tree"}}),
+              IsOk());
+  Write("archives/other.7z", Text("lzma.7z"));
+  ASSERT_OK_AND_ASSIGN(IngestedTree again, Ingest());
+  EXPECT_THAT(again.archives,
+              ElementsAre(Field(&SearchedArchive::is_needed, false)));
+  bedrock::RemoveAll(root_ + "/archives");
+  EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, RepairsWhatIsDamagedInTheStore) {
+  // One byte of the stored object is another.
+  auto damage = [&](std::string_view name) {
+    ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(Text(name))));
+    std::string hex = id.Hex();
+    std::string file = absl::StrCat(root_, "/store/objects/", hex.substr(0, 2),
+                                    "/", hex.substr(2));
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(file));
+    ASSERT_FALSE(bytes.empty());
+    bytes.back() = static_cast<char>(bytes.back() ^ 1);
+    ASSERT_THAT(bedrock::WriteStringToFile(file, bytes), IsOk());
+  };
+  Write("tree/noise", Text("noise.bin"));
+  Write("archives/copy.7z", Text("copy.7z"));
+  ASSERT_THAT(store_->Put(*InMemory(Text("noise.bin"))), IsOk());
+  damage("noise.bin");
+  ASSERT_THAT(Ingest(), IsOk());
+  EXPECT_EQ(IsStored(Text("noise.bin")), true);
+
+  // What a file is made from.
+  Write("tree/text", Text("text.txt"));
+  Write("tree/lzma.7z", Text("lzma.7z"));
+  Write("archives/lzma.7z", Text("lzma.7z"));
+  ASSERT_THAT(Ingest(), IsOk());
+  damage("lzma.7z");
+  ASSERT_THAT(Ingest(), IsOk());
+  bedrock::RemoveAll(root_ + "/tree");
+  bedrock::RemoveAll(root_ + "/archives");
+  EXPECT_EQ(IsStored(Text("text.txt")), false);
+}
+
+TEST_F(IngestTest, LocatesAnotherArchiveForADamagedOne) {
+  Write("first.7z", Text("copy.7z"));
+  Write("tree/noise", Text("noise.bin"));
+  ASSERT_THAT(store_->Locate(root_ + "/first.7z"), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      struct stat stat,
+      bedrock::syscalls::fstatat(bedrock::DirFd::kCwd, root_ + "/first.7z"));
+  std::string bytes = Text("copy.7z");
+  bytes.back() = static_cast<char>(bytes.back() ^ 1);
+  Write("first.7z", bytes);
+  const std::array kTimes = {stat.st_mtim, stat.st_mtim};
+  ASSERT_THAT(bedrock::syscalls::utimensat(
+                  bedrock::DirFd::kCwd, root_ + "/first.7z", kTimes.data(), 0),
+              IsOk());
+  Write("archives/second.7z", Text("copy.7z"));
+  ASSERT_OK_AND_ASSIGN(IngestedTree tree, Ingest());
+  EXPECT_THAT(tree.archives,
+              ElementsAre(Field(&SearchedArchive::located,
+                                EndsWith("/archives/second.7z"))));
+  EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, KeepsTheArchiveThatItLocatedFirst) {
+  Write("archives/a/first.7z", Text("copy.7z"));
+  Write("tree/noise", Text("noise.bin"));
+  ASSERT_THAT(Ingest(), IsOk());
+  Write("second.7z", Text("copy.7z"));
+  ASSERT_OK_AND_ASSIGN(IngestedTree tree,
+                       IngestTree(*store_, root_ + "/tree",
+                                  {.store_path = root_ + "/store",
+                                   .archives = {root_ + "/second.7z"}}));
+  // It says which of them has to stay.
+  EXPECT_THAT(tree.archives,
+              ElementsAre(AllOf(Field(&SearchedArchive::is_needed, true),
+                                Field(&SearchedArchive::located,
+                                      EndsWith("/archives/a/first.7z")))));
+  ASSERT_THAT(bedrock::syscalls::unlink(root_ + "/second.7z"), IsOk());
+  EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, CopiesAnArchiveThatTheTreeHasToo) {
+  // As through a mount, it is not seen that both are one.
+  Write("tree/copy.7z", Text("copy.7z"));
+  Write("tree/noise", Text("noise.bin"));
+  Write("archives/copy.7z", Text("copy.7z"));
+  ASSERT_THAT(Ingest(), IsOk());
+  bedrock::RemoveAll(root_ + "/tree");
+  bedrock::RemoveAll(root_ + "/archives");
+  EXPECT_EQ(IsStored(Text("copy.7z")), true);
+  EXPECT_EQ(IsStored(Text("noise.bin")), false);
+}
+
+TEST_F(IngestTest, DoesNotLocateTheFilesOfTheStore) {
+  ASSERT_THAT(store_->Put(*InMemory(Text("copy.7z"))), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      IngestedTree tree,
+      IngestTree(*store_, root_ + "/tree",
+                 {.store_path = root_ + "/store", .archives = {root_}}));
+  EXPECT_THAT(tree.archives, IsEmpty());
 }
 
 TEST_F(IngestTest, GivesTheSameManifestWithArchivesAndWithout) {

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "refold/core/encoding.h"
 
 namespace refold {
 
@@ -44,6 +45,15 @@ struct Recipe {
 
   bool operator==(const Recipe &) const = default;
 };
+
+// Appends the id, and takes it. As in refold/core/encoding.h.
+void AppendId(std::string &out, const ObjectId &id);
+ObjectId TakeId(Decoder &decoder);
+
+// Appends the hash of all that `out` has, and takes such a hash from the end:
+// false if it is wrong.
+void AppendHash(std::string &out);
+bool TakeHash(std::string_view &bytes);
 
 // Two equal recipes have the same bytes.
 std::string EncodeRecipe(const Recipe &recipe);

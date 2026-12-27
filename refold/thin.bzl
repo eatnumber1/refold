@@ -9,6 +9,7 @@ the tool or the daemon, so neither may depend on a codec or a format library.
 _CORE = [
     "//refold:compare_trees",
     "//refold/core:bytes",
+    "//refold/core:place",
     "//refold/core:recipe",
     "//refold:file_bytes",
     "//refold:functions",

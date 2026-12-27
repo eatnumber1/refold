@@ -291,7 +291,8 @@ archive return `EIO` and logs once, until `verify` or a re-ingest
 resolves it. The full hash is rechecked by `verify`, not on every open.
 Archive paths are stored relative to a configured root so that moving
 an archive between the disks of a union (same union path) does not break
-a view.
+a view. (So far the store has the whole path, `refold/core/place.h`, for any
+manifest that needs the archive; `locate` gives it a new one.)
 
 ### 4.3 Files no archive reproduces
 
@@ -1235,7 +1236,9 @@ Building views:
   failing their own test. Never modifies the tree. Until views have names it is
   `--archives=DIR,... ingest TREE`, which prints the manifest's id. It pairs
   nothing: it unpacks every 7z and zip archive and finds the files by their
-  hashes. An archive that it needs is copied into the store.
+  hashes. An archive that it needs is located where it is, or copied into the
+  store if the tree has it too. What the store has without a located file is not
+  made to need one.
 - `ingest --from-source SOURCE... --view NAME`: a manifest from what the
   sources themselves record (section 6.1).
 - `index VIEW`: build or rebuild indexes; resumable; idle priority.

@@ -554,6 +554,7 @@ cc_library(
     srcs = ["store.cc"],
     hdrs = ["store.h"],
     deps = [
+        "//refold/core:place",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
@@ -813,6 +814,7 @@ cc_library(
     srcs = ["archive_index.cc"],
     hdrs = ["archive_index.h"],
     deps = [
+        "@absl//absl/functional:function_ref",
         ":archive_7z",
         ":archive_functions",
         ":hash",
@@ -894,6 +896,7 @@ cc_binary(
     # No header of a library that it does not depend on itself.
     features = ["layering_check"],
     deps = [
+        "//refold/core:place",
         ":file_bytes",
         ":functions",
         ":compare_trees",
@@ -1285,6 +1288,7 @@ cc_test(
     timeout = "short",
     srcs = ["store_test.cc"],
     deps = [
+        "//refold/core:place",
         ":hash",
         ":store",
         "//refold/core:bytes",

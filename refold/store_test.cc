@@ -3,9 +3,12 @@
 
 #include <sys/resource.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +31,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
+#include "refold/core/place.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/hash.h"
@@ -428,6 +432,112 @@ TEST_F(StoreTest, ForgetsWhatWasMadeOfRemovedBytes) {
   EXPECT_EQ(opened_, 3);
 }
 
+TEST_F(StoreTest, LocatesAFileWithoutCopyingIt) {
+  std::string file = path_ + ".file";
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "abc"), IsOk());
+  EXPECT_THAT(store_->Locate(file), IsOkAndHolds(IdOf("abc")));
+  ASSERT_THAT(CommitOne(Appended("abcd", {IdOf("abc")}, "d")), IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(store_->List(),
+              IsOkAndHolds(UnorderedElementsAre(IdOf("abc"), IdOf("abcd"))));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+  EXPECT_THAT(Read("abcd"), IsOkAndHolds("abcd"));
+  EXPECT_THAT(store_->Verify(IdOf("abcd")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::optional<Place> place,
+                       store_->FindPlace(IdOf("abc")));
+  ASSERT_TRUE(place.has_value());
+  EXPECT_THAT(place->path, HasSubstr("store.file"));
+
+  // Another file in its place is not it, whatever is in it.
+  auto set_time = [&](time_t seconds) {
+    const std::array kTimes = {timespec{.tv_sec = seconds, .tv_nsec = 0},
+                               timespec{.tv_sec = seconds, .tv_nsec = 0}};
+    ASSERT_THAT(bedrock::syscalls::utimensat(bedrock::DirFd::kCwd, file,
+                                             kTimes.data(), 0),
+                IsOk());
+  };
+  set_time(1);
+  EXPECT_THAT(Read("abcd"),
+              StatusIs(absl::StatusCode::kNotFound, HasSubstr("has changed")));
+  EXPECT_THAT(store_->Locate(file), IsOkAndHolds(IdOf("abc")));
+  EXPECT_THAT(Read("abcd"), IsOkAndHolds("abcd"));
+
+  // Verify finds one that was changed in secret.
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "abx"), IsOk());
+  set_time(1);
+  EXPECT_THAT(store_->Verify(IdOf("abcd")),
+              StatusIs(absl::StatusCode::kDataLoss));
+
+  ASSERT_THAT(bedrock::syscalls::unlink(file), IsOk());
+  EXPECT_THAT(Read("abcd"), StatusIs(absl::StatusCode::kNotFound,
+                                     HasSubstr("is not there any more")));
+  // The bytes, or a recipe, take its place.
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  EXPECT_THAT(Read("abcd"), IsOkAndHolds("abcd"));
+}
+
+TEST_F(StoreTest, ARecipeDoesWithoutAFileThatCannotBeReached) {
+  std::string link = path_ + ".link";
+  ASSERT_THAT(bedrock::WriteStringToFile(link, "abc"), IsOk());
+  ASSERT_THAT(store_->Locate(link), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(link), IsOk());
+  // ELOOP, whoever runs the test.
+  ASSERT_THAT(bedrock::syscalls::symlinkat(link, bedrock::DirFd::kCwd, link),
+              IsOk());
+  EXPECT_FALSE(Read("abc").ok());
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(StoreTest, VerifiesALocatedFileThatHasADamagedRecipeToo) {
+  std::string file = path_ + ".file";
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "abc"), IsOk());
+  ASSERT_THAT(store_->Locate(file), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab"), "xy"),
+              IsOk());
+  std::vector<ObjectId> bad;
+  ASSERT_THAT(
+      store_->VerifyEach(std::vector<ObjectId>{IdOf("ab"), IdOf("abc")},
+                         [&](const ObjectId &id, const absl::Status &status) {
+                           if (!status.ok()) bad.push_back(id);
+                           return absl::OkStatus();
+                         }),
+      IsOk());
+  EXPECT_THAT(bad, ElementsAre(IdOf("ab")));
+}
+
+TEST_F(StoreTest, KnowsWhatNeedsNoLocatedFile) {
+  std::string file = path_ + ".file";
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "abc"), IsOk());
+  ASSERT_THAT(store_->Locate(file), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abcd", {IdOf("abc")}, "d")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abx", {IdOf("ab")}, "x")), IsOk());
+  // By way of its place it would be good.
+  ASSERT_THAT(store_->Put(*InMemory("dama")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("damage", {IdOf("dama")}, "ge")), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(file + "2", "damage"), IsOk());
+  ASSERT_THAT(store_->Locate(file + "2"), IsOk());
+  Damage(FileOf("objects", "dama"));
+  EXPECT_THAT(
+      store_->ProveWhole({IdOf("ab"), IdOf("abx"), IdOf("abc"), IdOf("abcd"),
+                          IdOf("dama"), IdOf("damage"), IdOf("unknown")}),
+      IsOkAndHolds(UnorderedElementsAre(IdOf("ab"), IdOf("abx"))));
+}
+
+TEST_F(StoreTest, LocatesOnlyARegularFile) {
+  EXPECT_THAT(store_->Locate(path_ + "/nothing"),
+              StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(store_->Locate(path_),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(store_->List(), IsOkAndHolds(testing::IsEmpty()));
+}
+
 TEST_F(StoreTest, IsNotMadeAmongOtherFiles) {
   std::string other = path_ + "-other";
   std::string file = other + "/new";
@@ -460,10 +570,11 @@ TEST_F(StoreTest, IsMadeOnAnEmptyFileSystemAndAfterACrash) {
                 IsOkAndHolds("refold store 1\n"));
     ASSERT_THAT(bedrock::syscalls::rmdir(other + "/objects"), IsOk());
     ASSERT_THAT(bedrock::syscalls::rmdir(other + "/recipes"), IsOk());
+    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/places"), IsOk());
   }
   EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
   // Only the marker was, or a copy left out what was empty.
-  for (std::string_view part : {"/objects", "/recipes"}) {
+  for (std::string_view part : {"/objects", "/recipes", "/places"}) {
     ASSERT_THAT(bedrock::syscalls::rmdir(absl::StrCat(other, part)), IsOk());
     EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
   }

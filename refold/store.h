@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The objects that refold keeps, and the recipes of those that it can make from
-// them. A directory of four:
+// them. A directory of five:
 //
 //   refold-store        says that it is a store, and in which form
 //   objects/ab/cdef...  the bytes of a stored object, by its id
 //   recipes/ab/cdef...  the recipe of a derived one, by the id of what it makes
+//   places/ab/cdef...   where the file is that is an object, but is not in the
+//                       store, by its id: such as an archive that is left where
+//                       it is
 //   new                 what is being written, until it is whole and synced
 //
-// An object may have both. What a crash leaves is whole: a file gets its name
-// only when it is on the disk.
+// An object may have all of them. What a crash leaves is whole: a file gets its
+// name only when it is on the disk.
 //
 // An object may be made of any number of files: few of them are open at a time.
 // There is no limit yet on how many recipes lie under one object. RemoveStored
@@ -36,6 +39,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/core/place.h"
 #include "refold/core/recipe.h"
 #include "refold/file_pool.h"
 
@@ -80,17 +84,34 @@ class Store {
   // Stores the bytes, reads them back from the disk, and returns their id.
   absl::StatusOr<ObjectId> Put(const Bytes &bytes);
 
+  // Remembers the file at `path` as an object, without copying it, and returns
+  // its id. From then on what is made from it is lost if the file is, until a
+  // file with the same bytes is located or put. kAborted if it changes
+  // meanwhile.
+  absl::StatusOr<ObjectId> Locate(const std::string &path);
+
   // What Get gives may be kept as long as it is wanted. But after RemoveStored
   // a read of it may fail with kNotFound, if it had the removed bytes: Get then
   // gives the object again.
   //
-  // The object, from its own bytes if they are stored and otherwise by its
-  // recipe. kNotFound if the store has neither. Reading it does not find
-  // damage: that is for Verify.
+  // The object, from its own bytes if they are stored, else from its file where
+  // that was located, if it has the size and the time that it had then, and
+  // else by its recipe. kNotFound if there is none of these. Reading it does
+  // not find damage: that is for Verify.
   absl::StatusOr<std::shared_ptr<const Bytes>> Get(const ObjectId &id) const;
-  // Every object that the store has bytes or a recipe of, in the order of ids.
+  // Those of `ids` that need no located file: they were read from their stored
+  // bytes, or made by their recipes of such objects, and are what their ids
+  // say.
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> ProveWhole(
+      const absl::flat_hash_set<ObjectId> &ids) const;
+  // Every object that the store has bytes, a place or a recipe of, in the order
+  // of ids.
   absl::StatusOr<std::vector<ObjectId>> List() const;
   absl::StatusOr<bool> IsStored(const ObjectId &id) const;
+  // The file that it is, whether or not that is still so.
+  absl::StatusOr<std::optional<Place>> FindPlace(const ObjectId &id) const;
+  // The same if it is still so, as far as its size and time tell.
+  absl::StatusOr<std::optional<Place>> FindGoodPlace(const ObjectId &id) const;
   absl::StatusOr<std::optional<Recipe>> FindRecipe(const ObjectId &id) const;
 
   // Takes the recipes of a plan, in an order in which each one's inputs are in
@@ -137,6 +158,8 @@ class Store {
     // may be shared by a plan, so that a CHD that a hundred files of a disc are
     // made from is hashed once, and not held open.
     absl::flat_hash_set<ObjectId> &proved;
+    // Whether located files are read. `proved` is then of those reads alone.
+    bool with_places = true;
   };
 
   Store(bedrock::FileDescriptor directory, std::shared_ptr<FilePool> files,
@@ -145,10 +168,24 @@ class Store {
         files_(std::move(files)),
         functions_(std::move(functions)) {}
 
+  absl::StatusOr<std::optional<Place>> FindPlace(const ObjectId &id,
+                                                 Care care) const;
   // As above, with the recipes of a plan `before` those of the store.
   absl::StatusOr<std::optional<Recipe>> FindRecipe(const ObjectId &id,
                                                    Care care,
                                                    const Recipes &before) const;
+  // All of a small file of the store; nullopt if it is not there.
+  absl::StatusOr<std::optional<std::string>> ReadNamed(std::string_view kind,
+                                                       const ObjectId &id,
+                                                       Care care) const;
+  // The file of an object that is not in the store. kNotFound if it was not
+  // located, or is not there any more or not as it was.
+  absl::Status VerifyEach(std::span<const ObjectId> ids, bool with_places,
+                          absl::FunctionRef<absl::Status(
+                              const ObjectId &id, const absl::Status &status)>
+                              report) const;
+  absl::StatusOr<std::shared_ptr<const Bytes>> OpenLocated(const ObjectId &id,
+                                                           Care care) const;
   absl::StatusOr<std::shared_ptr<const Bytes>> OpenNamed(std::string_view kind,
                                                          const ObjectId &id,
                                                          Care care) const;

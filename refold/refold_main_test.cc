@@ -178,10 +178,31 @@ TEST_F(RefoldTest, IngestsATreeFromItsArchives) {
   EXPECT_THAT(ingest.output,
               AllOf(testing::StartsWith(absl::StrCat("{\"archive\":\"", archive,
                                                      "\",\"object\":")),
-                    HasSubstr("\"files\":1,\"stored\":true,\"problems\":[]}\n"
+                    HasSubstr("\"files\":1,\"needed\":true,\"stored\":false,"
+                              "\"problems\":[],\"located\":\""),
+                    HasSubstr("/a.zip\"}\n"
                               "{\"path\":\"./b\",\"size\":6,"
                               "\"loose\":\"no archive has it\"}\n{\"tree\":"),
                     HasSubstr("\"size_from_archives\":10}")));
+
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory("some bytes")));
+  ASSERT_OK_AND_ASSIGN(Result explain, Refold({"explain", id.Hex()}));
+  EXPECT_THAT(explain.output, HasSubstr("/a.zip\"}"));
+  // Moved, it is found again once it is located.
+  std::string moved = absl::StrCat(root_, "/b.zip");
+  ASSERT_THAT(bedrock::syscalls::renameat2(bedrock::DirFd::kCwd, archive,
+                                           bedrock::DirFd::kCwd, moved, 0),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_EQ(cat.status, 1);
+  ASSERT_OK_AND_ASSIGN(Result locate, Refold({"--dry_run", "locate", moved}));
+  EXPECT_EQ(locate.status, 0);
+  ASSERT_OK_AND_ASSIGN(cat, Refold({"cat", id.Hex()}));
+  EXPECT_EQ(cat.status, 1);
+  ASSERT_OK_AND_ASSIGN(locate, Refold({"locate", moved}));
+  EXPECT_EQ(locate.status, 0);
+  ASSERT_OK_AND_ASSIGN(cat, Refold({"cat", id.Hex()}));
+  EXPECT_EQ(cat.output, "some bytes");
 }
 
 TEST_F(RefoldTest, MaterializesATree) {

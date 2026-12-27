@@ -22,12 +22,13 @@ namespace refold {
 class FilePool::PooledFile : public Bytes {
  public:
   PooledFile(std::shared_ptr<FilePool> pool, uint64_t number, std::string path,
-             ReadFrom from, uint64_t size)
+             ReadFrom from, uint64_t size, Check check)
       : pool_(std::move(pool)),
         number_(number),
         path_(std::move(path)),
         from_(from),
-        size_(size) {}
+        size_(size),
+        check_(std::move(check)) {}
   ~PooledFile() override { pool_->Forget(number_); }
   PooledFile(const PooledFile &) = delete;
   PooledFile &operator=(const PooledFile &) = delete;
@@ -41,6 +42,7 @@ class FilePool::PooledFile : public Bytes {
   std::string path_;
   ReadFrom from_;
   uint64_t size_;
+  Check check_;
 };
 
 absl::Status FilePool::PooledFile::ReadAt(uint64_t offset,
@@ -54,6 +56,7 @@ absl::Status FilePool::PooledFile::ReadAt(uint64_t offset,
                                               size_, " to ", file->size(),
                                               " while it was in use"));
     }
+    if (check_ != nullptr) RETURN_IF_ERROR(check_());
     pool_->Keep(number_, file);
   }
   return file->ReadAt(offset, out);
@@ -66,9 +69,10 @@ std::shared_ptr<FilePool> FilePool::Create(bedrock::FileDescriptor directory,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> FilePool::Open(
-    const std::string &path, ReadFrom from) {
+    const std::string &path, ReadFrom from, Check check) {
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
                    OpenFile(directory_, path, from));
+  if (check != nullptr) RETURN_IF_ERROR(check());
   uint64_t number = 0;
   {
     absl::MutexLock lock(mutex_);
@@ -77,7 +81,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> FilePool::Open(
   uint64_t size = file->size();
   Keep(number, std::move(file));
   return std::make_shared<PooledFile>(shared_from_this(), number, path, from,
-                                      size);
+                                      size, std::move(check));
 }
 
 std::shared_ptr<const Bytes> FilePool::Find(uint64_t number) {

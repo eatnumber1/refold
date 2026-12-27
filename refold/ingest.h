@@ -27,10 +27,14 @@ struct IngestOptions {
 struct SearchedArchive {
   std::string path;
   ObjectId id;
-  // How many different contents are made from it, and whether it is kept in the
-  // store for that.
+  // How many different contents of the tree are in it, or are itself.
   uint64_t files = 0;
+  // Whether some of the tree is made from it. It is then in the store, or the
+  // file at `located` has its bytes and has to stay: that is another one if the
+  // store knew that already.
+  bool is_needed = false;
   bool is_stored = false;
+  std::string located = {};
   // As in ArchiveIndex.
   std::vector<std::string> problems;
 };
@@ -51,7 +55,7 @@ struct IngestedTree {
   uint64_t bytes = 0;
   // As in ManifestInfo.
   std::vector<std::string> not_looked_for;
-  // Of `bytes`, how many are made from archives. The rest is stored.
+  // Of `bytes`, how many are made from archives. The rest is stored, or was.
   uint64_t from_archives = 0;
   // In the order of their paths; none if no archives were given.
   std::vector<SearchedArchive> archives;
@@ -60,9 +64,11 @@ struct IngestedTree {
 
 // Stores what is needed to make the contents of every regular file in the tree
 // at `path`, and then its manifest. A file that an archive has is made from
-// that archive, which is stored; any other is stored itself. The files and the
-// archives stay where they are. Fails as RecordTree does, and what was stored
-// until then is left over.
+// that archive, which the store locates where it is; one that the tree has
+// too is stored, so that all of the tree is. What the store
+// has or makes without a located file stays as it is there. Any other file is
+// stored itself. The files and the archives stay where they are. Fails as
+// RecordTree does, and what was stored until then is left over.
 absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
                                         const IngestOptions &options);
 

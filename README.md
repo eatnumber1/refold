@@ -112,6 +112,18 @@ zstd if the memory limit is too small for that.
 - The 7-Zip SDK passes over access times, so no record says whether an archive
   has them.
 
+## CD images
+
+The first parts of the CD image codec ([the design](DESIGN.md), section 6.5) are
+libraries that no program uses yet:
+
+- `refold/cd_sector.h` takes a raw 2352-byte sector apart into its address and
+  its payload, and rebuilds the same bytes from them. Where the EDC or the
+  ECC is not what the standard says, the payload is the sector as it is.
+- `refold/cd_image_scanner.h` reads an image once, as a stream, and counts its
+  sectors by kind, those that can be rebuilt, the faults of the others, and the
+  size of its audio as FLAC.
+
 ## BuildBuddy
 
 Builds and tests run on [BuildBuddy](https://app.buildbuddy.io), so that they

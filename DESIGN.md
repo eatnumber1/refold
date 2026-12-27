@@ -1138,7 +1138,10 @@ So that the implementer knows what to trust:
   tables of sections 6.2 and 6.6 other than zip, tar, gzip, bzip2, xz
   and 7z with LZMA. In particular the block structures of the disc-image formats
   (CHD, CSO, GCZ, WIA, RVZ, WBFS, DMG, PBP and the console formats),
-  and LZMA2 chunk resets. Verify each before implementing it.
+  and LZMA2 chunk resets. Verify each before implementing it. The raw CD
+  sector is verified (2026-12-27): `refold/cd_sector.h` rebuilds every
+  sector of two public images that other tools wrote, one of mode 1 and
+  one Video CD of mode 2 in both forms, which had no headers.
 - **Written from memory of the tools:** what TorrentZip guarantees, what
   the preflate and precomp tools can reconstruct and at what cost, and
   how stable the common deflate encoder's output is across versions

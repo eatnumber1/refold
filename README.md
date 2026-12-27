@@ -293,12 +293,14 @@ argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
 submits pull requests to `master`. When one is reviewed and its check
 `//:presubmit` passes, put the label `submit` on it. The queue tests it on top of
 `master` and of the pull requests ahead of it, and submits its commits by a
-rebase: each keeps its message, but its id changes. So amend the change to one
-commit first, rebased on `master`: the check fails for a pull request of several.
+rebase: each keeps its message, but its id changes. So each has to be fit for `master`,
+and none may be another pull request's.
 
 - A push takes the label off, and so does reopening the pull request
   (`.github/workflows/submit-label.yml`). Set it again once the new commit is
   reviewed and that run has ended.
+- The check fails if that rebase would give other files than the branch has, as
+  when a merge commit resolved a conflict. Rebase the branch on `master` then.
 - The queue takes no pull request from a fork, whose code could then read the key
   for BuildBuddy. Read it, and push its commits to a branch of this repository.
 

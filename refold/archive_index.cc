@@ -87,8 +87,11 @@ absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
 void ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
                              const std::shared_ptr<const Function> &function,
                              std::string parameters, const ObjectId &input) {
+  // The archive being read may itself be made from an earlier one.
+  size_t archive =
+      function == nullptr ? archives_.size() - 1 : objects_.at(input).archive;
   bool is_new = objects_
-                    .try_emplace(id, Object{.archive = archives_.size() - 1,
+                    .try_emplace(id, Object{.archive = archive,
                                             .size = size,
                                             .function = function,
                                             .parameters = std::move(parameters),

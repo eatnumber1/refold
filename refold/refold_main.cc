@@ -230,11 +230,19 @@ absl::Status Verify(Store &store, std::span<const std::string> texts) {
   if (texts.empty()) {
     ASSIGN_OR_RETURN(ids, store.List());
   }
-  for (const std::string &text : texts) {
-    ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
-    ids.push_back(id);
-  }
   uint64_t failed = 0;
+  for (const std::string &text : texts) {
+    absl::StatusOr<ObjectId> id = ParseId(text);
+    if (id.ok()) {
+      ids.push_back(*id);
+      continue;
+    }
+    ++failed;
+    RETURN_IF_ERROR(
+        WriteLine({{"object", bedrock::EscapeBytes(text)},
+                   {"ok", false},
+                   {"error", bedrock::EscapeBytes(id.status().ToString())}}));
+  }
   RETURN_IF_ERROR(store.VerifyEach(
       ids, [&](const ObjectId &id, const absl::Status &status) {
         Json line = {{"object", id.Hex()}, {"ok", status.ok()}};

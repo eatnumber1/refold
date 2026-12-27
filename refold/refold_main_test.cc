@@ -274,6 +274,12 @@ TEST_F(RefoldTest, VerifyFindsTheDamagedOnesAndGoesOn) {
                     HasSubstr("\"ok\":true")));
   ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", part_}));
   EXPECT_EQ(cat.status, 1);
+
+  ASSERT_OK_AND_ASSIGN(verify, Refold({"verify", "no id", part_}));
+  EXPECT_EQ(verify.status, 1);
+  EXPECT_THAT(verify.output,
+              AllOf(HasSubstr("{\"object\":\"no id\",\"ok\":false"),
+                    HasSubstr(absl::StrCat("{\"object\":\"", part_, "\""))));
 }
 
 TEST_F(RefoldTest, RecompressesADiscAndGivesItsFilesBack) {

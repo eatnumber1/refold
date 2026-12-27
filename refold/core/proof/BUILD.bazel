@@ -802,6 +802,35 @@ core_proof(
 )
 
 core_proof(
+    name = "lossless_jpeg_step",
+    src = "//refold:lossless_jpeg_step.h",
+    lib = "//refold:lossless_jpeg_step",
+    # Each is wrong for one number of bits: to find a break in all of them takes
+    # crux more memory than a machine of the check has.
+    plants = [
+        (
+            "a_distance_below_its_place",
+            "sample",
+            "distance.value + 0x10001",
+            "distance.value + 0x10001 - (distance.bits == 2)",
+        ),
+        (
+            "the_longest_distance_with_bits",
+            "value",
+            ".value = 0};",
+            ".value = size};",
+        ),
+        (
+            "the_bits_of_another_distance",
+            "one-way",
+            "(1U << bits) - 1 - size",
+            "(1U << bits) - 1 - size + (bits == 2)",
+        ),
+    ],
+    source = "lossless_jpeg_step_proof.cc",
+)
+
+core_proof(
     name = "mixing_step",
     src = "//refold:mixing_step.h",
     lib = "//refold:mixing_step",

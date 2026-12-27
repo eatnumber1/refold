@@ -111,7 +111,6 @@ absl::StatusOr<std::unique_ptr<LzmaSource>> LzmaSource::Create(
                                         SdkAllocator()),
                   "LZMA decoder"));
     source->chunk_left_ = size;
-    source->ReportState(true);
   } else {
     RETURN_IF_ERROR(
         SdkStatus(Lzma2Dec_AllocateProbs(&decoder, props[0], SdkAllocator()),
@@ -179,9 +178,13 @@ absl::StatusOr<bool> LzmaSource::Step(size_t limit) {
   size_t made = lzma.dicPos - begin;
   if (made > 0 && !chunk_stored_) {
     ReportReads(old_state, old_rep0, made);
-    state_resets_ = false;
   }
   position_ += made;
+  if (made > 0 && !chunk_stored_ && state_resets_) {
+    // The symbol was decoded from fresh probabilities, and has changed them.
+    ReportState(true);
+    state_resets_ = false;
+  }
   chunk_left_ -= made;
   return made > 0 || used > 0;
 }
@@ -224,12 +227,11 @@ absl::Status LzmaSource::NextChunk() {
       case LZMA2_PARSE_STATUS_NEW_CHUNK:
         chunk_left_ = decoder_.unpackSize;
         chunk_stored_ = decoder_.control < kLzma2Compressed;
-        // After a stored chunk that resets the dictionary, the next compressed
-        // one resets the probabilities. After any other stored chunk it may go
-        // on from those of the last compressed one.
-        if (!chunk_stored_) {
-          ReportState(true);
-        } else if (decoder_.control == kLzma2StoredResetDictionary) {
+        // A compressed chunk that resets the state begins with fresh
+        // probabilities, and so does the first one after a stored chunk that
+        // resets the dictionary. Any other chunk may go on from the old ones.
+        if (decoder_.control == kLzma2StoredResetDictionary ||
+            decoder_.control >= kLzma2ResetState) {
           ReportState(false);
         }
         if (decoder_.control >= kLzma2ResetState) {

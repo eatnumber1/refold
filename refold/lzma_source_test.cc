@@ -359,6 +359,46 @@ TEST(LzmaSourceChunkTest, AStoredChunkReadsNothingWhateverIsBeforeIt) {
   }
 }
 
+// The size of the decoder's state at a checkpoint at `position`.
+absl::StatusOr<uint64_t> StateAt(PackedStream stream, uint64_t position) {
+  stream.size = position + 1;
+  std::vector<CheckpointMeter> meters;
+  meters.push_back(Meter(position, 65'536, stream.size));
+  ASSIGN_OR_RETURN(std::unique_ptr<LzmaSource> source,
+                   Decode(stream, absl::MakeSpan(meters)));
+  RETURN_IF_ERROR(ReadWhole(*source, stream.size).status());
+  meters[0].Finish();
+  return meters[0].index_size().state_bytes;
+}
+
+TEST(LzmaSourceStateTest, HasProbabilitiesOnlyWhereTheStreamMayGoOnFromThem) {
+  constexpr uint64_t kRegisters = 48;
+  // 7-Zip's default literal settings: 1984 + 0x300 * 2^3 probabilities of two
+  // bytes.
+  constexpr uint64_t kWhole = 2 * (1984 + 768 * 8) + kRegisters;
+  ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("lzma2.7z"));
+  std::vector<Lzma2Chunk> chunks = ChunksOf(stream.packed);
+  // The noise, stored.
+  ASSERT_EQ(chunks[0].control, 1);
+  EXPECT_THAT(StateAt(stream, 1000), IsOkAndHolds(kRegisters));
+  // The first compressed chunk resets the probabilities that it uses.
+  auto compressed = std::ranges::find_if(
+      chunks, [](const Lzma2Chunk &chunk) { return chunk.control >= 0x80; });
+  ASSERT_NE(compressed, chunks.end());
+  ASSERT_GE(compressed->control, 0xA0);
+  EXPECT_THAT(StateAt(stream, compressed->unpacked), IsOkAndHolds(kRegisters));
+  EXPECT_THAT(StateAt(stream, compressed->unpacked + 1), IsOkAndHolds(kWhole));
+
+  ASSERT_OK_AND_ASSIGN(PackedStream mixed, ReadStream("mixed.7z"));
+  Lzma2Chunk third = ChunksOf(mixed.packed)[2];
+  ASSERT_LT(third.control, 0xA0);
+  EXPECT_THAT(StateAt(mixed, third.unpacked), IsOkAndHolds(kWhole));
+  // A stored chunk that keeps the dictionary keeps the probabilities too.
+  mixed.packed.resize(third.packed);
+  mixed.packed.insert(mixed.packed.end(), {2, 0, 0, 'x'});
+  EXPECT_THAT(StateAt(mixed, third.unpacked), IsOkAndHolds(kWhole));
+}
+
 // The block is 100,000 random bytes twice.
 TEST(LzmaSourceRepeatTest, NoMoreThanTheBytesThatAreReadIsNeeded) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("repeated.7z"));

@@ -293,7 +293,6 @@ cc_library(
         ":chd_track",
         ":chd_writer",
         "@absl//absl/algorithm:container",
-        "@absl//absl/base:nullability",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -418,6 +417,29 @@ cc_library(
         "@bedrock//bedrock:syscalls",
         "@nlohmann_json//:json",
     ],
+)
+
+cc_library(
+    name = "subchannel_codec",
+    srcs = ["subchannel_codec.cc"],
+    hdrs = ["subchannel_codec.h"],
+    deps = [
+        ":byte_source",
+        ":sdk",
+        ":subchannel_predictor",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "subchannel_predictor",
+    srcs = ["subchannel_predictor.cc"],
+    hdrs = ["subchannel_predictor.h"],
 )
 
 cc_library(
@@ -858,6 +880,41 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "subchannel_codec_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["subchannel_codec_test.cc"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":subchannel_codec",
+        "//refold/testonly:fake_subchannel",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "subchannel_predictor_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["subchannel_predictor_test.cc"],
+    deps = [
+        ":sdk",
+        ":subchannel_predictor",
+        "@absl//absl/strings",
         "@googletest//:gtest_main",
     ],
 )

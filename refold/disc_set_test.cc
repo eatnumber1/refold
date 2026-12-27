@@ -45,15 +45,9 @@ struct Files {
   std::vector<std::string> contents;
   std::vector<bedrock::FileDescriptor> open;
   std::vector<DiscFile> of_sheet;
-  std::optional<DiscFile> subchannel;
-
-  const DiscFile *subchannel_or_null() const {
-    return subchannel.has_value() ? &*subchannel : nullptr;
-  }
 };
 
-absl::StatusOr<Files> OpenFiles(std::vector<std::string> contents,
-                                bool has_subchannel) {
+absl::StatusOr<Files> OpenFiles(std::vector<std::string> contents) {
   Files files;
   files.contents = std::move(contents);
   for (size_t i = 0; i < files.contents.size(); ++i) {
@@ -66,12 +60,8 @@ absl::StatusOr<Files> OpenFiles(std::vector<std::string> contents,
   }
   // Now that no descriptor moves any more.
   for (size_t i = 0; i < files.open.size(); ++i) {
-    DiscFile file = {.file = files.open[i], .size = files.contents[i].size()};
-    if (has_subchannel && i + 1 == files.open.size()) {
-      files.subchannel.emplace(file);
-    } else {
-      files.of_sheet.push_back(file);
-    }
+    files.of_sheet.push_back(
+        {.file = files.open[i], .size = files.contents[i].size()});
   }
   return files;
 }
@@ -107,21 +97,14 @@ TEST_P(DiscSetTest, EachFileComesBack) {
     contents.push_back(content);
   }
   EXPECT_EQ(disc.subchannel_name.has_value(), GetParam() == "clone.ccd");
-  if (disc.subchannel_name.has_value()) {
-    ASSERT_OK_AND_ASSIGN(std::string content, ReadDisc(*disc.subchannel_name));
-    contents.push_back(content);
-  }
-  ASSERT_OK_AND_ASSIGN(Files files,
-                       OpenFiles(contents, disc.subchannel_name.has_value()));
+  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles(contents));
 
-  ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet,
-                                               files.subchannel_or_null()));
+  ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   ASSERT_OK_AND_ASSIGN(
       bedrock::FileDescriptor out,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
-  ASSERT_THAT(WriteDisc(plan, files.of_sheet, files.subchannel_or_null(), out),
-              IsOk());
+  ASSERT_THAT(WriteDisc(plan, files.of_sheet, out), IsOk());
 
   ASSERT_OK_AND_ASSIGN(ChdReader chd, ChdReader::Open(out));
   ASSERT_EQ(plan.ranges.size(), contents.size());
@@ -210,9 +193,8 @@ TEST(PlanDiscTest, TheFirstSectorSaysWhichModeATrackHas) {
         std::pair('\7', TrackType::kMode1)}) {
     std::string content(5 * 2352, '\0');
     content[15] = mode;
-    ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}, false));
-    ASSERT_OK_AND_ASSIGN(DiscPlan plan,
-                         PlanDisc(disc.sheet, files.of_sheet, nullptr));
+    ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}));
+    ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
     EXPECT_THAT(plan.tracks,
                 ElementsAre(ChdTrack{
                     .type = type, .sector_bytes = 2352, .sectors = 5}));
@@ -229,9 +211,8 @@ TEST(PlanDiscTest, EachTrackHasItsOwnMode) {
                        ParseDiscSheet("a.ccd", absl::StrCat(text, kSecond)));
   std::string content(5 * 2352, '\1');
   content[3 * 2352 + 15] = '\2';
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}, false));
-  ASSERT_OK_AND_ASSIGN(DiscPlan plan,
-                       PlanDisc(disc.sheet, files.of_sheet, nullptr));
+  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}));
+  ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.tracks, ElementsAre(ChdTrack{.type = TrackType::kMode1,
                                                 .sector_bytes = 2352,
                                                 .sectors = 3},
@@ -244,26 +225,18 @@ TEST(PlanDiscTest, EachTrackHasItsOwnMode) {
 TEST(PlanDiscTest, ADataTrackOfAGdiHasMode1) {
   ASSERT_OK_AND_ASSIGN(DiscSheet disc,
                        ParseDiscSheet("a.gdi", "1\n1 0 4 2352 a 0\n"));
-  ASSERT_OK_AND_ASSIGN(Files files,
-                       OpenFiles({std::string(2352, '\2')}, false));
-  ASSERT_OK_AND_ASSIGN(DiscPlan plan,
-                       PlanDisc(disc.sheet, files.of_sheet, nullptr));
+  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({std::string(2352, '\2')}));
+  ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_EQ(plan.tracks[0].type, TrackType::kMode1);
 }
 
 TEST(PlanDiscTest, FilesOfTheWrongLengthAreRefused) {
   ASSERT_OK_AND_ASSIGN(DiscSheet disc, ParseDiscSheet("a.ccd", kCcd));
-  std::string image(5 * 2352, '\1');
-  ASSERT_OK_AND_ASSIGN(Files none, OpenFiles({}, false));
-  EXPECT_THAT(PlanDisc(disc.sheet, none.of_sheet, nullptr),
+  ASSERT_OK_AND_ASSIGN(Files none, OpenFiles({}));
+  EXPECT_THAT(PlanDisc(disc.sheet, none.of_sheet),
               StatusIs(absl::StatusCode::kInvalidArgument));
-  ASSERT_OK_AND_ASSIGN(Files empty, OpenFiles({""}, false));
-  EXPECT_THAT(PlanDisc(disc.sheet, empty.of_sheet, nullptr),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  // Data for four of five sectors.
-  ASSERT_OK_AND_ASSIGN(Files files,
-                       OpenFiles({image, std::string(4 * 96, '\0')}, true));
-  EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet, files.subchannel_or_null()),
+  ASSERT_OK_AND_ASSIGN(Files empty, OpenFiles({""}));
+  EXPECT_THAT(PlanDisc(disc.sheet, empty.of_sheet),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 

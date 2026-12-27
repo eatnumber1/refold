@@ -152,7 +152,10 @@ libraries that no program uses yet:
   Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
   A GD-ROM (`.gdi`) is written as chdman writes one.
 - `refold/disc_set.h` puts all files of a cue sheet, a GDI or a CloneCD image
-  into one CHD and reads each of them back from it. The sheet itself is not in it.
+  into one CHD and reads each of them back from it. The sheet itself is not in
+  it, and neither is subchannel data.
+- `refold/subchannel_codec.h` stores subchannel data (a CloneCD `.sub` file): it
+  predicts each sector from the one before and keeps the differences.
 
 ## BuildBuddy
 

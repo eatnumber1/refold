@@ -452,7 +452,7 @@ TEST_F(RecordTest, FailsIfADirectoryChanges) {
     ASSERT_NO_FATAL_FAILURE(Write("last", ""));
     ASSERT_NO_FATAL_FAILURE(MakeOld("in"));
     ASSERT_NO_FATAL_FAILURE(MakeOld("."));
-    while_kept_ = [&](std::string_view) {
+    while_kept_ = [this, name](std::string_view) {
       return bedrock::WriteStringToFile(At(name), "");
     };
     EXPECT_THAT(Record(), StatusIs(absl::StatusCode::kAborted)) << name;

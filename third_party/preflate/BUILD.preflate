@@ -30,6 +30,8 @@ cc_library(
         "cstdint",
         "-include",
         "cstddef",
+        "-include",
+        "type_traits",
     ],
     # One of its headers uses std::result_of, which C++20 took away.
     defines = ["_LIBCPP_ENABLE_CXX20_REMOVED_TYPE_TRAITS"],

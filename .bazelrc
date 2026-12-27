@@ -40,6 +40,10 @@ build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-nrvo
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-switch-default
 # __COUNTER__ inside the Abseil macros.
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-c2y-extensions
+# New in clang 23, and still wrong about a parameter that is a reference to a
+# container, as bedrock found too. The suggestions only ask for more attributes.
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-lifetime-safety-invalidation
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-lifetime-safety-suggestions
 # It wants !mutex_ in the attribute, and absl::Mutex has no operator!.
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-thread-safety-negative
 # TEST() and ABSL_FLAG expand to a global constructor, in tests and in the

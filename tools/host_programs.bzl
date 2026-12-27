@@ -14,7 +14,7 @@ HostPrograms = provider(
 )
 
 # The steps of bedrock's macros for proofs (bedrock/proof/crux.bzl and
-# bitcode.bzl there), which use the shell, sed, python3 and more. They are
+# bitcode.bzl there), which use the shell and timeout. They are
 # bedrock's to change; delete this once they are.
 _BEDROCK_MACRO = "core_proof"
 _BEDROCK_STEPS = ("_crux", "_module")

@@ -1996,6 +1996,16 @@ cc_library(
 )
 
 cc_library(
+    name = "deep_coder",
+    srcs = ["deep_coder.cc"],
+    hdrs = ["deep_coder.h"],
+    deps = [
+        ":bit_coder",
+        ":exact_float",
+    ],
+)
+
+cc_library(
     name = "logits",
     hdrs = ["logits.h"],
 )
@@ -3653,6 +3663,19 @@ cc_test(
     srcs = ["bit_coder_test.cc"],
     deps = [
         ":bit_coder",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "deep_coder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["deep_coder_test.cc"],
+    deps = [
+        ":deep_coder",
+        ":exact_float",
+        "@absl//absl/strings",
         "@googletest//:gtest_main",
     ],
 )

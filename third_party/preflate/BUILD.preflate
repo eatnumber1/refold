@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "preflate",
+    srcs = glob(
+        [
+            "*.cpp",
+            "support/*.cpp",
+        ],
+        exclude = [
+            # Programs, its tests, and what only they use.
+            "main.cpp",
+            "main2.cpp",
+            "preflate_checker.cpp",
+            "preflate_statistical_debug.cpp",
+            "support/filestream.cpp",
+            "support/support_tests.cpp",
+        ],
+    ),
+    hdrs = glob([
+        "*.h",
+        "support/*.h",
+    ]),
+    # Some of its files count on others to include these.
+    copts = [
+        # Its warnings are not ours to fix: it is used as it is.
+        "-w",
+        "-include",
+        "cstdint",
+        "-include",
+        "cstddef",
+    ],
+    # One of its headers uses std::result_of, which C++20 took away.
+    defines = ["_LIBCPP_ENABLE_CXX20_REMOVED_TYPE_TRAITS"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)

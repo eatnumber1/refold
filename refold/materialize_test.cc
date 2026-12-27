@@ -4,14 +4,17 @@
 #include "refold/materialize.h"
 
 #include <fcntl.h>
+#include <linux/fiemap.h>
 #include <linux/fs.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -23,6 +26,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/fd_raw.h"
 #include "bedrock/ioctl_requests.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -46,9 +50,11 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::bedrock::DirFd;
+using ::testing::AnyOf;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Lt;
 
 class MaterializeTest : public testing::Test {
  protected:
@@ -301,6 +307,129 @@ TEST_F(MaterializeTest, GivesTheAccessControlListsBack) {
 }
 
 // Bytes count for more than the map of holes.
+// Has `size` bytes of `name` at `offset` share those of `from` at
+// `from_offset`.
+absl::Status Clone(const std::string &from, uint64_t from_offset, uint64_t size,
+                   const std::string &to, uint64_t offset) {
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor source,
+      bedrock::syscalls::openat(DirFd::kCwd, from, O_RDONLY | O_CLOEXEC));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   bedrock::syscalls::openat(
+                       DirFd::kCwd, to, O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
+  struct file_clone_range range = {};
+  range.src_fd = bedrock::FdAccess::Get(source);
+  range.src_offset = from_offset;
+  range.src_length = size;
+  range.dest_offset = offset;
+  return bedrock::syscalls::ioctl_named(file, "FICLONERANGE", FICLONERANGE,
+                                        &range)
+      .status();
+}
+
+TEST_F(MaterializeTest, SharesTheExtentsThatWereShared) {
+  constexpr uint64_t kMiB = uint64_t{1} << 20;
+  auto numbers = [](int from) {
+    std::string text;
+    for (int i = from; text.size() < 3 * kMiB + 1000; ++i) {
+      absl::StrAppend(&text, i, " ");
+    }
+    return text;
+  };
+  Write("a", numbers(0));
+  Write("b", numbers(1'000'000));
+  // All of a file, also with its end.
+  absl::Status status = Clone(At("a"), 0, 0, At("c"), 0);
+  if (!status.ok()) GTEST_SKIP() << status;
+  // Its own beginning since, and a hole behind it.
+  ASSERT_THAT(Clone(At("a"), 0, 0, At("d"), 0), IsOk());
+  {
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(DirFd::kCwd, At("d"), O_WRONLY | O_CLOEXEC));
+    ASSERT_THAT(bedrock::syscalls::pwrite(file, "other", 5, 0),
+                IsOkAndHolds(5));
+    ASSERT_THAT(bedrock::syscalls::ftruncate(file, 5 * kMiB), IsOk());
+  }
+  // Some of two others, not where they have it. Only this one shares with "b".
+  ASSERT_THAT(Clone(At("a"), kMiB, kMiB, At("e"), 0), IsOk());
+  ASSERT_THAT(Clone(At("b"), 0, kMiB, At("e"), kMiB), IsOk());
+
+  ASSERT_OK_AND_ASSIGN(ObjectId manifest, Ingest());
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, Materialize(manifest));
+  EXPECT_THAT(made.differences, IsEmpty());
+}
+
+absl::StatusOr<uint32_t> CountExtents(const std::string &path) {
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor file,
+      bedrock::syscalls::openat(DirFd::kCwd, path, O_RDONLY | O_CLOEXEC));
+  std::array<char, sizeof(struct fiemap)> request{};
+  auto head = bedrock::Load<struct fiemap>(request);
+  head.fm_length = std::numeric_limits<uint64_t>::max();
+  head.fm_flags = FIEMAP_FLAG_SYNC;
+  bedrock::Store(request, head);
+  RETURN_IF_ERROR(bedrock::syscalls::ioctl_named(file, "FS_IOC_FIEMAP",
+                                                 FS_IOC_FIEMAP, request.data())
+                      .status());
+  return bedrock::Load<struct fiemap>(request).fm_mapped_extents;
+}
+
+TEST_F(MaterializeTest, RepeatedContentsStayInLargeExtents) {
+  constexpr size_t kBlock = size_t{64} << 10;
+  constexpr size_t kZeros = 128;
+  Write("a", absl::StrCat(std::string(kBlock, 'a'), std::string(kBlock, '\0'),
+                          std::string(kBlock, 'b')));
+  absl::Status status = Clone(At("a"), 0, 0, At("b"), 0);
+  if (!status.ok()) GTEST_SKIP() << status;
+  // One that has far more of the block that "a" has once, and a clone of it.
+  {
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(DirFd::kCwd, At("b"), O_WRONLY | O_CLOEXEC));
+    std::string zeros(kZeros * kBlock, '\0');
+    ASSERT_THAT(
+        bedrock::syscalls::pwrite(file, zeros.data(), zeros.size(), 3 * kBlock),
+        IsOkAndHolds(zeros.size()));
+  }
+  ASSERT_THAT(Clone(At("b"), 0, 0, At("c"), 0), IsOk());
+
+  ASSERT_OK_AND_ASSIGN(ObjectId manifest, Ingest());
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, Materialize(manifest));
+  EXPECT_THAT(made.differences, IsEmpty());
+  // Not one for each block. How many there are is the file system's choice.
+  EXPECT_THAT(CountExtents(Copy("b")), IsOkAndHolds(Lt(kZeros / 4)));
+  EXPECT_THAT(CountExtents(Copy("c")), IsOkAndHolds(Lt(kZeros / 4)));
+}
+
+// Most file systems of tests are such, and then say so.
+TEST_F(MaterializeTest, MakesFilesThatCannotShareExtents) {
+  std::string text(200'000, 'x');
+  Inode file = FileWith(text);
+  file.shares = 1;
+  Inode directory = FileWith("");
+  directory.mode = S_IFDIR | 0755;
+  directory.content.reset();
+  Tree tree;
+  tree.info.file_systems.resize(1);
+  tree.nodes = {{.inode = directory,
+                 .entries = {{.name = "file", .inode = 2, .place = 0},
+                             {.name = "file2", .inode = 3, .place = 1}}},
+                {.inode = file, .entries = {}},
+                {.inode = file, .entries = {}}};
+  ASSERT_OK_AND_ASSIGN(std::string encoded, EncodeManifest(tree));
+  ASSERT_OK_AND_ASSIGN(ObjectId manifest, store_->Put(*InMemory(encoded)));
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, Materialize(manifest));
+  EXPECT_THAT(bedrock::ReadFileToString(Copy("file")), IsOkAndHolds(text));
+  EXPECT_THAT(bedrock::ReadFileToString(Copy("file2")), IsOkAndHolds(text));
+  std::erase_if(made.differences, [](const Difference &one) {
+    return one.what == "attribute security.selinux";
+  });
+  EXPECT_THAT(made.differences,
+              AnyOf(IsEmpty(), ElementsAre(Is("./file", "shared extents"),
+                                           Is("./file2", "shared extents"))));
+}
+
 TEST_F(MaterializeTest, WritesDataThatTheMapCallsAHole) {
   Inode file = FileWith("data");
   file.data.emplace();

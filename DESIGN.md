@@ -393,7 +393,8 @@ What no FUSE filesystem can present, recorded where it can be read so
 that nothing is lost to a later tool:
 
 - **Shared extents (reflinks)** between files: FUSE has no `fiemap`.
-  Recorded as groups of files sharing extents.
+  Recorded as groups of files sharing extents. `materialize` has the files
+  of a group share again what is the same in them, in blocks of 64 KiB.
 - **The device number** (`st_dev`): the mount has its own.
 - **Directory entry order:** depends on the source filesystem's
   internals. The view uses a stable order of its own.

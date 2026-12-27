@@ -33,7 +33,8 @@ struct MaterializedTree {
 // the file system and our rights allow. Then the whole tree is read again, from
 // the disk, and compared with what was recorded. Only a tree without
 // differences is the one that was recorded. A file that did not get its owner
-// back does not get its setuid and setgid bits either.
+// back does not get its setuid and setgid bits either. Files that shared
+// extents share what is the same in them at the same place (share_extents.h).
 //
 // It fails, and leaves what it made until then, if it cannot make a file for
 // another reason, such as a full disk or a name that the file system does not

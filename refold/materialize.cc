@@ -40,6 +40,7 @@
 #include "refold/file_metadata.h"
 #include "refold/record.h"
 #include "refold/set_flags.h"
+#include "refold/share_extents.h"
 #include "refold/store.h"
 #include "refold/tree_paths.h"
 
@@ -156,7 +157,8 @@ class Materializer {
       : store_(store),
         tree_(tree),
         root_(std::move(root)),
-        is_made_(tree.nodes.size()) {}
+        is_made_(tree.nodes.size()),
+        sharer_(tree) {}
 
   // Reads the tree back and gives it what that must not see or would undo.
   absl::StatusOr<std::vector<Difference>> CompareAndFinish(
@@ -250,7 +252,7 @@ class Materializer {
     if (type == S_IFDIR) {
       RETURN_IF_ERROR(bedrock::syscalls::mkdirat(parent, name, kOurDirectory));
     } else if (type == S_IFREG) {
-      ASSIGN_OR_RETURN(absl::Status lost, MakeFile(parent, name, inode));
+      ASSIGN_OR_RETURN(absl::Status lost, MakeFile(parent, name, node));
       if (!lost.ok()) {
         // Its other names are left out with it.
         differences_.push_back(Lost(paths_.PathOf(node), lost));
@@ -279,14 +281,16 @@ class Materializer {
 
   // The inner status is why the store does not give the bytes.
   absl::StatusOr<absl::Status> MakeFile(const bedrock::FileDescriptor &parent,
-                                        const std::string &name,
-                                        const Inode &inode) const {
+                                        const std::string &name, size_t node) {
+    const Inode &inode = tree_.nodes[node].inode;
     ASSIGN_OR_RETURN(
         bedrock::FileDescriptor file,
         bedrock::syscalls::openat(
             parent, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
             kOursAlone));
     SetFlags(file, inode, WhichFlags::kOfNew);
+    // The manifest says which files share extents and not where.
+    sharer_.Start(file, inode, node);
 
     absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
         OpenContent(store_, inode);
@@ -300,10 +304,18 @@ class Materializer {
     absl::Status content =
         ReadWhole(**bytes, *inode.content,
                   [&](uint64_t offset, std::span<const uint8_t> block) {
+                    sharer_.Add(offset, block);
                     written = writer.Write(offset, block);
                     return written;
                   });
     RETURN_IF_ERROR(written);
+    if (!content.ok()) return content;
+    RETURN_IF_ERROR(sharer_.Share(
+        file, [&](size_t other) -> absl::StatusOr<bedrock::FileDescriptor> {
+          ASSIGN_OR_RETURN(bedrock::FileDescriptor path,
+                           paths_.Open(root_, other));
+          return OpenToRead(path);
+        }));
     return content;
   }
 
@@ -412,6 +424,7 @@ class Materializer {
   size_t made_ = 1;
   // Not a device that we may not make, nor a file without its bytes.
   std::vector<bool> is_made_;
+  ExtentSharer sharer_;
   std::vector<Difference> differences_;
 };
 

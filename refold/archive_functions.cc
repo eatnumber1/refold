@@ -176,6 +176,42 @@ class Gatherer : public Function {
   }
 };
 
+// How far a part begins from where the last one of its input ended: twice that,
+// and less one if it is before.
+uint64_t DistanceOf(uint64_t end, uint64_t begin) {
+  return begin >= end ? 2 * (begin - end) : 2 * (end - begin) - 1;
+}
+
+class ShortGatherer : public Function {
+ public:
+  std::string_view name() const override { return "gather"; }
+  uint32_t version() const override { return 2; }
+
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    Decoder decoder = {.left = parameters};
+    std::vector<std::shared_ptr<const Bytes>> parts;
+    std::vector<uint64_t> ends(inputs.size());
+    while (!decoder.left.empty()) {
+      uint64_t input = decoder.ShortNumber();
+      uint64_t distance = decoder.ShortNumber();
+      uint64_t size = decoder.ShortNumber();
+      if (!decoder.ok || input >= inputs.size()) return Damaged();
+      uint64_t &end = ends[input];
+      // One that is before the first byte becomes one far beyond the last.
+      uint64_t begin =
+          distance % 2 == 0 ? end + distance / 2 : end - distance / 2 - 1;
+      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
+                       Slice(inputs[input], begin, size));
+      parts.push_back(std::move(part));
+      end = begin + size;
+    }
+    if (!decoder.ok) return Damaged();
+    return Join(std::move(parts));
+  }
+};
+
 // The contents of the members of a rar archive, one after another.
 class RarSource : public ByteSource {
  public:
@@ -189,7 +225,7 @@ class RarSource : public ByteSource {
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
     if (out.empty()) return 0;
     if (reader_ == nullptr) {
-      std::vector<ByteSource *absl_nonnull> sources;
+      std::vector<ByteSource * absl_nonnull> sources;
       for (const auto &source : sources_) sources.push_back(source.get());
       ASSIGN_OR_RETURN(reader_, LibarchiveReader::Create(
                                     sources, StreamFormat::kRar, never_));
@@ -371,6 +407,25 @@ std::string SliceParameters(uint64_t offset, uint64_t size) {
 
 std::shared_ptr<const Function> UnpackFunction(std::string directory) {
   return std::make_shared<Unpacker>(std::move(directory));
+}
+
+std::shared_ptr<const Function> ShortGatherFunction() {
+  return std::make_shared<ShortGatherer>();
+}
+
+std::string ShortGatherParameters(std::span<const GatheredPart> parts) {
+  std::string parameters;
+  // By input.
+  std::vector<uint64_t> ends;
+  for (const GatheredPart &part : parts) {
+    ends.resize(std::max(ends.size(), part.input + 1));
+    uint64_t &end = ends[part.input];
+    AppendShortNumber(parameters, part.input);
+    AppendShortNumber(parameters, DistanceOf(end, part.offset));
+    AppendShortNumber(parameters, part.size);
+    end = part.offset + part.size;
+  }
+  return parameters;
 }
 
 std::shared_ptr<const Function> GatherFunction() {

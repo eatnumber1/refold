@@ -44,6 +44,11 @@ struct GatheredPart {
 std::shared_ptr<const Function> GatherFunction();
 std::string GatherParameters(std::span<const GatheredPart> parts);
 
+// Version 2 of "gather" gives the same, and its parameters are far shorter if
+// most parts begin where the one before from the same input ended.
+std::shared_ptr<const Function> ShortGatherFunction();
+std::string ShortGatherParameters(std::span<const GatheredPart> parts);
+
 // "unrar": the first bytes, or all, of the members of a RAR 5 archive one after
 // another, from one on that can be unpacked without those before it. The inputs
 // are the volumes from the one on that this member begins in. The parameters

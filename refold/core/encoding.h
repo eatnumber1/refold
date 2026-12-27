@@ -11,6 +11,9 @@ namespace refold {
 
 // 8 bytes, the lowest first.
 void AppendNumber(std::string &out, uint64_t number);
+// 7 bits in each byte, the lowest first, and in the highest bit whether another
+// byte follows: a small number is short.
+void AppendShortNumber(std::string &out, uint64_t number);
 // Its size as a number, and then it.
 void AppendText(std::string &out, std::string_view text);
 
@@ -24,6 +27,8 @@ struct Decoder {
   uint64_t Number();
   // A number that has to fit 32 bits.
   uint32_t Number32();
+  // What AppendShortNumber wrote.
+  uint64_t ShortNumber();
   std::string_view Text();
 };
 

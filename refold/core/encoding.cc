@@ -10,6 +10,8 @@ namespace refold {
 namespace {
 
 constexpr int kByteBits = 8;
+constexpr int kShortBits = 7;
+constexpr uint64_t kFollowed = uint64_t{1} << kShortBits;
 
 }  // namespace
 
@@ -18,6 +20,13 @@ void AppendNumber(std::string &out, uint64_t number) {
     out.push_back(static_cast<char>(number & 0xFF));
     number >>= kByteBits;
   }
+}
+
+void AppendShortNumber(std::string &out, uint64_t number) {
+  for (; number >= kFollowed; number >>= kShortBits) {
+    out.push_back(static_cast<char>(number % kFollowed | kFollowed));
+  }
+  out.push_back(static_cast<char>(number));
 }
 
 void AppendText(std::string &out, std::string_view text) {
@@ -49,6 +58,23 @@ uint32_t Decoder::Number32() {
   uint64_t number = Number();
   if (number > UINT32_MAX) ok = false;
   return static_cast<uint32_t>(number);
+}
+
+uint64_t Decoder::ShortNumber() {
+  uint64_t number = 0;
+  for (int shift = 0; shift < 64; shift += kShortBits) {
+    std::string_view byte = Bytes(1);
+    if (byte.empty()) return 0;
+    uint64_t bits = static_cast<uint8_t>(byte.front());
+    uint64_t low = bits % kFollowed;
+    // The last byte has room for one bit.
+    if (low << shift >> shift != low) break;
+    number |= low << shift;
+    if (bits < kFollowed) return number;
+  }
+  ok = false;
+  left = {};
+  return 0;
 }
 
 std::string_view Decoder::Text() { return Bytes(Number()); }

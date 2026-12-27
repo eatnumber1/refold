@@ -11,6 +11,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
+#include "refold/file_bytes.h"
 
 namespace refold {
 
@@ -25,6 +26,8 @@ struct RecordOptions {
   // A directory that must not be in the tree, such as the store that the
   // contents go to. Empty for none.
   std::string outside;
+  // Where the contents are read from.
+  ReadFrom from = ReadFrom::kAnywhere;
 };
 
 // The tree under the directory at `path`, on whatever file systems it is. A

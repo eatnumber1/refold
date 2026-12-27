@@ -34,6 +34,7 @@
 #include "refold/file_bytes.h"
 #include "refold/functions.h"
 #include "refold/ingest.h"
+#include "refold/materialize.h"
 #include "refold/recompress.h"
 #include "refold/store.h"
 
@@ -41,10 +42,9 @@ ABSL_FLAG(std::string, store, "", "the directory of the store");
 ABSL_FLAG(std::string, range, "",
           "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
           "not checked: only a whole object can be");
-ABSL_FLAG(
-    bool, dry_run, false,
-    "for put, ingest, recompress and restore: say what would be stored, and "
-    "store nothing");
+ABSL_FLAG(bool, dry_run, false,
+          "for put, ingest, recompress, materialize and restore: say what "
+          "would be written, and write nothing");
 
 namespace refold {
 namespace {
@@ -82,6 +82,11 @@ absl::Status Put(Store &store, std::string_view path) {
                     {"size", file->size()}});
 }
 
+std::vector<std::string> Escaped(std::vector<std::string> texts) {
+  for (std::string &text : texts) text = bedrock::EscapeBytes(text);
+  return texts;
+}
+
 absl::Status Ingest(Store &store, std::string_view path) {
   ASSIGN_OR_RETURN(IngestedTree tree,
                    IngestTree(store, absl::GetFlag(FLAGS_store),
@@ -90,7 +95,31 @@ absl::Status Ingest(Store &store, std::string_view path) {
                     {"manifest", tree.manifest.Hex()},
                     {"inodes", tree.inodes},
                     {"size", tree.bytes},
-                    {"not_looked_for", tree.not_looked_for}});
+                    {"not_looked_for", Escaped(tree.not_looked_for)}});
+}
+
+absl::Status Materialize(Store &store, std::string_view text,
+                         std::string_view path) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  ASSIGN_OR_RETURN(MaterializedTree tree,
+                   MaterializeTree(store, id, std::string(path),
+                                   absl::GetFlag(FLAGS_dry_run)));
+  for (const Difference &one : tree.differences) {
+    RETURN_IF_ERROR(WriteLine({{"path", bedrock::EscapeBytes(one.path)},
+                               {"differs", bedrock::EscapeBytes(one.what)}}));
+  }
+  RETURN_IF_ERROR(
+      WriteLine({{"tree", bedrock::EscapeBytes(path)},
+                 {"manifest", id.Hex()},
+                 {"inodes", tree.inodes},
+                 {"size", tree.bytes},
+                 {"differences", tree.differences.size()},
+                 {"not_looked_for", Escaped(tree.not_looked_for)}}));
+  if (tree.differences.empty()) return absl::OkStatus();
+  return absl::FailedPreconditionError(
+      absl::GetFlag(FLAGS_dry_run)
+          ? "Not every file can be made"
+          : "The tree is made, but not everything is as it was recorded");
 }
 
 absl::Status Recompress(Store &store, std::string_view path) {
@@ -198,12 +227,13 @@ absl::Status Restore(Store &store, std::string_view text) {
 
 struct Command {
   std::string_view name;
+  // For each argument. Null for materialize, which takes two.
   absl::Status (*run)(Store &store, std::string_view argument);
 };
 constexpr Command kCommands[] = {
-    {"put", Put},        {"ingest", Ingest},   {"recompress", Recompress},
-    {"cat", Cat},        {"explain", Explain}, {"verify", Verify},
-    {"restore", Restore}};
+    {"put", Put},         {"ingest", Ingest},      {"recompress", Recompress},
+    {"cat", Cat},         {"explain", Explain},    {"verify", Verify},
+    {"restore", Restore}, {"materialize", nullptr}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
@@ -240,6 +270,16 @@ int Main(Arguments arguments) {
   } else if (objects.empty()) {
     return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
   }
+  if (command->run == nullptr) {
+    if (objects.size() != 2) {
+      return Fail(absl::InvalidArgumentError(
+                      "materialize takes a manifest and a directory"),
+                  kBadUsage);
+    }
+    absl::Status status = Materialize(**store, objects[0], objects[1]);
+    if (!status.ok()) return Fail(status, kSomeFailed);
+    objects.clear();
+  }
   // One that fails does not keep the others from being done.
   int result = kAllDone;
   for (const std::string &object : objects) {
@@ -261,6 +301,7 @@ int main(int argc, char *argv[]) {
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR put FILE...\n"
       "       refold --store=DIR ingest TREE...\n"
+      "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR recompress SHEET...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"

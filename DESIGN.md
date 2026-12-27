@@ -1260,7 +1260,9 @@ Reading without a mount:
   ingest. Rebuilds a loose tree, or part of one, into an empty
   directory from the manifest, the stored objects and the recipes,
   checking every byte, with all metadata a real filesystem accepts
-  (section 5.1). A view is therefore never a one-way door.
+  (section 5.1). A view is therefore never a one-way door. Then it reads the
+  whole tree again and reports every difference. Until views have names, it
+  takes the id of a manifest. It does not share extents between files yet.
 - `ls`, `stat`: names and recorded metadata from a manifest.
 - `explain OBJECT|VIEW:PATH`: the chain of recipes and stored objects a
   file depends on, and which of them are cached.

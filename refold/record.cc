@@ -41,6 +41,7 @@
 #include "refold/file_metadata.h"
 #include "refold/mounts.h"
 #include "refold/shared_extents.h"
+#include "refold/tree_paths.h"
 
 namespace refold {
 namespace {
@@ -82,11 +83,12 @@ class Recorder {
  public:
   Recorder(bedrock::FileDescriptor root, KeepBytes keep,
            absl::flat_hash_map<uint64_t, Mount> mounts,
-           std::optional<FileKey> outside)
+           std::optional<FileKey> outside, ReadFrom from)
       : root_(std::move(root)),
         keep_(keep),
         mounts_(std::move(mounts)),
-        outside_(outside) {}
+        outside_(outside),
+        from_(from) {}
 
   absl::StatusOr<Tree> Record(const RecordOptions &options) {
     tree_.info.written_by = options.written_by;
@@ -109,28 +111,15 @@ class Recorder {
   }
 
  private:
-  // Where a node was first found.
+  // What a node was when it was found.
   struct Origin {
-    size_t parent = 0;
-    std::string name;
     FileKey key;
     // The empty directory that a btrfs snapshot has where the original had a
     // subvolume. Its times are made up each time that the kernel loads it.
     bool is_placeholder = false;
   };
 
-  // The path below the root of the names from it to the node.
-  std::string PathOf(size_t node) const {
-    std::vector<std::string_view> names;
-    for (; node != 0; node = origins_[node].parent) {
-      names.push_back(origins_[node].name);
-    }
-    std::string path = ".";
-    for (; !names.empty(); names.pop_back()) {
-      absl::StrAppend(&path, "/", names.back());
-    }
-    return path;
-  }
+  std::string PathOf(size_t node) const { return paths_.PathOf(node); }
   // Names the file, once: an error that comes up through its directory has it
   // already.
   absl::Status At(absl::Status status, std::string_view path) {
@@ -139,24 +128,12 @@ class Recorder {
                                                     ": ", status.message()));
   }
 
-  // Opens it with O_PATH, by one name after another from the root: a path may
-  // be longer than the kernel takes.
+  // Opens it with O_PATH.
   absl::StatusOr<bedrock::FileDescriptor> Open(size_t node) const {
-    constexpr int kFlags = O_PATH | O_NOFOLLOW | O_CLOEXEC;
-    std::vector<std::string_view> names;
-    for (size_t at = node; at != 0; at = origins_[at].parent) {
-      names.push_back(origins_[at].name);
-    }
-    ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
-                     bedrock::syscalls::openat(root_, ".", kFlags));
-    for (; !names.empty(); names.pop_back()) {
-      absl::StatusOr<bedrock::FileDescriptor> next =
-          bedrock::syscalls::openat(file, names.back(), kFlags);
-      if (bedrock::CarriedErrno(next.status()) == ENOENT) return Changed();
-      RETURN_IF_ERROR(next.status());
-      file = *std::move(next);
-    }
-    ASSIGN_OR_RETURN(struct statx stat, StatOf(file));
+    absl::StatusOr<bedrock::FileDescriptor> file = paths_.Open(root_, node);
+    if (bedrock::CarriedErrno(file.status()) == ENOENT) return Changed();
+    RETURN_IF_ERROR(file.status());
+    ASSIGN_OR_RETURN(struct statx stat, StatOf(*file));
     if (!IsSame(node, stat)) return Changed();
     return file;
   }
@@ -292,10 +269,8 @@ class Recorder {
       has_special_ = has_special_ || !S_ISREG(inode.mode);
     }
     tree_.nodes.push_back({.inode = std::move(inode), .entries = {}});
-    origins_.push_back({.parent = parent,
-                        .name = name,
-                        .key = key,
-                        .is_placeholder = is_placeholder});
+    origins_.push_back({.key = key, .is_placeholder = is_placeholder});
+    paths_.Add(parent, name);
     return node + 1;
   }
 
@@ -324,8 +299,18 @@ class Recorder {
     if (count != 0) {
       return absl::DataLossError("It has more bytes than its size says");
     }
+    ReadFrom from = ReadFrom::kAnywhere;
+    if (from_ == ReadFrom::kDisk) {
+      absl::StatusOr<bedrock::FileDescriptor> direct =
+          OpenToRead(file, O_DIRECT);
+      // EINVAL: the file system has no such way to read, as OpenFile has it.
+      if (bedrock::CarriedErrno(direct.status()) != EINVAL) {
+        ASSIGN_OR_RETURN(opened, std::move(direct));
+        from = ReadFrom::kDisk;
+      }
+    }
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     BytesOfFile(std::move(opened)));
+                     BytesOfFile(std::move(opened), from));
     if (bytes->size() != inode.size) return Changed();
     ASSIGN_OR_RETURN(inode.content, keep_(*bytes));
     return absl::OkStatus();
@@ -423,10 +408,12 @@ class Recorder {
   KeepBytes keep_;
   absl::flat_hash_map<uint64_t, Mount> mounts_;
   std::optional<FileKey> outside_;
+  ReadFrom from_;
 
   Tree tree_;
   // Of each node.
   std::vector<Origin> origins_;
+  TreePaths paths_;
   // The nodes that are no directories.
   absl::flat_hash_map<FileKey, size_t> files_;
   std::vector<SharedExtent> extents_;
@@ -459,7 +446,8 @@ absl::StatusOr<Tree> RecordTree(const std::string &path, KeepBytes keep,
   ASSIGN_OR_RETURN(std::string mountinfo, bedrock::ReadMountinfo());
   // A file system that is mounted from here on is recorded without its name.
   ASSIGN_OR_RETURN(auto mounts, ParseMountinfo(mountinfo));
-  return Recorder(std::move(root), keep, std::move(mounts), outside)
+  return Recorder(std::move(root), keep, std::move(mounts), outside,
+                  options.from)
       .Record(options);
 }
 

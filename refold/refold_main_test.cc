@@ -162,6 +162,45 @@ TEST_F(RefoldTest, IngestsATree) {
   EXPECT_THAT(ReadAll(*bytes), absl_testing::IsOkAndHolds("some bytes"));
 }
 
+TEST_F(RefoldTest, MaterializesATree) {
+  std::string tree = absl::StrCat(root_, "/tree");
+  std::string copy = absl::StrCat(root_, "/copy");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "some bytes"), IsOk());
+  ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"ingest", tree}));
+  constexpr size_t kHexSize = 64;
+  std::string_view kKey = "\"manifest\":\"";
+  std::string id =
+      ingest.output.substr(ingest.output.find(kKey) + kKey.size(), kHexSize);
+
+  ASSERT_OK_AND_ASSIGN(Result made,
+                       Refold({"--dry_run", "materialize", id, copy}));
+  EXPECT_EQ(made.status, 0);
+  ASSERT_OK_AND_ASSIGN(made, Refold({"materialize", id, copy}));
+  EXPECT_EQ(made.status, 0);
+  EXPECT_THAT(made.output, testing::StartsWith(absl::StrCat(
+                               "{\"tree\":\"", copy, "\",\"manifest\":\"", id,
+                               "\",\"inodes\":2,\"size\":10,\"differences\":0,"
+                               "\"not_looked_for\":[")));
+  EXPECT_THAT(bedrock::ReadFileToString(copy + "/file"),
+              absl_testing::IsOkAndHolds("some bytes"));
+
+  // What is not as it was is told, and is no success.
+  ASSERT_THAT(bedrock::syscalls::linkat(bedrock::DirFd::kCwd, tree + "/file",
+                                        bedrock::DirFd::kCwd,
+                                        absl::StrCat(root_, "/outside"), 0),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(ingest, Refold({"ingest", tree}));
+  id = ingest.output.substr(ingest.output.find(kKey) + kKey.size(), kHexSize);
+  ASSERT_OK_AND_ASSIGN(made, Refold({"materialize", id, copy + "2"}));
+  EXPECT_EQ(made.status, 1);
+  EXPECT_THAT(made.output,
+              testing::StartsWith("{\"path\":\"./file\",\"differs\":\"number "
+                                  "of links\"}\n{\"tree\""));
+  ASSERT_OK_AND_ASSIGN(made, Refold({"materialize", id}));
+  EXPECT_EQ(made.status, 2);
+}
+
 TEST_F(RefoldTest, DoesNotIngestItsStore) {
   ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"ingest", root_}));
   EXPECT_EQ(ingest.status, 1);

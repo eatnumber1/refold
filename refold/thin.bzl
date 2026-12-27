@@ -7,11 +7,13 @@ the tool or the daemon, so neither may depend on a codec or a format library.
 
 # The library, what every program needs, and nothing that knows a format.
 _CORE = [
+    "//refold:compare_trees",
     "//refold/core:bytes",
     "//refold/core:recipe",
     "//refold:file_bytes",
     "//refold:functions",
     "//refold:ingest",
+    "//refold:materialize",
     "//refold:recompress",
     "//refold:store",
     "@nlohmann_json//:json",

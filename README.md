@@ -272,8 +272,12 @@ each, and `refold/ingest.h` has the store take its contents and its manifest. Th
 tree stays as it is. What cannot be read whole, or changes meanwhile, is an error
 that names the file.
 
+`refold/materialize.h` makes a recorded tree again in an empty directory, reads
+all of it back, and says every difference from what was recorded
+(`refold/compare_trees.h`), such as an owner that only root may give.
+
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
-discs into a store, gives single files back, and explains, verifies and restores objects.
+discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file. With `--dry_run`,
 `recompress` stores nothing: it makes the CHD in a file without a name in DIR,
 compares what comes out of it with the files byte for byte, and says how many
@@ -282,6 +286,7 @@ bytes it would take:
 ```bash
 bazel run //refold -- --store=DIR put FILE...
 bazel run //refold -- --store=DIR ingest TREE...
+bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
 bazel run //refold -- --store=DIR recompress SHEET...
 ```
 

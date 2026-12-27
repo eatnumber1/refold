@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# What crux-llvm proves of single steps, put together by Lean into theorems
+# about objects of any size (DESIGN.md, "What is proven"). Tied.lean says what
+# holds these to the C++.
+load(":lean.bzl", "lean_proof")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//visibility:private"],
+)
+
+lean_proof(name = "Gate")
+
+lean_proof(
+    name = "Join",
+    deps = [":Gate"],
+)
+
+lean_proof(
+    name = "Pieces",
+    deps = [":Gate"],
+)
+
+lean_proof(
+    name = "Store",
+    deps = [":Gate"],
+)
+
+lean_proof(
+    name = "Tied",
+    data = [
+        "//refold/core:bytes.cc",
+        "//refold/core:gate.cc",
+        "//refold/core:join.cc",
+        "//refold/core:pieces.cc",
+        "//refold/core/proof:coverage_proof.cc",
+        "//refold/core/proof:find_part_proof.cc",
+        "//refold/core/proof:gate_proof.cc",
+        "//refold/core/proof:harness.h",
+        "//refold/core/proof:join_proof.cc",
+    ],
+    deps = [
+        ":Gate",
+        ":Join",
+        ":Pieces",
+        ":Store",
+    ],
+)

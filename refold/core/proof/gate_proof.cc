@@ -9,9 +9,9 @@
 // the two objects have there. Proved: the invariant holds before the first
 // byte; a step with any two bytes keeps it; and it gives the claim at the end.
 //
-// On paper: the loop of Compare reads the bytes from `compared` on from both
-// objects and gives each pair to one step, in their order. It ends early only
-// without evidence: when a read fails or a pair differs.
+// In lean/Refold/Gate.lean: the loop of Compare reads the bytes from `compared`
+// on from both objects and gives each pair to one step, in their order. It ends
+// early only without evidence: when a read fails or a pair differs.
 #include <cstdint>
 
 #include "refold/core/gate.h"

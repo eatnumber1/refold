@@ -13,8 +13,9 @@
 // goes on; and with nothing left, the byte was filled once. The ends are those
 // of parts put one after another, or are refused.
 //
-// On paper: the loop of the read takes one step for each part, in their order,
-// and hands the part the next `count` bytes of the answer to fill.
+// In lean/Refold/Join.lean: the loop of the read takes one step for each part,
+// in their order, and hands the part the next `count` bytes of the answer to
+// fill.
 #include <cstdint>
 #include <optional>
 

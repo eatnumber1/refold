@@ -10,9 +10,9 @@
 // the start; a step with a piece of any size keeps it; and once all is covered,
 // exactly one piece has the byte. The rest is always taken, unless it is empty.
 //
-// On paper: CheckPieces takes each piece with one step, compares or keeps the
-// bytes from where `covered` was before it, and adds up the sizes of raw
-// neighbours that it makes one piece.
+// In lean/Refold/Pieces.lean: CheckPieces takes each piece with one step,
+// compares or keeps the bytes from where `covered` was before it, and adds up
+// the sizes of raw neighbours that it makes one piece.
 #include <cstdint>
 
 #include "refold/core/pieces.h"

@@ -269,9 +269,9 @@ INDEX 01 00:00:00
 )"));
   Files files = FilesOf({TenSectors(1), "not WAVE", TenSectors(2)});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
-  constexpr ChdTrack kTrack = {
-      .type = TrackType::kAudio, .sector_bytes = 2352, .sectors = 10};
-  EXPECT_THAT(plan.tracks, ElementsAre(kTrack, kTrack));
+  EXPECT_THAT(plan.tracks, ElementsAre(Field(&ChdTrack::sectors, 8),
+                                       Field(&ChdTrack::sectors, 2),
+                                       Field(&ChdTrack::sectors, 10)));
   EXPECT_THAT(plan.files[1], ElementsAre(DiscPiece{.size = 8}));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
 }
@@ -337,6 +337,9 @@ INDEX 01 00:00:05
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.files[0], SizeIs(1));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
+  files = FilesOf({content.substr(0, 3 * 2048)});
+  EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
+              StatusIs(absl::StatusCode::kInvalidArgument));
   files = FilesOf({content + "a"});
   EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
               StatusIs(absl::StatusCode::kUnimplemented));
@@ -351,6 +354,31 @@ TEST(PlanDiscTest, AFileMayEndWithinASector) {
               ElementsAre(DiscPiece{.in_chd = true, .size = 23'520},
                           DiscPiece{.offset = 23'520, .size = 1456}));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
+}
+
+TEST(PlanDiscTest, AFileMayEndBeforeItsTracksDo) {
+  ASSERT_OK_AND_ASSIGN(DiscSheet disc, ParseDiscSheet("a.cue", R"(
+FILE "1.bin" BINARY
+TRACK 01 AUDIO
+INDEX 01 00:00:00
+TRACK 02 AUDIO
+INDEX 00 00:00:04
+INDEX 01 00:00:08
+TRACK 03 AUDIO
+INDEX 01 00:00:20
+)"));
+  const std::string kWhole = TenSectors(1);
+  // Within track 2, at its start, within its gap, and within track 1.
+  const std::vector<std::pair<size_t, std::vector<uint64_t>>> kCases = {
+      {9, {4, 5}}, {8, {4, 4}}, {5, {4, 1}}, {4, {4}}, {3, {3}}};
+  for (const auto &[count, expected] : kCases) {
+    Files files = FilesOf({kWhole.substr(0, count * 2352 + 1)});
+    ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
+    std::vector<uint64_t> sectors;
+    for (const ChdTrack &track : plan.tracks) sectors.push_back(track.sectors);
+    EXPECT_EQ(sectors, expected);
+    EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
+  }
 }
 
 TEST(PlanDiscTest, ASheetOfOtherAudioAloneIsRefused) {

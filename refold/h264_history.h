@@ -7,6 +7,7 @@
 #define REFOLD_H264_HISTORY_H_
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -40,6 +41,10 @@ struct H264Seen {
   std::array<uint8_t, 256> luma = {};
   std::array<std::array<uint8_t, 8>, 2> chroma_dc = {};
   std::array<std::array<uint8_t, 128>, 2> chroma = {};
+  // Which of luma and chroma are negative.
+  std::bitset<256> luma_signs;
+  std::array<std::bitset<8>, 2> chroma_dc_signs;
+  std::array<std::bitset<128>, 2> chroma_signs;
 };
 
 class H264History {

@@ -194,6 +194,19 @@ void H264History::Keep(const H264Place &place, H264Block kind,
     seen = seen.subspan(size_t{place.block} * 16 + (is_ac ? 1 : 0));
   }
   std::ranges::transform(values, seen.begin(), Short);
+  if (kind == H264Block::kLumaDc) return;
+  size_t first =
+      kind == H264Block::kChromaDc ? 0 : size_t{place.block} * 16 + is_ac;
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (values[i] >= 0) continue;
+    if (kind == H264Block::kChromaDc) {
+      now_->chroma_dc_signs[place.plane - 1].set(i);
+    } else if (place.plane == 0) {
+      now_->luma_signs.set(first + i);
+    } else {
+      now_->chroma_signs[place.plane - 1].set(first + i);
+    }
+  }
 }
 
 }  // namespace refold

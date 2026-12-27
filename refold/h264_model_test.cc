@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <random>
 #include <span>
 #include <string>
@@ -18,12 +17,11 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/h264_headers.h"
-#include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/mixing_coder.h"
-#include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
+#include "refold/testonly/h264_test_slices.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -34,38 +32,10 @@ using ::testing::Gt;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
-struct TestSlice {
-  H264ParameterSets::Slice slice;
-  // What comes after the header.
-  std::vector<uint8_t> data;
-};
-
-std::vector<TestSlice> SlicesOf(std::span<const uint8_t> stream) {
-  H264ParameterSets sets;
-  std::vector<TestSlice> slices;
-  for (std::span<const uint8_t> unit : UnitsOf(stream)) {
-    std::vector<uint8_t> payload =
-        UnescapeNal(unit.subspan(1)).value_or(std::vector<uint8_t>());
-    uint32_t type = unit[0] & 31U;
-    sets.Read(type, payload);
-    if (type != 1 && type != 5) continue;
-    std::optional<H264ParameterSets::Slice> slice =
-        sets.ReadSlice(type, unit[0] >> 5 & 3U, payload);
-    if (!slice.has_value()) {
-      ADD_FAILURE() << "a slice whose header cannot be read";
-      continue;
-    }
-    std::span<const uint8_t> data =
-        std::span(payload).subspan((slice->header.data_bit + 7) / 8);
-    slices.push_back({.slice = *slice, .data = {data.begin(), data.end()}});
-  }
-  return slices;
-}
-
-std::vector<uint8_t> Pack(const std::vector<TestSlice> &slices) {
+std::vector<uint8_t> Pack(const std::vector<H264TestSlice> &slices) {
   MixingCoder coder;
   H264Model model(coder);
-  for (const TestSlice &test : slices) {
+  for (const H264TestSlice &test : slices) {
     H264BitsIn bits(test.data);
     H264Syntax in(bits, test.slice.header);
     model.Begin(test.slice);
@@ -76,10 +46,10 @@ std::vector<uint8_t> Pack(const std::vector<TestSlice> &slices) {
 
 // Expects that they come out of `packed`, with nothing but their headers.
 void ExpectUnpacks(std::span<const uint8_t> packed,
-                   const std::vector<TestSlice> &slices) {
+                   const std::vector<H264TestSlice> &slices) {
   MixingCoder coder(packed);
   H264Model model(coder);
-  for (const TestSlice &test : slices) {
+  for (const H264TestSlice &test : slices) {
     std::vector<uint8_t> written;
     H264BitsOut bits(written);
     H264Syntax out(bits, test.slice.header);
@@ -93,11 +63,11 @@ class H264ModelStreamTest : public ::testing::TestWithParam<std::string> {};
 
 TEST_P(H264ModelStreamTest, GivesEachSliceBackInLess) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(GetParam()));
-  std::vector<TestSlice> slices = SlicesOf(stream);
+  std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
   ASSERT_THAT(slices, SizeIs(Gt(29U)));
   std::vector<uint8_t> packed = Pack(slices);
   size_t size = 0;
-  for (const TestSlice &test : slices) size += test.data.size();
+  for (const H264TestSlice &test : slices) size += test.data.size();
   EXPECT_THAT(packed.size(), Lt(size * 9 / 10));
   ExpectUnpacks(packed, slices);
 }
@@ -110,8 +80,8 @@ INSTANTIATE_TEST_SUITE_P(Streams, H264ModelStreamTest,
 
 // Pictures of random elements, some of them the largest that there are, in one
 // or two slices each. Some pictures are of another size or kind than the last.
-std::vector<TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
-  std::vector<TestSlice> slices;
+std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
+  std::vector<H264TestSlice> slices;
   H264ParameterSets::Slice slice;
   slice.parameters.has_cabac = true;
   slice.parameters.has_8x8 = true;
@@ -140,7 +110,7 @@ std::vector<TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
     for (size_t begin : {size_t{0}, first}) {
       size_t end = begin == 0 && first != 0 ? first : macroblocks;
       header.first_macroblock = static_cast<uint32_t>(begin);
-      TestSlice test = {.slice = slice, .data = {}};
+      H264TestSlice test = {.slice = slice, .data = {}};
       H264RandomElements in(slice, end - begin, /*are_wild=*/true, random);
       H264BitsOut bits(test.data);
       H264Syntax out(bits, header);
@@ -155,7 +125,7 @@ std::vector<TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
 TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
   std::mt19937 random(1);
   for (int round = 0; round < 10; ++round) {
-    std::vector<TestSlice> slices = WildSlices(random, 40);
+    std::vector<H264TestSlice> slices = WildSlices(random, 40);
     ExpectUnpacks(Pack(slices), slices);
   }
 }
@@ -163,7 +133,7 @@ TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
 // A slice may be lost, or stand elsewhere than it should.
 TEST(H264ModelTest, GivesBackSlicesInAnyOrder) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("slices"));
-  std::vector<TestSlice> slices = SlicesOf(stream);
+  std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
   std::ranges::shuffle(slices, std::mt19937(1));
   ExpectUnpacks(Pack(slices), slices);
 }
@@ -172,7 +142,7 @@ TEST(H264ModelTest, GivesBackSlicesInAnyOrder) {
 // be read or written where it should not be.
 TEST(H264ModelTest, SurvivesDamage) {
   std::mt19937 random(1);
-  std::vector<TestSlice> slices = WildSlices(random, 8);
+  std::vector<H264TestSlice> slices = WildSlices(random, 8);
   const std::vector<uint8_t> packed = Pack(slices);
   size_t differ = 0;
   for (int round = 0; round < 300; ++round) {
@@ -188,7 +158,7 @@ TEST(H264ModelTest, SurvivesDamage) {
     MixingCoder coder(damaged);
     H264Model model(coder);
     bool is_same = true;
-    for (const TestSlice &test : slices) {
+    for (const H264TestSlice &test : slices) {
       std::vector<uint8_t> written;
       H264BitsOut bits(written);
       H264Syntax out(bits, test.slice.header);

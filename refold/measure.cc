@@ -31,6 +31,7 @@
 #include "refold/block_decoder.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/clocks.h"
 #include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 #include "refold/member_scanner.h"
@@ -58,22 +59,6 @@ constexpr uint64_t kMostKept = uint64_t{1} << 30;
 constexpr uint64_t kMostRecompressed = uint64_t{64} << 20;
 // Buffers, zlib's encoders, and the bookkeeping of a short stream.
 constexpr uint64_t kSmallThings = uint64_t{16} << 20;
-
-struct Clocks {
-  absl::Duration cpu = absl::ZeroDuration();
-  absl::Duration wall = absl::ZeroDuration();
-};
-
-// The time this thread has spent on a processor, which leaves out waiting for
-// a disk, and the time that has passed.
-absl::StatusOr<Clocks> ReadClocks() {
-  ASSIGN_OR_RETURN(struct timespec cpu,
-                   bedrock::syscalls::clock_gettime(CLOCK_THREAD_CPUTIME_ID));
-  ASSIGN_OR_RETURN(struct timespec wall,
-                   bedrock::syscalls::clock_gettime(CLOCK_MONOTONIC));
-  return Clocks{.cpu = absl::DurationFromTimespec(cpu),
-                .wall = absl::DurationFromTimespec(wall)};
-}
 
 // The packed streams of a block, each read by the decoder and by the meters.
 class PackedStreams {

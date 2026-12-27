@@ -12,7 +12,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <initializer_list>
 #include <span>
@@ -34,6 +36,7 @@
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -172,6 +175,144 @@ TEST(Measure7zTest, TakesPathsFromAFileAndMeasuresSeveralAtOnce) {
                                                  HasSubstr(R"(/\\xfe.7z")"))));
 }
 
+TEST(Measure7zTest, MeasuresSetsOfVolumes) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string list = absl::StrCat(directory, "/sets");
+  constexpr std::string_view kNul("\0", 1);
+  std::string sets;
+  for (int part : {2, 1, 3, 4}) {
+    absl::StrAppend(
+        &sets,
+        TestFilePath(absl::StrCat(
+            "test_read_format_rar5_multiarchive_solid.part0", part, ".rar")),
+        kNul);
+  }
+  absl::StrAppend(&sets, kNul, TestFilePath("copy.7z"), kNul, kNul);
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first, Measure7z({from, json}));
+  EXPECT_EQ(WEXITSTATUS(first.wait_status), 0);
+  EXPECT_THAT(first.output,
+              AllOf(HasSubstr("2 archives, 2 blocks measured"),
+                    HasSubstr("| volumes of all archives | 4 |")));
+  // It is known again, and not read.
+  ASSERT_OK_AND_ASSIGN(int64_t size,
+                       bedrock::FileSize(absl::StrCat(directory, "/out.json")));
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun again, Measure7z({from, json}));
+  EXPECT_EQ(again.output, first.output);
+  EXPECT_THAT(bedrock::FileSize(absl::StrCat(directory, "/out.json")),
+              ::absl_testing::IsOkAndHolds(size));
+
+  // A list of paths alone would be one archive.
+  sets.pop_back();
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun wrong, Measure7z({from}));
+  EXPECT_EQ(WEXITSTATUS(wrong.wait_status), 2);
+}
+
+TEST(Measure7zTest, KnowsTheVolumesOfASetWhereverItFindsThem) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  std::string volumes = absl::StrCat(directory, "/volumes");
+  ASSERT_THAT(bedrock::MakeDirectory(volumes), IsOk());
+  // As RAR 2 has them: only their names tell their order.
+  FakeRar rar = {.format = 4,
+                 .members = {{.name = "a",
+                              .contents = std::string(2'500, 'a'),
+                              .version = 20}},
+                 .numbered = false};
+  std::vector<std::string> files = rar.Volumes(1'000);
+  ASSERT_EQ(files.size(), 3);
+  std::string sets;
+  auto add = [&](std::string_view name, std::string_view bytes) {
+    std::string path = absl::StrCat(volumes, "/", name);
+    absl::StrAppend(&sets, path, std::string_view("\0", 1));
+    return bedrock::WriteStringToFile(path, bytes);
+  };
+  ASSERT_THAT(add("a.r01", files[2]), IsOk());
+  ASSERT_THAT(add("a.rar", files[0]), IsOk());
+  ASSERT_THAT(add("a.r00", files[1]), IsOk());
+  sets.push_back('\0');
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  // The directory has them too.
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun first,
+                       Measure7z({from, json, volumes}));
+  EXPECT_THAT(first.output, HasSubstr("1 archives, 1 blocks measured"));
+  EXPECT_EQ(WEXITSTATUS(first.wait_status), 0);
+  // The first volume's own record does not take the place of the set's.
+  ASSERT_THAT(Measure7z({json, volumes}), IsOk());
+  auto records = [&] {
+    return bedrock::FileSize(absl::StrCat(directory, "/out.json"));
+  };
+  ASSERT_OK_AND_ASSIGN(off_t before, records());
+  ASSERT_THAT(Measure7z({from, json}), IsOk());
+  EXPECT_THAT(records(), ::absl_testing::IsOkAndHolds(before));
+  // Another time of any volume makes it another set.
+  ASSERT_EQ(::utimensat(AT_FDCWD, absl::StrCat(volumes, "/a.r01").c_str(),
+                        std::array<struct timespec, 2>{
+                            {{.tv_sec = 4'000'000'000, .tv_nsec = 0},
+                             {.tv_sec = 4'000'000'000, .tv_nsec = 0}}}
+                            .data(),
+                        0),
+            0);
+  ASSERT_THAT(Measure7z({from, json}), IsOk());
+  ASSERT_OK_AND_ASSIGN(off_t after, records());
+  EXPECT_GT(after, before);
+}
+
+TEST(Measure7zTest, OrdersVolumesByTheNumbersInTheirNames) {
+  ASSERT_OK_AND_ASSIGN(
+      std::string directory,
+      bedrock::MakeTempDirectory(::testing::TempDir(), "refold"));
+  absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
+  // Each volume has other contents, so that no two can change places.
+  std::string contents;
+  for (int i = 0; i < 11'000; ++i) {
+    contents.push_back(static_cast<char>('a' + i / 1'000));
+  }
+  FakeRar rar = {
+      .format = 4,
+      .members = {{.name = "a", .contents = contents, .version = 20}},
+      .numbered = false};
+  std::vector<std::string> files = rar.Volumes(1'000);
+  ASSERT_EQ(files.size(), 11);
+  constexpr std::string_view kNul("\0", 1);
+  std::string sets;
+  std::string first_path;
+  for (size_t i = files.size(); i > 0; --i) {
+    // On two disks, of which the first has the later volumes.
+    std::string disk = absl::StrCat(directory, i % 2 == 0 ? "/1" : "/2");
+    if (i > files.size() - 2) {
+      ASSERT_THAT(bedrock::MakeDirectory(disk), IsOk());
+    }
+    first_path = absl::StrCat(disk, "/x.part", i, ".rar");
+    ASSERT_THAT(bedrock::WriteStringToFile(first_path, files[i - 1]), IsOk());
+    absl::StrAppend(&sets, first_path, kNul);
+  }
+  absl::StrAppend(&sets, kNul);
+  std::string list = absl::StrCat(directory, "/sets");
+  ASSERT_THAT(bedrock::WriteStringToFile(list, sets), IsOk());
+  std::string from = absl::StrCat("--sets_from=", list);
+  std::string json = absl::StrCat("--json=", directory, "/out.json");
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run, Measure7z({from, json}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0) << run.output;
+  // The first volume alone has a record beside the set's.
+  ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun alone,
+                       Measure7z({json, first_path}));
+  EXPECT_THAT(alone.output,
+              AllOf(HasSubstr("2 archives, 1 blocks measured"),
+                    HasSubstr("| other volumes not given | 1 | 0 |")));
+}
+
 TEST(Measure7zTest, OpensMoreArchivesThanTheSoftLimitOfFiles) {
   constexpr int kOpenFiles = RLIMIT_NOFILE;
   ASSERT_OK_AND_ASSIGN(struct rlimit old_limit,
@@ -206,7 +347,7 @@ TEST(Measure7zTest, GoesOnAfterAnArchiveItCannotMeasure) {
   EXPECT_THAT(run.output,
               AllOf(HasSubstr("4 archives, 1 blocks measured"),
                     HasSubstr("| input or output | 1 | 0 |"),
-                    HasSubstr("| not a 7z or zip archive | 1 | 0 |"),
+                    HasSubstr("| not a 7z, zip, rar or tar archive | 1 | 0 |"),
                     HasSubstr("| unsupported (BZip2) | 0 | 1 |")));
 }
 
@@ -282,9 +423,10 @@ TEST(Measure7zTest, AFileThatIsNoRegularOneDoesNotStopIt) {
   ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
                        Measure7z({fifo, TestFilePath("copy.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output,
-              AllOf(HasSubstr("2 archives, 1 blocks measured"),
-                    HasSubstr("| not a 7z or zip archive | 1 | 0 |")));
+  EXPECT_THAT(
+      run.output,
+      AllOf(HasSubstr("2 archives, 1 blocks measured"),
+            HasSubstr("| not a 7z, zip, rar or tar archive | 1 | 0 |")));
 }
 
 TEST(Measure7zTest, AnArchiveThatWasAwayIsNotMeasuredAgain) {

@@ -32,8 +32,11 @@ struct MemberReport {
   std::optional<uint32_t> crc32;
   std::string blake3;
   ContentType type;
-  // A copy of a member that is a 7z or zip archive, or why there is none.
+  // A copy of a member that is an archive that SurveyArchive knows, or why
+  // there is none.
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> archive;
+  // Member's.
+  uint64_t volume_set = 0;
   // Of a member that MayBeRawCdImage.
   std::optional<absl::StatusOr<CdImageCounts>> cd_image;
   // Whether it is not one of those, but is named like one and as long as whole
@@ -79,6 +82,10 @@ class MemberScanner {
         allowance_(allowance),
         spool_left_(spool.limit) {}
 
+  // Goes on with the output of another block, which may be copied up to the
+  // spool's limit less `held` bytes. What was not complete is left out.
+  void Begin(std::span<const Member> members, uint64_t held);
+
   // The next bytes of the block. kDataLoss if a member does not match.
   absl::Status Update(std::span<const uint8_t> data);
 
@@ -88,7 +95,9 @@ class MemberScanner {
   uint64_t unopened() const { return unopened_; }
   std::vector<MemberCount> TakeMoreMembers();
   // Of the members that are complete.
-  std::vector<MemberReport> TakeReports() { return std::move(reports_); }
+  std::vector<MemberReport> TakeReports() {
+    return std::exchange(reports_, {});
+  }
 
  private:
   // Whether one more may be looked into.
@@ -96,6 +105,8 @@ class MemberScanner {
   void Copy(std::span<const uint8_t> data);
   void ScanCdImage(std::span<const uint8_t> data);
   absl::Status Complete();
+  // Forgets the member that is not complete.
+  void Reset();
 
   std::span<const Member> members_;
   const Spool &spool_;

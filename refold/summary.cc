@@ -91,6 +91,9 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   if (Has(archive, "reason")) {
     ++totals.failures[TextIn(archive, "reason")].first;
   }
+  for (const Json &set : archive.value("volume_sets", Json::array())) {
+    AddNested(set);
+  }
   if (uint64_t blocks = NumberIn(archive, "unmeasured_blocks"); blocks > 0) {
     totals.failures["too many blocks inside"].second += blocks;
   }
@@ -105,6 +108,16 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   totals.with_attributes += NumberIn(archive, "with_attributes");
   if (NumberIn(archive, "duplicate_names") > 0) ++totals.with_duplicate_names;
   if (NumberIn(archive, "unsafe_names") > 0) ++totals.with_unsafe_names;
+  if (TextIn(archive, "format") == "rar") {
+    RarTotals &rar = totals.rar;
+    constexpr uint64_t kNewest = 5;
+    ++rar.archives;
+    if (NumberIn(archive, "version") == kNewest) ++rar.version5;
+    if (NumberIn(archive, "volumes") > 1) ++rar.in_volumes;
+    rar.volumes += NumberIn(archive, "volumes");
+    if (Has(archive, "recovery_record")) ++rar.with_recovery_record;
+    if (Has(archive, "locked")) ++rar.locked;
+  }
   if (TextIn(archive, "format") != "zip") return;
   ZipTotals &zip = totals.zip;
   ++zip.archives;
@@ -113,7 +126,17 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   ++zip.marks[TextIn(archive, "mark")];
 }
 
+void Summary::AddNested(const Json &archive) {
+  AddArchiveTo(nested_, archive);
+  for (const Json &block : archive.value("block_records", Json::array())) {
+    AddBlockTo(nested_, block);
+  }
+}
+
 void Summary::AddBlockTo(Totals &totals, const Json &block) {
+  for (const Json &set : block.value("volume_sets", Json::array())) {
+    AddNested(set);
+  }
   if (auto streams = block.find("streams"); streams != block.end()) {
     for (const Json &stream : *streams) AddBlockTo(totals, stream);
     if (uint64_t blocks = NumberIn(block, "unmeasured_blocks"); blocks > 0) {
@@ -135,15 +158,29 @@ void Summary::AddBlockTo(Totals &totals, const Json &block) {
       }
     }
   }
+  Json failed = block.value("failed_members", Json::object());
+  for (const auto &[reason, count] : failed.items()) {
+    std::string row =
+        absl::StrCat("members: ", reason, " (", TextIn(block, "method"), ")");
+    totals.failures[row].second += NumberIn(failed, reason);
+  }
   if (Has(block, "reason")) {
     std::string method = TextIn(block, "method");
     std::string reason = TextIn(block, "reason");
     if (!method.empty()) absl::StrAppend(&reason, " (", method, ")");
     ++totals.failures[reason].second;
-    return;
+    // A rar or tar archive is measured up to where it is damaged.
+    if (!block.contains("members")) return;
+    if (NumberIn(block, "member_count") == 0) {
+      AddSettings(totals, block);
+      return;
+    }
   }
   if (NumberIn(block, "unopened_members") > 0) {
     ++totals.failures["too many archives and CD images inside"].second;
+  }
+  if (NumberIn(block, "bytes_after_end") > 0) {
+    ++totals.failures["bytes after the end of a tar archive"].second;
   }
   uint64_t unpacked = NumberIn(block, "unpacked");
   ++totals.blocks;
@@ -201,7 +238,8 @@ void Summary::AddSettings(Totals &totals, const Json &block) {
       absl::StrAppend(&setting, ", distance ", NumberIn(coder, "distance"));
     }
     Count &count = totals.settings[setting];
-    ++count.number;
+    // Those of a rar archive stand for all members with the setting.
+    count.number += coder.contains("members") ? NumberIn(coder, "members") : 1;
     count.bytes += NumberIn(coder, "unpacked");
   }
 }
@@ -303,10 +341,7 @@ void Summary::AddMember(Totals &totals, const Json &member) {
   if (Has(member, "may_have_subchannels")) ++totals.cd.maybe;
   auto archive = member.find("archive");
   if (archive == member.end()) return;
-  AddArchiveTo(nested_, *archive);
-  for (const Json &block : archive->value("block_records", Json::array())) {
-    AddBlockTo(nested_, block);
-  }
+  AddNested(*archive);
 }
 
 std::string Summary::Markdown() const {
@@ -335,7 +370,7 @@ std::string Summary::MarkdownOf(const Totals &totals) {
   }
   if (!totals.failures.empty()) {
     absl::StrAppend(&out, "\n## Not measured\n\n",
-                    Head("reason", "archives", "blocks"));
+                    Head("reason", "archives", "blocks or members"));
     for (const auto &[reason, count] : totals.failures) {
       absl::StrAppend(&out, Row(reason, count.first, count.second));
     }
@@ -376,7 +411,7 @@ std::string Summary::MarkdownOf(const Totals &totals) {
   }
 
   absl::StrAppend(&out, "\n## Settings of the coders\n\n",
-                  Head("setting", "coders", "unpacked MiB"));
+                  Head("setting", "coders or members", "unpacked MiB"));
   for (const auto &[setting, count] : totals.settings) {
     absl::StrAppend(&out, Row(setting, count.number, Mebibytes(count.bytes)));
   }
@@ -469,7 +504,7 @@ std::string Summary::MarkdownOf(const Totals &totals) {
                               Mebibytes(count.bytes)));
   }
   absl::StrAppend(&out, CdMarkdown(totals.cd), ZipMarkdown(totals.zip),
-                  ZlibMarkdown(totals.zlib));
+                  RarMarkdown(totals.rar), ZlibMarkdown(totals.zlib));
   return out;
 }
 
@@ -491,6 +526,19 @@ std::string Summary::ZipMarkdown(const ZipTotals &zip) {
     absl::StrAppend(&out, Row(absl::StrFormat("0x%04x", id), count));
   }
   return out;
+}
+
+std::string Summary::RarMarkdown(const RarTotals &rar) {
+  if (rar.archives == 0) return "";
+  return absl::StrCat(
+      "\n## Rar archives\n\n"
+      "Each is one block above, and so is each tar archive.\n\n",
+      Head("what", "number"), Row("archives", rar.archives),
+      Row("of RAR 5 or later", rar.version5),
+      Row("in several volumes", rar.in_volumes),
+      Row("volumes of all archives", rar.volumes),
+      Row("with a recovery record", rar.with_recovery_record),
+      Row("locked", rar.locked));
 }
 
 std::string Summary::ZlibMarkdown(const ZlibTotals &zlib) {

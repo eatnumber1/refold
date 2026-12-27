@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+
+#include "absl/hash/hash.h"
 
 namespace refold {
 
@@ -29,6 +32,28 @@ bool IsUnsafeName(std::u16string_view name) {
     if (slash == std::u16string_view::npos) return false;
     name.remove_prefix(slash + 1);
   }
+}
+
+uint64_t VolumeSet(std::u16string_view name) {
+  auto is_digit = [](char16_t unit) { return unit >= u'0' && unit <= u'9'; };
+  std::u16string lower(name);
+  for (char16_t &unit : lower) {
+    if (unit >= u'A' && unit <= u'Z') unit += u'a' - u'A';
+  }
+  size_t dot = lower.rfind(u'.');
+  if (dot == std::u16string::npos) return 0;
+  std::u16string_view end = std::u16string_view(lower).substr(dot + 1);
+  std::u16string_view stem = std::u16string_view(lower).substr(0, dot);
+  if (end == u"rar") {
+    std::u16string_view part = stem;
+    while (!part.empty() && is_digit(part.back())) part.remove_suffix(1);
+    constexpr std::u16string_view kPart = u".part";
+    if (part.size() < stem.size() && part.ends_with(kPart)) stem = part;
+  } else if (end.size() != 3 || end[0] < u'r' || end[0] > u'z' ||
+             !is_digit(end[1]) || !is_digit(end[2])) {
+    return 0;
+  }
+  return absl::HashOf(stem) | 1;
 }
 
 }  // namespace refold

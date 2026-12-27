@@ -46,6 +46,7 @@ struct ZipMember {
   bool directory = false;
   // The last characters of its name, as Member has them.
   std::string name_end;
+  uint64_t volume_set = 0;
   // Where its local header begins in the file, and where what comes after the
   // member does: the next local header, or the directory.
   uint64_t begin = 0;

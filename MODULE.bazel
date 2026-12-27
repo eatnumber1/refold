@@ -6,6 +6,7 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "blake3", version = "1.8.2.bcr.2")
 bazel_dep(name = "flac", version = "1.5.0.bcr.1")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "libarchive", version = "3.8.1.bcr.3")
 bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.3")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.25")
@@ -57,6 +58,16 @@ http_archive(
     build_file = "//third_party/7zip:BUILD.7zip",
     sha256 = "dc99eff5008f1ab79bd7084c68513701547a808a89502bf4133683535ab3c695",
     urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-linux-x64.tar.xz"],
+)
+
+# Rar archives from libarchive's tests (third_party/libarchive_samples/README.md).
+# Nothing but tests reads them.
+http_archive(
+    name = "libarchive_samples",
+    build_file = "//third_party/libarchive_samples:BUILD.libarchive_samples",
+    sha256 = "19f917d42d530f98815ac824d90c7eaf648e9d9a50e4f309c812457ffa5496b5",
+    strip_prefix = "libarchive-3.8.1",
+    urls = ["https://github.com/libarchive/libarchive/releases/download/v3.8.1/libarchive-3.8.1.tar.xz"],
 )
 
 # Reads CHD, a compressed format of disc images (third_party/libchdr/README.md).

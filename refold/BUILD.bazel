@@ -11,9 +11,73 @@ exports_files(
 )
 
 cc_library(
+    name = "clocks",
+    srcs = ["clocks.cc"],
+    hdrs = ["clocks.h"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "fields",
+    srcs = ["fields.cc"],
+    hdrs = ["fields.h"],
+    deps = [
+        ":byte_source",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "rar_archive",
+    srcs = ["rar_archive.cc"],
+    hdrs = ["rar_archive.h"],
+    deps = [
+        "@absl//absl/base:nullability",
+        ":archive_7z",
+        ":byte_source",
+        ":fields",
+        ":member_name",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/hash",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "libarchive_reader",
+    srcs = ["libarchive_reader.cc"],
+    hdrs = ["libarchive_reader.h"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        ":clocks",
+        ":hash",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+        "@libarchive//libarchive",
+    ],
+)
+
+cc_library(
     name = "member_name",
     srcs = ["member_name.cc"],
     hdrs = ["member_name.h"],
+    deps = ["@absl//absl/hash"],
 )
 
 cc_library(
@@ -21,6 +85,7 @@ cc_library(
     srcs = ["zip_archive.cc"],
     hdrs = ["zip_archive.h"],
     deps = [
+        ":fields",
         ":archive_7z",
         ":byte_source",
         ":member_name",
@@ -285,6 +350,7 @@ cc_library(
     srcs = ["measure.cc"],
     hdrs = ["measure.h"],
     deps = [
+        ":clocks",
         ":deflate_source",
         ":zlib_matcher",
         ":archive_7z",
@@ -313,6 +379,7 @@ cc_binary(
     name = "measure_7z",
     srcs = ["measure_7z_main.cc"],
     deps = [
+        "@absl//absl/container:flat_hash_set",
         ":archive_paths",
         ":journal",
         ":measure",
@@ -671,6 +738,15 @@ cc_library(
     srcs = ["survey.cc"],
     hdrs = ["survey.h"],
     deps = [
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/base:nullability",
+        ":clocks",
+        ":libarchive_reader",
+        ":rar_archive",
+        ":member_name",
+        "@absl//absl/container:btree",
+        "@absl//absl/hash",
+        "@absl//absl/container:flat_hash_set",
         "@bedrock//bedrock:termination_signals",
         ":content_type",
         ":zip_archive",
@@ -1170,6 +1246,7 @@ cc_test(
     srcs = ["measure_7z_main_test.cc"],
     data = [":measure_7z"],
     deps = [
+        "//refold/testonly:fake_rar",
         "@bedrock//bedrock:status",
         "//refold/testonly:test_archives",
         "@absl//absl/cleanup",
@@ -1507,6 +1584,65 @@ cc_test(
         ":archive_7z",
         ":zip_archive",
         "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "member_name_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["member_name_test.cc"],
+    deps = [
+        ":member_name",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rar_archive_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["rar_archive_test.cc"],
+    deps = [
+        ":rar_archive",
+        "//refold/testonly:fake_rar",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "survey_stream_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["survey_stream_test.cc"],
+    deps = [
+        ":measure",
+        ":member_scanner",
+        ":memory_budget",
+        ":survey",
+        "@bedrock//bedrock:termination_signals",
+        "@bedrock//bedrock/testonly:files",
+        "//refold/testonly:fake_rar",
+        "//refold/testonly:fake_tar",
+        "//refold/testonly:fake_zip",
+        ":hash",
+        "@bedrock//bedrock:span_of",
         "//refold/testonly:test_archives",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",

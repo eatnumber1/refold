@@ -73,6 +73,17 @@ TEST_F(H264ReferencesTest, HasRoomForPicturesThatWereLeftOut) {
   EXPECT_THAT(List(1), ElementsAre(0, 0, 0, 0));
 }
 
+// 7.4.3: they are counted from the last picture that was kept, also after one
+// that was not. FFmpeg counts from the latter, so no stream shows this.
+TEST_F(H264ReferencesTest, CountsPicturesThatWereLeftOutFromTheLastKeptOne) {
+  Add(0);
+  Add(1);
+  slice_.header.is_reference = false;
+  Add(2);
+  EXPECT_THAT(List(2), ElementsAre(2, 1, 0, 0));
+  EXPECT_THAT(List(4), ElementsAre(0, 0, 2, 1));
+}
+
 // 8.2.1.1: the order counts on from that of the top field, once that of the
 // lower one has become 0.
 TEST_F(H264ReferencesTest, CountsOnAfterAReset) {

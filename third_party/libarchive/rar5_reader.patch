@@ -81,15 +81,15 @@
 +	}
 +
 +	*p = rar->vol.push_buf;
-+
+ 
+-		/* If we don't have any bytes to read, this means we should
+-		 * switch to another multivolume archive file. */
 +	/* If we're here, we can resume unpacking by processing the block
 +	 * pointed to by the `*p` memory pointer. */
 +
 +	return ARCHIVE_OK;
 +}
- 
--		/* If we don't have any bytes to read, this means we should
--		 * switch to another multivolume archive file. */
++
 +/* Reads a block header of which a part may be in the next volume. Leaves the
 + * stream behind it. `hdr` has room for the longest header, of 6 bytes. */
 +static int read_split_block_header(struct archive_read* a, uint8_t* hdr) {
@@ -201,7 +201,25 @@
  		/* Don't consume the block if we're doing multivolume
  		 * processing. The volume switching function will consume
  		 * the proper count of bytes instead. */
-@@ -4182,6 +4239,18 @@
+@@ -3832,6 +3889,17 @@
+ 		 * contains only filter definitions (this is common in big
+ 		 * files). */
+ 		while(1) {
++			if(rar->cstate.write_ptr - rar->cstate.last_write_ptr >
++			    (rar->cstate.window_size >> 1)) {
++				/* do_uncompress_block() adds nothing to this
++				 * much, and no filter could use it. */
++				archive_set_error(&a->archive,
++				    ARCHIVE_ERRNO_FILE_FORMAT,
++				    "A filter needs more than the dictionary "
++				    "holds");
++				return ARCHIVE_FATAL;
++			}
++
+ 			ret = process_block(a);
+ 			if(ret == ARCHIVE_EOF || ret == ARCHIVE_FATAL)
+ 				return ret;
+@@ -4182,6 +4250,18 @@
  	}
  
  	ret = do_unpack(a, rar, buff, size, offset);
@@ -220,7 +238,7 @@
  	if(ret != ARCHIVE_OK) {
  		return ret;
  	}
-@@ -4198,6 +4267,9 @@
+@@ -4198,6 +4278,9 @@
  		 * to the user. */
  
  		rar->file.eof = 1;

@@ -12,6 +12,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -488,6 +489,31 @@ TEST(SurveyStreamTest, NoDamageIsPassedOverInAFileThatEndsAtAPause) {
               Json({{"could not decode", 1}}))
         << place;
   }
+}
+
+// Damage in the record of a filter can have it take more bytes than the
+// dictionary holds. libarchive waited for them without end.
+TEST(SurveyStreamTest, DamageInAFilterEnds) {
+  ASSERT_OK_AND_ASSIGN(std::string code, TestFile("code.bin"));
+  code.resize(66'000);
+  std::vector<RarredFile> members = {{.name = "code.bin", .contents = code}};
+  std::string good = Rar(members, 5, {"-m5", "-md128k"});
+  bool had_long_filter = false;
+  // The record is near the start of the first block.
+  for (size_t place = 200; place < 260; ++place) {
+    SCOPED_TRACE(place);
+    std::string damaged = good;
+    damaged[place] ^= 0x10;
+    ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({damaged}));
+    ASSERT_THAT(surveyed.blocks, SizeIs(1));
+    const Json &block = surveyed.blocks[0];
+    if (!Has(block, "reason") && !Has(block, "failed_members")) {
+      // Some bits have no use.
+      EXPECT_EQ(block["members"][0]["blake3"], Blake3Of(code));
+    }
+    had_long_filter |= absl::StrContains(block.dump(), "A filter needs more");
+  }
+  EXPECT_TRUE(had_long_filter);
 }
 
 // What rar puts at the end of each volume is not taken for the file's.

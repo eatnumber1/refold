@@ -6,10 +6,15 @@ load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-def _run(name, source, lib, defines = [], plants = []):
+def _run(name, source, lib, defines = [], plants = [], header = None):
+    """`header` is the planted one that the harness reads for the real one."""
+    if header:
+        defines = defines + ["PROVED_HEADER=\\\"%s/%s.h\\\"" %
+                             (native.package_name(), header)]
     cc_library(
         name = name + "_lib",
         srcs = [source],
+        hdrs = [header + ".h"] if header else [],
         local_defines = defines,
         deps = [
             ":harness",
@@ -39,6 +44,9 @@ def core_proof(
     reaches says nothing; and `NAME_plant_PLANT_canary_test` for each of
     `plants`, a break in `src` that crux has to find: its name, what the
     disproved check is named, the text, and what is put in its place.
+
+    If `src` is a header, `source` includes it as PROVED_HEADER where that is
+    defined.
     """
     _run(name, source, lib)
     verdict_test(
@@ -56,6 +64,16 @@ def core_proof(
             src = src,
             substitutions = {old: new},
         )
+        if src.endswith(".h"):
+            native.genrule(
+                name = run + "_header",
+                srcs = [":" + run + "_plant"],
+                outs = [run + ".h"],
+                cmd = "cp $< $@",
+            )
+            _run(run, source, lib, header = run)
+            verdict_test(run + "_canary_test", run, ["found", what])
+            continue
         cc_library(
             name = run + "_plant_lib",
             srcs = [":" + run + "_plant"],

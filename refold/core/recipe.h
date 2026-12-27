@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// How an object is made of others, as the store keeps it (DESIGN.md, "Objects
+// and recipes"). A recipe that is lost or damaged is an object lost, so its
+// bytes end in a hash of the rest.
+#ifndef REFOLD_CORE_RECIPE_H_
+#define REFOLD_CORE_RECIPE_H_
+
+#include <array>
+#include <compare>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/statusor.h"
+
+namespace refold {
+
+// The BLAKE3 of an object's bytes, which is its name.
+struct ObjectId {
+  std::array<uint8_t, 32> hash{};
+
+  std::string Hex() const;
+  // nullopt for anything but what Hex writes.
+  static std::optional<ObjectId> FromHex(std::string_view hex);
+
+  auto operator<=>(const ObjectId &) const = default;
+  template <typename H>
+  friend H AbslHashValue(H state, const ObjectId &id) {
+    return H::combine(std::move(state), id.hash);
+  }
+};
+
+struct Recipe {
+  ObjectId object;
+  uint64_t size = 0;
+  // The Function (refold/core/pieces.h) and what it is given.
+  std::string function;
+  uint32_t version = 0;
+  std::string parameters;
+  std::vector<ObjectId> inputs;
+
+  bool operator==(const Recipe &) const = default;
+};
+
+// Two equal recipes have the same bytes.
+std::string EncodeRecipe(const Recipe &recipe);
+
+// kDataLoss unless `bytes` are what EncodeRecipe wrote.
+absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes);
+
+}  // namespace refold
+
+#endif  // REFOLD_CORE_RECIPE_H_

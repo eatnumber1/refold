@@ -13,6 +13,7 @@ exports_files(
         "gate.cc",
         "join.cc",
         "pieces.cc",
+        "reach_step.h",
     ],
     visibility = ["//refold/core/proof:__pkg__"],
 )
@@ -62,6 +63,68 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "reach",
+    srcs = ["reach.cc"],
+    hdrs = ["reach.h"],
+    deps = [
+        ":reach_step",
+        ":recipe",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "reach_step",
+    hdrs = ["reach_step.h"],
+)
+
+cc_library(
+    name = "recipe",
+    srcs = ["recipe.cc"],
+    hdrs = ["recipe.h"],
+    deps = [
+        "//refold:hash",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_test(
+    name = "reach_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["reach_test.cc"],
+    deps = [
+        ":reach",
+        ":recipe",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "recipe_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["recipe_test.cc"],
+    deps = [
+        ":recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest_main",
     ],
 )
 

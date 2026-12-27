@@ -167,3 +167,30 @@ core_proof(
     ],
     source = "range_proof.cc",
 )
+
+core_proof(
+    name = "reach",
+    src = "//refold/core:reach_step.h",
+    lib = "//refold/core:reach_step",
+    plants = [
+        (
+            "the_target_passed_over",
+            "target",
+            "if (id == target) return true;",
+            "if (id == target) return false;",
+        ),
+        (
+            "a_new_object_not_looked_at",
+            "step",
+            "if (nodes.Add(id)) nodes.LookAtLater(id);",
+            "if (!nodes.Add(id)) nodes.LookAtLater(id);",
+        ),
+        (
+            "an_object_looked_at_again",
+            "once",
+            "if (nodes.Add(id)) nodes.LookAtLater(id);",
+            "nodes.Add(id); nodes.LookAtLater(id);",
+        ),
+    ],
+    source = "reach_proof.cc",
+)

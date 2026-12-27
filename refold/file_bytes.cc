@@ -90,7 +90,7 @@ class FileBytes : public Bytes {
   bool direct_;
 };
 
-absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+absl::StatusOr<std::shared_ptr<const Bytes>> MakeFileBytes(
     bedrock::FileDescriptor file, bool direct) {
   ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
   if (!S_ISREG(stat.st_mode)) {
@@ -115,12 +115,12 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
     file = bedrock::syscalls::openat(directory, path, kFlags);
   }
   RETURN_IF_ERROR(file.status());
-  return BytesOfFile(*std::move(file), direct);
+  return MakeFileBytes(*std::move(file), direct);
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
-    bedrock::FileDescriptor file) {
-  return BytesOfFile(std::move(file), /*direct=*/false);
+    bedrock::FileDescriptor file, ReadFrom from) {
+  return MakeFileBytes(std::move(file), from == ReadFrom::kDisk);
 }
 
 }  // namespace refold

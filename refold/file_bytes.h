@@ -26,9 +26,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(
     bedrock::DirFd directory, std::string_view path,
     ReadFrom from = ReadFrom::kAnywhere);
 
-// The same of a regular file that is open for reading, as kAnywhere.
+// The same of a regular file that is open for reading. For kDisk it was opened
+// with O_DIRECT.
 absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
-    bedrock::FileDescriptor file);
+    bedrock::FileDescriptor file, ReadFrom from = ReadFrom::kAnywhere);
 
 }  // namespace refold
 

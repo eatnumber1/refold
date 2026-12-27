@@ -659,6 +659,7 @@ cc_library(
         ":file_metadata",
         ":mounts",
         ":shared_extents",
+        ":tree_paths",
         "//refold/core:bytes",
         "//refold/core:manifest",
         "//refold/core:recipe",
@@ -671,6 +672,73 @@ cc_library(
         "@bedrock//bedrock:escape",
         "@bedrock//bedrock:proc_file",
         "@bedrock//bedrock:proc_status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "tree_paths",
+    srcs = ["tree_paths.cc"],
+    hdrs = ["tree_paths.h"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "file_flags",
+    hdrs = ["file_flags.h"],
+)
+
+cc_library(
+    name = "set_flags",
+    srcs = ["set_flags.cc"],
+    hdrs = ["set_flags.h"],
+    deps = [
+        ":file_flags",
+        "//refold/core:manifest",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "compare_trees",
+    srcs = ["compare_trees.cc"],
+    hdrs = ["compare_trees.h"],
+    deps = [
+        ":file_flags",
+        "//refold/core:manifest",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+    ],
+)
+
+cc_library(
+    name = "materialize",
+    srcs = ["materialize.cc"],
+    hdrs = ["materialize.h"],
+    deps = [
+        ":compare_trees",
+        ":directory",
+        ":file_bytes",
+        ":file_metadata",
+        ":record",
+        ":set_flags",
+        ":store",
+        ":tree_paths",
+        "//refold/core:bytes",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -743,7 +811,9 @@ cc_binary(
     deps = [
         ":file_bytes",
         ":functions",
+        ":compare_trees",
         ":ingest",
+        ":materialize",
         ":recompress",
         ":store",
         "//refold/core:bytes",
@@ -1897,6 +1967,46 @@ cc_test(
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "compare_trees_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["compare_trees_test.cc"],
+    deps = [
+        ":compare_trees",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "materialize_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["materialize_test.cc"],
+    deps = [
+        ":compare_trees",
+        ":functions",
+        ":ingest",
+        ":materialize",
+        ":store",
+        "//refold/core:manifest",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",

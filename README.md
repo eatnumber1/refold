@@ -256,7 +256,10 @@ libraries that no program uses yet:
 
 ## GameCube discs
 
-Libraries that no program uses yet:
+`refold recompress` stores a disc once, whether it is given as an image or as a GCZ
+(`refold/gamecube_plan.h`). A second form of a disc that the store has needs a few
+kilobytes more: the header, the table and the map, and 8 bytes for each block of a
+GCZ, before they are packed. Of that it uses:
 
 - `refold/gamecube_padding.h` makes the padding between a disc's files again. It
   looks random, but a known generator made it.
@@ -328,12 +331,16 @@ all of it back, and says every difference from what was recorded
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip or a rar archive. For a rar in volumes name one of
+`recompress` gets has to be a zip archive, a rar archive or a GameCube disc. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
-DIR has to be a store, and needs room for about three times what the archive unpacks
+Of those, `shared_size` counts what the archives and GameCube discs named before it
+on the same command line are made from too. A GameCube disc that no plan can be made
+for, such as a GCZ that is cut short, counts in `unplanned_discs` and is stored as it
+is.
+DIR has to be a store, and needs room for about three times what the file unpacks
 to:
 
 ```bash
@@ -341,7 +348,7 @@ bazel run //refold -- --store=DIR put FILE...
 bazel run //refold -- --store=DIR locate FILE...
 bazel run //refold -- --store=DIR [--archives=DIR,...] ingest TREE...
 bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
-bazel run //refold -- --store=DIR recompress SHEET|ZIP|RAR...
+bazel run //refold -- --store=DIR recompress SHEET|FILE...
 ```
 
 A program over the library may use no codec or format library itself:

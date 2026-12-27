@@ -10,6 +10,7 @@
 #include "bedrock/status.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
+#include "refold/gamecube_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/scratch.h"
@@ -35,6 +36,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       std::optional<ObjectPlan> rar,
       PlanRar(std::span(&content.bytes, 1), scratch, plan_inner, facts.rars));
   if (facts.rars.archives != rars) return rar;
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> disc,
+                   PlanGameCube(content.bytes, scratch, facts.gamecube));
+  if (disc.has_value()) return disc;
   return PlanZip(content.bytes, scratch, plan_inner, facts.zips);
 }
 

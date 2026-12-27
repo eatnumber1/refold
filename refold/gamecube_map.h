@@ -12,21 +12,21 @@
 namespace refold {
 
 // Stored maps have these numbers.
-enum class DiscPieceKind : uint8_t { kData = 0, kPadding = 1, kFill = 2 };
+enum class GameCubePieceKind : uint8_t { kData = 0, kPadding = 1, kFill = 2 };
 
 // A stretch of the image.
-struct DiscPiece {
+struct GameCubePiece {
   uint64_t begin = 0;
   uint64_t size = 0;
-  DiscPieceKind kind = DiscPieceKind::kData;
+  GameCubePieceKind kind = GameCubePieceKind::kData;
   // Of kData, where it is in the data; of kFill, the byte.
   uint64_t value = 0;
 };
 
 // Far more than any image has, so that no number below overflows.
-inline constexpr uint64_t kMaxDiscBytes = uint64_t{1} << 60;
+inline constexpr uint64_t kMaxGameCubeBytes = uint64_t{1} << 60;
 
-struct CodedDiscPiece {
+struct CodedGameCubePiece {
   uint64_t size_and_kind = 0;
   // Of kData, DistanceOf (refold/core/encoding.h) from `data_end`; of kFill,
   // the byte.
@@ -34,11 +34,13 @@ struct CodedDiscPiece {
 };
 
 // `data_end` is where the data piece before this one ends in the data.
-CodedDiscPiece CodeDiscPiece(const DiscPiece &piece, uint64_t data_end);
+CodedGameCubePiece CodeGameCubePiece(const GameCubePiece &piece,
+                                     uint64_t data_end);
 // The piece that begins at `begin`. Nothing if it is empty or too large, or its
 // kind is unknown.
-std::optional<DiscPiece> DecodeDiscPiece(CodedDiscPiece coded, uint64_t begin,
-                                         uint64_t data_end);
+std::optional<GameCubePiece> DecodeGameCubePiece(CodedGameCubePiece coded,
+                                                 uint64_t begin,
+                                                 uint64_t data_end);
 
 // Bytes that follow each other and are all padding, or all the same, or both.
 struct GapRun {

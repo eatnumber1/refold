@@ -46,7 +46,7 @@ enum Kind : uint32_t {
   kAboveMore = kAboveTwo + 6,
   kEndOfKinds = kAboveMore + 6,
 };
-static_assert(kEndOfKinds <= MixingCoder::kKinds);
+static_assert(kEndOfKinds <= H264Model::kKinds);
 
 // The type of a macroblock that is not there.
 constexpr int32_t kNoType = 63;

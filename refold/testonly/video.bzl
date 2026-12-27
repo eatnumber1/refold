@@ -6,7 +6,10 @@ load("//tools:run_in_directory.bzl", "run_in_directory")
 _X264 = "@x264"
 
 def h264_of(name, out, video, switches):
-    """An H.264 stream (Annex B) that x264 makes of a YUV4MPEG2 file."""
+    """An H.264 stream that x264 makes of a YUV4MPEG2 file.
+
+    By the extension of `out` it is alone (Annex B, .264) or in a container.
+    """
     path = "$(execpath %s)"
     run_in_directory(
         name = name,

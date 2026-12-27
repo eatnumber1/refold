@@ -202,6 +202,11 @@ void H264ParameterSets::Read(uint32_t unit_type,
   if (bits.ok() && number < 256) parameters_[number] = set;
 }
 
+void H264ParameterSets::Take(const H264ParameterSets &other) {
+  for (const auto &[id, set] : other.sequences_) sequences_[id] = set;
+  for (const auto &[id, set] : other.parameters_) parameters_[id] = set;
+}
+
 std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
     uint32_t unit_type, uint32_t reference,
     std::span<const uint8_t> payload) const {
@@ -216,7 +221,8 @@ std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
   bool is_b = header.type == H264SliceType::kB;
   bool is_i = header.type == H264SliceType::kI;
 
-  auto parameters = parameters_.find(bits.Unsigned());
+  header.picture_set = bits.Unsigned();
+  auto parameters = parameters_.find(header.picture_set);
   if (parameters == parameters_.end()) return std::nullopt;
   slice.parameters = parameters->second;
   const H264Parameters &set = slice.parameters;
@@ -229,7 +235,7 @@ std::optional<H264ParameterSets::Slice> H264ParameterSets::ReadSlice(
     return std::nullopt;
   }
 
-  bits.Bits(whole.frame_number_bits);
+  header.frame_number = bits.Bits(whole.frame_number_bits);
   if (whole.has_fields) {
     header.is_field = bits.Bit();
     if (header.is_field) bits.Bit();  // bottom_field_flag

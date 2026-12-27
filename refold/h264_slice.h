@@ -619,6 +619,19 @@ void H264Walk<In, Out>::Residual() {
 std::optional<size_t> CheckH264Slice(const H264ParameterSets::Slice &slice,
                                      std::span<const uint8_t> payload);
 
+struct H264SliceBeginning {
+  // False if no slice begins like this.
+  bool may_go_on = false;
+  // How many bytes it took to see.
+  size_t read = 0;
+};
+
+// Looks at the first bytes of a payload, which `slice` was read from. More have
+// to follow. Bytes that are no slice are mostly found out long before the end
+// that they seem to have.
+H264SliceBeginning LookAtH264Slice(const H264ParameterSets::Slice &slice,
+                                   std::span<const uint8_t> payload);
+
 }  // namespace refold
 
 #endif  // REFOLD_H264_SLICE_H_

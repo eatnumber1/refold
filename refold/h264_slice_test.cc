@@ -26,11 +26,13 @@
 namespace refold {
 namespace {
 
+using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::Each;
 using ::testing::Eq;
 using ::testing::Gt;
 using ::testing::IsSupersetOf;
+using ::testing::Le;
 using ::testing::Lt;
 using ::testing::Not;
 using ::testing::Optional;
@@ -307,6 +309,52 @@ TEST(H264SliceTest, RefusesASliceThatIsCut) {
         CheckH264Slice(*test.slice, std::span(test.payload).first(size)),
         Eq(std::nullopt));
   }
+}
+
+TEST(H264SliceTest, TheBeginningOfASliceMayGoOn) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("high"));
+  std::vector<TestSlice> slices = SlicesOf(stream);
+  TestSlice &test = slices.front();
+  size_t whole = test.payload.size();
+  for (size_t size = 0; size < whole; size += 7) {
+    H264SliceBeginning beginning =
+        LookAtH264Slice(*test.slice, std::span(test.payload).first(size));
+    EXPECT_TRUE(beginning.may_go_on);
+    EXPECT_THAT(beginning.read, Le(size));
+  }
+  // It has ended, so only zeros may come.
+  test.payload.resize(whole + 100);
+  H264SliceBeginning beginning = LookAtH264Slice(*test.slice, test.payload);
+  EXPECT_TRUE(beginning.may_go_on);
+  EXPECT_THAT(beginning.read, Eq(whole));
+  test.payload.back() = 1;
+  beginning = LookAtH264Slice(*test.slice, test.payload);
+  EXPECT_FALSE(beginning.may_go_on);
+  EXPECT_THAT(beginning.read, Eq(whole));
+}
+
+TEST(H264SliceTest, OtherBytesAreFoundOutEarly) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("high"));
+  std::vector<TestSlice> slices = SlicesOf(stream);
+  TestSlice &test = slices.front();
+  std::mt19937 random(1);
+  size_t start = (test.slice->header.data_bit + 7) / 8;
+  test.payload.resize(1'000'000);
+  for (int round = 0; round < 10; ++round) {
+    for (uint8_t &byte : std::span(test.payload).subspan(start)) {
+      byte = static_cast<uint8_t>(random());
+    }
+    H264SliceBeginning beginning = LookAtH264Slice(*test.slice, test.payload);
+    EXPECT_FALSE(beginning.may_go_on);
+    EXPECT_THAT(beginning.read, AllOf(Gt(start), Lt(200'000U)));
+  }
+}
+
+TEST(H264SliceTest, NoSliceOfAKindThatIsNotKnownMayGoOn) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("cavlc"));
+  std::vector<TestSlice> slices = SlicesOf(stream);
+  const TestSlice &test = slices.front();
+  EXPECT_FALSE(LookAtH264Slice(*test.slice, test.payload).may_go_on);
 }
 
 // Whatever a list says, it is refused, or the slice that comes of it says the

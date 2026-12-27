@@ -82,9 +82,13 @@ struct H264Parameters {
 enum class H264SliceType : uint8_t { kP, kB, kI };
 
 struct H264SliceHeader {
+  // The id of its picture parameter set.
+  uint32_t picture_set = 0;
   uint32_t first_macroblock = 0;
   H264SliceType type = H264SliceType::kI;
   bool is_field = false;
+  // frame_num: that of the slice before, one more, or 0 (7.4.3).
+  uint32_t frame_number = 0;
   // How many pictures each list has.
   std::array<uint32_t, 2> references = {0, 0};
   // Which of the four tables of contexts: 0 for I, else cabac_init_idc + 1.
@@ -101,6 +105,8 @@ class H264ParameterSets {
   // cannot be read takes the place of the one with its number, if that much of
   // it can be read, and no slice that needs it can be.
   void Read(uint32_t unit_type, std::span<const uint8_t> payload);
+  // Takes those of `other` too, in place of others with their ids.
+  void Take(const H264ParameterSets &other);
 
   struct Slice {
     H264Sequence sequence;

@@ -82,6 +82,8 @@ TEST(H264HeadersTest, ReadsScalingListsAndOrderDeltas) {
   EXPECT_TRUE(read->sequence.direct_8x8);
   EXPECT_FALSE(read->parameters.has_8x8);
   EXPECT_THAT(read->header.first_macroblock, Eq(120U));
+  EXPECT_THAT(read->header.picture_set, Eq(5U));
+  EXPECT_THAT(read->header.frame_number, Eq(33U));
   EXPECT_THAT(read->header.type, Eq(H264SliceType::kB));
   EXPECT_THAT(read->header.references, ElementsAre(2, 3));
   EXPECT_THAT(read->header.context_table, Eq(3U));

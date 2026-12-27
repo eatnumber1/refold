@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/container_plan.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "refold/cd_image_plan.h"
@@ -25,12 +28,16 @@ namespace {
 // bytes of the one above it again.
 constexpr int kMostDepth = 8;
 
+absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
+    int depth, std::span<const Content> volumes,
+    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts);
+
 absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
     int depth, const Content &content, const std::shared_ptr<Scratch> &scratch,
     ContainerFacts &facts) {
   if (depth > kMostDepth) return std::nullopt;
-  auto plan_inner = [&](const Content &inner) {
-    return PlanAtDepth(depth + 1, inner, scratch, facts);
+  auto plan_inner = [&](std::span<const Content> inner) {
+    return PlanAnyAtDepth(depth + 1, inner, scratch, facts);
   };
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> cd,
                    PlanCdImage(content.bytes, scratch, plan_inner, facts.cds));
@@ -50,6 +57,42 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   return PlanVideo(content.bytes, scratch, facts.videos);
 }
 
+absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
+    int depth, std::span<const Content> volumes,
+    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+  if (volumes.size() == 1) {
+    return PlanAtDepth(depth, volumes[0], scratch, facts);
+  }
+  if (depth > kMostDepth) return std::nullopt;
+  std::vector<std::shared_ptr<const Bytes>> bytes;
+  for (const Content &volume : volumes) bytes.push_back(volume.bytes);
+  ContainerFacts with_these = facts;
+  absl::StatusOr<std::optional<ObjectPlan>> plan = PlanRar(
+      bytes, scratch,
+      [&](std::span<const Content> inner) {
+        return PlanAnyAtDepth(depth + 1, inner, scratch, with_these);
+      },
+      with_these.rars);
+  // One is missing between two others.
+  if (absl::IsNotFound(plan.status())) return std::nullopt;
+  RETURN_IF_ERROR(plan.status());
+  if (!plan->has_value()) return std::nullopt;
+  // A member that goes over several stays packed when they are planned alone,
+  // and may be smaller so.
+  uint64_t alone_bytes = 0;
+  for (const Content &volume : volumes) {
+    ContainerFacts of_one;
+    ASSIGN_OR_RETURN(std::optional<ObjectPlan> alone,
+                     PlanAtDepth(depth, volume, scratch, of_one));
+    uint64_t size = volume.bytes->size();
+    alone_bytes +=
+        alone.has_value() ? std::min(alone->stored_bytes(), size) : size;
+  }
+  if ((*plan)->stored_bytes() >= alone_bytes) return std::nullopt;
+  facts = with_these;
+  return plan;
+}
+
 }  // namespace
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
@@ -61,8 +104,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
 absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
     std::span<const std::shared_ptr<const Bytes>> volumes,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
-  auto plan_inner = [&](const Content &inner) {
-    return PlanAtDepth(1, inner, scratch, facts);
+  auto plan_inner = [&](std::span<const Content> inner) {
+    return PlanAnyAtDepth(1, inner, scratch, facts);
   };
   return PlanRar(volumes, scratch, plan_inner, facts.rars);
 }

@@ -83,6 +83,10 @@ struct RarArchive {
   std::vector<uint64_t> header_ends;
 };
 
+// Whether it says that a file is no rar archive that can be read, and not that
+// reading failed.
+bool IsOfUnreadableRar(const absl::Status &status);
+
 // What is in `file` alone. kPermissionDenied if its headers are
 // encrypted, kInvalidArgument if it is not a rar archive.
 absl::StatusOr<RarArchive> ReadRarVolume(const Bytes &file);

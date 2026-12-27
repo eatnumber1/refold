@@ -29,8 +29,10 @@
 #include "refold/core/join.h"
 #include "refold/core/recipe.h"
 #include "refold/disc_forms.h"
+#include "refold/member_name.h"
 #include "refold/object_plan.h"
 #include "refold/planner.h"
+#include "refold/rar_archive.h"
 #include "refold/store.h"
 #include "refold/text_bytes.h"
 #include "refold/xz_blocks.h"
@@ -75,6 +77,8 @@ class ContentsPlanner {
   absl::Status PlanDiscs(ContainerPlanner plan_container);
   // Makes the sound of CDs a CHD of one track, or packs it if that is smaller.
   absl::Status PlanAudio();
+  // Plans the volumes of each rar archive together.
+  absl::Status PlanVolumes(ContainerPlanner plan_container);
   absl::Status PlanContainers(ContainerPlanner plan_container);
   // Packs what has no object yet, and joins it all.
   absl::StatusOr<ObjectId> Finish();
@@ -86,6 +90,8 @@ class ContentsPlanner {
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
                         ContainerPlanner plan_container);
+  absl::Status PlanVolumeSet(std::vector<size_t> set,
+                             ContainerPlanner plan_container);
   // Has one of the contents made from these pieces of its disc.
   absl::Status AddPieces(size_t index, std::span<const FormPiece> pieces,
                          const DiscObjects &objects);
@@ -225,12 +231,52 @@ absl::Status ContentsPlanner::PlanAudio() {
   return absl::OkStatus();
 }
 
+absl::Status ContentsPlanner::PlanVolumes(ContainerPlanner plan_container) {
+  absl::flat_hash_map<uint64_t, size_t> places;
+  std::vector<std::vector<size_t>> sets;
+  for (size_t i = 0; i < contents_.size(); ++i) {
+    uint64_t set = VolumeSet(contents_[i].name);
+    if (set == 0 || !stretches_[i].empty()) continue;
+    auto [place, is_new] = places.emplace(set, sets.size());
+    if (is_new) sets.emplace_back();
+    sets[place->second].push_back(i);
+  }
+  for (std::vector<size_t> &set : sets) {
+    if (set.size() == 1) continue;
+    RETURN_IF_ERROR(PlanVolumeSet(std::move(set), plan_container));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::PlanVolumeSet(std::vector<size_t> set,
+                                            ContainerPlanner plan_container) {
+  std::ranges::sort(set, {},
+                    [&](size_t i) { return VolumeNameKey(contents_[i].name); });
+  std::vector<const Bytes *> bytes;
+  for (size_t i : set) bytes.push_back(contents_[i].bytes.get());
+  absl::StatusOr<std::vector<size_t>> order = OrderOfRarVolumes(bytes);
+  // With one that cannot be read, each is planned alone.
+  if (IsOfUnreadableRar(order.status())) return absl::OkStatus();
+  RETURN_IF_ERROR(order.status());
+  std::vector<Content> volumes;
+  for (size_t place : *order) volumes.push_back(contents_[set[place]]);
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> inner, plan_container(volumes));
+  if (!inner.has_value()) return absl::OkStatus();
+  plan_.Add(*std::move(inner));
+  for (size_t i : set) {
+    ASSIGN_OR_RETURN(ObjectId id, IdOf(*contents_[i].bytes));
+    stretches_[i].push_back(
+        {.offset = 0, .size = contents_[i].bytes->size(), .object = id});
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ContentsPlanner::PlanContainers(ContainerPlanner plan_container) {
   for (size_t i = 0; i < contents_.size(); ++i) {
     uint64_t size = contents_[i].bytes->size();
     if (!stretches_[i].empty() || size == 0) continue;
     ASSIGN_OR_RETURN(std::optional<ObjectPlan> inner,
-                     plan_container(contents_[i]));
+                     plan_container(contents_.subspan(i, 1)));
     if (!inner.has_value() || inner->stored_bytes() >= size) continue;
     plan_.Add(*std::move(inner));
     ASSIGN_OR_RETURN(ObjectId id, IdOf(*contents_[i].bytes));
@@ -390,6 +436,7 @@ absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
   ContentsPlanner planner(plan, contents);
   RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
   RETURN_IF_ERROR(planner.PlanAudio());
+  RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
   return planner.Finish();
 }

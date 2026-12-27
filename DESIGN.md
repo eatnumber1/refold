@@ -799,7 +799,7 @@ and within a block like beside like, so that who reads the archive from
 front to back decodes each block once.
 
 **A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
-its volumes from one contents object. No free program packs as RAR does,
+its volumes from one contents object, inside another archive too. No free program packs as RAR does,
 so refold has its own record: which matches, codes, filters and models the
 packer chose, each foreseen as well as possible and written by an
 arithmetic coder. On 32 public archives of 203 MB it takes 2.4% of the

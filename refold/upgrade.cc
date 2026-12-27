@@ -305,17 +305,18 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
   ObjectPlan plan(scratch);
   Content content = {.name = "", .bytes = bytes};
   ContainerFacts facts;
-  RETURN_IF_ERROR(
-      PlanContents(plan, std::span(&content, 1), [&](const Content &inner) {
-        return PlanContainer(inner, scratch, facts);
-      }).status());
+  RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
+                               [&](std::span<const Content> inner) {
+                                 return PlanContainer(inner[0], scratch, facts);
+                               })
+                      .status());
   return plan;
 }
 
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 5, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 6, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

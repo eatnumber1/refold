@@ -154,7 +154,8 @@ absl::StatusOr<uint64_t> BytesRead() {
 
 TEST(MeasureBlockTest, ReadsEachPackedByteOnce) {
   // BCJ2 has four streams, two of them through LZMA decoders of their own.
-  for (std::string_view name : {"lzma2.7z", "bcj2.7z", "ppmd.7z", "long.7z"}) {
+  for (std::string_view name : {"lzma2.7z", "bcj2.7z", "ppmd.7z", "long.7z",
+                                "deflate.7z", "deflate64.7z"}) {
     ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile(name));
     ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
     ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);

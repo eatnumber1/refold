@@ -299,7 +299,7 @@ TEST(SurveyArchiveTest, SaysWhyAnArchiveWasNotMeasured) {
   ASSERT_OK_AND_ASSIGN(Surveyed header, Survey("encrypted_header.7z"));
   EXPECT_EQ(header.archive["reason"], "encrypted header");
   ASSERT_OK_AND_ASSIGN(Surveyed text, Survey("text.txt"));
-  EXPECT_EQ(text.archive["reason"], "not 7z");
+  EXPECT_EQ(text.archive["reason"], "not a 7z or zip archive");
 }
 
 TEST(SurveyArchiveTest, KnowsAFirstVolumeFromADamagedArchive) {

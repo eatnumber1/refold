@@ -105,9 +105,36 @@ void Summary::AddArchiveTo(Totals &totals, const Json &archive) {
   totals.with_attributes += NumberIn(archive, "with_attributes");
   if (NumberIn(archive, "duplicate_names") > 0) ++totals.with_duplicate_names;
   if (NumberIn(archive, "unsafe_names") > 0) ++totals.with_unsafe_names;
+  if (TextIn(archive, "format") != "zip") return;
+  ZipTotals &zip = totals.zip;
+  ++zip.archives;
+  if (Has(archive, "zip64")) ++zip.zip64;
+  if (NumberIn(archive, "comment_bytes") > 0) ++zip.with_comment;
+  ++zip.marks[TextIn(archive, "mark")];
 }
 
 void Summary::AddBlockTo(Totals &totals, const Json &block) {
+  if (auto streams = block.find("streams"); streams != block.end()) {
+    for (const Json &stream : *streams) AddBlockTo(totals, stream);
+    if (uint64_t blocks = NumberIn(block, "unmeasured_blocks"); blocks > 0) {
+      totals.failures["too many blocks inside"].second += blocks;
+    }
+    if (Has(block, "reason")) {
+      ++totals.failures[TextIn(block, "reason")].second;
+    }
+    return;
+  }
+  if (auto zip = block.find("zip"); zip != block.end()) {
+    if (zip->contains("local_header_matches") &&
+        !Has(*zip, "local_header_matches")) {
+      ++totals.zip.other_local_header;
+    }
+    for (const Json &id : zip->value("extra_fields", Json::array())) {
+      if (id.is_number_integer()) {
+        ++totals.zip.extra_fields[id.get<uint64_t>()];
+      }
+    }
+  }
   if (Has(block, "reason")) {
     std::string method = TextIn(block, "method");
     std::string reason = TextIn(block, "reason");
@@ -138,6 +165,9 @@ void Summary::AddBlockTo(Totals &totals, const Json &block) {
   method.longest_run =
       std::max(method.longest_run, NumberIn(block, "longest_run"));
   AddSettings(totals, block);
+  if (auto zlib = block.find("zlib"); zlib != block.end()) {
+    AddZlib(totals.zlib, *zlib, NumberIn(block, "packed"));
+  }
   for (auto &[spacing, by_spacing] : totals.spacings) {
     if (unpacked > spacing) continue;
     ++by_spacing.short_blocks.number;
@@ -173,6 +203,22 @@ void Summary::AddSettings(Totals &totals, const Json &block) {
     Count &count = totals.settings[setting];
     ++count.number;
     count.bytes += NumberIn(coder, "unpacked");
+  }
+}
+
+void Summary::AddZlib(ZlibTotals &zlib, const Json &match, uint64_t packed) {
+  auto add = [&](Count &count) {
+    ++count.number;
+    count.bytes += packed;
+  };
+  add(zlib.streams);
+  if (!Has(match, "settings")) return;
+  add(zlib.matched);
+  if (!Has(match, "complete")) ++zlib.in_part;
+  for (const Json &setting : match["settings"]) {
+    add(zlib.settings[absl::StrCat("level ", NumberIn(setting, "level"),
+                                   ", memLevel ",
+                                   NumberIn(setting, "memory"))]);
   }
 }
 
@@ -264,10 +310,11 @@ void Summary::AddMember(Totals &totals, const Json &member) {
 }
 
 std::string Summary::Markdown() const {
-  std::string out = absl::StrCat("# 7z survey\n\n", MarkdownOf(given_));
+  std::string out =
+      absl::StrCat("# Survey of archives\n\n", MarkdownOf(given_));
   if (nested_.archives > 0) {
     absl::StrAppend(&out,
-                    "\n# 7z archives inside them, however deep\n\n"
+                    "\n# Archives inside them, however deep\n\n"
                     "The tables above count each as one member.\n\n",
                     MarkdownOf(nested_));
   }
@@ -348,7 +395,8 @@ std::string Summary::MarkdownOf(const Totals &totals) {
   absl::StrAppend(
       &out,
       "\n## Index size\n\n"
-      "Of the LZMA and LZMA2 streams in blocks longer than the spacing. The\n"
+      "Of the LZMA, LZMA2 and Deflate streams in blocks longer than the "
+      "spacing. The\n"
       "index is the needed bytes, the table of their ranges and the decoder\n"
       "states. zstd, at its default level, takes the needed bytes and the\n"
       "table of each checkpoint, where they fit in the memory that is kept\n"
@@ -420,7 +468,52 @@ std::string Summary::MarkdownOf(const Totals &totals) {
     absl::StrAppend(&out, Row(type.first, type.second, count.number,
                               Mebibytes(count.bytes)));
   }
-  absl::StrAppend(&out, CdMarkdown(totals.cd));
+  absl::StrAppend(&out, CdMarkdown(totals.cd), ZipMarkdown(totals.zip),
+                  ZlibMarkdown(totals.zlib));
+  return out;
+}
+
+std::string Summary::ZipMarkdown(const ZipTotals &zip) {
+  if (zip.archives == 0) return "";
+  std::string out = absl::StrCat(
+      "\n## Zip archives\n\n"
+      "Each of their members is a block above, if it is not empty.\n\n",
+      Head("what", "number"), Row("archives", zip.archives),
+      Row("with zip64 records", zip.zip64),
+      Row("with a comment", zip.with_comment),
+      Row("members whose two headers differ", zip.other_local_header));
+  absl::StrAppend(&out, "\n", Head("made as", "archives"));
+  for (const auto &[mark, count] : zip.marks) {
+    absl::StrAppend(&out, Row(mark, count));
+  }
+  absl::StrAppend(&out, "\n", Head("extra field", "members"));
+  for (const auto &[id, count] : zip.extra_fields) {
+    absl::StrAppend(&out, Row(absl::StrFormat("0x%04x", id), count));
+  }
+  return out;
+}
+
+std::string Summary::ZlibMarkdown(const ZlibTotals &zlib) {
+  if (zlib.streams.number == 0) return "";
+  std::string out = absl::StrCat(
+      "\n## Deflate streams that zlib makes again\n\n"
+      "Bit for bit, from what they unpack to. Only the first 64 MiB of that\n"
+      "are compared. A stream may come out the same from several settings.\n\n",
+      Head("settings", "streams", "of streams", "packed MiB",
+           "of packed bytes"));
+  auto add = [&](std::string_view name, const Count &count) {
+    absl::StrAppend(
+        &out,
+        Row(name, count.number, Percent(count.number, zlib.streams.number),
+            Mebibytes(count.bytes), Percent(count.bytes, zlib.streams.bytes)));
+  };
+  add("all streams", zlib.streams);
+  add("any", zlib.matched);
+  for (const auto &[settings, count] : zlib.settings) add(settings, count);
+  if (zlib.in_part > 0) {
+    absl::StrAppend(&out, "\n", zlib.in_part,
+                    " of the streams are longer than what was compared.\n");
+  }
   return out;
 }
 

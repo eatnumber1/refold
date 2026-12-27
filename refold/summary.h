@@ -24,7 +24,7 @@ class Summary {
   // An archive that was given, not one inside another; null for one that is
   // not finished.
   void AddArchive(const Json &archive);
-  // A block of such an archive.
+  // A block of such an archive, or a group of the members of a zip archive.
   void AddBlock(const Json &block);
 
   // Whether anything was not measured, or not finished.
@@ -87,6 +87,25 @@ class Summary {
     // By kind: all, and those that can be rebuilt.
     absl::btree_map<std::string_view, std::pair<uint64_t, uint64_t>> sectors;
   };
+  struct ZipTotals {
+    uint64_t archives = 0;
+    uint64_t zip64 = 0;
+    uint64_t with_comment = 0;
+    absl::btree_map<std::string, uint64_t> marks;
+    // Members whose two headers do not say the same.
+    uint64_t other_local_header = 0;
+    // Archives' members with each kind of extra field.
+    absl::btree_map<uint64_t, uint64_t> extra_fields;
+  };
+  // Deflate streams that zlib made again, or could not.
+  struct ZlibTotals {
+    Count streams;
+    Count matched;
+    // Of those matched: not compared to their ends.
+    uint64_t in_part = 0;
+    // By the settings: those that each of them matched.
+    absl::btree_map<std::string, Count> settings;
+  };
   // The archives that were given, or those inside others.
   struct Totals {
     uint64_t archives = 0;
@@ -117,6 +136,8 @@ class Summary {
     // By kind and type.
     absl::btree_map<std::pair<std::string, std::string>, Count> types;
     CdTotals cd;
+    ZipTotals zip;
+    ZlibTotals zlib;
   };
 
   static void AddArchiveTo(Totals &totals, const Json &archive);
@@ -128,6 +149,9 @@ class Summary {
   static void CountMembers(Totals &totals, const Json &type, uint64_t size_bits,
                            Count members);
   static void AddCdImage(Totals &totals, const Json &image);
+  static void AddZlib(ZlibTotals &zlib, const Json &match, uint64_t packed);
+  static std::string ZipMarkdown(const ZipTotals &zip);
+  static std::string ZlibMarkdown(const ZlibTotals &zlib);
   static std::string CdMarkdown(const CdTotals &cd);
   static std::string MarkdownOf(const Totals &totals);
 

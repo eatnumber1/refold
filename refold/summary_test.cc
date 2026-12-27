@@ -90,6 +90,43 @@ TEST(SummaryTest, SaysWhatWasNotMeasuredWithoutNames) {
   EXPECT_FALSE(summary.is_complete());
 }
 
+TEST(SummaryTest, AddsUpTheMembersOfZipArchives) {
+  Summary summary(std::vector<uint64_t>{kMebi});
+  summary.AddArchive({{"format", "zip"},
+                      {"zip64", true},
+                      {"mark", "TorrentZip"},
+                      {"comment_bytes", 22}});
+  Json one = Block("Deflate", 4 * kMebi);
+  one["zip"] = {{"extra_fields", {1, 0x5455}}, {"local_header_matches", true}};
+  one["zlib"] = {{"settings", {{{"level", 9}, {"memory", 8}}}},
+                 {"complete", false}};
+  Json other = Block("Deflate", kMebi);
+  other["packed"] = 3 * kMebi;
+  other["zip"] = {{"extra_fields", {0x5455}}, {"local_header_matches", false}};
+  other["zlib"] = {{"settings", Json::array()}, {"complete", true}};
+  Json encrypted = {{"method", "Deflate"}, {"reason", "encrypted"}};
+  summary.AddBlock({{"streams", {one, other, encrypted}}});
+  std::string text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("1 archives, 2 blocks measured"));
+  EXPECT_THAT(text, HasSubstr("| encrypted (Deflate) | 0 | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| with zip64 records | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| with a comment | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| members whose two headers differ | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| TorrentZip | 1 |\n"));
+  EXPECT_THAT(text, HasSubstr("| 0x0001 | 1 |\n| 0x5455 | 2 |\n"));
+  EXPECT_THAT(text, HasSubstr("| all streams | 2 | 100.00% | 4.0 | 100.00% |\n"
+                              "| any | 1 | 50.00% | 1.0 | 25.00% |\n"
+                              "| level 9, memLevel 8 | 1 | 50.00% | 1.0 | "
+                              "25.00% |\n\n1 of the streams"));
+  // What a group as a whole lacks.
+  summary.AddBlock({{"streams", Json::array()},
+                    {"unmeasured_blocks", 7},
+                    {"reason", "input or output"}});
+  text = summary.Markdown();
+  EXPECT_THAT(text, HasSubstr("| too many blocks inside | 0 | 7 |\n"));
+  EXPECT_THAT(text, HasSubstr("| input or output | 0 | 1 |\n"));
+}
+
 TEST(SummaryTest, CountsMembersAndTheArchivesAmongThem) {
   Summary summary(std::vector<uint64_t>{kMebi});
   summary.AddArchive({{"files", 2}});
@@ -107,7 +144,7 @@ TEST(SummaryTest, CountsMembersAndTheArchivesAmongThem) {
   EXPECT_THAT(text, HasSubstr("| 1 MiB | 1 | 1.0 |\n"));
   EXPECT_THAT(text, HasSubstr("| 4 MiB | 1 | 1.0 |\n"));
   EXPECT_THAT(text, HasSubstr("| archive | 7z | 1 | 1.0 |\n"));
-  size_t nested = text.find("# 7z archives inside them");
+  size_t nested = text.find("# Archives inside them");
   ASSERT_NE(nested, std::string::npos);
   EXPECT_THAT(text.substr(0, nested), Not(HasSubstr("| PPMD |")));
   EXPECT_THAT(text.substr(nested), HasSubstr("| PPMD | 1 |"));

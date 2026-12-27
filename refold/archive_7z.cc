@@ -25,6 +25,7 @@
 #include "bedrock/syscalls.h"
 #include "lzma_sdk/7z.h"
 #include "lzma_sdk/7zTypes.h"
+#include "refold/member_name.h"
 #include "refold/sdk.h"
 
 namespace refold {
@@ -98,16 +99,6 @@ std::u16string NameOf(const CSzArEx &archive, size_t index) {
   SzArEx_GetFileNameUtf16(&archive, index, units.data());
   units.pop_back();
   return std::u16string(units.begin(), units.end());
-}
-
-std::string NameEnd(std::u16string_view name) {
-  constexpr size_t kLength = 4;
-  name.remove_prefix(name.size() - std::min(name.size(), kLength));
-  std::string end;
-  for (char16_t unit : name) {
-    end.push_back(unit < 0x80 ? static_cast<char>(unit) : '?');
-  }
-  return end;
 }
 
 std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
@@ -203,19 +194,6 @@ uint64_t CountBits(const Byte *bits, UInt32 count) {
     if ((bytes[i / 8] & (0x80U >> (i % 8))) != 0) ++set;
   }
   return set;
-}
-
-bool IsUnsafeName(std::u16string_view name) {
-  if (name.starts_with(u'/')) return true;
-  for (char16_t unit : name) {
-    if (unit < 0x20 || unit == u'\\' || unit == u':') return true;
-  }
-  while (true) {
-    size_t slash = name.find(u'/');
-    if (name.substr(0, slash) == u"..") return true;
-    if (slash == std::u16string_view::npos) return false;
-    name.remove_prefix(slash + 1);
-  }
 }
 
 ArchiveFacts FactsOf(const CSzArEx &archive) {

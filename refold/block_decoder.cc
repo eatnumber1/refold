@@ -29,6 +29,7 @@
 #include "lzma_sdk/Ppmd7.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 #include "refold/sdk.h"
 
@@ -310,6 +311,13 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
     return LzmaSource::Create(*format, coder.props, coder.unpacked_size,
                               std::move(inputs[0]));
   }
+  if (coder.method == Method::kDeflate) {
+    return OpenWithZlib(std::move(inputs[0]));
+  }
+  if (coder.method == Method::kDeflate64) {
+    return std::make_unique<DeflateSource>(
+        DeflateFormat::kDeflate64, coder.unpacked_size, std::move(inputs[0]));
+  }
   ASSIGN_OR_RETURN(Filter filter, FilterOf(coder));
   return std::make_unique<FilterSource>(std::move(filter),
                                         std::move(inputs[0]));
@@ -387,6 +395,12 @@ std::optional<LzmaFormat> LzmaFormatOf(const Coder &coder) {
   return std::nullopt;
 }
 
+std::optional<DeflateFormat> DeflateFormatOf(const Coder &coder) {
+  if (coder.method == Method::kDeflate) return DeflateFormat::kDeflate;
+  if (coder.method == Method::kDeflate64) return DeflateFormat::kDeflate64;
+  return std::nullopt;
+}
+
 absl::StatusOr<uint64_t> DecoderMemory(const Block &block) {
   uint64_t memory = 0;
   for (const Coder &coder : block.coders) {
@@ -394,6 +408,9 @@ absl::StatusOr<uint64_t> DecoderMemory(const Block &block) {
       ASSIGN_OR_RETURN(uint64_t dictionary,
                        LzmaDictionarySize(*format, coder.props));
       memory += std::min(dictionary, coder.unpacked_size);
+    }
+    if (std::optional<DeflateFormat> format = DeflateFormatOf(coder)) {
+      memory += DeflateWindow(*format);
     }
     if (coder.method == Method::kPpmd) {
       ASSIGN_OR_RETURN(PpmdProps props, ParsePpmdProps(coder.props));

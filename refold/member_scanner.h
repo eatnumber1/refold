@@ -32,7 +32,7 @@ struct MemberReport {
   std::optional<uint32_t> crc32;
   std::string blake3;
   ContentType type;
-  // A copy of a member that is a 7z archive, or why there is none.
+  // A copy of a member that is a 7z or zip archive, or why there is none.
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> archive;
   // Of a member that MayBeRawCdImage.
   std::optional<absl::StatusOr<CdImageCounts>> cd_image;

@@ -4,10 +4,66 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 package(default_visibility = ["//visibility:private"])
 
 cc_library(
+    name = "member_name",
+    srcs = ["member_name.cc"],
+    hdrs = ["member_name.h"],
+)
+
+cc_library(
+    name = "zip_archive",
+    srcs = ["zip_archive.cc"],
+    hdrs = ["zip_archive.h"],
+    deps = [
+        ":archive_7z",
+        ":byte_source",
+        ":member_name",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/hash",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "deflate_source",
+    srcs = ["deflate_source.cc"],
+    hdrs = ["deflate_source.h"],
+    deps = [
+        ":byte_source",
+        ":checkpoint_meter",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@zlib",
+    ],
+)
+
+cc_library(
+    name = "zlib_matcher",
+    srcs = ["zlib_matcher.cc"],
+    hdrs = ["zlib_matcher.h"],
+    deps = [
+        ":byte_source",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@zlib",
+    ],
+)
+
+cc_library(
     name = "archive_7z",
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
     deps = [
+        ":member_name",
         "@absl//absl/hash",
         ":sdk",
         "@absl//absl/algorithm:container",
@@ -46,6 +102,7 @@ cc_library(
     srcs = ["block_decoder.cc"],
     hdrs = ["block_decoder.h"],
     deps = [
+        ":deflate_source",
         ":archive_7z",
         ":byte_source",
         ":lzma_source",
@@ -218,6 +275,8 @@ cc_library(
     srcs = ["measure.cc"],
     hdrs = ["measure.h"],
     deps = [
+        ":deflate_source",
+        ":zlib_matcher",
         ":archive_7z",
         ":block_decoder",
         ":byte_source",
@@ -273,6 +332,7 @@ cc_library(
     name = "sdk",
     srcs = ["sdk.cc"],
     hdrs = ["sdk.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "@absl//absl/base:nullability",
         "@absl//absl/status",
@@ -354,6 +414,9 @@ cc_library(
     srcs = ["survey.cc"],
     hdrs = ["survey.h"],
     deps = [
+        ":content_type",
+        ":zip_archive",
+        ":zlib_matcher",
         ":cd_image_scanner",
         ":archive_7z",
         ":block_decoder",
@@ -846,6 +909,98 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "deflate_source_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["deflate_source_test.cc"],
+    deps = [
+        ":deflate_source",
+        ":checkpoint_meter",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@absl//absl/types:span",
+        ":byte_source",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+        "@zlib",
+    ],
+)
+
+cc_test(
+    name = "zlib_matcher_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["zlib_matcher_test.cc"],
+    deps = [
+        ":zlib_matcher",
+        ":byte_source",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@googletest//:gtest_main",
+        "@zlib",
+    ],
+)
+
+cc_test(
+    name = "zip_archive_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["zip_archive_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":zip_archive",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "survey_zip_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["survey_zip_test.cc"],
+    deps = [
+        ":measure",
+        ":member_scanner",
+        ":memory_budget",
+        ":survey",
+        "@bedrock//bedrock:termination_signals",
+        "@bedrock//bedrock/testonly:files",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@googletest//:gtest_main",
     ],
 )

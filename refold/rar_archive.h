@@ -17,6 +17,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -41,9 +42,10 @@ struct RarMember {
   bool split_after = false;
   // A symbolic link, whose contents are its target. Not known of RAR 5.
   bool link = false;
-  // Where its packed bytes are.
+  // Where its packed bytes are, and the header before them.
   struct Part {
     size_t volume = 0;
+    uint64_t header = 0;
     uint64_t offset = 0;
     uint64_t size = 0;
   };
@@ -77,19 +79,28 @@ struct RarArchive {
     size_t member = 0;
   };
   std::vector<Run> runs = {Run()};
+  // One for each volume: where the archive's own header ends.
+  std::vector<uint64_t> header_ends;
 };
 
 // What is in `file` alone. kPermissionDenied if its headers are
 // encrypted, kInvalidArgument if it is not a rar archive.
+absl::StatusOr<RarArchive> ReadRarVolume(const Bytes &file);
 absl::StatusOr<RarArchive> ReadRarVolume(const bedrock::FileDescriptor &file);
 
 // The archive that the volumes, in their order, make together. A volume that
 // does not follow the one before it is kDataLoss, or kNotFound if one is
-// missing between them.
+// missing between them. The first may be a later one of the archive.
+absl::StatusOr<RarArchive> ReadRarArchive(
+    std::span<const Bytes *absl_nonnull const> volumes);
 absl::StatusOr<RarArchive> ReadRarArchive(
     std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes);
 
-// Brings the volumes of one archive into their order, as far as they tell it.
+// The order of the volumes of one archive, as far as they tell it, by their
+// indexes.
+absl::StatusOr<std::vector<size_t>> OrderOfRarVolumes(
+    std::span<const Bytes *absl_nonnull const> volumes);
+// Brings them into it.
 absl::Status OrderRarVolumes(
     std::vector<const bedrock::FileDescriptor *absl_nonnull> &volumes);
 

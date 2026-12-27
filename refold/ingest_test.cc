@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/status/status.h"
@@ -33,6 +35,7 @@
 #include "refold/functions.h"
 #include "refold/sdk.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/test_archives.h"
 
@@ -46,6 +49,7 @@ using ::testing::ElementsAre;
 using ::testing::EndsWith;
 using ::testing::Field;
 using ::testing::IsEmpty;
+using ::testing::SizeIs;
 
 class IngestTest : public testing::Test {
  protected:
@@ -130,6 +134,31 @@ TEST_F(IngestTest, MakesFilesFromTheArchivesThatHaveThem) {
   EXPECT_EQ(IsStored(Text("lzma.7z")), false);
   EXPECT_EQ(IsStored("edited after it was unpacked"), true);
   EXPECT_EQ(IsStored(Text("arm.7z")), std::nullopt);
+}
+
+TEST_F(IngestTest, NeedsEachVolumeThatHasSomeOfAFile) {
+  std::string content(2500, 'x');
+  FakeRar rar = {.format = 4,
+                 .members = {{.name = "a", .contents = content},
+                             {.name = "b", .contents = std::string(900, 'b')}}};
+  std::vector<std::string> volumes = rar.Volumes(1000);
+  ASSERT_THAT(volumes, SizeIs(4));
+  for (size_t i = 0; i < volumes.size(); ++i) {
+    // As old versions call them.
+    Write(i == 0 ? "archives/a.rar" : absl::StrCat("archives/a.r0", i - 1),
+          volumes[i]);
+  }
+  Write("tree/a/video", content);
+  ASSERT_OK_AND_ASSIGN(IngestedTree tree, Ingest());
+  EXPECT_THAT(tree.loose, IsEmpty());
+  auto needed = [](std::string_view name, bool is_needed) {
+    return AllOf(Field(&SearchedArchive::path, EndsWith(name)),
+                 Field(&SearchedArchive::is_needed, is_needed));
+  };
+  EXPECT_THAT(tree.archives,
+              ElementsAre(needed("a.r00", true), needed("a.r01", true),
+                          needed("a.r02", false), needed("a.rar", true)));
+  EXPECT_EQ(IsStored(content), false);
 }
 
 TEST_F(IngestTest, TheTreeMayHaveTheArchiveItself) {

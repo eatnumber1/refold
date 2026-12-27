@@ -289,7 +289,7 @@ each, and `refold/ingest.h` has the store take its contents and its manifest. Th
 tree stays as it is. What cannot be read whole, or changes meanwhile, is an error
 that names the file.
 
-With `--archives`, a file that a 7z or a zip archive has is made from that archive
+With `--archives`, a file that a 7z, a zip or a rar archive has is made from that archive
 and not stored itself. The archive stays where it is, so it has to be kept: the
 store has its path, its size, its time and its hash (`refold/core/place.h`), and
 `explain` shows the path. After it was moved, `locate` tells the store where it is
@@ -298,7 +298,8 @@ at once, so that nothing is lost with the tree. What the store already makes
 without such a file is not made to need one. The command names each file that has
 to stay. `refold/archive_index.h`
 unpacks all archives, and those in them, and finds files by their hashes, whatever
-they are called. The command lists each archive with what in it cannot be read, and
+they are called. The volumes of a rar archive are known by their names and are
+each listed. The command lists each archive with what in it cannot be read, and
 each file that no archive has. A read of a file in a solid block unpacks all that
 lies before it in the block, into a file without a name in the store's directory:
 that file system has to have `O_TMPFILE`, and room for the block.

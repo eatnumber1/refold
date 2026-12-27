@@ -1235,7 +1235,7 @@ Building views:
   mapped, files no archive reproduces with the reason for each, sources
   failing their own test. Never modifies the tree. Until views have names it is
   `--archives=DIR,... ingest TREE`, which prints the manifest's id. It pairs
-  nothing: it unpacks every 7z and zip archive and finds the files by their
+  nothing: it unpacks every 7z, zip and rar archive and finds the files by their
   hashes. An archive that it needs is located where it is, or copied into the
   store if the tree has it too. What the store has without a located file is not
   made to need one.

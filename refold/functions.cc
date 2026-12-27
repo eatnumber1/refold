@@ -41,8 +41,9 @@ std::shared_ptr<const Function> JoinFunction() {
 }
 
 Functions AllFunctions(const std::string &scratch) {
-  return {JoinFunction(), ChdImageFunction(), SubchannelFunction(),
-          SliceFunction(), UnpackFunction(scratch)};
+  return {JoinFunction(),         ChdImageFunction(),      SubchannelFunction(),
+          SliceFunction(),        UnpackFunction(scratch), GatherFunction(),
+          UnrarFunction(scratch), Unrar4Function(scratch)};
 }
 
 }  // namespace refold

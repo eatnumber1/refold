@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/archive_functions.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -24,6 +26,9 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/rar_archive.h"
+#include "refold/testonly/fake_rar.h"
+#include "refold/testonly/rar3_files.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -59,6 +64,123 @@ TEST(SliceFunctionTest, IsAStretchOfItsInput) {
   EXPECT_THAT(
       slice->Open(absl::StrCat(SliceParameters(0, 0), "a"), {InMemory("")}),
       StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(GatherFunctionTest, IsStretchesOfItsInputs) {
+  std::shared_ptr<const Function> gather = GatherFunction();
+  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory("abcdefg"),
+                                                      InMemory("0123")};
+  const std::array kParts = {GatheredPart{0, 5, 2}, GatheredPart{1, 0, 4},
+                             GatheredPart{0, 1, 1}};
+  std::string parameters = GatherParameters(kParts);
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       gather->Open(parameters, inputs));
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("fg0123b"));
+  EXPECT_THAT(gather->Open(parameters, {inputs[0]}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(gather->Open(absl::StrCat(parameters, "a"), inputs),
+              StatusIs(absl::StatusCode::kDataLoss));
+  const std::array kBeyond = {GatheredPart{1, 3, 2}};
+  EXPECT_THAT(gather->Open(GatherParameters(kBeyond), inputs),
+              StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(UnrarFunctionTest, BeginsAtAMember) {
+  // The second member, stored: the function takes any.
+  FakeRar rar = {.members = {{.name = "a", .contents = "first"},
+                             {.name = "b", .contents = "second"},
+                             {.name = "c", .contents = "third"}}};
+  std::shared_ptr<const Bytes> file = InMemory(rar.Bytes());
+  ASSERT_OK_AND_ASSIGN(RarArchive archive, ReadRarVolume(*file));
+  uint64_t end = archive.header_ends.at(0);
+  uint64_t member = archive.members.at(1).parts.at(0).header;
+  std::shared_ptr<const Function> unrar = UnrarFunction(testing::TempDir());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       unrar->Open(UnrarParameters(9, end, member), {file}));
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("secondthi"));
+  // More than there is.
+  ASSERT_OK_AND_ASSIGN(bytes,
+                       unrar->Open(UnrarParameters(12, end, member), {file}));
+  EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kDataLoss));
+  std::string parameters = UnrarParameters(9, end, member);
+  for (const std::string &damaged :
+       {std::string(), absl::StrCat(parameters, "a"),
+        UnrarParameters(9, end, file->size() + 1)}) {
+    EXPECT_THAT(unrar->Open(damaged, {file}),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
+  EXPECT_THAT(unrar->Open(parameters, {}),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(Unrar4FunctionTest, PassesOverMembersWithoutContents) {
+  constexpr uint32_t kArchives = 8;
+  for (uint32_t seed = 0; seed < kArchives; ++seed) {
+    std::string volume;
+    std::string contents;
+    std::vector<PackedRarMember> members;
+    for (const Rar3File &file : RandomRar3Files(seed)) {
+      if (file.contents.empty()) continue;
+      members.push_back(
+          {.size = file.contents.size(),
+           .is_stored = false,
+           .solid = file.solid,
+           .parts = {{.offset = volume.size(), .size = file.packed.size()}}});
+      // Between two that may belong together.
+      members.push_back(
+          {.size = 0, .is_stored = false, .solid = true, .parts = {}});
+      volume += file.packed;
+      contents += file.contents;
+    }
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                         Unrar4Function(testing::TempDir())
+                             ->Open(Unrar4Parameters(contents.size(), members),
+                                    {InMemory(volume)}));
+    ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*bytes));
+    EXPECT_TRUE(made == contents) << seed;
+  }
+}
+
+TEST(Unrar4FunctionTest, SurvivesAnyDamagedByteOfItsParameters) {
+  std::vector<Rar3File> files = RandomRar3Files(1);
+  std::string volume;
+  std::string contents;
+  std::vector<PackedRarMember> members;
+  for (const Rar3File &file : files) {
+    members.push_back(
+        {.size = file.contents.size(),
+         .is_stored = false,
+         .solid = file.solid,
+         .parts = {{.offset = volume.size(), .size = file.packed.size()}}});
+    volume += file.packed;
+    contents += file.contents;
+  }
+  members.push_back({.size = 3,
+                     .is_stored = true,
+                     .parts = {{.offset = volume.size(), .size = 1},
+                               {.offset = volume.size() + 1, .size = 2}}});
+  volume += "end";
+  contents += "end";
+  std::shared_ptr<const Function> unrar = Unrar4Function(testing::TempDir());
+  std::string parameters = Unrar4Parameters(contents.size(), members);
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       unrar->Open(parameters, {InMemory(volume)}));
+  ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*bytes));
+  EXPECT_TRUE(made == contents);
+  for (size_t i = 0; i < parameters.size(); ++i) {
+    std::string damaged = parameters;
+    damaged[i] ^= 1;
+    absl::StatusOr<std::shared_ptr<const Bytes>> other =
+        unrar->Open(damaged, {InMemory(volume)});
+    // Any answer will do, whatever the size that it says.
+    if (other.ok() && (*other)->size() >= 1000) {
+      ReadText(**other, 0, 1000).IgnoreError();
+    }
+  }
+  EXPECT_THAT(unrar->Open(parameters, {}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(unrar->Open(absl::StrCat(parameters, "a"), {InMemory(volume)}),
+              StatusIs(absl::StatusCode::kDataLoss));
 }
 
 struct MethodCase {

@@ -40,6 +40,8 @@ cc_library(
     srcs = ["rar_archive.cc"],
     hdrs = ["rar_archive.h"],
     deps = [
+        ":file_bytes",
+        "//refold/core:bytes",
         "@absl//absl/base:nullability",
         ":archive_7z",
         ":byte_source",
@@ -608,6 +610,13 @@ cc_library(
     srcs = ["archive_functions.cc"],
     hdrs = ["archive_functions.h"],
     deps = [
+        ":rar3_decoder",
+        ":stream_reader",
+        ":byte_source",
+        ":libarchive_reader",
+        "//refold/core:join",
+        "@absl//absl/base:nullability",
+        "@bedrock//bedrock:termination_signals",
         ":archive_7z",
         ":block_decoder",
         ":spool",
@@ -816,6 +825,11 @@ cc_library(
     srcs = ["archive_index.cc"],
     hdrs = ["archive_index.h"],
     deps = [
+        ":member_name",
+        ":rar_archive",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@bedrock//bedrock:span_of",
         "@absl//absl/functional:function_ref",
         ":archive_7z",
         ":archive_functions",
@@ -2290,6 +2304,9 @@ cc_test(
     timeout = "short",
     srcs = ["archive_functions_test.cc"],
     deps = [
+        "//refold/testonly:rar3_files",
+        ":rar_archive",
+        "//refold/testonly:fake_rar",
         ":archive_functions",
         ":archive_7z",
         ":file_bytes",
@@ -2315,6 +2332,10 @@ cc_test(
     timeout = "short",
     srcs = ["archive_index_test.cc"],
     deps = [
+        "//refold/testonly:rar3_encoder",
+        "//refold/testonly:rar3_files",
+        ":rar_archive",
+        "//refold/testonly:fake_rar",
         ":sdk",
         "@bedrock//bedrock:span_of",
         ":archive_7z",
@@ -2346,6 +2367,7 @@ cc_test(
     timeout = "short",
     srcs = ["ingest_test.cc"],
     deps = [
+        "//refold/testonly:fake_rar",
         ":archive_7z",
         ":ingest",
         ":sdk",

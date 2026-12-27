@@ -5,9 +5,16 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <span>
 #include <utility>
 #include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 
 namespace refold {
 namespace {
@@ -47,14 +54,37 @@ IndexSize &IndexSize::operator+=(const IndexSize &other) {
   return *this;
 }
 
+absl::StatusOr<CheckpointMeter> CheckpointMeter::Create(
+    uint64_t spacing, uint64_t window, uint64_t size,
+    CheckpointCallback on_checkpoint) {
+  window = std::min(window, size);
+  size_t words = window / kWordBits + 1;
+  std::unique_ptr<uint64_t[]> needed(new (std::nothrow) uint64_t[words]());
+  if (needed == nullptr) {
+    return absl::ResourceExhaustedError(absl::StrCat(
+        "No memory to measure a dictionary of ", window, " bytes"));
+  }
+  return CheckpointMeter(spacing, window, size, std::move(needed), words,
+                         std::move(on_checkpoint));
+}
+
 CheckpointMeter::CheckpointMeter(uint64_t spacing, uint64_t window,
                                  uint64_t size,
-                                 CheckpointCallback on_checkpoint)
+                                 std::unique_ptr<uint64_t[]> needed,
+                                 size_t words, CheckpointCallback on_checkpoint)
     : spacing_(spacing),
-      window_(std::min(window, size)),
+      window_(window),
       size_(size),
       on_checkpoint_(std::move(on_checkpoint)),
-      needed_(window_ / kWordBits + 1) {}
+      needed_storage_(std::move(needed)),
+      needed_(bedrock::SpanOf(needed_storage_.get(), words)) {}
+
+void CheckpointMeter::OnState(uint64_t position, uint64_t bytes) {
+  // The checkpoints before `position` have the state until now.
+  while (position - segment_begin_ > spacing_) CompleteSegment();
+  if (position == segment_begin_) checkpoint_state_ = bytes;
+  state_ = bytes;
+}
 
 void CheckpointMeter::OnRead(uint64_t position, uint64_t distance,
                              uint64_t length) {
@@ -70,10 +100,9 @@ void CheckpointMeter::OnRead(uint64_t position, uint64_t distance,
   }
 }
 
-void CheckpointMeter::Finish(uint64_t state) {
+void CheckpointMeter::Finish() {
   while (size_ - segment_begin_ > spacing_) CompleteSegment();
   if (segment_begin_ > 0) CompleteSegment();
-  index_size_.state_bytes = index_size_.checkpoints * state;
 }
 
 void CheckpointMeter::Need(ByteRange range) {
@@ -106,6 +135,7 @@ void CheckpointMeter::CompleteSegment() {
   if (segment_begin_ > 0) {
     std::vector<ByteRange> ranges = TakeNeeded();
     ++index_size_.checkpoints;
+    index_size_.state_bytes += checkpoint_state_;
     index_size_.full_window_bytes += segment_begin_ - window_begin_;
     index_size_.ranges += ranges.size();
     uint64_t previous = window_begin_;
@@ -119,6 +149,7 @@ void CheckpointMeter::CompleteSegment() {
     on_checkpoint_(segment_begin_, ranges);
   }
   segment_begin_ += spacing_;
+  checkpoint_state_ = state_;
   window_begin_ = segment_begin_ - std::min(segment_begin_, window_);
 }
 

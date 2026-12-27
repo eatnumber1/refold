@@ -36,7 +36,9 @@ names gets a line for each block, with the archive's path. `--spacing` chooses
 the distances between checkpoints, `4MiB,16MiB,64MiB,256MiB` by default.
 
 The exit status is 0 if everything was measured, 1 if something was not (the
-summary counts it, and the JSON says why), and 2 for a wrong command line.
+summary counts it, and the JSON says why) or a result could not be written, and
+2 for a wrong command line. A run whose JSON can no longer be written stops and
+prints its summary.
 
 ### Cost of a run
 

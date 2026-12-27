@@ -63,6 +63,14 @@ TEST(MeasureBlockTest, MeasuresOnlySpacingsShorterThanTheBlock) {
                               Field(&IndexSize::state_bytes, 6 * 16'304))))));
 }
 
+TEST(MeasureBlockTest, StoredChunksNeedNoProbabilities) {
+  ASSERT_OK_AND_ASSIGN(BlockReport report, Measure("stored.7z", {10'000}));
+  // 100,000 random bytes: 9 checkpoints of the registers alone.
+  ASSERT_EQ(report.spacings.size(), 1);
+  EXPECT_EQ(report.spacings[0].index.checkpoints, 9);
+  EXPECT_EQ(report.spacings[0].index.TotalBytes(), 9 * 48);
+}
+
 TEST(MeasureBlockTest, AddsUpTheStreamsOfBcj2) {
   ASSERT_OK_AND_ASSIGN(BlockReport report, Measure("bcj2.7z", {10'000}));
   // The code is shorter than the block by what the two other streams hold, and
@@ -103,9 +111,19 @@ TEST(MeasureBlockTest, ABlockOfAnotherSizeThanItsHeaderSaysIsAnError) {
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
-TEST(MeasureBlockTest, StopsWhenItIsToldTo) {
+TEST(MeasureBlockTest, StopsInEitherPartWhenItIsToldTo) {
   bedrock::TerminationFlag stop;
   stop.Set();
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("lzma.7z"));
+  ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
+  ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
+  BlockReport report = {.method = "LZMA",
+                        .unpacked_size = block.unpacked_size(),
+                        .resets = {},
+                        .spacings = {}};
+  EXPECT_THAT(MeasureCheckpoints(file, block, std::vector<uint64_t>{100'000},
+                                 stop, report),
+              StatusIs(absl::StatusCode::kCancelled));
   EXPECT_THAT(Measure("lzma.7z", {100'000}, stop),
               StatusIs(absl::StatusCode::kCancelled));
 }

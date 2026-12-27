@@ -174,6 +174,19 @@ TEST(OpenBlockTest, APpmdStreamMustBeginWithAZero) {
   EXPECT_THAT(OpenBlock(file, block), StatusIs(absl::StatusCode::kDataLoss));
 }
 
+TEST(OpenBlockTest, ABcj2StreamThatEndsTooEarlyIsAnError) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("code.bin"));
+  Block block = OneCoder(Method::kBcj2, {});
+  // The code, the targets of its calls and jumps, and the range coder's bytes,
+  // of which there are none.
+  block.inputs.resize(4);
+  block.coders[0].inputs = {0, 1, 2, 3};
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<ByteSource> source,
+                       OpenBlock(file, block));
+  std::vector<uint8_t> bytes(1000);
+  EXPECT_THAT(ReadUpTo(*source, bytes), StatusIs(absl::StatusCode::kDataLoss));
+}
+
 TEST(DecoderMemoryTest, IsTheDictionariesNoLongerThanTheirStreams) {
   // A dictionary of 64 KiB, in a longer stream.
   ASSERT_OK_AND_ASSIGN(OpenArchive lzma, OpenFirstBlock("lzma.7z"));

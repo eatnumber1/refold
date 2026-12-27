@@ -50,9 +50,6 @@ class LzmaSource : public ByteSource {
 
   // What has been seen so far; complete at the end of the stream.
   Lzma2Resets resets() const;
-  // The size of a saved decoder state: the probabilities that the stream's
-  // literal settings use, and the registers.
-  uint64_t state_bytes() const;
 
  private:
   LzmaSource(LzmaFormat format, uint64_t size, size_t window,
@@ -64,6 +61,10 @@ class LzmaSource : public ByteSource {
   absl::StatusOr<bool> Step(size_t limit);
   // The most bytes the next step may make, so that they are all of one kind.
   size_t StepLimit() const;
+  // Tells the meters the size of a decoder state saved from here on: the
+  // registers and, if what follows may go on from them, the probabilities that
+  // the literal settings use.
+  void ReportState(bool probabilities);
   void ReportReads(uint32_t old_state, uint32_t old_rep0, uint64_t made);
   // Reads the header of the next LZMA2 chunk.
   absl::Status NextChunk();

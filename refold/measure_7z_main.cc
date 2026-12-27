@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
 #include "absl/flags/usage.h"
@@ -50,7 +51,8 @@ absl::StatusOr<std::vector<uint64_t>> ParseSpacings(
   std::vector<uint64_t> spacings;
   for (const std::string &text : texts) {
     ASSIGN_OR_RETURN(uint64_t spacing, ParseSize(text));
-    spacings.push_back(spacing);
+    // One spacing may be written in two ways, and is measured once.
+    if (!absl::c_linear_search(spacings, spacing)) spacings.push_back(spacing);
   }
   return spacings;
 }
@@ -150,6 +152,25 @@ absl::StatusOr<std::optional<bedrock::FileDescriptor>> CreateJson(
                                    O_WRONLY | O_CREAT | O_EXCL, 0644);
 }
 
+// Measures what `arguments` name until it is done or `stop` is set. Fails only
+// if a result cannot be written.
+absl::Status MeasureAll(std::span<char *const> arguments,
+                        const bedrock::TerminationFlag &stop, Run &run) {
+  for (std::string_view argument : arguments) {
+    ArchivePaths found = FindArchives(argument, stop);
+    for (const absl::Status &error : found.errors) run.AddUnsearched(error);
+    for (const std::string &path : found.paths) {
+      if (stop.IsSet()) return absl::OkStatus();
+      RETURN_IF_ERROR(run.Measure(path));
+    }
+  }
+  return absl::OkStatus();
+}
+
+bool Print(std::string_view text) {
+  return absl::PrintF("%s", text) >= 0 && std::fflush(stdout) == 0;
+}
+
 int Main(std::span<char *const> arguments) {
   absl::StatusOr<std::vector<uint64_t>> spacings =
       ParseSpacings(absl::GetFlag(FLAGS_spacing));
@@ -171,24 +192,19 @@ int Main(std::span<char *const> arguments) {
   bedrock::TerminationSignals signals =
       bedrock::TerminationSignals::Install(stop);
   Run run(*std::move(spacings), *std::move(json), stop);
-  for (std::string_view argument : arguments) {
-    ArchivePaths found = FindArchives(argument);
-    for (const absl::Status &error : found.errors) run.AddUnsearched(error);
-    for (const std::string &path : found.paths) {
-      if (stop.IsSet()) break;
-      absl::Status status = run.Measure(path);
-      if (!status.ok()) {
-        absl::FPrintF(stderr, "measure_7z: --json: %s\n", status.ToString());
-        return kSomeNotMeasured;
-      }
-    }
+  // Whatever ends the run, what it has measured is printed: it may be hours.
+  absl::Status measured = MeasureAll(arguments, stop, run);
+  if (!measured.ok()) {
+    absl::FPrintF(stderr, "measure_7z: --json: %s\n", measured.ToString());
   }
-  absl::PrintF("%s", run.summary().Markdown());
-  if (stop.IsSet()) {
-    absl::PrintF("\nThe run was stopped before the end.\n");
+  bool stopped = stop.IsSet() || !measured.ok();
+  if (!Print(absl::StrCat(
+          run.summary().Markdown(),
+          stopped ? "\nThe run was stopped before the end.\n" : ""))) {
+    absl::FPrintF(stderr, "measure_7z: the summary could not be written\n");
     return kSomeNotMeasured;
   }
-  return run.failed() ? kSomeNotMeasured : kMeasuredAll;
+  return stopped || run.failed() ? kSomeNotMeasured : kMeasuredAll;
 }
 
 }  // namespace

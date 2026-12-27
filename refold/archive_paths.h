@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "bedrock/termination_signals.h"
 
 namespace refold {
 
@@ -19,8 +20,10 @@ struct ArchivePaths {
 
 // `path` itself unless it is a directory; else every regular file below it
 // whose name ends in ".7z", in any case, sorted. Symbolic links below `path`
-// are not followed.
-ArchivePaths FindArchives(std::string_view path);
+// are not followed. The search ends early, with what it has found, soon after
+// `stop` is set.
+ArchivePaths FindArchives(std::string_view path,
+                          const bedrock::TerminationFlag &stop);
 
 }  // namespace refold
 

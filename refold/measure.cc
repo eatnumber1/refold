@@ -117,7 +117,10 @@ absl::Status MeasureCoder(const bedrock::FileDescriptor &file,
                    LzmaDictionarySize(format, coder.props));
   std::vector<CheckpointMeter> meters;
   for (const SpacingReport &spacing : report.spacings) {
-    meters.emplace_back(spacing.spacing, dictionary, coder.unpacked_size);
+    ASSIGN_OR_RETURN(CheckpointMeter meter,
+                     CheckpointMeter::Create(spacing.spacing, dictionary,
+                                             coder.unpacked_size));
+    meters.push_back(std::move(meter));
   }
   ASSIGN_OR_RETURN(std::unique_ptr<ByteSource> packed,
                    OpenInput(file, block, coder.inputs[0]));
@@ -128,7 +131,7 @@ absl::Status MeasureCoder(const bedrock::FileDescriptor &file,
   MemberChecker unchecked({});
   RETURN_IF_ERROR(Drain(*source, unchecked, stop).status());
   for (size_t i = 0; i < meters.size(); ++i) {
-    meters[i].Finish(source->state_bytes());
+    meters[i].Finish();
     report.spacings[i].index += meters[i].index_size();
   }
   Lzma2Resets resets = source->resets();
@@ -191,6 +194,15 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
                                          const Block &block,
                                          std::span<const uint64_t> spacings,
                                          const bedrock::TerminationFlag &stop) {
+  // Its decoders' memory is gone before the measurement takes its own.
+  ASSIGN_OR_RETURN(BlockReport report, DecodeWhole(file, block, stop));
+  RETURN_IF_ERROR(MeasureCheckpoints(file, block, spacings, stop, report));
+  return report;
+}
+
+absl::StatusOr<BlockReport> DecodeWhole(const bedrock::FileDescriptor &file,
+                                        const Block &block,
+                                        const bedrock::TerminationFlag &stop) {
   BlockReport report = {.method = MethodNames(block),
                         .packed_size = block.packed_size,
                         .unpacked_size = block.unpacked_size(),
@@ -206,26 +218,31 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
   RETURN_IF_ERROR(CheckSize(size, report.unpacked_size));
   report.decode_cpu = end - begin;
   report.checked_bytes = checker.checked_bytes();
-  // Its decoders' memory goes before the measurement takes its own.
-  source.reset();
+  return report;
+}
 
+absl::Status MeasureCheckpoints(const bedrock::FileDescriptor &file,
+                                const Block &block,
+                                std::span<const uint64_t> spacings,
+                                const bedrock::TerminationFlag &stop,
+                                BlockReport &report) {
   if (absl::c_none_of(block.coders, [](const Coder &coder) {
         return LzmaFormatOf(coder).has_value();
       })) {
-    return report;
+    return absl::OkStatus();
   }
   for (uint64_t spacing : spacings) {
     if (report.unpacked_size > spacing) {
       report.spacings.push_back({.spacing = spacing, .index = {}});
     }
   }
-  if (report.spacings.empty()) return report;
+  if (report.spacings.empty()) return absl::OkStatus();
   for (const Coder &coder : block.coders) {
     if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
       RETURN_IF_ERROR(MeasureCoder(file, block, coder, *format, stop, report));
     }
   }
-  return report;
+  return absl::OkStatus();
 }
 
 std::string BlockJson(std::string_view path, size_t block,

@@ -34,6 +34,7 @@ cc_library(
         "@bedrock//bedrock:escape",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
     ],
 )
 
@@ -75,7 +76,13 @@ cc_library(
     name = "checkpoint_meter",
     srcs = ["checkpoint_meter.cc"],
     hdrs = ["checkpoint_meter.h"],
-    deps = ["@absl//absl/functional:any_invocable"],
+    deps = [
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
 )
 
 cc_library(
@@ -129,6 +136,7 @@ cc_binary(
         ":archive_7z",
         ":archive_paths",
         ":measure",
+        "@absl//absl/algorithm:container",
         "@absl//absl/flags:flag",
         "@absl//absl/flags:parse",
         "@absl//absl/flags:usage",
@@ -192,6 +200,7 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
         "@googletest//:gtest_main",
     ],
 )
@@ -241,6 +250,9 @@ cc_test(
     srcs = ["checkpoint_meter_test.cc"],
     deps = [
         ":checkpoint_meter",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
         "@googletest//:gtest_main",
     ],
 )
@@ -286,6 +298,8 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
         "@googletest//:gtest_main",
     ],
 )

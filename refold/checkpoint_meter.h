@@ -5,11 +5,14 @@
 #ifndef REFOLD_CHECKPOINT_METER_H_
 #define REFOLD_CHECKPOINT_METER_H_
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
 #include "absl/functional/any_invocable.h"
+#include "absl/status/statusor.h"
 
 namespace refold {
 
@@ -54,26 +57,34 @@ class CheckpointMeter {
       absl::AnyInvocable<void(uint64_t, std::span<const ByteRange>)>;
 
   // `window` is the farthest that a read goes back, and `size` the length of
-  // the stream. `spacing` is not 0.
-  CheckpointMeter(
+  // the stream. `spacing` is not 0. kResourceExhausted if there is no memory
+  // for a bit for each byte of the window.
+  static absl::StatusOr<CheckpointMeter> Create(
       uint64_t spacing, uint64_t window, uint64_t size,
       CheckpointCallback on_checkpoint = [](uint64_t,
                                             std::span<const ByteRange>) {});
+
+  // From `position` on, the decoder's state takes `bytes`. `position` never
+  // goes down from one call of this or OnRead to the next.
+  void OnState(uint64_t position, uint64_t bytes);
 
   // The output bytes [position, position + length) were each made from the
   // byte `distance` before them. `position` never goes down from one call to
   // the next, and `distance` is at most the window and `position`.
   void OnRead(uint64_t position, uint64_t distance, uint64_t length);
 
-  // The stream has ended: completes the checkpoints that are left. `state` is
-  // the size of the decoder's state at each of them.
-  void Finish(uint64_t state);
+  // The stream has ended: completes the checkpoints that are left.
+  void Finish();
 
   uint64_t spacing() const { return spacing_; }
   // Complete after Finish.
   const IndexSize &index_size() const { return index_size_; }
 
  private:
+  CheckpointMeter(uint64_t spacing, uint64_t window, uint64_t size,
+                  std::unique_ptr<uint64_t[]> needed, size_t words,
+                  CheckpointCallback on_checkpoint);
+
   void Need(ByteRange range);
   void CompleteSegment();
   std::vector<ByteRange> TakeNeeded();
@@ -89,7 +100,11 @@ class CheckpointMeter {
   // checkpoint.
   uint64_t window_begin_ = 0;
   // A bit for each byte of the window: whether the segment has read it.
-  std::vector<uint64_t> needed_;
+  std::unique_ptr<uint64_t[]> needed_storage_;
+  std::span<uint64_t> needed_;
+  // The size of the decoder's state at the checkpoint, and now.
+  uint64_t checkpoint_state_ = 0;
+  uint64_t state_ = 0;
   IndexSize index_size_;
 };
 

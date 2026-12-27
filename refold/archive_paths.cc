@@ -24,6 +24,7 @@
 #include "bedrock/escape.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/termination_signals.h"
 
 namespace refold {
 namespace {
@@ -66,7 +67,8 @@ absl::Status ListDirectory(const std::string &directory,
 
 }  // namespace
 
-ArchivePaths FindArchives(std::string_view path) {
+ArchivePaths FindArchives(std::string_view path,
+                          const bedrock::TerminationFlag &stop) {
   ArchivePaths found;
   absl::StatusOr<struct stat> stat =
       bedrock::syscalls::fstatat(bedrock::DirFd::kCwd, path, 0);
@@ -76,7 +78,7 @@ ArchivePaths FindArchives(std::string_view path) {
     return found;
   }
   std::vector<std::string> pending = {std::string(path)};
-  while (!pending.empty()) {
+  while (!pending.empty() && !stop.IsSet()) {
     std::string directory = std::move(pending.back());
     pending.pop_back();
     absl::Status status = ListDirectory(directory, found.paths, pending);

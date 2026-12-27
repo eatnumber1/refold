@@ -37,6 +37,7 @@ constexpr uint32_t kFirstMatchState = 7;
 constexpr uint32_t kFirstRemainLenMark = 274;
 
 // The control byte of an LZMA2 chunk (Lzma2Dec.c's table of them).
+constexpr uint8_t kLzma2StoredResetDictionary = 0x01;
 constexpr uint8_t kLzma2Compressed = 0x80;
 constexpr uint8_t kLzma2ResetState = 0xA0;
 constexpr uint8_t kLzma2ResetDictionary = 0xE0;
@@ -110,6 +111,7 @@ absl::StatusOr<std::unique_ptr<LzmaSource>> LzmaSource::Create(
                                         SdkAllocator()),
                   "LZMA decoder"));
     source->chunk_left_ = size;
+    source->ReportState(true);
   } else {
     RETURN_IF_ERROR(
         SdkStatus(Lzma2Dec_AllocateProbs(&decoder, props[0], SdkAllocator()),
@@ -222,6 +224,14 @@ absl::Status LzmaSource::NextChunk() {
       case LZMA2_PARSE_STATUS_NEW_CHUNK:
         chunk_left_ = decoder_.unpackSize;
         chunk_stored_ = decoder_.control < kLzma2Compressed;
+        // After a stored chunk that resets the dictionary, the next compressed
+        // one resets the probabilities. After any other stored chunk it may go
+        // on from those of the last compressed one.
+        if (!chunk_stored_) {
+          ReportState(true);
+        } else if (decoder_.control == kLzma2StoredResetDictionary) {
+          ReportState(false);
+        }
         if (decoder_.control >= kLzma2ResetState) {
           state_resets_ = true;
           if (decoder_.control < kLzma2ResetDictionary) ++resets_.state;
@@ -255,11 +265,14 @@ Lzma2Resets LzmaSource::resets() const {
   return resets;
 }
 
-uint64_t LzmaSource::state_bytes() const {
+void LzmaSource::ReportState(bool probabilities) {
   const CLzmaProps &prop = decoder_.decoder.prop;
-  uint64_t probabilities =
-      kBaseProbabilities + (kLiteralProbabilities << (prop.lc + prop.lp));
-  return probabilities * sizeof(CLzmaProb) + kRegisterBytes;
+  uint64_t count = probabilities ? kBaseProbabilities + (kLiteralProbabilities
+                                                         << (prop.lc + prop.lp))
+                                 : 0;
+  for (CheckpointMeter &meter : meters_) {
+    meter.OnState(position_, count * sizeof(CLzmaProb) + kRegisterBytes);
+  }
 }
 
 }  // namespace refold

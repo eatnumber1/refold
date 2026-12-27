@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/container/btree_map.h"
@@ -33,6 +34,7 @@
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 
@@ -113,6 +115,16 @@ absl::StatusOr<std::string> ReadMembers(
   return members;
 }
 
+CheckpointMeter Meter(
+    uint64_t spacing, uint64_t window, uint64_t size,
+    CheckpointMeter::CheckpointCallback on_checkpoint =
+        [](uint64_t, std::span<const ByteRange>) {}) {
+  absl::StatusOr<CheckpointMeter> meter =
+      CheckpointMeter::Create(spacing, window, size, std::move(on_checkpoint));
+  EXPECT_THAT(meter, IsOk());
+  return *std::move(meter);
+}
+
 class LzmaSourceTest : public ::testing::TestWithParam<std::string_view> {};
 
 INSTANTIATE_TEST_SUITE_P(Formats, LzmaSourceTest,
@@ -132,7 +144,7 @@ TEST_P(LzmaSourceTest, MakesTheMembersWithAndWithoutMeters) {
   EXPECT_TRUE(std::ranges::equal(plain_bytes, bedrock::BlobOf(members)));
 
   std::vector<CheckpointMeter> meters;
-  meters.emplace_back(100'000, 65'536, stream.size);
+  meters.push_back(Meter(100'000, 65'536, stream.size));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> measured,
                        Decode(stream, absl::MakeSpan(meters)));
   EXPECT_THAT(ReadWhole(*measured, stream.size), IsOkAndHolds(plain_bytes));
@@ -216,16 +228,16 @@ TEST_P(LzmaSourceTest, TheNeededBytesAreEnoughToDecodeFromEachCheckpoint) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream(GetParam()));
   absl::btree_map<uint64_t, std::vector<ByteRange>> needed;
   std::vector<CheckpointMeter> meters;
-  meters.emplace_back(
-      kSpacing, 65'536, stream.size,
-      [&](uint64_t position, std::span<const ByteRange> ranges) {
-        needed[position].assign(ranges.begin(), ranges.end());
-      });
+  meters.push_back(
+      Meter(kSpacing, 65'536, stream.size,
+            [&](uint64_t position, std::span<const ByteRange> ranges) {
+              needed[position].assign(ranges.begin(), ranges.end());
+            }));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source,
                        Decode(stream, absl::MakeSpan(meters)));
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> truth,
                        ReadWhole(*source, stream.size));
-  meters[0].Finish(source->state_bytes());
+  meters[0].Finish();
   ASSERT_EQ(needed.size(), (stream.size - 1) / kSpacing);
 
   DirectDecoder from_start(stream);
@@ -253,16 +265,110 @@ TEST_P(LzmaSourceTest, TheNeededBytesAreEnoughToDecodeFromEachCheckpoint) {
   }
 }
 
+struct Lzma2Chunk {
+  uint8_t control = 0;
+  // Where the chunk begins in the packed stream, and in the output.
+  size_t packed = 0;
+  uint64_t unpacked = 0;
+};
+
+std::vector<Lzma2Chunk> ChunksOf(std::span<const uint8_t> packed) {
+  std::vector<Lzma2Chunk> chunks;
+  size_t at = 0;
+  uint64_t unpacked = 0;
+  while (packed[at] != 0) {
+    uint8_t control = packed[at];
+    chunks.push_back({.control = control, .packed = at, .unpacked = unpacked});
+    size_t size = (size_t{packed[at + 1]} << 8) + packed[at + 2] + 1;
+    if (control < 0x80) {
+      at += 3 + size;
+    } else {
+      size += size_t{control & 0x1FU} << 16;
+      at += (control >= 0xC0 ? 6 : 5) + (size_t{packed[at + 3]} << 8) +
+            packed[at + 4] + 1;
+    }
+    unpacked += size;
+  }
+  return chunks;
+}
+
+// What the first byte of the chunk at `position` reads of the dictionary.
+absl::StatusOr<std::vector<ByteRange>> NeededByFirstByte(PackedStream stream,
+                                                         uint64_t position) {
+  // A stream that ends after that byte: it is all that the checkpoint serves.
+  stream.size = position + 1;
+  std::vector<ByteRange> needed;
+  std::vector<CheckpointMeter> meters;
+  meters.push_back(Meter(position, 65'536, stream.size,
+                         [&](uint64_t, std::span<const ByteRange> ranges) {
+                           needed.assign(ranges.begin(), ranges.end());
+                         }));
+  ASSIGN_OR_RETURN(std::unique_ptr<LzmaSource> source,
+                   Decode(stream, absl::MakeSpan(meters)));
+  RETURN_IF_ERROR(ReadWhole(*source, stream.size).status());
+  meters[0].Finish();
+  return needed;
+}
+
+// The decoder's state goes on from one chunk to the next, so the first byte of
+// a chunk may be a literal just after a match, which reads the dictionary.
+TEST(LzmaSourceChunkTest, AChunkGoesOnFromTheOneBeforeIt) {
+  ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("mixed.7z"));
+  std::vector<Lzma2Chunk> chunks = ChunksOf(stream.packed);
+  ASSERT_GT(chunks.size(), 5);
+  for (const Lzma2Chunk &chunk : std::span(chunks).subspan(1)) {
+    ASSERT_GE(chunk.control, 0x80);
+    ASSERT_LT(chunk.control, 0xA0);
+    uint64_t position = chunk.unpacked;
+    ASSERT_OK_AND_ASSIGN(std::vector<ByteRange> needed,
+                         NeededByFirstByte(stream, position));
+    // With each other byte before it wrong, the byte comes out right.
+    DirectDecoder decoder(stream);
+    decoder.DecodeTo(position + 1);
+    uint8_t truth = decoder.window[position];
+    DirectDecoder from_start(stream);
+    from_start.DecodeTo(position);
+    DirectDecoder resumed(stream);
+    resumed.Restore(from_start);
+    std::ranges::transform(
+        from_start.window, resumed.window.begin(),
+        [](uint8_t byte) { return static_cast<uint8_t>(~byte); });
+    for (const ByteRange &range : needed) {
+      std::ranges::copy(std::span(from_start.window)
+                            .subspan(range.begin, range.end - range.begin),
+                        std::span(resumed.window).subspan(range.begin).begin());
+    }
+    resumed.window[position - 1] = from_start.window[position - 1];
+    resumed.DecodeTo(position + 1);
+    EXPECT_EQ(resumed.window[position], truth) << "at " << position;
+  }
+}
+
+TEST(LzmaSourceChunkTest, AStoredChunkReadsNothingWhateverIsBeforeIt) {
+  ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("mixed.7z"));
+  std::vector<Lzma2Chunk> chunks = ChunksOf(stream.packed);
+  ASSERT_GT(chunks.size(), 5);
+  for (const Lzma2Chunk &chunk : std::span(chunks).subspan(1)) {
+    PackedStream cut = stream;
+    cut.packed.resize(chunk.packed);
+    // A chunk of one stored byte that keeps the dictionary.
+    cut.packed.insert(cut.packed.end(), {2, 0, 0, 'x'});
+    EXPECT_THAT(NeededByFirstByte(cut, chunk.unpacked),
+                IsOkAndHolds(std::vector<ByteRange>()))
+        << "at " << chunk.unpacked;
+  }
+}
+
 // The block is 100,000 random bytes twice.
 TEST(LzmaSourceRepeatTest, NoMoreThanTheBytesThatAreReadIsNeeded) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("repeated.7z"));
   std::vector<CheckpointMeter> meters;
-  meters.emplace_back(100'000, stream.size, stream.size);
-  meters.emplace_back(150'000, stream.size, stream.size);
+  meters.push_back(Meter(100'000, stream.size, stream.size));
+  meters.push_back(Meter(150'000, stream.size, stream.size));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source,
                        Decode(stream, absl::MakeSpan(meters)));
-  ASSERT_THAT(ReadWhole(*source, stream.size), ::absl_testing::IsOk());
-  for (CheckpointMeter &meter : meters) meter.Finish(source->state_bytes());
+  ASSERT_THAT(ReadWhole(*source, stream.size), IsOk());
+  for (CheckpointMeter &meter : meters) meter.Finish();
   EXPECT_EQ(meters[0].index_size().needed_bytes, 100'000);
   EXPECT_EQ(meters[0].index_size().ranges, 1);
   EXPECT_EQ(meters[1].index_size().needed_bytes, 50'000);
@@ -273,11 +379,11 @@ TEST(LzmaSourceResetTest, CountsWhereAnLzma2StreamStartsAfresh) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("lzma2.7z"));
   std::vector<CheckpointMeter> meters;
   constexpr uint64_t kResetEvery = 256 * 1024;
-  meters.emplace_back(kResetEvery, kResetEvery, stream.size);
+  meters.push_back(Meter(kResetEvery, kResetEvery, stream.size));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source,
                        Decode(stream, absl::MakeSpan(meters)));
-  ASSERT_THAT(ReadWhole(*source, stream.size), ::absl_testing::IsOk());
-  meters[0].Finish(source->state_bytes());
+  ASSERT_THAT(ReadWhole(*source, stream.size), IsOk());
+  meters[0].Finish();
   // 700,000 bytes: the stream begins a dictionary at 0 and twice more.
   EXPECT_EQ(source->resets().dictionary, 2);
   EXPECT_EQ(source->resets().longest_run, kResetEvery);
@@ -292,13 +398,10 @@ TEST(LzmaSourceResetTest, CountsWhereAnLzma2StreamStartsAfresh) {
 TEST(LzmaSourceResetTest, AnLzmaStreamIsOneRun) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("lzma.7z"));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source, Decode(stream));
-  ASSERT_THAT(ReadWhole(*source, stream.size), ::absl_testing::IsOk());
+  ASSERT_THAT(ReadWhole(*source, stream.size), IsOk());
   EXPECT_EQ(source->resets().dictionary, 0);
   EXPECT_EQ(source->resets().state, 0);
   EXPECT_EQ(source->resets().longest_run, stream.size);
-  // 7-Zip's default literal settings: 1984 + 0x300 * 2^3 probabilities of two
-  // bytes, and 48 bytes of registers.
-  EXPECT_EQ(source->state_bytes(), 2 * (1984 + 768 * 8) + 48);
 }
 
 TEST_P(LzmaSourceTest, AStreamThatIsCutIsAnError) {
@@ -321,6 +424,18 @@ TEST_P(LzmaSourceTest, AStreamThatIsDamagedIsAnError) {
 TEST_P(LzmaSourceTest, AStreamShorterThanItsHeaderSaysIsAnError) {
   ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream(GetParam()));
   stream.size += 1000;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source, Decode(stream));
+  EXPECT_THAT(ReadWhole(*source, stream.size),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(LzmaSourceEndMarkTest, AnEndMarkBeforeTheSizeInTheHeaderIsAnError) {
+  ASSERT_OK_AND_ASSIGN(PackedStream stream, ReadStream("end_mark.7z"));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> whole, Decode(stream));
+  EXPECT_THAT(ReadWhole(*whole, stream.size), IsOk());
+  stream.size += 1000;
+  // The decoder takes no byte after the mark, and must not wait for one.
+  stream.packed.resize(stream.packed.size() + 100);
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<LzmaSource> source, Decode(stream));
   EXPECT_THAT(ReadWhole(*source, stream.size),
               StatusIs(absl::StatusCode::kDataLoss));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Writes the files that the test archives hold: make_members TEXT CODE NOISE.
+// Writes the files that the test archives hold: make_members TEXT CODE NOISE
+// MIXED.
 // The same bytes each time, so that the archives are the same too.
 
 #include <fcntl.h>
@@ -29,6 +30,7 @@ using Random = std::mt19937;
 constexpr size_t kTextBytes = 600'000;
 constexpr size_t kCodeBytes = 200'000;
 constexpr size_t kNoiseBytes = 100'000;
+constexpr size_t kMixedBytes = 1'500'000;
 
 // Words of a small vocabulary, so that matches reach back all over the file.
 std::string Text(Random &random) {
@@ -117,6 +119,22 @@ std::string Noise(Random &random) {
   return noise;
 }
 
+// Copies from up to 50,000 bytes back, each followed by a few random bytes, so
+// that many of the symbols of a compressed stream are literals after a match.
+std::string Mixed(Random &random) {
+  std::string mixed = Noise(random).substr(0, 1000);
+  while (mixed.size() < kMixedBytes) {
+    size_t distance =
+        100 + random() % std::min<size_t>(mixed.size() - 100, 50'000);
+    mixed += mixed.substr(mixed.size() - distance, 4 + random() % 12);
+    for (size_t count = 1 + random() % 3; count > 0; --count) {
+      mixed.push_back(static_cast<char>(random()));
+    }
+  }
+  mixed.resize(kMixedBytes);
+  return mixed;
+}
+
 absl::Status Write(std::string_view path, std::string_view contents) {
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor file,
@@ -134,7 +152,8 @@ absl::Status WriteAll(std::span<char *const> paths) {
   Random random(20261227);
   RETURN_IF_ERROR(Write(paths[0], Text(random)));
   RETURN_IF_ERROR(Write(paths[1], Code(random)));
-  return Write(paths[2], Noise(random));
+  RETURN_IF_ERROR(Write(paths[2], Noise(random)));
+  return Write(paths[3], Mixed(random));
 }
 
 }  // namespace
@@ -143,8 +162,8 @@ absl::Status WriteAll(std::span<char *const> paths) {
 int main(int argc, char *argv[]) {
   std::span<char *const> arguments =
       bedrock::SpanOf(argv, static_cast<size_t>(argc));
-  if (arguments.size() != 4) {
-    absl::FPrintF(stderr, "usage: make_members TEXT CODE NOISE\n");
+  if (arguments.size() != 5) {
+    absl::FPrintF(stderr, "usage: make_members TEXT CODE NOISE MIXED\n");
     return 2;
   }
   absl::Status status = refold::WriteAll(arguments.subspan(1));

@@ -7,6 +7,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/termination_signals.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
@@ -36,17 +37,22 @@ TEST(FindArchivesTest, FindsTheArchivesBelowADirectorySorted) {
                                            absl::StrCat(root, "/link.7z")),
               IsOk());
 
-  ArchivePaths found = FindArchives(root);
+  bedrock::TerminationFlag stop;
+  ArchivePaths found = FindArchives(root, stop);
   EXPECT_THAT(found.paths, ElementsAre(absl::StrCat(below, "/\xFF.7Z"),
                                        absl::StrCat(root, "/z.7z")));
   EXPECT_THAT(found.errors, IsEmpty());
+  // Told to stop, it searches no more directories.
+  bedrock::TerminationFlag stopped;
+  stopped.Set();
+  EXPECT_THAT(FindArchives(root, stopped).paths, IsEmpty());
   // A slash at the end is not doubled.
-  EXPECT_THAT(FindArchives(absl::StrCat(below, "/")).paths,
+  EXPECT_THAT(FindArchives(absl::StrCat(below, "/"), stop).paths,
               ElementsAre(absl::StrCat(below, "/\xFF.7Z")));
 }
 
 TEST(FindArchivesTest, APathThatIsNoDirectoryIsTakenAsItIs) {
-  EXPECT_THAT(FindArchives("/nowhere/a.exe").paths,
+  EXPECT_THAT(FindArchives("/nowhere/a.exe", bedrock::TerminationFlag()).paths,
               ElementsAre("/nowhere/a.exe"));
 }
 

@@ -55,6 +55,17 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
                                          std::span<const uint64_t> spacings,
                                          const bedrock::TerminationFlag &stop);
 
+// The two parts of MeasureBlock. The first makes the report without its
+// checkpoints and resets, and the second adds those to it.
+absl::StatusOr<BlockReport> DecodeWhole(const bedrock::FileDescriptor &file,
+                                        const Block &block,
+                                        const bedrock::TerminationFlag &stop);
+absl::Status MeasureCheckpoints(const bedrock::FileDescriptor &file,
+                                const Block &block,
+                                std::span<const uint64_t> spacings,
+                                const bedrock::TerminationFlag &stop,
+                                BlockReport &report);
+
 // The report as one line of JSON, without the newline. `path` is bytes, which
 // it escapes.
 std::string BlockJson(std::string_view path, size_t block,

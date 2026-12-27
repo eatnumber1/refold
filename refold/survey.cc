@@ -1383,7 +1383,7 @@ absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
       unpacked = std::max(unpacked, unpacked + member.unpacked_size);
     }
   }
-  Json block;
+  Json block = Json::object();
   if (depth > 0 && !TakeBlock(*options.allowance, unpacked)) {
     blocks.PassOver();
   } else {
@@ -1408,7 +1408,8 @@ absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
     facts.with_attributes = NumberIn(counted, "with_attributes");
     facts.duplicate_names = NumberIn(counted, "duplicate_names");
     facts.unsafe_names = NumberIn(counted, "unsafe_names");
-    packed = NumberIn(block, "packed");
+    // If it was passed over, nobody knows what of it is headers.
+    packed = block.contains("packed") ? NumberIn(block, "packed") : size;
   }
   Json json = ArchiveJson(rar == nullptr ? "tar" : "rar", facts, 1,
                           size - std::min(size, packed));

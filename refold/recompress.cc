@@ -269,7 +269,7 @@ struct StoredObjects {
   std::vector<std::pair<ObjectId, uint64_t>> kept;
 };
 
-// Stores `files` by `plan`, or as they are if that takes no more. Returns what
+// Stores `files` by `plan`, or as they are if that is no worse. Returns what
 // is stored.
 absl::StatusOr<StoredObjects> StoreByPlan(
     Store &store, std::span<const Archive> files,
@@ -279,7 +279,7 @@ absl::StatusOr<StoredObjects> StoreByPlan(
   for (const Archive &file : files) {
     RETURN_IF_ERROR(as_they_are.Keep(file.bytes).status());
   }
-  if (!plan.has_value() || plan->stored_bytes() >= as_they_are.stored_bytes()) {
+  if (!plan.has_value() || !plan->IsBetterThan(as_they_are.stored_bytes())) {
     plan = std::move(as_they_are);
   }
   for (const Archive &file : files) {

@@ -136,8 +136,16 @@ std::string Table(Random &random) {
   return out;
 }
 
+// What nothing packs.
+std::string Noise(Random &random) {
+  std::string out;
+  while (out.size() < 5'000'000)
+    AppendNumber(static_cast<uint32_t>(random()), 4, out);
+  return out;
+}
+
 absl::Status MakeInputs(std::span<const std::string_view> args) {
-  if (args.size() != 6) return absl::InvalidArgumentError("not 6 paths");
+  if (args.size() != 7) return absl::InvalidArgumentError("not 7 paths");
   ASSIGN_OR_RETURN(std::string program, bedrock::ReadFileToString(args[0]));
   Random random(1);
   RETURN_IF_ERROR(bedrock::WriteStringToFile(args[1], Text(random)));
@@ -150,7 +158,9 @@ absl::Status MakeInputs(std::span<const std::string_view> args) {
   if (program.size() < kFrom + kCode) {
     return absl::InvalidArgumentError("the program is too short");
   }
-  return bedrock::WriteStringToFile(args[5], program.substr(kFrom, kCode));
+  RETURN_IF_ERROR(
+      bedrock::WriteStringToFile(args[5], program.substr(kFrom, kCode)));
+  return bedrock::WriteStringToFile(args[6], Noise(random));
 }
 
 }  // namespace

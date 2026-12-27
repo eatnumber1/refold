@@ -221,7 +221,8 @@ TEST(Measure7zTest, KnowsTheVolumesOfASetWhereverItFindsThem) {
   absl::Cleanup remove = [&] { bedrock::RemoveAll(directory); };
   std::string volumes = absl::StrCat(directory, "/volumes");
   ASSERT_THAT(bedrock::MakeDirectory(volumes), IsOk());
-  // As RAR 2 has them: only their names tell their order.
+  // As RAR 2 has them, which rar 6.20 does not write: only their names tell
+  // their order.
   FakeRar rar = {.format = 4,
                  .members = {{.name = "a",
                               .contents = std::string(2'500, 'a'),
@@ -279,6 +280,7 @@ TEST(Measure7zTest, OrdersVolumesByTheNumbersInTheirNames) {
   for (int i = 0; i < 11'000; ++i) {
     contents.push_back(static_cast<char>('a' + i / 1'000));
   }
+  // As RAR 2 has them, which rar 6.20 does not write.
   FakeRar rar = {
       .format = 4,
       .members = {{.name = "a", .contents = contents, .version = 20}},

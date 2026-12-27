@@ -1208,6 +1208,7 @@ cc_library(
         ":byte_source",
         ":sdk",
         ":subchannel_predictor",
+        ":subchannel_sector",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -1221,6 +1222,24 @@ cc_library(
     name = "subchannel_predictor",
     srcs = ["subchannel_predictor.cc"],
     hdrs = ["subchannel_predictor.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+# The proof plants breaks in it.
+exports_files(
+    ["subchannel_sector.cc"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "subchannel_sector",
+    srcs = ["subchannel_sector.cc"],
+    hdrs = ["subchannel_sector.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = [
+        ":subchannel_predictor",
+        "@absl//absl/algorithm:container",
+    ],
 )
 
 cc_library(

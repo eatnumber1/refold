@@ -38,10 +38,26 @@ cc_library(
 )
 
 cc_library(
+    name = "any_function",
+    hdrs = ["any_function.h"],
+    deps = [":harness"],
+)
+
+cc_library(
+    name = "any_subchannel_predictor",
+    srcs = ["any_subchannel_predictor.cc"],
+    deps = [
+        ":any_function",
+        ":harness",
+        "//refold:subchannel_predictor",
+    ],
+)
+
+cc_library(
     name = "any_cd_codes",
     srcs = ["any_cd_codes.cc"],
     deps = [
-        ":harness",
+        ":any_function",
         "//refold:cd_codes",
         "//refold:cd_sector",
     ],
@@ -280,4 +296,32 @@ core_proof(
         ),
     ],
     source = "reach_proof.cc",
+)
+
+core_proof(
+    name = "subchannel_sector",
+    src = "//refold:subchannel_sector.cc",
+    lib = "//refold:subchannel_sector",
+    plants = [
+        (
+            "the_kind_not_kept",
+            "same",
+            ".kind = static_cast<uint8_t>(kind)",
+            ".kind = 0",
+        ),
+        (
+            "a_sum_for_the_difference",
+            "same",
+            "static_cast<uint8_t>(x ^ y)",
+            "static_cast<uint8_t>(x + y)",
+        ),
+        (
+            "a_state_of_its_own",
+            "step",
+            "  predictor.Update(sector);\n  return sector;",
+            "  predictor.Update(difference);\n  return sector;",
+        ),
+    ],
+    source = "subchannel_sector_proof.cc",
+    stand_ins = [":any_subchannel_predictor"],
 )

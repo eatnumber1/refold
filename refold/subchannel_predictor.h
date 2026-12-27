@@ -30,6 +30,10 @@ class SubchannelPredictor {
   // The next sector, if its channel Q is of `kind`.
   SubchannelSector Predict(SubchannelKind kind) const;
 
+  // The kind for which the most bytes of `actual`, the next sector, are right.
+  SubchannelKind KindOf(
+      std::span<const uint8_t, kSubchannelBytes> actual) const;
+
   // Goes on to the sector after `actual`, which was the next one.
   void Update(std::span<const uint8_t, kSubchannelBytes> actual);
 

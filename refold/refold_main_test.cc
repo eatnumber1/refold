@@ -54,7 +54,7 @@ class RefoldTest : public testing::Test {
     arguments.insert(arguments.begin(),
                      {"refold", absl::StrCat("--store=", root_, "/store")});
     ASSIGN_OR_RETURN(bedrock::ProgramRun run,
-                     bedrock::RunProgram("refold/refold", arguments,
+                     bedrock::RunProgram("refold/refold_for_tests", arguments,
                                          bedrock::Capture::kStdout));
     return Result{.status = WEXITSTATUS(run.wait_status), .output = run.output};
   }

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Proofs of the core by crux-llvm, each with planted breaks it has to find."""
 
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bedrock//bedrock/proof:bitcode.bzl", "bitcode")
 load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
@@ -69,11 +70,12 @@ def core_proof(
             substitutions = {old: new},
         )
         if src.endswith(".h"):
-            native.genrule(
+            copy_file(
                 name = run + "_header",
-                srcs = [":" + run + "_plant"],
-                outs = [run + ".h"],
-                cmd = "cp $< $@",
+                src = ":" + run + "_plant",
+                out = run + ".h",
+                # Without this it runs cp.
+                allow_symlink = True,
             )
             _run(run, source, lib, stand_ins, header = run)
             verdict_test(run + "_canary_test", run, ["found", what])

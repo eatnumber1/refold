@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 
 # As MAME's build configures them (scripts/src/lib.lua, scripts/src/osd/sdl.lua).
@@ -28,19 +29,19 @@ cc_library(
 
 # The version, which MAME's build generates too, and the one function that
 # chdman needs of osdlib_unix.cpp, a file that needs SDL.
-genrule(
+write_file(
     name = "support",
-    outs = ["support.cpp"],
-    cmd = """cat > $@ <<'EOF'
-#include <cstdlib>
-
-#include "osdcore.h"
-
-extern const char build_version[] = "0.283";
-
-const char *osd_getenv(const char *name) { return std::getenv(name); }
-EOF
-""",
+    out = "support.cpp",
+    content = [
+        "#include <cstdlib>",
+        "",
+        "#include \"osdcore.h\"",
+        "",
+        "extern const char build_version[] = \"0.283\";",
+        "",
+        "const char *osd_getenv(const char *name) { return std::getenv(name); }",
+        "",
+    ],
 )
 
 # Compares files of CHD with refold's.

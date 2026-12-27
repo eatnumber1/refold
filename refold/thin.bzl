@@ -5,6 +5,8 @@ DESIGN.md, "The core library, librefold": no format or conversion code may be in
 the tool or the daemon, so neither may depend on a codec or a format library.
 """
 
+load("//tools:verdict.bzl", "VERDICT_ATTRS", "verdict")
+
 # The library, what every program needs, and nothing that knows a format.
 _CORE = [
     "//refold:compare_trees",
@@ -52,22 +54,19 @@ def _thin_test_impl(ctx):
         if label not in core and label.repo_name not in _CORE_REPOS
     ])
     expected = sorted([str(label.label) for label in ctx.attr.finds])
-    script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    lines = ["#!/bin/sh"]
-    if found != expected:
-        lines += [
-            "echo '%s depends on, beside the core: %s'" % (ctx.attr.program.label, " ".join(found)),
-            "echo 'expected: %s'" % " ".join(expected),
-            "exit 1",
-        ]
-    ctx.actions.write(script, "\n".join(lines) + "\n", is_executable = True)
-    return [DefaultInfo(executable = script)]
+    if found == expected:
+        return verdict(ctx, "")
+    return verdict(ctx, "%s depends on, beside the core: %s\nexpected: %s" % (
+        ctx.attr.program.label,
+        " ".join(found),
+        " ".join(expected),
+    ))
 
 thin_test = rule(
     doc = "Passes if `program` depends directly on the core and on `finds` alone.",
     implementation = _thin_test_impl,
     test = True,
-    attrs = {
+    attrs = VERDICT_ATTRS | {
         "program": attr.label(mandatory = True, aspects = [_deps_aspect]),
         "finds": attr.label_list(
             doc = "What a program made to break the rule depends on.",

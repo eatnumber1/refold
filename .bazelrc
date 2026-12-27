@@ -46,6 +46,15 @@ build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-thread-safety-negative
 # mains of programs only.
 build --per_file_copt=.*_(test|main)\\.cc,-external/.*,-\\x40.*@-Wno-global-constructors
 
+# No step uses a program of the machine (//tools:host_programs.bzl).
+build --aspects=//tools:host_programs.bzl%no_host_programs
+# Nor its C library, which a program that is linked dynamically loads. The
+# program that people run is linked without this (//refold:refold).
+build --features=fully_static_link
+build --host_features=fully_static_link
+# A step that needs the network does not work from its inputs alone.
+build --sandbox_default_allow_network=false
+
 test --test_output=errors
 
 # Coverage of this repository's own code, with the pinned clang's own tools.
@@ -73,7 +82,7 @@ common:remote --remote_download_regex=.*/bin/(refold/measure_7z|agents\\.md)$
 common:remote --remote_cache_compression
 common:remote --remote_executor=grpcs://remote.buildbuddy.io
 # The pinned clang needs a newer glibc than BuildBuddy's default image has.
-common:remote --remote_default_exec_properties=container-image=docker://gcr.io/flame-public/rbe-ubuntu24-04:latest
+common:remote --remote_default_exec_properties=container-image=docker://gcr.io/flame-public/rbe-ubuntu24-04@sha256:be9853fc45092d2cf2bda3abed30d22182881659a50bf35c7125161d7cfc8a75
 common:remote --jobs=64
 
 # `--config=local`: undoes `remote` where that is the default, so that nothing

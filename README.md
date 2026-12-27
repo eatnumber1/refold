@@ -354,6 +354,38 @@ A remote build sends out sources, command lines, outputs and logs. So never give
 Bazel private data: not as a source, not as a test's input, and not as an
 argument of `bazel run`. Run `bazel-bin/refold/measure_7z` itself, as above.
 
+## What the build takes from the machine
+
+No build step or test may use a program of the machine it runs on: no shell, no
+coreutils, no python, no compiler, and no shared library
+([the rule](/AGENTS.md#what-protects-the-product)). `bazel test //...` fails for a
+target that names one (`tools/host_programs.bzl`). In place of a `genrule`, run a
+pinned program with `run_in_directory` (`tools/run_in_directory.bzl`).
+
+This is what is still taken, and why:
+
+- Bazel, and the bash script in which it starts each test. That script needs
+  bash and coreutils, and Bazel gives no way to replace it.
+- The kernel.
+- git, which reads the repository's commits: for the Weakens check, in the first
+  steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
+  script outside the build, so it can't be a program that the build makes.
+- What bedrock's toolchain needs, until bedrock changes it. Its compiler wrapper
+  is a bash script. Its steps for crux-llvm run bash, sed and python3. Its pinned
+  clang, crux-llvm and z3 load the machine's C library and a few others. On
+  BuildBuddy all this comes from an image that is pinned by its digest.
+
+The check does not see everything: not a target tagged `manual`, not one in a
+BUILD file of `third_party`, not a script whose name does not end like one, and not
+what a program runs once it is started. A reviewer looks for those.
+
+Everything that the build and the tests run is linked statically, so it needs no C
+library of the machine. The `refold` that people run is not: to find the name of a
+file's owner, glibc loads the libraries that the machine's `/etc/nsswitch.conf`
+names, and those crash a program that is linked statically with another glibc.
+Another program that is given to others needs `features = ["-fully_static_link"]`
+too: glibc's license, the LGPL, lets whoever gets it replace the library.
+
 ## Submitting a change
 
 [Mergify](https://docs.mergify.com/merge-queue/)'s merge queue (`.mergify.yml`)

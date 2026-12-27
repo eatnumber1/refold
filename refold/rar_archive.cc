@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -494,14 +495,16 @@ absl::StatusOr<RarArchive> ReadRarArchive(
 absl::StatusOr<std::vector<size_t>> OrderOfRarVolumes(
     std::span<const Bytes *absl_nonnull const> volumes) {
   // The first, whatever its number, and then by the numbers. Volumes of old
-  // versions have none, and stay as they came.
+  // versions have none, and stay as they came. Of others only the last can have
+  // none, if RAR was told to leave out the archive's end.
   std::vector<std::pair<bool, uint64_t>> keys;
   std::vector<size_t> order;
   for (const Bytes *volume : volumes) {
     ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*volume));
     order.push_back(keys.size());
-    keys.emplace_back(!archive.is_first_volume,
-                      archive.volume_number.value_or(0));
+    keys.emplace_back(
+        !archive.is_first_volume,
+        archive.volume_number.value_or(std::numeric_limits<uint64_t>::max()));
   }
   std::ranges::stable_sort(order, {}, [&](size_t i) { return keys[i]; });
   return order;

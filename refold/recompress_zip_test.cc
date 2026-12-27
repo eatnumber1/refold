@@ -35,7 +35,6 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
-#include "refold/zip_plan.h"
 
 namespace refold {
 namespace {
@@ -104,10 +103,10 @@ TEST_F(RecompressZipTest, AZipOfEachProgramComesBackFromFewerBytes) {
     StoredZip stored;
     ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
     EXPECT_LT(stored.stored_bytes, stored.size);
-    EXPECT_EQ(stored.facts.archives, 1);
-    EXPECT_EQ(stored.facts.members, 2);
-    EXPECT_EQ(stored.facts.rebuilt_members, 2);
-    EXPECT_LT(stored.facts.record_bytes, 1000);
+    EXPECT_EQ(stored.facts.zips.archives, 1);
+    EXPECT_EQ(stored.facts.zips.members, 2);
+    EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
+    EXPECT_LT(stored.facts.zips.record_bytes, 1000);
     EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(false));
   }
 }
@@ -131,16 +130,16 @@ TEST_F(RecompressZipTest, ADiscInAZipInAZipIsStoredAsALooseOneIs) {
   ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("disc.zip"));
   StoredZip stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
-  EXPECT_EQ(stored.facts.rebuilt_members, 3);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 3);
   // The record, the headers and the recipes.
   constexpr uint64_t kMore = 4096;
   EXPECT_LT(stored.stored_bytes, disc.stored_bytes + kMore);
 
   ASSERT_OK_AND_ASSIGN(std::string outer, TestFile("disc_twice.zip"));
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(outer, stored));
-  EXPECT_EQ(stored.facts.archives, 2);
+  EXPECT_EQ(stored.facts.zips.archives, 2);
   // Info-ZIP stores the inner archive.
-  EXPECT_EQ(stored.facts.rebuilt_members, 4);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 4);
   // The text takes less than 200,000 bytes.
   EXPECT_LT(stored.stored_bytes, disc.stored_bytes + kMore + 200'000);
 }
@@ -162,8 +161,8 @@ TEST_F(RecompressZipTest, OfACutZipWhatIsThereIsUnpacked) {
     StoredZip stored;
     ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.substr(0, size), stored));
     EXPECT_LT(stored.stored_bytes, stored.size);
-    EXPECT_EQ(stored.facts.without_directory, 1);
-    EXPECT_EQ(stored.facts.cut_members, size == 150'000 ? 1 : 0);
+    EXPECT_EQ(stored.facts.zips.without_directory, 1);
+    EXPECT_EQ(stored.facts.zips.cut_members, size == 150'000 ? 1 : 0);
   }
 }
 
@@ -174,9 +173,9 @@ TEST_F(RecompressZipTest, AfterADamagedMemberTheNextIsUnpackedAllTheSame) {
                   [&] { return static_cast<char>(random()); });
   StoredZip stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
-  EXPECT_EQ(stored.facts.without_directory, 0);
-  EXPECT_EQ(stored.facts.cut_members, 1);
-  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.zips.without_directory, 0);
+  EXPECT_EQ(stored.facts.zips.cut_members, 1);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
 }
 
 // With each bit of its bytes wrong, one at a time, and cut at each place.
@@ -193,7 +192,7 @@ TEST_F(RecompressZipTest, WhateverIsDamagedItComesBack) {
   // PlanContainer's plan is tried all the same.
   size_t plans = 0;
   auto comes_back = [&](const std::string &bytes) {
-    ZipFacts facts;
+    ContainerFacts facts;
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
                          Scratch::Make(root_, 1 << 20));
     std::shared_ptr<const Bytes> whole = InMemory(bytes);
@@ -233,8 +232,8 @@ TEST_F(RecompressZipTest, AStrangeZipComesBack) {
       {"-n", ".stored"});
   StoredZip stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, stored));
-  EXPECT_EQ(stored.facts.rebuilt_members, 2);
-  EXPECT_EQ(stored.facts.damaged_members, 0);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.zips.damaged_members, 0);
   uint64_t alone = stored.stored_bytes;
   EXPECT_LT(alone, stored.size);
   ASSERT_NO_FATAL_FAILURE(
@@ -243,9 +242,9 @@ TEST_F(RecompressZipTest, AStrangeZipComesBack) {
   // Without its directory, from the headers alone.
   bytes.resize(bytes.find("PK\x01\x02"));
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, stored));
-  EXPECT_EQ(stored.facts.without_directory, 1);
-  EXPECT_EQ(stored.facts.rebuilt_members, 2);
-  EXPECT_EQ(stored.facts.stored_members, 3);
+  EXPECT_EQ(stored.facts.zips.without_directory, 1);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.zips.stored_members, 3);
 }
 
 // A Deflate stream of the letter a, whose packer took any length and any
@@ -295,8 +294,8 @@ TEST_F(RecompressZipTest, AMemberThatCannotBeForeseenStaysPacked) {
                              {.name = "b.txt", .contents = text + "b"}}};
   StoredZip stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip.Bytes(), stored));
-  EXPECT_EQ(stored.facts.unpredictable_members, 2);
-  EXPECT_EQ(stored.facts.rebuilt_members, 2);
+  EXPECT_EQ(stored.facts.zips.unpredictable_members, 2);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 2);
 }
 
 // The store itself opens no more than 128.
@@ -320,8 +319,8 @@ TEST_F(RecompressZipTest, ManyZipsInsideTakeFewOpenFiles) {
   StoreAndRead(zip, stored);
   ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, old_limit), IsOk());
   // Those inside are taken as zips, and not packed with the others.
-  EXPECT_EQ(stored.facts.archives, 101);
-  EXPECT_EQ(stored.facts.rebuilt_members, 100);
+  EXPECT_EQ(stored.facts.zips.archives, 101);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 100);
 }
 
 // They are read between all the members: together with those, their block would
@@ -365,8 +364,8 @@ TEST_F(RecompressZipTest, WhatUnpacksToTooMuchStaysPacked) {
       StoredZip stored,
       RecompressZip(*store_, path,
                     {.scratch = root_, .most_unpacked = 6 << 20}));
-  EXPECT_EQ(stored.facts.rebuilt_members, 1);
-  EXPECT_EQ(stored.facts.too_long_members, 2);
+  EXPECT_EQ(stored.facts.zips.rebuilt_members, 1);
+  EXPECT_EQ(stored.facts.zips.too_long_members, 2);
   EXPECT_THAT(store_->Verify(stored.id), IsOk());
 }
 
@@ -375,7 +374,7 @@ TEST_F(RecompressZipTest, ZipsInZipsArePlannedToADepth) {
   for (int i = 0; i < 12; ++i) zip = ZipOf("a.zip", zip);
   StoredZip stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
-  EXPECT_EQ(stored.facts.archives, 9);
+  EXPECT_EQ(stored.facts.zips.archives, 9);
 }
 
 TEST_F(RecompressZipTest, OfTwoSheetsOfOneDiscOnlyOneMakesACHD) {

@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
@@ -33,6 +35,18 @@
 #include "refold/core/recipe.h"
 
 namespace refold {
+
+// The id of `bytes`, read to their end.
+absl::StatusOr<ObjectId> IdOf(const Bytes &bytes);
+
+// Calls `visit(offset, data)` for all of `bytes`, a block at a time in their
+// order.
+using BlockVisitor =
+    absl::FunctionRef<absl::Status(uint64_t, std::span<const uint8_t>)>;
+absl::Status ForEachBlock(const Bytes &bytes, BlockVisitor visit);
+// The same, and kDataLoss after the last block if they are not those of `id`.
+absl::Status ReadWhole(const Bytes &bytes, const ObjectId &id,
+                       BlockVisitor visit);
 
 using Functions = std::vector<std::shared_ptr<const Function>>;
 
@@ -49,10 +63,13 @@ struct Conversion {
 // alone.
 class Store {
  public:
-  // The store in the directory at `path`, which is made if there is none.
-  // kFailedPrecondition while another process has it open.
-  static absl::StatusOr<std::unique_ptr<Store>> Open(const std::string &path,
-                                                     Functions functions);
+  enum class IfMissing : uint8_t { kMake, kFail };
+  // The store in the directory at `path`. kFailedPrecondition while another
+  // process has it open. With kFail, kNotFound for a directory that is not
+  // there or is not a store, and nothing is made in it.
+  static absl::StatusOr<std::unique_ptr<Store>> Open(
+      const std::string &path, Functions functions,
+      IfMissing if_missing = IfMissing::kMake);
 
   // Stores the bytes, reads them back from the disk, and returns their id.
   absl::StatusOr<ObjectId> Put(const Bytes &bytes);
@@ -61,6 +78,8 @@ class Store {
   // recipe. kNotFound if the store has neither. Reading it does not find
   // damage: that is for Verify.
   absl::StatusOr<std::shared_ptr<const Bytes>> Get(const ObjectId &id) const;
+  // Every object that the store has bytes or a recipe of, in the order of ids.
+  absl::StatusOr<std::vector<ObjectId>> List() const;
   absl::StatusOr<bool> IsStored(const ObjectId &id) const;
   absl::StatusOr<std::optional<Recipe>> FindRecipe(const ObjectId &id) const;
 
@@ -94,8 +113,15 @@ class Store {
     // that fits only the damaged one is worth nothing.
     kProve,
   };
-  // The objects that were opened for one other. Null while it is being opened.
-  using Opened = absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>>;
+  struct Opened {
+    // The objects that were opened for one other. Null while it is being
+    // opened.
+    absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> objects;
+    // Those that kProve found to be what their ids say, as Get finds them. It
+    // may be shared by a plan, so that a CHD that a hundred files of a disc are
+    // made from is hashed once, and not held open.
+    absl::flat_hash_set<ObjectId> &proved;
+  };
 
   Store(bedrock::FileDescriptor directory, Functions functions)
       : directory_(std::move(directory)), functions_(std::move(functions)) {}
@@ -118,7 +144,8 @@ class Store {
   // By its recipe, whether or not it is stored.
   absl::StatusOr<std::shared_ptr<const Bytes>> MakeAgain(const ObjectId &id,
                                                          Care care) const;
-  absl::Status Check(const Conversion &conversion, const Recipes &before) const;
+  absl::Status Check(const Conversion &conversion, const Recipes &before,
+                     absl::flat_hash_set<ObjectId> &proved) const;
   absl::Status WriteRecipe(const Recipe &recipe);
   // Writes `bytes` to the file `new` and syncs it, and returns its id.
   absl::StatusOr<ObjectId> WriteNew(const Bytes &bytes);

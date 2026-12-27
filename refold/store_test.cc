@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/store.h"
 
+#include <sys/resource.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -11,6 +13,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -38,11 +41,27 @@ using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 
+// Counts the reads that begin at the first byte.
+class Counted : public Bytes {
+ public:
+  Counted(std::shared_ptr<const Bytes> bytes, int &reads)
+      : bytes_(std::move(bytes)), reads_(reads) {}
+  uint64_t size() const override { return bytes_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    if (offset == 0) ++reads_;
+    return bytes_->ReadAt(offset, out);
+  }
+
+ private:
+  std::shared_ptr<const Bytes> bytes_;
+  int &reads_;
+};
+
 // Its inputs one after another, and then its parameters. `broken` makes it
 // change the last byte, as a later version by mistake would.
 class Append : public Function {
  public:
-  explicit Append(const bool &broken) : broken_(broken) {}
+  Append(const bool &broken, int &reads) : broken_(broken), reads_(reads) {}
   std::string_view name() const override { return "append"; }
   uint32_t version() const override { return 1; }
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -51,11 +70,15 @@ class Append : public Function {
     std::string last(parameters);
     if (broken_ && !last.empty()) last.back() ^= 1;
     inputs.push_back(InMemory(last));
-    return Join(std::move(inputs));
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
+                     Join(std::move(inputs)));
+    if (parameters != "counted") return joined;
+    return std::make_shared<Counted>(std::move(joined), reads_);
   }
 
  private:
   const bool &broken_;
+  int &reads_;
 };
 
 // Says that it has read what it has not.
@@ -77,6 +100,9 @@ class MakeUnread : public Function {
     return std::make_shared<Unread>();
   }
 };
+
+// Outside of a macro: it is a macro that expands to its own name.
+constexpr int kOpenFiles = RLIMIT_NOFILE;
 
 ObjectId IdOf(std::string_view text) {
   Blake3 hash;
@@ -110,7 +136,8 @@ class StoreTest : public testing::Test {
     return absl::OkStatus();
   }
   Functions OurFunctions() {
-    return {std::make_shared<Append>(broken_), std::make_shared<MakeUnread>()};
+    return {std::make_shared<Append>(broken_, reads_),
+            std::make_shared<MakeUnread>()};
   }
 
   std::string FileOf(std::string_view kind, std::string_view object) {
@@ -147,6 +174,7 @@ class StoreTest : public testing::Test {
   }
 
   bool broken_ = false;
+  int reads_ = 0;
   std::string path_;
   std::unique_ptr<Store> store_;
 };
@@ -172,6 +200,83 @@ TEST_F(StoreTest, SaysWhatItDoesNotHave) {
   EXPECT_THAT(Read("abc"), StatusIs(absl::StatusCode::kNotFound));
   EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
   EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(std::nullopt));
+}
+
+TEST_F(StoreTest, ListsWhatItHasBytesOrARecipeOf) {
+  EXPECT_THAT(store_->List(), IsOkAndHolds(ElementsAre()));
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("ab", {}, "ab")), IsOk());
+  ASSERT_THAT(CommitOne(Appended("abc", {IdOf("ab")}, "c")), IsOk());
+  std::vector<ObjectId> both = {IdOf("ab"), IdOf("abc")};
+  absl::c_sort(both);
+  EXPECT_THAT(store_->List(), IsOkAndHolds(both));
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab") + "~", ""),
+              IsOk());
+  EXPECT_THAT(store_->List(), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, MakesNothingWhereItIsToFindAStore) {
+  std::string other = path_ + "/objects";
+  for (const std::string &path : {other, path_ + "/none"}) {
+    EXPECT_THAT(Store::Open(path, OurFunctions(), Store::IfMissing::kFail),
+                StatusIs(absl::StatusCode::kNotFound));
+  }
+  EXPECT_THAT(bedrock::ListDirectory(other), IsOkAndHolds(ElementsAre()));
+  store_ = nullptr;
+  EXPECT_THAT(Store::Open(path_, OurFunctions(), Store::IfMissing::kFail),
+              IsOk());
+}
+
+TEST_F(StoreTest, AWholeReadEndsWithTheCheckOfTheId) {
+  std::string read;
+  auto append = [&](uint64_t offset, std::span<const uint8_t> data) {
+    EXPECT_EQ(offset, read.size());
+    read.append(data.begin(), data.end());
+    return absl::OkStatus();
+  };
+  EXPECT_THAT(ReadWhole(MemoryBytes("abc"), IdOf("abc"), append), IsOk());
+  EXPECT_EQ(read, "abc");
+  read.clear();
+  EXPECT_THAT(ReadWhole(MemoryBytes("abc"), IdOf("abd"), append),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST_F(StoreTest, APlanChecksWhatItsObjectsShareOnce) {
+  ASSERT_THAT(CommitOne(Appended("counted", {}, "counted")), IsOk());
+  auto reads_of = [&](std::string_view a, std::string_view b) {
+    reads_ = 0;
+    std::vector<Conversion> plan;
+    for (std::string_view end : {a, b}) {
+      plan.push_back({.recipe = Appended(absl::StrCat("counted", end),
+                                         {IdOf("counted")}, end),
+                      .original = nullptr});
+      if (a == b) break;
+    }
+    EXPECT_THAT(store_->Commit(plan), IsOk());
+    return reads_;
+  };
+  int for_one = reads_of("a", "a");
+  int for_two = reads_of("b", "c");
+  EXPECT_EQ(for_two, 2 * for_one - 1);
+}
+
+TEST_F(StoreTest, APlanMayHaveMoreFilesThanCanBeOpen) {
+  ASSERT_OK_AND_ASSIGN(struct rlimit limit,
+                       bedrock::syscalls::getrlimit(kOpenFiles));
+  absl::Cleanup restore = [&] {
+    EXPECT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, limit), IsOk());
+  };
+  struct rlimit low = limit;
+  low.rlim_cur = 64;
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, low), IsOk());
+  std::vector<Conversion> plan;
+  for (int i = 0; i < 100; ++i) {
+    std::string part = absl::StrCat("part ", i);
+    ASSERT_THAT(store_->Put(*InMemory(part)), IsOk());
+    plan.push_back({.recipe = Appended(part + "!", {IdOf(part)}, "!"),
+                    .original = nullptr});
+  }
+  EXPECT_THAT(store_->Commit(plan), IsOk());
 }
 
 TEST_F(StoreTest, IsOpenOnlyOnce) {

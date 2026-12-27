@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -424,14 +425,106 @@ cc_library(
         "//refold/core:pieces",
         "//refold/core:reach",
         "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:dirents",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
+)
+
+cc_library(
+    name = "functions",
+    srcs = ["functions.cc"],
+    hdrs = ["functions.h"],
+    deps = [
+        ":disc_functions",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_library(
+    name = "planner",
+    srcs = ["planner.cc"],
+    hdrs = ["planner.h"],
+    deps = [
+        ":functions",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_binary(
+    name = "refold",
+    srcs = ["refold_main.cc"],
+    # No header of a library that it does not depend on itself.
+    features = ["layering_check"],
+    deps = [
+        ":file_bytes",
+        ":functions",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/flags:flag",
+        "@absl//absl/flags:parse",
+        "@absl//absl/flags:usage",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@nlohmann_json//:json",
+    ],
+)
+
+thin_test(
+    name = "refold_goes_through_the_core_test",
+    size = "small",
+    program = ":refold",
+)
+
+# A program that uses a codec and a format directly: the check has to find both.
+cc_binary(
+    name = "thick",
+    testonly = True,
+    srcs = ["thick_main.cc"],
+    features = ["layering_check"],
+    deps = [
+        ":chd_reader",
+        ":store",
+        "@zlib",
+    ],
+)
+
+thin_test(
+    name = "a_program_that_uses_a_codec_is_found_test",
+    size = "small",
+    finds = [
+        ":chd_reader",
+        "@zlib",
+    ],
+    program = ":thick",
 )
 
 cc_library(
@@ -624,6 +717,61 @@ cc_test(
 )
 
 cc_test(
+    name = "planner_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["planner_test.cc"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":chd_track",
+        ":chd_writer",
+        ":disc_functions",
+        ":functions",
+        ":planner",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:file_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "refold_main_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["refold_main_test.cc"],
+    data = [":refold"],
+    deps = [
+        ":functions",
+        ":planner",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "store_test",
     size = "small",
     timeout = "short",
@@ -637,6 +785,7 @@ cc_test(
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/algorithm:container",
+        "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",

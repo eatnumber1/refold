@@ -18,9 +18,11 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/dirents.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -40,6 +42,7 @@ constexpr std::string_view kObjects = "objects";
 constexpr std::string_view kRecipes = "recipes";
 constexpr std::string_view kNew = "new";
 constexpr size_t kBlock = size_t{1} << 20;
+constexpr size_t kDirectoryBlock = size_t{1} << 16;
 constexpr mode_t kDirectoryMode = 0777;
 constexpr mode_t kFileMode = 0444;
 
@@ -77,35 +80,10 @@ absl::Status WriteAll(const bedrock::FileDescriptor &file, uint64_t offset,
   return absl::OkStatus();
 }
 
-// Calls `visit(offset, data)` for all of `bytes` in their order.
-template <typename Visit>
-absl::Status ForEachBlock(const Bytes &bytes, Visit visit) {
-  std::vector<uint8_t> block(kBlock);
-  for (uint64_t offset = 0; offset < bytes.size();) {
-    std::span<uint8_t> data = std::span(block).first(static_cast<size_t>(
-        std::min<uint64_t>(block.size(), bytes.size() - offset)));
-    RETURN_IF_ERROR(bytes.ReadAt(offset, data));
-    RETURN_IF_ERROR(visit(offset, std::span<const uint8_t>(data)));
-    offset += data.size();
-  }
-  return absl::OkStatus();
-}
-
-absl::StatusOr<ObjectId> IdOf(const Bytes &bytes) {
-  Blake3 hash;
-  RETURN_IF_ERROR(ForEachBlock(
-      bytes, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
-        hash.Update(data);
-        return absl::OkStatus();
-      }));
-  return ObjectId{.hash = hash.Digest()};
-}
-
 absl::Status CheckId(const Bytes &bytes, const ObjectId &id) {
-  ASSIGN_OR_RETURN(ObjectId found, IdOf(bytes));
-  if (found == id) return absl::OkStatus();
-  return absl::DataLossError(absl::StrCat("The bytes of object ", id.Hex(),
-                                          " are those of ", found.Hex()));
+  return ReadWhole(bytes, id, [](uint64_t, std::span<const uint8_t>) {
+    return absl::OkStatus();
+  });
 }
 
 absl::Status CheckSame(const Bytes &original, const Bytes &rebuilt) {
@@ -132,18 +110,83 @@ class TextBytes : public Bytes {
   std::string text_;
 };
 
+// The names in the directory, without "." and "..".
+absl::StatusOr<std::vector<std::string>> NamesIn(bedrock::DirFd parent,
+                                                 std::string_view path) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor directory,
+                   bedrock::syscalls::openat(
+                       parent, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  std::vector<std::string> names;
+  std::vector<char> records(kDirectoryBlock);
+  while (true) {
+    ASSIGN_OR_RETURN(ssize_t size,
+                     bedrock::syscalls::getdents64(directory, records.data(),
+                                                   records.size()));
+    if (size == 0) return names;
+    RETURN_IF_ERROR(bedrock::ForEachDirent(
+        std::span<const char>(records).first(static_cast<size_t>(size)),
+        [&](uint64_t /*ino*/, std::string_view name) {
+          names.emplace_back(name);
+        }));
+  }
+}
+
 }  // namespace
 
+absl::Status ForEachBlock(const Bytes &bytes, BlockVisitor visit) {
+  std::vector<uint8_t> block(kBlock);
+  for (uint64_t offset = 0; offset < bytes.size();) {
+    std::span<uint8_t> data = std::span(block).first(static_cast<size_t>(
+        std::min<uint64_t>(block.size(), bytes.size() - offset)));
+    RETURN_IF_ERROR(bytes.ReadAt(offset, data));
+    RETURN_IF_ERROR(visit(offset, data));
+    offset += data.size();
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<ObjectId> IdOf(const Bytes &bytes) {
+  Blake3 hash;
+  RETURN_IF_ERROR(ForEachBlock(
+      bytes, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
+        hash.Update(data);
+        return absl::OkStatus();
+      }));
+  return ObjectId{.hash = hash.Digest()};
+}
+
+absl::Status ReadWhole(const Bytes &bytes, const ObjectId &id,
+                       BlockVisitor visit) {
+  Blake3 hash;
+  RETURN_IF_ERROR(
+      ForEachBlock(bytes, [&](uint64_t offset, std::span<const uint8_t> data) {
+        hash.Update(data);
+        return visit(offset, data);
+      }));
+  ObjectId found = {.hash = hash.Digest()};
+  if (found == id) return absl::OkStatus();
+  return absl::DataLossError(absl::StrCat("The bytes of object ", id.Hex(),
+                                          " are those of ", found.Hex()));
+}
+
 absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
-                                                   Functions functions) {
-  RETURN_IF_ERROR(bedrock::OkIfErrno(
-      bedrock::syscalls::mkdirat(bedrock::DirFd::kCwd, path, kDirectoryMode),
-      EEXIST));
+                                                   Functions functions,
+                                                   IfMissing if_missing) {
+  if (if_missing == IfMissing::kMake) {
+    RETURN_IF_ERROR(bedrock::OkIfErrno(
+        bedrock::syscalls::mkdirat(bedrock::DirFd::kCwd, path, kDirectoryMode),
+        EEXIST));
+  }
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor directory,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, path,
                                 O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   RETURN_IF_ERROR(LockWhole(directory));
+  if (if_missing == IfMissing::kFail) {
+    for (std::string_view part : {kObjects, kRecipes}) {
+      RETURN_IF_ERROR(bedrock::syscalls::fstatat(directory, part, 0).status());
+    }
+  }
   RETURN_IF_ERROR(MakeDirectory(directory, kObjects, "."));
   RETURN_IF_ERROR(MakeDirectory(directory, kRecipes, "."));
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
@@ -187,6 +230,33 @@ absl::StatusOr<ObjectId> Store::Put(const Bytes &bytes) {
   ASSIGN_OR_RETURN(ObjectId id, WriteNew(bytes));
   RETURN_IF_ERROR(NameNew(kObjects, id));
   return id;
+}
+
+absl::StatusOr<std::vector<ObjectId>> Store::List() const {
+  std::vector<ObjectId> ids;
+  for (std::string_view kind : {kObjects, kRecipes}) {
+    ASSIGN_OR_RETURN(std::vector<std::string> starts,
+                     NamesIn(directory_, kind));
+    for (const std::string &start : starts) {
+      std::string path = absl::StrCat(kind, "/", start);
+      ASSIGN_OR_RETURN(std::vector<std::string> ends,
+                       NamesIn(directory_, path));
+      for (const std::string &end : ends) {
+        std::optional<ObjectId> id =
+            ObjectId::FromHex(absl::StrCat(start, end));
+        if (!id.has_value() ||
+            PathOf(kind, *id) != absl::StrCat(path, "/", end)) {
+          return absl::DataLossError(absl::StrCat(
+              "In the store is something that it did not make, in ", path));
+        }
+        ids.push_back(*id);
+      }
+    }
+  }
+  absl::c_sort(ids);
+  auto repeated = std::ranges::unique(ids);
+  ids.erase(repeated.begin(), repeated.end());
+  return ids;
 }
 
 absl::StatusOr<bool> Store::IsStored(const ObjectId &id) const {
@@ -239,7 +309,8 @@ absl::StatusOr<std::optional<Recipe>> Store::FindRecipe(
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(
     const ObjectId &id) const {
-  Opened opened;
+  absl::flat_hash_set<ObjectId> proved;
+  Opened opened = {.objects = {}, .proved = proved};
   return Get(id, Care::kServe, {}, opened);
 }
 
@@ -247,7 +318,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
                                                         Care care,
                                                         const Recipes &before,
                                                         Opened &opened) const {
-  auto [known, is_new] = opened.try_emplace(id);
+  auto [known, is_new] = opened.objects.try_emplace(id);
   if (!is_new) {
     if (known->second != nullptr) return known->second;
     // Commit refuses it, so the store was changed by something else.
@@ -264,11 +335,13 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
           absl::StrCat("The store does not have object ", id.Hex()));
     }
     bytes = Make(*recipe, care, before, opened);
-  } else if (bytes.ok() && care == Care::kProve) {
-    RETURN_IF_ERROR(CheckId(**bytes, id));
   }
   RETURN_IF_ERROR(bytes.status());
-  opened[id] = *bytes;
+  if (care == Care::kProve && !opened.proved.contains(id)) {
+    RETURN_IF_ERROR(CheckId(**bytes, id));
+    opened.proved.insert(id);
+  }
+  opened.objects[id] = *bytes;
   return bytes;
 }
 
@@ -298,7 +371,6 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
                                             " was made with ", made->size(),
                                             " bytes, not ", recipe.size));
   }
-  if (care == Care::kProve) RETURN_IF_ERROR(CheckId(*made, recipe.object));
   return made;
 }
 
@@ -310,12 +382,16 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::MakeAgain(
         absl::StrCat("Object ", id.Hex(), " has no recipe"));
   }
   // Marked as being opened, so that nothing on the way is read from its bytes.
-  Opened opened = {{id, nullptr}};
-  return Make(*recipe, care, {}, opened);
+  absl::flat_hash_set<ObjectId> proved;
+  Opened opened = {.objects = {{id, nullptr}}, .proved = proved};
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> made,
+                   Make(*recipe, care, {}, opened));
+  if (care == Care::kProve) RETURN_IF_ERROR(CheckId(*made, id));
+  return made;
 }
 
-absl::Status Store::Check(const Conversion &conversion,
-                          const Recipes &before) const {
+absl::Status Store::Check(const Conversion &conversion, const Recipes &before,
+                          absl::flat_hash_set<ObjectId> &proved) const {
   const Recipe &recipe = conversion.recipe;
   ASSIGN_OR_RETURN(
       bool is_circle,
@@ -331,19 +407,26 @@ absl::Status Store::Check(const Conversion &conversion,
         "The new recipe of object ", recipe.object.Hex(), " needs it"));
   }
 
-  Opened opened;
+  Opened opened = {.objects = {}, .proved = proved};
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
                    Make(recipe, Care::kProve, before, opened));
+  RETURN_IF_ERROR(CheckId(*rebuilt, recipe.object));
   // Without an original it is compared with itself: a function that says that
   // it filled a block and did not may pass by its id, for an object of zeros.
   RETURN_IF_ERROR(CheckSame(
       conversion.original != nullptr ? *conversion.original : *rebuilt,
       *rebuilt));
-  // By its old recipe, if that is all that the store has of it.
-  absl::StatusOr<std::shared_ptr<const Bytes>> known = Get(recipe.object);
-  if (absl::IsNotFound(known.status())) return absl::OkStatus();
-  RETURN_IF_ERROR(known.status());
-  return CheckSame(**known, *rebuilt);
+  // What the store has of it, if only by its old recipe. That is what the rest
+  // of the plan reads if it is stored, so it is proved as well.
+  Opened old = {.objects = {}, .proved = proved};
+  absl::StatusOr<std::shared_ptr<const Bytes>> known =
+      Get(recipe.object, Care::kProve, {}, old);
+  if (!absl::IsNotFound(known.status())) {
+    RETURN_IF_ERROR(known.status());
+    RETURN_IF_ERROR(CheckSame(**known, *rebuilt));
+  }
+  proved.insert(recipe.object);
+  return absl::OkStatus();
 }
 
 absl::Status Store::WriteRecipe(const Recipe &recipe) {
@@ -359,12 +442,13 @@ absl::Status Store::WriteRecipe(const Recipe &recipe) {
 
 absl::Status Store::Commit(std::span<const Conversion> plan) {
   Recipes checked;
+  absl::flat_hash_set<ObjectId> proved;
   for (const Conversion &conversion : plan) {
     if (checked.contains(conversion.recipe.object)) {
       return absl::InvalidArgumentError(absl::StrCat(
           "A plan has two recipes of object ", conversion.recipe.object.Hex()));
     }
-    RETURN_IF_ERROR(Check(conversion, checked));
+    RETURN_IF_ERROR(Check(conversion, checked, proved));
     checked.emplace(conversion.recipe.object, conversion.recipe);
   }
   for (const Conversion &conversion : plan) {
@@ -374,7 +458,8 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
 }
 
 absl::Status Store::Verify(const ObjectId &id) const {
-  Opened opened;
+  absl::flat_hash_set<ObjectId> proved;
+  Opened opened = {.objects = {}, .proved = proved};
   return Get(id, Care::kProve, {}, opened).status();
 }
 

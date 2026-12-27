@@ -197,6 +197,21 @@ the BLAKE3 of its bytes. A recipe is taken only after the object was made by it,
 from what the disk has, and is byte for byte the original. Only `RemoveStored`
 removes an object's bytes, and only after the recipe made them once more.
 
+`refold/functions.h` lists every function that a recipe may name: a new one goes
+there. `refold/planner.h` turns files into recipes, each as a list of pieces that
+are made from stored objects or kept as they are, and has the store take them
+all or none.
+
+`refold/refold_main.cc` is the `refold` command, which so far puts files into a
+store, gives them back, and explains, verifies and restores objects:
+
+```bash
+bazel run //refold -- --store=DIR put FILE...
+```
+
+A program over the library may use no codec or format library itself:
+`thin_test` (`refold/thin.bzl`) fails if one does.
+
 Each loop in them is made of small steps, which crux-llvm proves for objects of
 any size in `refold/core/proof`, as tests of the ordinary build. That a loop
 around its step does what the proof takes for granted is an argument in the

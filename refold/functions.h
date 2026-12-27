@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Every function that a recipe may name.
+#ifndef REFOLD_FUNCTIONS_H_
+#define REFOLD_FUNCTIONS_H_
+
+#include <memory>
+
+#include "refold/core/pieces.h"
+#include "refold/store.h"
+
+namespace refold {
+
+// "join": its inputs, one after another. It has no parameters.
+std::shared_ptr<const Function> JoinFunction();
+
+// A store that is opened without one of them cannot read what that one makes.
+// Old versions stay in it for good.
+Functions AllFunctions();
+
+}  // namespace refold
+
+#endif  // REFOLD_FUNCTIONS_H_

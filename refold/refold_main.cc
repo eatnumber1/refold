@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// refold: the command-line tool over the core library. What decides which bytes
+// an object has is in the library, never here (DESIGN.md, "The core library,
+// librefold"); refold_goes_through_the_core_test checks what this depends on.
+
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/flags/flag.h"
+#include "absl/flags/parse.h"
+#include "absl/flags/usage.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
+#include "absl/strings/str_split.h"
+#include "bedrock/escape.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "nlohmann/json.hpp"
+#include "refold/core/bytes.h"
+#include "refold/core/recipe.h"
+#include "refold/file_bytes.h"
+#include "refold/functions.h"
+#include "refold/store.h"
+
+ABSL_FLAG(std::string, store, "", "the directory of the store");
+ABSL_FLAG(std::string, range, "",
+          "for cat: BEGIN-END, the bytes from BEGIN to before END, which are "
+          "not checked: only a whole object can be");
+ABSL_FLAG(bool, dry_run, false,
+          "for put and restore: say what would be stored, and store nothing");
+
+namespace refold {
+namespace {
+
+constexpr int kAllDone = 0;
+constexpr int kSomeFailed = 1;
+constexpr int kBadUsage = 2;
+
+using Json = nlohmann::ordered_json;
+using Arguments = std::span<char *const>;
+
+absl::Status Write(std::string_view bytes) {
+  if (absl::PrintF("%s", bytes) >= 0) return absl::OkStatus();
+  return absl::UnavailableError("The output cannot be written");
+}
+absl::Status WriteLine(const Json &line) {
+  return Write(absl::StrCat(line.dump(), "\n"));
+}
+
+absl::StatusOr<ObjectId> ParseId(std::string_view text) {
+  std::optional<ObjectId> id = ObjectId::FromHex(text);
+  if (id.has_value()) return *id;
+  return absl::InvalidArgumentError(
+      absl::StrCat("Not the id of an object: ", bedrock::EscapeBytes(text)));
+}
+
+absl::Status Put(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+                   OpenFile(bedrock::DirFd::kCwd, path));
+  ASSIGN_OR_RETURN(ObjectId id, absl::GetFlag(FLAGS_dry_run)
+                                    ? IdOf(*file)
+                                    : store.Put(*file));
+  return WriteLine({{"object", id.Hex()},
+                    {"path", bedrock::EscapeBytes(path)},
+                    {"size", file->size()}});
+}
+
+absl::Status Cat(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store.Get(id));
+  auto write = [](uint64_t /*offset*/, std::span<const uint8_t> data) {
+    return Write(std::string(data.begin(), data.end()));
+  };
+  std::string range = absl::GetFlag(FLAGS_range);
+  if (range.empty()) return ReadWhole(*bytes, id, write);
+
+  std::vector<std::string_view> ends = absl::StrSplit(range, '-');
+  uint64_t begin = 0;
+  uint64_t end = 0;
+  if (ends.size() != 2 || !absl::SimpleAtoi(ends[0], &begin) ||
+      !absl::SimpleAtoi(ends[1], &end) || begin > end) {
+    return absl::InvalidArgumentError("--range is not BEGIN-END");
+  }
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
+                   Slice(std::move(bytes), begin, end - begin));
+  return ForEachBlock(*part, write);
+}
+
+absl::Status Explain(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId whole, ParseId(text));
+  std::deque<ObjectId> next = {whole};
+  absl::flat_hash_set<ObjectId> seen = {whole};
+  while (!next.empty()) {
+    ObjectId id = next.front();
+    next.pop_front();
+    ASSIGN_OR_RETURN(bool is_stored, store.IsStored(id));
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store.FindRecipe(id));
+    if (!is_stored && !recipe.has_value()) {
+      return absl::NotFoundError(
+          absl::StrCat("The store does not have object ", id.Hex()));
+    }
+    Json line = {{"object", id.Hex()}, {"stored", is_stored}};
+    if (recipe.has_value()) {
+      std::vector<std::string> inputs;
+      for (const ObjectId &input : recipe->inputs) {
+        inputs.push_back(input.Hex());
+        if (seen.insert(input).second) next.push_back(input);
+      }
+      line["size"] = recipe->size;
+      line["recipe"] = {
+          {"function", recipe->function},
+          {"version", recipe->version},
+          {"parameters", bedrock::EscapeBytes(recipe->parameters)},
+          {"inputs", std::move(inputs)}};
+    }
+    RETURN_IF_ERROR(WriteLine(line));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status Verify(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  absl::Status status = store.Verify(id);
+  Json line = {{"object", id.Hex()}, {"ok", status.ok()}};
+  if (!status.ok()) {
+    line["error"] = bedrock::EscapeBytes(status.ToString());
+  }
+  RETURN_IF_ERROR(WriteLine(line));
+  return status;
+}
+
+absl::Status Restore(Store &store, std::string_view text) {
+  ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
+  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store.FindRecipe(id));
+  if (!recipe.has_value()) {
+    return absl::FailedPreconditionError(
+        absl::StrCat("Object ", id.Hex(), " has no recipe"));
+  }
+  if (!absl::GetFlag(FLAGS_dry_run)) RETURN_IF_ERROR(store.Restore(id));
+  return WriteLine({{"object", id.Hex()}, {"size", recipe->size}});
+}
+
+struct Command {
+  std::string_view name;
+  absl::Status (*run)(Store &store, std::string_view argument);
+};
+constexpr Command kCommands[] = {{"put", Put},
+                                 {"cat", Cat},
+                                 {"explain", Explain},
+                                 {"verify", Verify},
+                                 {"restore", Restore}};
+
+int Fail(const absl::Status &status, int exit_status) {
+  absl::FPrintF(stderr, "refold: %s\n", status.ToString());
+  return exit_status;
+}
+
+int Main(Arguments arguments) {
+  std::string path = absl::GetFlag(FLAGS_store);
+  if (path.empty()) {
+    return Fail(absl::InvalidArgumentError("--store is not given"), kBadUsage);
+  }
+  const Command *command =
+      arguments.empty()
+          ? std::ranges::end(kCommands)
+          : absl::c_find_if(kCommands, [&](const Command &candidate) {
+              return candidate.name == std::string_view(arguments.front());
+            });
+  if (command == std::ranges::end(kCommands)) {
+    return Fail(absl::InvalidArgumentError("no such command"), kBadUsage);
+  }
+  bool makes_store = command->run == Put && !absl::GetFlag(FLAGS_dry_run);
+  absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
+      path, AllFunctions(),
+      makes_store ? Store::IfMissing::kMake : Store::IfMissing::kFail);
+  if (!store.ok()) return Fail(store.status(), kBadUsage);
+
+  std::vector<std::string> objects(arguments.begin() + 1, arguments.end());
+  if (command->run == Verify && objects.empty()) {
+    absl::StatusOr<std::vector<ObjectId>> all = (*store)->List();
+    if (!all.ok()) return Fail(all.status(), kSomeFailed);
+    for (const ObjectId &id : *all) objects.push_back(id.Hex());
+  } else if (objects.empty()) {
+    return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
+  }
+  // One that fails does not keep the others from being done.
+  int result = kAllDone;
+  for (const std::string &object : objects) {
+    absl::Status status = command->run(**store, object);
+    if (!status.ok()) result = Fail(status, kSomeFailed);
+  }
+  if (std::fflush(stdout) != 0) {
+    return Fail(absl::UnavailableError("The output cannot be written"),
+                kSomeFailed);
+  }
+  return result;
+}
+
+}  // namespace
+}  // namespace refold
+
+int main(int argc, char *argv[]) {
+  absl::SetProgramUsageMessage(
+      "keeps files in fewer bytes, each of which comes back\n"
+      "usage: refold --store=DIR put FILE...\n"
+      "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
+      "       refold --store=DIR explain OBJECT...\n"
+      "       refold --store=DIR verify [OBJECT...]\n"
+      "       refold --store=DIR restore OBJECT...");
+  std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
+  return refold::Main(std::span<char *const>(arguments).subspan(1));
+}

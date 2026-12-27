@@ -116,7 +116,8 @@ class Reader {
     std::u16string name(name_bytes.begin(), name_bytes.end());
     // RAR 5 has slashes, and those before it backslashes.
     if (archive_.format == 4) absl::c_replace(name, u'\\', u'/');
-    member.name_end = NameEnd(name);
+    member.name.assign(name_bytes.begin(), name_bytes.end());
+    if (archive_.format == 4) absl::c_replace(member.name, '\\', '/');
     archive_.packed_bytes += member.packed_size;
     // The part in an earlier volume was counted there.
     if (!member.split_before) {
@@ -135,6 +136,13 @@ class Reader {
     }
     archive_.members.push_back(std::move(member));
     return absl::OkStatus();
+  }
+
+  // The last member's data, which are behind its header of this size.
+  void AddPart(uint64_t header_size) {
+    RarMember &member = archive_.members.back();
+    member.parts.push_back(
+        {.offset = offset_ + header_size, .size = member.packed_size});
   }
 
   absl::Status ReadBlocks4() {
@@ -178,6 +186,7 @@ class Reader {
       }
       if (fields.is_short()) return Damaged();
       first = false;
+      if (type == 0x74) AddPart(header_size);
       RETURN_IF_ERROR(Skip(header_size, data));
     }
     // Old versions write no end.
@@ -213,7 +222,7 @@ class Reader {
     RarMember member;
     member.packed_size = fields.U32();
     member.unpacked_size = fields.U32();
-    fields.U8();
+    uint8_t system = fields.U8();
     member.crc32 = fields.U32();
     fields.U32();
     member.version = fields.U8();
@@ -238,6 +247,10 @@ class Reader {
     if (!member.directory) {
       member.dictionary = uint64_t{64 * 1024} << (flags >> 5 & 7);
     }
+    constexpr uint8_t kUnix = 3;
+    constexpr uint32_t kTypeMask = 0170000;
+    constexpr uint32_t kLink = 0120000;
+    member.link = system == kUnix && (attributes & kTypeMask) == kLink;
     data = member.packed_size;
     return Add(std::move(member), name, (flags & 0x1000) != 0, false,
                attributes);
@@ -286,6 +299,7 @@ class Reader {
         return absl::OkStatus();
       }
       if (fields.is_short()) return Damaged();
+      if (type == 2) AddPart(before + header_size);
       RETURN_IF_ERROR(Skip(before + header_size, data));
     }
     return Cut();
@@ -389,6 +403,9 @@ absl::StatusOr<RarArchive> ReadRarArchive(
   for (const bedrock::FileDescriptor *volume : volumes.subspan(1)) {
     ASSIGN_OR_RETURN(RarArchive next, ReadRarVolume(*volume));
     ++number;
+    for (RarMember &member : next.members) {
+      for (RarMember::Part &part : member.parts) part.volume = number;
+    }
     if (archive.more_volumes && next.volume_number.value_or(number) > number) {
       return absl::NotFoundError("A volume between two others is missing");
     }
@@ -418,6 +435,7 @@ absl::StatusOr<RarArchive> ReadRarArchive(
       // The last part has the CRC-32 of the whole, and any other its own.
       RarMember &member = archive.members.back();
       member.packed_size += rest.front().packed_size;
+      absl::c_copy(rest.front().parts, std::back_inserter(member.parts));
       member.crc32 = rest.front().crc32;
       member.split_after = rest.front().split_after;
       rest = rest.subspan(1);

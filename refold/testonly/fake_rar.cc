@@ -180,7 +180,8 @@ std::vector<std::string> FakeRar::Files(size_t contents) const {
   };
   begin();
   for (const FakeRarMember &member : members) {
-    std::string_view rest = member.contents;
+    std::string_view rest =
+        member.packed.has_value() ? *member.packed : member.contents;
     bool split = member.continues;
     while (true) {
       if (volumes && left == 0) {

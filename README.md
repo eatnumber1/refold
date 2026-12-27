@@ -95,13 +95,16 @@ headers say of it. In the record of a Deflate stream, `zlib` lists the
 makes. If more than the first 64 MiB of the output would have to be compared,
 `complete` is false.
 
-A rar or tar archive has one block, which is unpacked by
-[libarchive](https://www.libarchive.org/) from front to back. Its record has the
+A rar or tar archive has one block, which is unpacked from front to back: RAR 3
+and 4 by refold's own decoder, RAR 5 and tar by
+[libarchive](https://www.libarchive.org/). Its record has the
 `packed_blake3` of each volume, and for rar the settings of the members, each
 with how many `members` have it. `failed_members` counts by reason those that
 could not be unpacked; those behind a fault that libarchive does not get past
-are `not reached`. What it cannot unpack by the word of the headers is not read
-at all: a solid archive of RAR 4, one of RAR 7, one with a dictionary of more
+are `not reached`. A member of a rar archive `could not decode` if a decoder
+failed on it or its checksum is wrong, which may be the decoder's fault. Only what
+is stored, and read without libarchive, is called `damaged`. What it cannot unpack by the word of the headers is not read
+at all: an archive of RAR 7, one with a dictionary of more
 than 64 MiB, or one with metadata of itself (RAR's `-ams`). `links` counts the
 symbolic and hard links, which have no contents. A sparse file in a tar archive
 is unpacked with its holes, if all holes of the archive are less than 256 GiB.

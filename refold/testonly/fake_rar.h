@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Makes rar archives for tests. No free program does, so their members are
-// stored, whatever the headers say.
+// Makes rar archives for tests, as no free program does. It packs nothing: what
+// is to be packed comes from another (rar3_encoder.h), or is not packed at all,
+// whatever the headers say.
 #ifndef REFOLD_TESTONLY_FAKE_RAR_H_
 #define REFOLD_TESTONLY_FAKE_RAR_H_
 
@@ -15,6 +16,8 @@ namespace refold {
 struct FakeRarMember {
   std::string name = {};
   std::string contents = {};
+  // What is stored for them, if they are packed.
+  std::optional<std::string> packed = {};
   bool directory = false;
   // From 0, stored, to 5.
   int method = 0;

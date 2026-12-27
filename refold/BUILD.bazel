@@ -65,6 +65,7 @@ cc_library(
         "@absl//absl/algorithm:container",
         ":clocks",
         ":hash",
+        ":stream_reader",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -1002,6 +1003,59 @@ cc_library(
 )
 
 cc_library(
+    name = "rar3_filters",
+    srcs = ["rar3_filters.cc"],
+    hdrs = ["rar3_filters.h"],
+)
+
+cc_library(
+    name = "rar3_decoder",
+    srcs = ["rar3_decoder.cc"],
+    hdrs = ["rar3_decoder.h"],
+    deps = [
+        ":byte_source",
+        ":rar3_filters",
+        ":sdk",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "stream_reader",
+    srcs = ["stream_reader.cc"],
+    hdrs = ["stream_reader.h"],
+    deps = [
+        ":clocks",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+cc_library(
+    name = "rar4_reader",
+    srcs = ["rar4_reader.cc"],
+    hdrs = ["rar4_reader.h"],
+    deps = [
+        ":byte_source",
+        ":clocks",
+        ":hash",
+        ":rar3_decoder",
+        ":rar_archive",
+        ":stream_reader",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+    ],
+)
+
+cc_library(
     name = "unpacking_source",
     srcs = ["unpacking_source.cc"],
     hdrs = ["unpacking_source.h"],
@@ -1058,7 +1112,9 @@ cc_library(
         ":clocks",
         ":libarchive_reader",
         ":unpacking_source",
+        ":rar4_reader",
         ":rar_archive",
+        ":stream_reader",
         ":member_name",
         "@absl//absl/container:btree",
         "@absl//absl/hash",
@@ -1878,6 +1934,27 @@ cc_test(
 )
 
 cc_test(
+    name = "rar3_decoder_test",
+    size = "small",
+    srcs = ["rar3_decoder_test.cc"],
+    shard_count = 4,
+    deps = [
+        ":byte_source",
+        ":rar3_decoder",
+        "//refold/testonly:rar3_encoder",
+        "//refold/testonly:rar3_files",
+        "@bedrock//bedrock:span_of",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "unpacking_source_test",
     size = "small",
     timeout = "short",
@@ -1952,6 +2029,30 @@ cc_test(
 )
 
 cc_test(
+    name = "rar4_reader_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["rar4_reader_test.cc"],
+    deps = [
+        ":rar4_reader",
+        ":rar_archive",
+        ":stream_reader",
+        "//refold/testonly:fake_rar",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:rar3_encoder",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "rar_archive_test",
     size = "small",
     timeout = "short",
@@ -2013,6 +2114,8 @@ cc_test(
         "//refold/testonly:fake_rar",
         "//refold/testonly:fake_tar",
         "//refold/testonly:fake_zip",
+        "//refold/testonly:rar3_encoder",
+        "//refold/testonly:rar3_files",
         ":hash",
         "@bedrock//bedrock:span_of",
         "//refold/testonly:test_archives",

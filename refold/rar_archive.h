@@ -24,7 +24,8 @@ struct RarMember {
   uint64_t packed_size = 0;
   uint64_t unpacked_size = 0;
   std::optional<uint32_t> crc32;
-  std::string name_end;
+  // With slashes. One that RAR 4 also has in Unicode is the other form here.
+  std::string name;
   // From 0, stored, to 5.
   int method = 0;
   // Of the unpacker that it needs: 15, 20, 29, 50 or 70.
@@ -38,6 +39,15 @@ struct RarMember {
   bool solid = false;
   bool split_before = false;
   bool split_after = false;
+  // A symbolic link, whose contents are its target. Not known of RAR 5.
+  bool link = false;
+  // Where its packed bytes are.
+  struct Part {
+    size_t volume = 0;
+    uint64_t offset = 0;
+    uint64_t size = 0;
+  };
+  std::vector<Part> parts;
 };
 
 struct RarArchive {

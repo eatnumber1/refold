@@ -56,6 +56,16 @@ genrule(
     tools = [":make_disc"],
 )
 
+# The sheets and all their files.
+filegroup(
+    name = "discs",
+    srcs = glob([
+        "discs/*.ccd",
+        "discs/*.cue",
+        "discs/*.gdi",
+    ]) + [name + "_disc" for name in DISCS] + [":clone_disc"],
+)
+
 cc_binary(
     name = "make_disc",
     srcs = ["make_disc_main.cc"],
@@ -76,11 +86,7 @@ cc_library(
     name = "fake_disc",
     srcs = ["fake_disc.cc"],
     hdrs = ["fake_disc.h"],
-    data = glob([
-        "discs/*.ccd",
-        "discs/*.cue",
-        "discs/*.gdi",
-    ]) + [name + "_disc" for name in DISCS] + [":clone_disc"],
+    data = [":discs"],
     deps = [
         "//refold:cd_sheet",
         "//refold:chd_track",

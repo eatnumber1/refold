@@ -21,27 +21,14 @@
 #include "refold/byte_source.h"
 #include "refold/clocks.h"
 #include "refold/hash.h"
+#include "refold/stream_reader.h"
 
 namespace refold {
 
+// kRar is RAR 5: Rar4Reader is for those before it.
 enum class StreamFormat : uint8_t { kRar, kTar };
 
-struct StreamEntry {
-  std::string name;
-  uint64_t size = 0;
-  // Those of its bytes that a sparse file in a tar archive does not store.
-  uint64_t hole_bytes = 0;
-  bool directory = false;
-  // A symbolic or a hard one.
-  bool link = false;
-  // One with contents, or a file without.
-  bool regular = false;
-  bool encrypted = false;
-  bool modification_time = false;
-  bool attributes = false;
-};
-
-class LibarchiveReader {
+class LibarchiveReader final : public StreamReader {
  public:
   // The files of the archive in their order, which must outlive the reader, and
   // so must `stop`.
@@ -54,22 +41,13 @@ class LibarchiveReader {
       ByteSource &source, StreamFormat format,
       const bedrock::TerminationFlag &stop);
 
-  // The next member, nullopt at the end. An error of any call is kUnimplemented
-  // for what libarchive cannot unpack, kDataLoss for what is damaged,
-  // kCancelled soon after `stop` is set, and else that of a system call.
-  absl::StatusOr<std::optional<StreamEntry>> Next();
-  // The next bytes of the member; 0 at its end.
-  absl::StatusOr<size_t> Read(std::span<uint8_t> out);
-  // Whether the members after an error can still be read.
-  bool can_go_on() const { return can_go_on_; }
-
-  // Reads what is left of the volumes, and returns the BLAKE3 of each.
-  absl::StatusOr<std::vector<std::string>> HashVolumes();
-  // How many of the bytes behind the archive's end are not zero, once
-  // HashVolumes has read them.
-  uint64_t bytes_after_end() const { return bytes_after_end_; }
-  // What the hashes took so far.
-  const Clocks &hash_clocks() const { return hash_clocks_; }
+  // An error is kDataLoss for whatever libarchive cannot make sense of.
+  absl::StatusOr<std::optional<StreamEntry>> Next() override;
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override;
+  bool can_go_on() const override { return can_go_on_; }
+  absl::StatusOr<std::vector<std::string>> HashVolumes() override;
+  uint64_t bytes_after_end() const override { return bytes_after_end_; }
+  const Clocks &hash_clocks() const override { return hash_clocks_; }
 
  private:
   struct Volume {

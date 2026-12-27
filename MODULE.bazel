@@ -49,6 +49,9 @@ http_archive = use_repo_rule(
 http_archive(
     name = "lzma_sdk",
     build_file = "//third_party/lzma_sdk:BUILD.lzma_sdk",
+    patch_strip = 1,
+    # Of a file that only the tests' maker of rar archives uses.
+    patches = ["//third_party/lzma_sdk:ppmd7a_encoder.patch"],
     sha256 = "9cbde5099c6deb73691b0579063da5827522ccbbcba3f0020fd04e8c8c16c0d4",
     urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-src.tar.xz"],
 )

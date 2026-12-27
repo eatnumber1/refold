@@ -225,20 +225,23 @@ class FlacCodec {
  public:
   absl::StatusOr<Bytes> Compress(const Planes &planes,
                                  std::span<const uint8_t> subchannel) {
-    if (encoder_ == nullptr) {
+    // Not kept for the next hunk: libFLAC 1.5.0 allocates its buffer for a
+    // frame again for each stream, and frees only the last one.
+    std::unique_ptr<FLAC__StreamEncoder, Delete> encoder(
+        FLAC__stream_encoder_new());
+    if (encoder == nullptr) {
       return absl::ResourceExhaustedError("no memory for a FLAC encoder");
     }
-    // The end of a stream resets them.
-    FLAC__stream_encoder_set_channels(encoder_.get(), 2);
-    FLAC__stream_encoder_set_bits_per_sample(encoder_.get(), 16);
-    FLAC__stream_encoder_set_sample_rate(encoder_.get(), 44100);
-    FLAC__stream_encoder_set_compression_level(encoder_.get(), 8);
-    FLAC__stream_encoder_set_streamable_subset(encoder_.get(), false);
+    FLAC__stream_encoder_set_channels(encoder.get(), 2);
+    FLAC__stream_encoder_set_bits_per_sample(encoder.get(), 16);
+    FLAC__stream_encoder_set_sample_rate(encoder.get(), 44100);
+    FLAC__stream_encoder_set_compression_level(encoder.get(), 8);
+    FLAC__stream_encoder_set_streamable_subset(encoder.get(), false);
     // The most that a decoder takes, and more windows than level 8 tries. A
     // full search of the models costs ten times as much for less than 1%.
-    FLAC__stream_encoder_set_max_lpc_order(encoder_.get(), FLAC__MAX_LPC_ORDER);
-    FLAC__stream_encoder_set_apodization(encoder_.get(), "subdivide_tukey(5)");
-    FLAC__stream_encoder_set_blocksize(encoder_.get(), kFlacBlockSamples);
+    FLAC__stream_encoder_set_max_lpc_order(encoder.get(), FLAC__MAX_LPC_ORDER);
+    FLAC__stream_encoder_set_apodization(encoder.get(), "subdivide_tukey(5)");
+    FLAC__stream_encoder_set_blocksize(encoder.get(), kFlacBlockSamples);
 
     std::array<FLAC__int32, kHunkSectorBytes / 2> samples;
     for (size_t i = 0; i < samples.size(); ++i) {
@@ -247,15 +250,15 @@ class FlacCodec {
     }
     Bytes packed;
     FLAC__StreamEncoderInitStatus init = FLAC__stream_encoder_init_stream(
-        encoder_.get(), AppendFrame, /*seek_callback=*/nullptr,
+        encoder.get(), AppendFrame, /*seek_callback=*/nullptr,
         /*tell_callback=*/nullptr, /*metadata_callback=*/nullptr, &packed);
     if (init != FLAC__STREAM_ENCODER_INIT_STATUS_OK) {
       return absl::InternalError(
           absl::StrCat("libFLAC: cannot start an encoder, status ", init));
     }
     bool is_encoded = FLAC__stream_encoder_process_interleaved(
-        encoder_.get(), samples.data(), samples.size() / 2);
-    if (!FLAC__stream_encoder_finish(encoder_.get()) || !is_encoded) {
+        encoder.get(), samples.data(), samples.size() / 2);
+    if (!FLAC__stream_encoder_finish(encoder.get()) || !is_encoded) {
       return absl::InternalError("libFLAC: cannot encode a hunk");
     }
     packed.insert(packed.end(), subchannel.begin(), subchannel.end());
@@ -280,9 +283,6 @@ class FlacCodec {
     }
     return FLAC__STREAM_ENCODER_WRITE_STATUS_OK;
   }
-
-  std::unique_ptr<FLAC__StreamEncoder, Delete> encoder_{
-      FLAC__stream_encoder_new()};
 };
 
 struct MapEntry {

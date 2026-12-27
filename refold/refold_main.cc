@@ -223,6 +223,14 @@ void AddZipFacts(const ZipFacts &facts, Json &line) {
   line["record_size"] = facts.record_bytes;
 }
 
+void AddVideoFacts(const VideoFacts &facts, Json &line) {
+  if (facts.files == 0) return;
+  line["videos"] = facts.files;
+  line["video_slices"] = facts.slices;
+  line["video_slices_size"] = facts.slice_bytes;
+  line["video_records_size"] = facts.record_bytes;
+}
+
 void AddRarFacts(const RarFacts &facts, Json &line) {
   line["archives"] = facts.archives;
   line["unreadable_archives"] = facts.unreadable_archives;
@@ -277,18 +285,22 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
          {"error", bedrock::EscapeBytes(stored.status().ToString())}}));
     return stored.status();
   }
-  bool is_zip = stored->facts.zips.archives != 0;
-  Json line = {{is_zip ? "zip" : "gamecube", bedrock::EscapeBytes(path)},
+  const ContainerFacts &facts = stored->facts;
+  bool is_zip = facts.zips.archives != 0;
+  bool is_disc = facts.gamecube.discs + facts.gamecube.unplanned != 0;
+  Json line = {{is_zip    ? "zip"
+                : is_disc ? "gamecube"
+                          : "video",
+                bedrock::EscapeBytes(path)},
                {"ok", true},
                {"object", stored->id.Hex()},
                {"size", stored->size},
                {"stored_size", stored->stored_bytes}};
   line["shared_size"] = SharedBytes(stored->kept);
-  if (is_zip) AddZipFacts(stored->facts.zips, line);
-  if (stored->facts.rars.archives != 0) {
-    AddRarFacts(stored->facts.rars, line["rars"]);
-  }
-  AddGameCubeFacts(stored->facts.gamecube, line);
+  if (is_zip) AddZipFacts(facts.zips, line);
+  if (facts.rars.archives != 0) AddRarFacts(facts.rars, line["rars"]);
+  AddGameCubeFacts(facts.gamecube, line);
+  AddVideoFacts(facts.videos, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
 }
@@ -314,6 +326,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddRarFacts(rar->facts.rars, line);
   if (rar->facts.zips.archives != 0) AddZipFacts(rar->facts.zips, line["zips"]);
   AddGameCubeFacts(rar->facts.gamecube, line);
+  AddVideoFacts(rar->facts.videos, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);
 }

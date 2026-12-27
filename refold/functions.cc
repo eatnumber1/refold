@@ -19,6 +19,7 @@
 #include "refold/disc_functions.h"
 #include "refold/gamecube_disc.h"
 #include "refold/gcz.h"
+#include "refold/h264_pack.h"
 #include "refold/isolated.h"
 #include "refold/rar3_pack.h"
 #include "refold/store.h"
@@ -54,7 +55,7 @@ Functions AllFunctions(const std::string &scratch) {
       Isolated({ChdImageFunction(), UnpackFunction(scratch),
                 UnrarFunction(scratch), Unrar4Function(scratch), UnxzFunction(),
                 DeflatePackFunction(), Rar4PackFunction(), SubchannelFunction(),
-                GameCubeDiscFunction(), GczFunction()},
+                GameCubeDiscFunction(), GczFunction(), H264PackFunction()},
                kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {

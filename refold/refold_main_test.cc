@@ -3,6 +3,7 @@
 
 #include <sys/wait.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -362,6 +363,42 @@ TEST_F(RefoldTest, RecompressesAZipAndGivesItBack) {
                        Refold({"recompress", "refold/testonly/text.txt"}));
   EXPECT_EQ(result.status, 1);
   EXPECT_THAT(result.output, HasSubstr("\"ok\":false,\"error\":"));
+}
+
+TEST_F(RefoldTest, RecompressesAVideoAndGivesItBack) {
+  const std::string kVideo = "refold/testonly/high.mkv";
+  ASSERT_OK_AND_ASSIGN(std::string video, bedrock::ReadFileToString(kVideo));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(video)));
+  // A dry run says the same.
+  for (std::string_view dry_run : {"--dry_run=false", "--dry_run=true"}) {
+    ASSERT_OK_AND_ASSIGN(Result result,
+                         Refold({std::string(dry_run), "recompress", kVideo}));
+    EXPECT_EQ(result.status, 0);
+    EXPECT_THAT(result.output,
+                AllOf(HasSubstr(absl::StrCat("{\"video\":\"", kVideo,
+                                             "\",\"ok\":true,\"object\":\"",
+                                             id.Hex(), "\"")),
+                      HasSubstr("\"videos\":1,\"video_slices\":30,")));
+  }
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_TRUE(cat.output == video);
+}
+
+// What is in an archive is said beside what the archive is.
+TEST_F(RefoldTest, SaysWhatVideosAZipHas) {
+  ASSERT_OK_AND_ASSIGN(std::string video,
+                       bedrock::ReadFileToString("refold/testonly/high.mkv"));
+  const std::string kZip = root_ + "/a.zip";
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(
+          kZip, Zip(std::array{ZippedFile{.name = "a.mkv", .contents = video}},
+                    ZipProgram::kInfoZip, {"-X"})),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kZip}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("{\"zip\":"),
+                    HasSubstr("\"videos\":1,\"video_slices\":30,")));
 }
 
 TEST_F(RefoldTest, RecompressesTheVolumesOfARar) {

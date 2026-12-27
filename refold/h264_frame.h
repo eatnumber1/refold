@@ -31,6 +31,10 @@ struct H264Motion {
   std::array<int8_t, 2> references = {-1, -1};
   // The numbers of the pictures that these are. 0 for none.
   std::array<uint64_t, 2> pictures = {0, 0};
+  // Their orders.
+  std::array<int32_t, 2> orders = {0, 0};
+
+  bool operator==(const H264Motion &) const = default;
 };
 
 struct H264Frame {

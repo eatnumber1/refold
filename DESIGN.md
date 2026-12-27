@@ -1250,8 +1250,10 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    written and read by the same lines of code. That these give the
    packed bytes again is tested and not proven; the round trip of each
    rar covers it.
-   The bytes that keep the payload of an H.264 unit from looking like the start
-   of another are taken out and put back (`nal_proof.cc`).
+   What H.264's arithmetic decoder reads, refold's encoder writes again bit for
+   bit (`cabac_step_proof.cc`, `cabac_ahead_proof.cc` and
+   `cabac_byte_proof.cc`), and the bytes that keep a payload from looking like
+   the start of a unit are taken out and put back (`nal_proof.cc`).
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

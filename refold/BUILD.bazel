@@ -2,6 +2,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//tools:built_test.bzl", "built_test")
 load("//tools:commit_header.bzl", "commit_header")
+load("//tools:type_names.bzl", "shared_names_test")
 load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])
@@ -3924,3 +3925,6 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+# Last, to see all of the above.
+shared_names_test(name = "shared_names_test")

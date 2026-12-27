@@ -21,6 +21,7 @@
 #include "bedrock/status.h"
 #include "bedrock/subprocess.h"
 #include "bedrock/syscalls.h"
+#include "tools/output_file.h"
 
 namespace refold {
 namespace {
@@ -34,18 +35,9 @@ absl::Status WriteHeader(std::string_view status_path,
   for (std::string_view line : absl::StrSplit(status, '\n')) {
     if (absl::ConsumePrefix(&line, "STABLE_REFOLD_COMMIT ")) commit = line;
   }
-  std::string header = absl::StrFormat("inline constexpr char %s[] = \"%s\";\n",
-                                       variable, commit);
-  std::string_view rest = header;
-  ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor file,
-      bedrock::syscalls::open(out, O_WRONLY | O_CREAT | O_TRUNC, 0644));
-  while (!rest.empty()) {
-    ASSIGN_OR_RETURN(size_t written,
-                     bedrock::syscalls::write(file, rest.data(), rest.size()));
-    rest.remove_prefix(written);
-  }
-  return absl::OkStatus();
+  return WriteOutputFile(
+      out, absl::StrFormat("inline constexpr char %s[] = \"%s\";\n", variable,
+                           commit));
 }
 
 }  // namespace

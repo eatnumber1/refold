@@ -53,9 +53,6 @@ struct CdSectorCheck {
   bool ecc_ok = true;
 };
 
-// The error detection code of ECMA-130, section 14.3, of `data`.
-uint32_t CdEdc(std::span<const uint8_t> data);
-
 CdSectorCheck CheckCdSector(CdSector sector);
 
 // The kind whose payload is the shortest that rebuilds `sector` exactly.

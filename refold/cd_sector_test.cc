@@ -16,6 +16,7 @@
 #include "bedrock/span_of.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/cd_codes.h"
 
 namespace refold {
 namespace {

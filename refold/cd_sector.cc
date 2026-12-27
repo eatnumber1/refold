@@ -4,11 +4,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 
 #include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
+#include "refold/cd_codes.h"
 
 namespace refold {
 namespace {
@@ -31,26 +33,9 @@ constexpr size_t kForm2Edc = 2348;
 constexpr size_t kSubmode = kHeaderEnd + 2;
 constexpr uint8_t kForm2Bit = 0x20;
 
-constexpr size_t kParityP = 2076;
-constexpr size_t kParityQ = 2248;
+constexpr size_t kEccAt = 2076;
 
 using MutableSector = std::span<uint8_t, kCdSectorBytes>;
-
-// x^32 + x^31 + x^16 + x^15 + x^4 + x^3 + x + 1 (ECMA-130, section 14.3), with
-// the bits in the order that they are sent.
-constexpr uint32_t kEdcPolynomial = 0xD8018001;
-
-consteval std::array<uint32_t, 256> EdcTable() {
-  std::array<uint32_t, 256> table{};
-  for (uint32_t i = 0; i < table.size(); ++i) {
-    uint32_t value = i;
-    for (int bit = 0; bit < 8; ++bit) {
-      value = value >> 1 ^ ((value & 1) != 0 ? kEdcPolynomial : 0);
-    }
-    table[i] = value;
-  }
-  return table;
-}
 
 std::array<uint8_t, kEdcBytes> EdcBytes(std::span<const uint8_t> data) {
   uint32_t edc = CdEdc(data);
@@ -58,107 +43,33 @@ std::array<uint8_t, kEdcBytes> EdcBytes(std::span<const uint8_t> data) {
           static_cast<uint8_t>(edc >> 16), static_cast<uint8_t>(edc >> 24)};
 }
 
-// Times x, in the field that the ECC computes in: GF(2^8) modulo
-// x^8 + x^4 + x^3 + x^2 + 1 (ECMA-130, annex A).
-constexpr uint8_t TimesX(uint8_t value) {
-  return static_cast<uint8_t>(value << 1 ^ (value >> 7) * 0x1D);
-}
-
-consteval std::array<uint8_t, 256> OverXPlus1Table() {
-  std::array<uint8_t, 256> table{};
-  for (unsigned i = 0; i < table.size(); ++i) {
-    uint8_t value = static_cast<uint8_t>(i);
-    table[TimesX(value) ^ value] = value;
-  }
-  return table;
-}
-
-// One of the two Reed-Solomon codes. Both read the sector from its header on as
-// 16-bit words and code the low bytes and the high bytes apart, so a codeword
-// here is one of bytes, `kWords` / 2 of them for each half of the words.
-template <size_t kCodewords, size_t kLength>
-struct Parity {
-  // Where the byte of each codeword is, for each place in it, from the header.
-  std::array<std::array<uint16_t, kCodewords>, kLength> offsets;
-
-  // The two parity bytes of each codeword: first one of each, then the other.
-  // They make the sum of the codeword's bytes zero, and also the sum of its
-  // bytes times x^i, where i counts from its end.
-  std::array<uint8_t, 2 * kCodewords> Of(
-      std::span<const uint8_t> from_header) const {
-    static constexpr std::array<uint8_t, 256> kOverXPlus1 = OverXPlus1Table();
-    std::array<uint8_t, kCodewords> sum{};
-    std::array<uint8_t, kCodewords> weighted{};
-    for (const std::array<uint16_t, kCodewords> &row : offsets) {
-      for (size_t i = 0; i < kCodewords; ++i) {
-        uint8_t byte = from_header[row[i]];
-        sum[i] ^= byte;
-        weighted[i] = TimesX(weighted[i] ^ byte);
-      }
-    }
-    std::array<uint8_t, 2 * kCodewords> parity;
-    for (size_t i = 0; i < kCodewords; ++i) {
-      parity[i] = kOverXPlus1[TimesX(weighted[i]) ^ sum[i]];
-      parity[kCodewords + i] = parity[i] ^ sum[i];
-    }
-    return parity;
-  }
-};
-
-// P: the 43 columns of 24 rows of 43 words.
-consteval Parity<86, 24> ParityP() {
-  Parity<86, 24> parity{};
-  for (size_t place = 0; place < 24; ++place) {
-    for (size_t i = 0; i < 86; ++i) {
-      parity.offsets[place][i] = static_cast<uint16_t>(place * 86 + i);
-    }
-  }
-  return parity;
-}
-
-// Q: the 26 diagonals of those rows and the two of P: 44 words on each time.
-consteval Parity<52, 43> ParityQ() {
-  Parity<52, 43> parity{};
-  for (size_t place = 0; place < 43; ++place) {
-    for (size_t i = 0; i < 52; ++i) {
-      size_t word = (i / 2 * 43 + place * 44) % (size_t{26} * 43);
-      parity.offsets[place][i] = static_cast<uint16_t>(2 * word + i % 2);
-    }
-  }
-  return parity;
-}
-
-constexpr Parity<86, 24> kP = ParityP();
-constexpr Parity<52, 43> kQ = ParityQ();
-
 // The ECC of mode 2 is computed as if the header were zero, so that it does not
 // change when the sector is moved.
-void ClearHeader(MutableSector sector) {
-  absl::c_fill(sector.subspan<kAddress, 4>(), uint8_t{0});
+std::array<uint8_t, kCdEccInput> WithoutHeader(CdSector sector) {
+  std::array<uint8_t, kCdEccInput> from_header{};
+  absl::c_copy(sector.subspan<kHeaderEnd, kEccAt - kHeaderEnd>(),
+               std::span(from_header).subspan<kHeaderEnd - kAddress>().begin());
+  return from_header;
 }
 
 bool EccMatches(CdSector sector) {
-  std::span<const uint8_t> from_header = sector.subspan<kAddress>();
-  return absl::c_equal(kP.Of(from_header),
-                       sector.subspan<kParityP, kParityQ - kParityP>()) &&
-         absl::c_equal(kQ.Of(from_header), sector.subspan<kParityQ>());
+  return absl::c_equal(CdEcc(sector.subspan<kAddress, kCdEccInput>()),
+                       sector.subspan<kEccAt>());
 }
 
 bool EccMatchesWithoutHeader(CdSector sector) {
-  std::array<uint8_t, kCdSectorBytes> copy;
-  absl::c_copy(sector, copy.begin());
-  ClearHeader(copy);
-  return EccMatches(copy);
+  return absl::c_equal(CdEcc(WithoutHeader(sector)), sector.subspan<kEccAt>());
 }
 
 void WriteEcc(MutableSector sector) {
-  std::span<const uint8_t> from_header = sector.subspan<kAddress>();
-  absl::c_copy(kP.Of(from_header), sector.subspan<kParityP>().begin());
-  absl::c_copy(kQ.Of(from_header), sector.subspan<kParityQ>().begin());
+  absl::c_copy(CdEcc(sector.subspan<kAddress, kCdEccInput>()),
+               sector.subspan<kEccAt>().begin());
 }
 
+// Looks at every byte: to stop at the first would be a path for each in the
+// proof.
 bool AllZero(std::span<const uint8_t> bytes) {
-  return absl::c_all_of(bytes, [](uint8_t byte) { return byte == 0; });
+  return absl::c_accumulate(bytes, uint8_t{0}, std::bit_or<uint8_t>()) == 0;
 }
 
 // Whether the EDC at `edc` is that of the bytes from `begin` to it.
@@ -217,13 +128,6 @@ uint8_t ModeOf(CdSectorKind kind) {
 
 }  // namespace
 
-uint32_t CdEdc(std::span<const uint8_t> data) {
-  static constexpr std::array<uint32_t, 256> kTable = EdcTable();
-  uint32_t edc = 0;
-  for (uint8_t byte : data) edc = edc >> 8 ^ kTable[(edc ^ byte) & 0xFF];
-  return edc;
-}
-
 CdSectorCheck CheckCdSector(CdSector sector) {
   if (!absl::c_equal(sector.first<kCdSync.size()>(), kCdSync)) return {};
   CdSectorCheck check{.has_sync = true};
@@ -236,7 +140,7 @@ CdSectorCheck CheckCdSector(CdSector sector) {
       check.claimed = CdSectorKind::kMode1;
       check.edc_ok = EdcMatches(sector, 0, kMode1Edc);
       check.zeros_ok =
-          AllZero(sector.subspan<kMode1Zeros, kParityP - kMode1Zeros>());
+          AllZero(sector.subspan<kMode1Zeros, kEccAt - kMode1Zeros>());
       check.ecc_ok = EccMatches(sector);
       return check;
     case 2:

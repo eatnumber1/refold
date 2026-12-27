@@ -237,11 +237,29 @@ cc_library(
 )
 
 cc_library(
+    name = "cd_codes",
+    srcs = ["cd_codes.cc"],
+    hdrs = ["cd_codes.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = ["@absl//absl/algorithm:container"],
+)
+
+# The proof plants breaks in it.
+exports_files(
+    ["cd_sector.cc"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "cd_sector",
     srcs = ["cd_sector.cc"],
     hdrs = ["cd_sector.h"],
-    visibility = ["//refold/testonly:__pkg__"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
     deps = [
+        ":cd_codes",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/strings",
@@ -1486,6 +1504,7 @@ cc_test(
     timeout = "short",
     srcs = ["cd_sector_test.cc"],
     deps = [
+        ":cd_codes",
         ":cd_sector",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",

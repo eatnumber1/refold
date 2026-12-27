@@ -284,3 +284,17 @@ cc_library(
         "@bedrock//bedrock:syscalls",
     ],
 )
+
+cc_library(
+    name = "file_bytes",
+    srcs = ["file_bytes.cc"],
+    hdrs = ["file_bytes.h"],
+    deps = [
+        "//refold:byte_source",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)

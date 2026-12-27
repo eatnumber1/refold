@@ -154,8 +154,11 @@ libraries that no program uses yet:
 - `refold/disc_set.h` puts the files of a cue sheet, a GDI or a CloneCD image
   into one CHD and says where each piece of them is in it. Of WAVE files it takes
   the samples. Other audio files, the sheet and subchannel data are not in it.
+  If some of the files are missing, it takes the rest.
 - `refold/subchannel_codec.h` stores subchannel data (a CloneCD `.sub` file): it
   predicts each sector from the one before and keeps the differences.
+- `refold/disc_functions.h` has librefold's functions that make a disc's files
+  again from the CHD and from the stored subchannel data.
 
 ## The core library
 

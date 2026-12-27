@@ -40,8 +40,10 @@
 #include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
+#include "refold/core/bytes.h"
 #include "refold/sdk.h"
 #include "refold/testonly/fake_disc.h"
+#include "refold/testonly/file_bytes.h"
 
 namespace refold {
 namespace {
@@ -56,6 +58,11 @@ using ::testing::HasSubstr;
 
 using Image = std::vector<uint8_t>;
 using TrackType = CdSheet::TrackType;
+
+absl::StatusOr<ChdReader> OpenChd(const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, BytesOf(file));
+  return ChdReader::Open(std::move(bytes));
+}
 
 absl::StatusOr<bedrock::FileDescriptor> EmptyFile() {
   return bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
@@ -106,7 +113,7 @@ TEST(ChdTest, AMixedDiscSurvives) {
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
   EXPECT_LT(chd.bytes, disc.image.size() * 2 / 3);
 
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   ASSERT_EQ(reader.image_bytes(), disc.image.size());
   Image read(disc.image.size());
@@ -117,7 +124,7 @@ TEST(ChdTest, AMixedDiscSurvives) {
 TEST(ChdTest, ReadsAtAnyPlace) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader opened, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader opened, OpenChd(chd.file));
   ChdReader reader = std::move(opened);
   std::mt19937 random(2);
   for (int i = 0; i < 300; ++i) {
@@ -151,7 +158,7 @@ TEST(ChdTest, SectorsWithoutTheirFramingSurvive) {
     }
   }
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   Image read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
@@ -164,7 +171,7 @@ TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
   ASSERT_EQ(disc.subchannel.size(), 221 * 96);
   ASSERT_OK_AND_ASSIGN(Chd chd,
                        Write(disc.tracks, disc.image, disc.subchannel));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   Image read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
@@ -194,7 +201,7 @@ TEST(ChdTest, ACloneCdImageSurvivesWithItsSubchannelData) {
 TEST(ChdTest, AGdRomSurvivesWithoutItsPadding) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadGdDisc());
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   ASSERT_EQ(reader.image_bytes(), disc.image.size());
   Image read(disc.image.size());
@@ -217,7 +224,7 @@ TEST(ChdTest, AGdRomSurvivesWithoutItsPadding) {
   ASSERT_THAT(
       WriteAt(chd.file, static_cast<off_t>(padding), bedrock::BlobOf(other)),
       IsOk());
-  EXPECT_THAT(ChdReader::Open(chd.file),
+  EXPECT_THAT(OpenChd(chd.file),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("partly")));
 
   // All tracks are of a GD-ROM, or none is.
@@ -249,7 +256,7 @@ TEST(ChdTest, BytesThatNoReadShowsAreReported) {
     sha1.Update(Sha1Of(bedrock::BlobOf(changed)));
     ASSERT_THAT(WriteAt(chd.file, 140, bedrock::BlobOf(changed)), IsOk());
     ASSERT_THAT(WriteAt(chd.file, 84, sha1.Finish()), IsOk());
-    ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+    ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
     EXPECT_THAT(reader.Check(), StatusIs(absl::StatusCode::kUnimplemented))
         << changed;
   }
@@ -264,7 +271,7 @@ TEST(ChdTest, OnlySomeTracksHaveSubchannelData) {
   disc.subchannel.resize(disc.subchannel.size() - gone);
   ASSERT_OK_AND_ASSIGN(Chd chd,
                        Write(disc.tracks, disc.image, disc.subchannel));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   ASSERT_EQ(reader.subchannel_bytes(), disc.subchannel.size());
   Image read(disc.subchannel.size());
@@ -308,7 +315,7 @@ TEST(ChdTest, StoresARepeatedHunkOnce) {
       .type = TrackType::kAudio, .sector_bytes = 2352, .sectors = 1600};
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(std::span(&track, 1), image));
   EXPECT_LT(chd.bytes, 2 * kChdHunkBytes);
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   Image read(image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
   EXPECT_TRUE(read == image);
@@ -376,7 +383,7 @@ TEST(ChdTest, AHunkOfDataAndMusicSurvivesAsFlac) {
   ASSERT_OK_AND_ASSIGN(Decoder decoder, OpenWithLibchdr(chd));
   EXPECT_EQ(chd_get_header(decoder.file.get())->rawmap[0], 2);
 
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   Image read(image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
   EXPECT_TRUE(read == image);
@@ -443,7 +450,7 @@ TEST(ChdTest, DamageIsAnErrorAndNeverWrongBytes) {
        offset += offset < 700 || offset >= map ? 1 : 997) {
     uint8_t byte = ByteAt(chd, offset);
     Patch(chd, offset, byte ^ 0x02);
-    absl::StatusOr<ChdReader> reader = ChdReader::Open(chd.file);
+    absl::StatusOr<ChdReader> reader = OpenChd(chd.file);
     if (reader.ok()) {
       EXPECT_THAT(reader->tracks(), ElementsAreArray(disc.tracks)) << offset;
       ASSERT_EQ(reader->image_bytes(), disc.image.size()) << offset;
@@ -464,7 +471,7 @@ TEST(ChdTest, DamageIsAnErrorAndNeverWrongBytes) {
 TEST(ChdTest, ComparesTheHashOfAllFrames) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   EXPECT_THAT(reader.Check(), IsOk());
 
   // A CHD of other frames, with the hash of these.
@@ -475,7 +482,7 @@ TEST(ChdTest, ComparesTheHashOfAllFrames) {
   disc.image[1'000] ^= 1;
   ASSERT_OK_AND_ASSIGN(Chd other, Write(disc.tracks, disc.image));
   ASSERT_THAT(WriteAt(other.file, 64, hashes), IsOk());
-  ASSERT_OK_AND_ASSIGN(ChdReader other_reader, ChdReader::Open(other.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader other_reader, OpenChd(other.file));
   EXPECT_THAT(other_reader.Check(), StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -486,7 +493,7 @@ TEST(ChdTest, WhatItCannotServeIsRefused) {
     if (!chd.ok()) return chd.status();
     absl::Status status = WriteAt(chd->file, static_cast<off_t>(offset), bytes);
     if (!status.ok()) return status;
-    return ChdReader::Open(chd->file).status();
+    return OpenChd(chd->file).status();
   };
   using enum absl::StatusCode;
   // An older version, no codec, and the SHA-1 of a parent.
@@ -511,15 +518,15 @@ TEST(ChdTest, WhatItCannotServeIsRefused) {
 TEST(ChdTest, AnErrorOfTheFileIsReported) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   // The reader's file becomes one that nobody can read.
   ASSERT_OK_AND_ASSIGN(chd.file, bedrock::syscalls::openat(
                                      bedrock::DirFd::kCwd, testing::TempDir(),
                                      O_TMPFILE | O_WRONLY, 0600));
+  ASSERT_THAT(bedrock::syscalls::ftruncate(chd.file, 5000), IsOk());
   std::array<uint8_t, 1> byte;
   EXPECT_THAT(reader.Read(0, byte), StatusIs(absl::ErrnoToStatusCode(EBADF)));
-  EXPECT_THAT(ChdReader::Open(chd.file),
-              StatusIs(absl::ErrnoToStatusCode(EBADF)));
+  EXPECT_THAT(OpenChd(chd.file), StatusIs(absl::ErrnoToStatusCode(EBADF)));
 }
 
 // A map of one hunk of the kind `kind`, with the right CRC and nothing else.
@@ -552,7 +559,7 @@ TEST(ChdTest, AMapThatLeadsNowhereIsAnError) {
         WriteAt(chd.file, static_cast<off_t>(NumberAt(chd, kMapOffsetAt, 8)),
                 MapOfOneHunk(kind)),
         IsOk());
-    absl::StatusOr<ChdReader> reader = ChdReader::Open(chd.file);
+    absl::StatusOr<ChdReader> reader = OpenChd(chd.file);
     Image read(image.size());
     EXPECT_THAT(reader.ok() ? reader->Read(0, read) : reader.status(),
                 StatusIs(absl::StatusCode::kDataLoss));
@@ -562,19 +569,18 @@ TEST(ChdTest, AMapThatLeadsNowhereIsAnError) {
 TEST(ChdTest, AFileThatIsCutShortIsAnError) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(chd.file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(chd.file));
   ASSERT_THAT(bedrock::syscalls::ftruncate(chd.file, 5000), IsOk());
   Image read(disc.image.size());
   EXPECT_THAT(reader.Read(0, read), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_FALSE(ChdReader::Open(chd.file).ok());
+  EXPECT_FALSE(OpenChd(chd.file).ok());
 }
 
 TEST(ChdTest, AnotherFileIsRefused) {
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, EmptyFile());
-  EXPECT_FALSE(ChdReader::Open(file).ok());
+  EXPECT_FALSE(OpenChd(file).ok());
   ASSERT_THAT(WriteAt(file, 0, Image(10'000, 7)), IsOk());
-  EXPECT_THAT(ChdReader::Open(file),
-              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(OpenChd(file), StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(ChdTest, TheImageMustBeAsLongAsItsTracks) {

@@ -6,7 +6,7 @@
 #include <optional>
 
 #include "absl/status/statusor.h"
-#include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -17,12 +17,11 @@ struct WaveSamples {
   bool operator==(const WaveSamples &) const = default;
 };
 
-// Where a WAVE file of `size` bytes has the samples of a CD: two channels of 16
+// Where a WAVE file has the samples of a CD: two channels of 16
 // bits at 44,100 Hz, uncompressed. They go no further than the file does,
 // whatever its header says. Empty for any other file, and an error only if it
 // cannot be read.
-absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(
-    const bedrock::FileDescriptor &file, uint64_t size);
+absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(const Bytes &file);
 
 }  // namespace refold
 

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -25,7 +27,9 @@
 #include "refold/chd_reader.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
+#include "refold/core/bytes.h"
 #include "refold/testonly/fake_disc.h"
+#include "refold/testonly/file_bytes.h"
 
 namespace refold {
 namespace {
@@ -33,6 +37,11 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAreArray;
+
+absl::StatusOr<ChdReader> OpenChd(const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, BytesOf(file));
+  return ChdReader::Open(std::move(bytes));
+}
 
 std::string PathOf(std::string_view name) {
   return absl::StrCat(testing::TempDir(), "/", name);
@@ -99,7 +108,7 @@ TEST_P(ChdmanTest, RefoldReadsItsFile) {
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
                                 O_RDONLY));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   ASSERT_EQ(reader.image_bytes(), disc.image.size());
   std::vector<uint8_t> read(disc.image.size());
@@ -139,7 +148,7 @@ TEST(ChdmanGdRomTest, AGdRomSurvivesBothWays) {
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
                                 O_RDONLY));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(file));
   EXPECT_THAT(reader.tracks(), ElementsAreArray(disc.tracks));
   std::vector<uint8_t> read(disc.image.size());
   ASSERT_THAT(reader.Read(0, read), IsOk());
@@ -166,7 +175,7 @@ TEST(ChdmanGdRomTest, AGapThatIsNotReadIsNotPassedOver) {
         bedrock::FileDescriptor file,
         bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
                                   O_RDONLY));
-    ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+    ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(file));
     ASSERT_EQ(reader.image_bytes(), disc.image.size());
     ASSERT_THAT(reader.Read(0, read), IsOk());
     bool is_right = name == "redump";
@@ -212,7 +221,7 @@ TEST(ChdmanCloneCdTest, SubchannelDataSurvivesBothWays) {
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, PathOf("chdman.chd"),
                                 O_RDONLY));
-  ASSERT_OK_AND_ASSIGN(ChdReader reader, ChdReader::Open(file));
+  ASSERT_OK_AND_ASSIGN(ChdReader reader, OpenChd(file));
   ASSERT_EQ(reader.tracks().size(), disc.tracks.size());
   for (const ChdTrack &track : reader.tracks()) {
     EXPECT_EQ(track.subchannel, ChdTrack::Subchannel::kRwRaw);

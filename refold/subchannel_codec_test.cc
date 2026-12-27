@@ -6,17 +6,16 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
-#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -24,43 +23,29 @@
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
 #include "refold/cd_sheet.h"
+#include "refold/core/bytes.h"
+#include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/fake_subchannel.h"
+#include "refold/testonly/file_bytes.h"
 
 namespace refold {
 namespace {
 
-using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
 
 constexpr size_t kBlockBytes = 16'384 * 96;
 
-absl::StatusOr<bedrock::FileDescriptor> FileOf(std::string_view content) {
+absl::StatusOr<std::string> Pack(std::string_view original, uint64_t size) {
+  MemoryBytes bytes{std::string(original)};
+  BytesSource source(bytes);
   ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor file,
+      bedrock::FileDescriptor out,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
-  off_t offset = 0;
-  while (!content.empty()) {
-    ASSIGN_OR_RETURN(size_t count,
-                     bedrock::syscalls::pwrite(file, content.data(),
-                                               content.size(), offset));
-    content.remove_prefix(count);
-    offset += static_cast<off_t>(count);
-  }
-  return file;
-}
-
-struct Packed {
-  bedrock::FileDescriptor file;
-  uint64_t bytes;
-};
-
-absl::StatusOr<Packed> Pack(std::string_view original, uint64_t size) {
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor in, FileOf(original));
-  FileSource source(in, 0, original.size());
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, FileOf(""));
-  ASSIGN_OR_RETURN(uint64_t bytes, WriteSubchannel(source, size, out));
-  return Packed{.file = std::move(out), .bytes = bytes};
+  ASSIGN_OR_RETURN(uint64_t written, WriteSubchannel(source, size, out));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  EXPECT_EQ(packed->size(), written);
+  return ReadAll(*packed);
 }
 
 absl::StatusOr<std::string> ReadFrom(SubchannelReader &reader, uint64_t offset,
@@ -95,12 +80,12 @@ std::string Noise(size_t size) {
 
 TEST(SubchannelCodecTest, ADiscComesBackFromAlmostNothing) {
   std::string disc = Disc(4);
-  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(disc, disc.size()));
+  ASSERT_OK_AND_ASSIGN(std::string packed, Pack(disc, disc.size()));
   // 960 sectors have an error, which takes a place and a value.
-  EXPECT_LT(packed.bytes, 960 * 6);
+  EXPECT_LT(packed.size(), 960 * 6);
 
   ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
-                       SubchannelReader::Open(packed.file));
+                       SubchannelReader::Open(InMemory(packed)));
   ASSERT_EQ(reader.size(), disc.size());
   ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, disc.size()));
   EXPECT_TRUE(read == disc);
@@ -134,8 +119,8 @@ TEST(SubchannelCodecTest, Version1IsStillRead) {
       "1c5b33be1a4bf1e196e87f4f024fd05b79733f8aafcde075cffc125df5243d68"
       "c8d6d8b3fef6b90a5bc1f38256765c7e43d1f240",
       &packed));
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, FileOf(packed));
-  ASSERT_OK_AND_ASSIGN(SubchannelReader reader, SubchannelReader::Open(file));
+  ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
+                       SubchannelReader::Open(InMemory(packed)));
   ASSERT_EQ(reader.size(), disc.size());
   ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, disc.size()));
   EXPECT_TRUE(read == disc);
@@ -147,11 +132,11 @@ TEST(SubchannelCodecTest, AnythingComesBack) {
                       kBlockBytes - 1, kBlockBytes, kBlockBytes + 1,
                       kBlockBytes + 96, 2 * kBlockBytes + 95}) {
     std::string original = noise.substr(0, size);
-    ASSERT_OK_AND_ASSIGN(Packed packed, Pack(original, size));
+    ASSERT_OK_AND_ASSIGN(std::string packed, Pack(original, size));
     // The header, and what each block and sector has beside its bytes.
-    EXPECT_LE(packed.bytes, size + 16 + 3 * 8 + size / 96);
+    EXPECT_LE(packed.size(), size + 16 + 3 * 8 + size / 96);
     ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
-                         SubchannelReader::Open(packed.file));
+                         SubchannelReader::Open(InMemory(packed)));
     ASSERT_EQ(reader.size(), size);
     ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, size));
     EXPECT_TRUE(read == original) << size;
@@ -168,31 +153,22 @@ TEST(SubchannelCodecTest, TheOriginalMustBeAsLongAsWasSaid) {
 // No change of one byte goes unnoticed.
 TEST(SubchannelCodecTest, DamageIsReported) {
   std::string disc = Disc(1).substr(0, 600 * 96);
-  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(disc, disc.size()));
-  std::vector<uint8_t> bytes(packed.bytes);
-  ASSERT_THAT(
-      bedrock::syscalls::pread(packed.file, bytes.data(), bytes.size(), 0),
-      IsOk());
-  std::string whole(bytes.begin(), bytes.end());
+  ASSERT_OK_AND_ASSIGN(std::string whole, Pack(disc, disc.size()));
   for (size_t i = 0; i < whole.size(); ++i) {
     std::string damaged = whole;
     damaged[i] ^= 0x11;
-    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, FileOf(damaged));
-    absl::StatusOr<SubchannelReader> reader = SubchannelReader::Open(file);
+    absl::StatusOr<SubchannelReader> reader =
+        SubchannelReader::Open(InMemory(damaged));
     if (!reader.ok()) continue;
     EXPECT_FALSE(ReadFrom(*reader, 0, reader->size()).ok()) << "byte " << i;
   }
   for (size_t size : {size_t{0}, size_t{15}, whole.size() - 1}) {
-    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                         FileOf(whole.substr(0, size)));
-    EXPECT_FALSE(SubchannelReader::Open(file).ok());
+    EXPECT_FALSE(SubchannelReader::Open(InMemory(whole.substr(0, size))).ok());
   }
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor longer, FileOf(whole + "a"));
-  EXPECT_THAT(SubchannelReader::Open(longer),
+  EXPECT_THAT(SubchannelReader::Open(InMemory(whole + "a")),
               StatusIs(absl::StatusCode::kDataLoss));
   whole[7] = '\2';
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, FileOf(whole));
-  EXPECT_THAT(SubchannelReader::Open(file),
+  EXPECT_THAT(SubchannelReader::Open(InMemory(whole)),
               StatusIs(absl::StatusCode::kUnimplemented));
 }
 

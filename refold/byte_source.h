@@ -6,11 +6,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -41,6 +43,21 @@ class FileSource : public ByteSource {
 
  private:
   const bedrock::FileDescriptor &file_;
+  uint64_t offset_;
+  uint64_t left_;
+};
+
+// `bytes`, which must outlive the source, from `offset` to their end or for
+// `size` bytes if that is less.
+class BytesSource : public ByteSource {
+ public:
+  explicit BytesSource(const Bytes &bytes, uint64_t offset = 0,
+                       uint64_t size = std::numeric_limits<uint64_t>::max());
+
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override;
+
+ private:
+  const Bytes &bytes_;
   uint64_t offset_;
   uint64_t left_;
 };

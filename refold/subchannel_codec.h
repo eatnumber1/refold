@@ -23,14 +23,17 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -42,10 +45,10 @@ absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,
 // Reads the original at any place. For one thread at a time.
 class SubchannelReader {
  public:
-  // `file` must outlive the reader. kInvalidArgument for a file of another
-  // kind, and kUnimplemented for another version.
+  // kInvalidArgument for a file of another kind, and kUnimplemented for another
+  // version.
   static absl::StatusOr<SubchannelReader> Open(
-      const bedrock::FileDescriptor &file);
+      std::shared_ptr<const Bytes> file);
 
   // Of the original.
   uint64_t size() const { return size_; }
@@ -60,12 +63,12 @@ class SubchannelReader {
     uint32_t size = 0;
   };
 
-  SubchannelReader(const bedrock::FileDescriptor &file, uint64_t size)
-      : file_(&file), size_(size) {}
+  SubchannelReader(std::shared_ptr<const Bytes> file, uint64_t size)
+      : file_(std::move(file)), size_(size) {}
 
   absl::Status Load(size_t block);
 
-  const bedrock::FileDescriptor *file_;
+  std::shared_ptr<const Bytes> file_;
   uint64_t size_;
   std::vector<Block> blocks_;
   // The last block that was decoded.

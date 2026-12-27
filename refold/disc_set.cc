@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,7 @@
 #include "refold/cd_sheet.h"
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
+#include "refold/core/bytes.h"
 #include "refold/wave_file.h"
 
 namespace refold {
@@ -37,12 +39,12 @@ constexpr uint64_t kModeAt = 15;
 // The pieces that are in the CHD, one after the other.
 class ImageSource : public ByteSource {
  public:
-  ImageSource(const DiscPlan &plan, std::span<const DiscFile> files) {
+  ImageSource(const DiscPlan &plan, DiscFiles files) {
     for (size_t i = 0; i < files.size(); ++i) {
       uint64_t offset = 0;
       for (const DiscPiece &piece : plan.files[i]) {
         if (piece.in_chd) {
-          parts_.emplace_back(files[i].file, offset, piece.size);
+          parts_.emplace_back(*files[i], offset, piece.size);
         }
         offset += piece.size;
       }
@@ -60,19 +62,15 @@ class ImageSource : public ByteSource {
   }
 
  private:
-  std::deque<FileSource> parts_;
+  std::deque<BytesSource> parts_;
 };
 
 // The mode is only a name in the CHD: a sector comes back the same whatever it
-// says. So one that is damaged is taken for the most common mode.
-absl::StatusOr<TrackType> ReadMode(const DiscFile &file, uint64_t sector) {
-  if (sector >= file.size / kChdSectorBytes) {
-    return absl::InvalidArgumentError(
-        "a track begins past the end of its file");
-  }
-  FileSource source(file.file, sector * kChdSectorBytes + kModeAt, 1);
-  std::array<uint8_t, 1> mode = {};
-  RETURN_IF_ERROR(ReadUpTo(source, mode).status());
+// says. So one that is damaged or not there is taken for the most common mode.
+absl::StatusOr<TrackType> ReadMode(const Bytes &file, uint64_t sector) {
+  if (sector >= file.size() / kChdSectorBytes) return TrackType::kMode1;
+  std::array<uint8_t, 1> mode;
+  RETURN_IF_ERROR(file.ReadAt(sector * kChdSectorBytes + kModeAt, mode));
   return mode[0] == 2 ? TrackType::kMode2 : TrackType::kMode1;
 }
 
@@ -93,11 +91,10 @@ uint32_t SectorBytesOf(const CdSheet &sheet, size_t file) {
 
 // The stretch of a file that is whole sectors, or an empty one.
 absl::StatusOr<WaveSamples> SectorsOf(const CdSheet &sheet, size_t number,
-                                      const DiscFile &file) {
-  WaveSamples sectors = {.offset = 0, .size = file.size};
+                                      const Bytes &file) {
+  WaveSamples sectors = {.offset = 0, .size = file.size()};
   if (sheet.files[number].kind == CdSheet::FileKind::kAudioFile) {
-    ASSIGN_OR_RETURN(std::optional<WaveSamples> samples,
-                     FindCdSamples(file.file, file.size));
+    ASSIGN_OR_RETURN(std::optional<WaveSamples> samples, FindCdSamples(file));
     sectors = samples.value_or(WaveSamples{});
   }
   uint32_t sector_bytes = SectorBytesOf(sheet, number);
@@ -163,8 +160,8 @@ absl::StatusOr<DiscSheet> ParseDiscSheet(std::string_view name,
   return absl::InvalidArgumentError("not a .cue, .gdi or .ccd file");
 }
 
-std::optional<size_t> FindDiscFile(std::string_view wanted,
-                                   std::span<const std::string> names) {
+absl::StatusOr<std::optional<size_t>> FindDiscFile(
+    std::string_view wanted, std::span<const std::string> names) {
   std::string_view base = BaseName(wanted);
   for (std::string_view exact : {wanted, base}) {
     auto same = absl::c_find(names, exact);
@@ -173,38 +170,41 @@ std::optional<size_t> FindDiscFile(std::string_view wanted,
   auto is_like = [&](std::string_view name) {
     return absl::EqualsIgnoreCase(name, base);
   };
-  if (absl::c_count_if(names, is_like) != 1) return std::nullopt;
+  auto count = absl::c_count_if(names, is_like);
+  if (count == 0) return std::nullopt;
+  if (count > 1) {
+    return absl::InvalidArgumentError(
+        "a name in the sheet could be one of several files");
+  }
   return static_cast<size_t>(absl::c_find_if(names, is_like) - names.begin());
 }
 
-absl::StatusOr<std::vector<size_t>> FindDiscFiles(
+absl::StatusOr<std::vector<std::optional<size_t>>> FindDiscFiles(
     const CdSheet &sheet, std::span<const std::string> names) {
-  std::vector<size_t> found;
+  std::vector<std::optional<size_t>> found;
   absl::flat_hash_map<size_t, std::string_view> wanted;
   for (const CdSheet::File &file : sheet.files) {
-    std::optional<size_t> place = FindDiscFile(file.name, names);
-    if (!place.has_value()) {
-      return absl::NotFoundError(absl::StrCat("file ", found.size() + 1,
-                                              " of the sheet is not there"));
-    }
-    if (wanted.try_emplace(*place, file.name).first->second != file.name) {
+    ASSIGN_OR_RETURN(std::optional<size_t> place,
+                     FindDiscFile(file.name, names));
+    found.push_back(place);
+    if (place.has_value() &&
+        wanted.try_emplace(*place, file.name).first->second != file.name) {
       return absl::InvalidArgumentError(
           "two names in the sheet are of the same file");
     }
-    found.push_back(*place);
   }
   return found;
 }
 
-absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
-                                  std::span<const DiscFile> files) {
+absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet, DiscFiles files) {
   if (files.size() != sheet.files.size()) {
     return absl::InvalidArgumentError("not all files of the sheet");
   }
   for (CdSheet::Track &track : sheet.tracks) {
     if (track.type != TrackType::kData || track.address.has_value()) continue;
     const CdSheet::Index &start = track.indexes.front();
-    ASSIGN_OR_RETURN(track.type, ReadMode(files[start.file], start.sector));
+    if (files[start.file] == nullptr) continue;
+    ASSIGN_OR_RETURN(track.type, ReadMode(*files[start.file], start.sector));
   }
 
   DiscPlan plan;
@@ -212,16 +212,17 @@ absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
   std::vector<uint64_t> sizes;
   uint64_t image_bytes = 0;
   for (size_t i = 0; i < files.size(); ++i) {
-    ASSIGN_OR_RETURN(WaveSamples own, SectorsOf(sheet, i, files[i]));
-    sectors.push_back(own);
     std::vector<DiscPiece> &pieces = plan.files.emplace_back();
+    WaveSamples &own = sectors.emplace_back();
+    if (files[i] == nullptr) continue;
+    ASSIGN_OR_RETURN(own, SectorsOf(sheet, i, *files[i]));
     auto add = [&](DiscPiece piece) {
       if (piece.size != 0) pieces.push_back(piece);
     };
     uint64_t end = own.offset + own.size;
     add({.size = own.offset});
     add({.in_chd = true, .offset = image_bytes, .size = own.size});
-    add({.offset = end, .size = files[i].size - end});
+    add({.offset = end, .size = files[i]->size() - end});
     image_bytes += own.size;
     if (own.size != 0) sizes.push_back(own.size);
   }
@@ -233,8 +234,7 @@ absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
   return plan;
 }
 
-absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
-                                   std::span<const DiscFile> files,
+absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan, DiscFiles files,
                                    const bedrock::FileDescriptor &out) {
   ImageSource image(plan, files);
   return WriteChd(plan.tracks, image, /*subchannel=*/nullptr, out);

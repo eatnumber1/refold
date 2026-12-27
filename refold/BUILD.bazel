@@ -2004,6 +2004,19 @@ cc_library(
 )
 
 cc_library(
+    name = "least_squares",
+    hdrs = ["least_squares.h"],
+    deps = [":exact_float"],
+)
+
+cc_library(
+    name = "small_network",
+    srcs = ["small_network.cc"],
+    hdrs = ["small_network.h"],
+    deps = [":exact_float"],
+)
+
+cc_library(
     name = "logits",
     hdrs = ["logits.h"],
 )
@@ -3677,6 +3690,30 @@ cc_test(
         ":deep_coder",
         ":exact_float",
         "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "least_squares_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["least_squares_test.cc"],
+    deps = [
+        ":exact_float",
+        ":least_squares",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "small_network_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["small_network_test.cc"],
+    deps = [
+        ":exact_float",
+        ":small_network",
         "@googletest//:gtest_main",
     ],
 )

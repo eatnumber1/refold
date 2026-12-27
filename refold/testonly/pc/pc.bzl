@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Runs DOS programs as a step of the build, in a guest."""
+"""Runs DOS and Windows programs as a step of the build, in a guest."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//test/qemu:guest_run.bzl", "guest_run")
@@ -27,4 +27,32 @@ def dos_run(name, commands, outs, files = {}):
         inputs = {"RUN.BAT": batch} | files,
         outs = outs,
         rootfs = "//refold/testonly/pc:dos",
+    )
+
+def windows_run(name, commands, outs, files = {}):
+    """Files that Windows programs make, in Wine.
+
+    Args:
+      name: of the target.
+      commands: what cmd.exe runs, one after another, in the directory of the
+        files, each in a console of its own. Each has to succeed. If one asks for
+        a key, it gets a space.
+      outs: the files of that directory to keep. It must have no others that are
+        new.
+      files: what lies in it at first: a name to a label.
+    """
+    write_file(
+        name = name + "_commands",
+        out = name + "_commands.txt",
+        content = commands + [""],
+        newline = "unix",
+    )
+    guest_run(
+        name = name,
+        timeout = "long",
+        guest_script = "guest/windows.sh",
+        inputs = {"commands.txt": name + "_commands.txt"} | files,
+        mem = 2048,
+        outs = outs,
+        rootfs = "//refold/testonly/pc:windows",
     )

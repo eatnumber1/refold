@@ -1,10 +1,11 @@
-# Zips made by PKZIP
+# Zips made by PKZIP and WinZip
 
 PKZIP is a DOS program, so the build runs it in DOSBox, in a Debian guest of
 [bedrock](https://github.com/eatnumber1/bedrock)'s (`guest_run`). `dos_run` in
 [pc.bzl](pc.bzl) runs any DOS program so. QEMU emulates the guest's processor,
-because a build machine may have no KVM. `debian_tar` in
-[packages.bzl](packages.bzl) puts the guest's packages together, because the
+because a build machine may have no KVM. `windows_run` runs Windows programs in
+Wine, in the same way. `debian_tar` in
+[packages.bzl](packages.bzl) puts the guests' packages together, because the
 `:flat` of rules_distroless is made by the host's shell.
 
 ## Where PKZIP comes from
@@ -23,3 +24,15 @@ and pins its hash. It is PKWARE's own file:
 PKWARE has approved this use of it, publishing it with refold included (russ,
 2026-12-27: "They have approved this use" and "Their yes covers publishing it").
 Nothing links it, and it runs only in the guest.
+
+## Where WinZip comes from
+
+Bazel downloads WinZip 17.5 and version 6.0 of its Command Line Support Add-On
+from WinZip's own site, and pins their hashes. The later
+versions that were tried (19, 24 and 29) don't install in Wine: they stop after
+checking for things such as .NET. Wine needs its 32-bit half for the installers.
+
+WinZip has approved this use too, and gave no registration (russ, 2026-12-27).
+So wzzip says at each run that it is an evaluation version, and waits for a key.
+`windows_run` presses one: "Have the build press the key" (russ, 2026-12-27).
+Nothing links WinZip, and it runs only in the guest.

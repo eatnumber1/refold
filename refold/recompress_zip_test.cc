@@ -154,6 +154,55 @@ TEST_F(RecompressZipTest, AZipThatPKZIPOnlyStoredComesBackFromFewerBytes) {
   EXPECT_EQ(stored.facts.zips.damaged_members, 0);
 }
 
+TEST_F(RecompressZipTest, AZipOfEachDeflateOfWinZipComesBackFromFewerBytes) {
+  // The two fast ones are close to zlib, and the others are not.
+  for (const auto &[name, records] :
+       {std::pair{"pc/winzip_x.zip", std::pair{30'000, 45'000}},
+        std::pair{"pc/winzip_n.zip", std::pair{30'000, 45'000}},
+        std::pair{"pc/winzip_f.zip", std::pair{1, 4'000}},
+        std::pair{"pc/winzip_s.zip", std::pair{1, 4'000}}}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
+    StoredContainer stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+    EXPECT_LT(stored.stored_bytes, stored.size);
+    EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(false));
+    const auto &zips = stored.facts.zips;
+    EXPECT_EQ(zips.archives, 1);
+    EXPECT_EQ(zips.members, 2);
+    EXPECT_EQ(zips.rebuilt_members, 2);
+    EXPECT_EQ(zips.cut_members, 0);
+    EXPECT_EQ(zips.damaged_members, 0);
+    EXPECT_GE(zips.record_bytes, records.first);
+    EXPECT_LE(zips.record_bytes, records.second);
+  }
+}
+
+TEST_F(RecompressZipTest, AZipThatWinZipOnlyStoredComesBackFromFewerBytes) {
+  ASSERT_OK_AND_ASSIGN(std::string zip, TestFile("pc/winzip_0.zip"));
+  StoredContainer stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_LT(stored.stored_bytes, stored.size);
+  EXPECT_EQ(stored.facts.zips.members, 2);
+  EXPECT_EQ(stored.facts.zips.stored_members, 2);
+}
+
+TEST_F(RecompressZipTest, WhatWinZipPackedInAnotherWayIsStoredAsItIs) {
+  // Deflate64, bzip2, LZMA, PPMd, Zstandard and XZ.
+  for (std::string_view name :
+       {"pc/winzip_e.zip", "pc/winzip_b.zip", "pc/winzip_l.zip",
+        "pc/winzip_p.zip", "pc/winzip_t.zip", "pc/winzip_q.zip"}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::string zip, TestFile(name));
+    StoredContainer stored;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+    EXPECT_EQ(stored.stored_bytes, stored.size);
+    EXPECT_THAT(store_->IsStored(stored.id), IsOkAndHolds(true));
+    EXPECT_EQ(stored.facts.zips.members, 2);
+    EXPECT_EQ(stored.facts.zips.other_members, 2);
+  }
+}
+
 TEST_F(RecompressZipTest, AZipThatWouldNotBeSmallerIsStoredAsItIs) {
   for (std::string_view name : {"7zip_deflate.zip", "deflate64.zip",
                                 "bzip2.zip", "lzma.zip", "encrypted.zip"}) {

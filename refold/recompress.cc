@@ -359,10 +359,10 @@ absl::StatusOr<StoredContainer> RecompressContainer(
                    PlanContainer({.name = path, .bytes = file.bytes}, scratch,
                                  stored.facts));
   if (!plan.has_value() && stored.facts.zips.archives == 0 &&
-      stored.facts.gamecube.unplanned == 0) {
+      stored.facts.gamecube.unplanned == 0 && stored.facts.cds.unplanned == 0) {
     return absl::InvalidArgumentError(
-        "neither a zip archive, nor a GameCube disc, nor a video with H.264 "
-        "that is known");
+        "neither a zip archive, nor a CD image, nor a GameCube disc, nor a "
+        "video with H.264 that is known");
   }
   ASSIGN_OR_RETURN(StoredObjects objects,
                    StoreByPlan(store, std::span(&file, 1), std::move(plan),

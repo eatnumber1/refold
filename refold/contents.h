@@ -33,6 +33,8 @@ struct Content {
   // headers. It is then packed apart, so that it does not take their place in
   // memory.
   bool is_read_throughout = false;
+  // Whether it is the sound of a CD: whole sectors of samples, as in a .bin.
+  bool is_cd_audio = false;
 };
 
 // Of things that are to be packed together, given in the order in which they
@@ -54,9 +56,10 @@ using ContainerPlanner =
         const Content &content)>;
 
 // Plans the object that has all the contents, one after another, and returns
-// its id. The CD images whose sheets are among them become CHDs, containers are
-// planned by `plan_container` where that makes them smaller, and the rest is
-// packed together, like beside like.
+// its id. The CD images whose sheets are among them become CHDs, and so does
+// the sound of a CD unless it is smaller when packed. Containers are planned by
+// `plan_container` where that makes them smaller, and the rest is packed
+// together, like beside like.
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container);

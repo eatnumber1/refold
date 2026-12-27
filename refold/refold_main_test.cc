@@ -384,6 +384,22 @@ TEST_F(RefoldTest, RecompressesAVideoAndGivesItBack) {
   EXPECT_TRUE(cat.output == video);
 }
 
+TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {
+  const std::string kImage = "refold/testonly/track.bin";
+  const std::string kRar = "refold/testonly/rar/track/track.rar";
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kImage, kRar}));
+  EXPECT_EQ(result.status, 0);
+  constexpr std::string_view kCounts =
+      "\"cd_images\":1,\"cd_sectors\":690,\"cd_audio_sectors\":230,"
+      "\"cd_whole_sectors\":1,\"unplanned_cd_images\":0,";
+  size_t rar = result.output.find("{\"rar\":");
+  ASSERT_NE(rar, std::string::npos) << result.output;
+  EXPECT_THAT(result.output.substr(0, rar),
+              AllOf(HasSubstr("{\"cd_image\":\"refold/testonly/track.bin\","),
+                    HasSubstr(kCounts)));
+  EXPECT_THAT(result.output.substr(rar), HasSubstr(kCounts));
+}
+
 // What is in an archive is said beside what the archive is.
 TEST_F(RefoldTest, SaysWhatVideosAZipHas) {
   ASSERT_OK_AND_ASSIGN(std::string video,

@@ -115,6 +115,25 @@ cc_library(
     ],
 )
 
+cc_binary(
+    name = "make_cd_image",
+    srcs = ["make_cd_image_main.cc"],
+    deps = [
+        ":fake_cd_image",
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+run_binary(
+    name = "track",
+    outs = ["track.bin"],
+    args = ["$(execpath track.bin)"],
+    tool = ":make_cd_image",
+)
+
 cc_library(
     name = "disk_recorder",
     srcs = ["disk_recorder.cc"],

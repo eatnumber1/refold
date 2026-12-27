@@ -9,6 +9,7 @@
 #include <span>
 
 #include "absl/status/statusor.h"
+#include "refold/cd_image_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
 #include "refold/gamecube_plan.h"
@@ -26,6 +27,7 @@ struct ContainerFacts {
   RarFacts rars;
   GameCubeFacts gamecube;
   VideoFacts videos;
+  CdImageFacts cds;
 };
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes

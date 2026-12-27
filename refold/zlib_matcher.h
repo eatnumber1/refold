@@ -35,6 +35,10 @@ struct ZlibMatch {
   bool is_complete = true;
 };
 
+// How much of a Deflate stream is made again. One that is the same for this
+// long can hardly differ later.
+inline constexpr uint64_t kMostRecompressed = uint64_t{64} << 20;
+
 class ZlibMatcher {
  public:
   // Compares what the first `limit` bytes are packed to: the slowest settings

@@ -40,6 +40,8 @@ constexpr Signature kSignatures[] = {
      "7zXZ\0"sv,
      {"xz", "stream"}},
     {0, "\x28\xB5\x2F\xFD"sv, {"zstd", "stream"}},
+    // A frame that zstd passes over, which may come first.
+    {1, "\x2A\x4D\x18"sv, {"zstd", "stream"}},
     {32769, "CD001"sv, {"iso9660", "disc image"}},
     // The sync bytes of a raw CD sector.
     {0,

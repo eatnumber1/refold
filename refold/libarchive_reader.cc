@@ -37,20 +37,33 @@ constexpr size_t kReadChunk = size_t{1} << 20;
 
 }  // namespace
 
-LibarchiveReader::LibarchiveReader(
-    std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes,
-    const bedrock::TerminationFlag &stop)
-    : stop_(stop), buffer_(kReadChunk), archive_(archive_read_new()) {
-  for (const bedrock::FileDescriptor *file : volumes) {
-    volumes_.push_back({.reader = this, .file = file, .hash = {}});
-  }
-}
+LibarchiveReader::LibarchiveReader(const bedrock::TerminationFlag &stop)
+    : stop_(stop), buffer_(kReadChunk), archive_(archive_read_new()) {}
 
 absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
     std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes,
     StreamFormat format, const bedrock::TerminationFlag &stop) {
-  std::unique_ptr<LibarchiveReader> reader(new LibarchiveReader(volumes, stop));
-  struct archive *archive = reader->archive_.get();
+  std::unique_ptr<LibarchiveReader> reader(new LibarchiveReader(stop));
+  for (const bedrock::FileDescriptor *file : volumes) {
+    reader->volumes_.push_back(
+        {.reader = reader.get(), .file = file, .hash = {}});
+  }
+  RETURN_IF_ERROR(reader->Open(format));
+  return reader;
+}
+
+absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
+    ByteSource &source, StreamFormat format,
+    const bedrock::TerminationFlag &stop) {
+  std::unique_ptr<LibarchiveReader> reader(new LibarchiveReader(stop));
+  reader->volumes_.push_back(
+      {.reader = reader.get(), .source = &source, .hash = {}});
+  RETURN_IF_ERROR(reader->Open(format));
+  return reader;
+}
+
+absl::Status LibarchiveReader::Open(StreamFormat format) {
+  struct archive *archive = archive_.get();
   if (archive == nullptr) {
     return absl::ResourceExhaustedError("No memory for libarchive");
   }
@@ -61,16 +74,16 @@ absl::StatusOr<std::unique_ptr<LibarchiveReader>> LibarchiveReader::Create(
     archive_read_support_format_tar(archive);
   }
   archive_read_set_read_callback(archive, &LibarchiveReader::OnRead);
-  for (Volume &volume : reader->volumes_) {
+  for (Volume &volume : volumes_) {
     if (archive_read_append_callback_data(archive, &volume) != ARCHIVE_OK) {
       return absl::ResourceExhaustedError("No memory for libarchive");
     }
   }
   // It reads the first header.
   if (int result = archive_read_open1(archive); result != ARCHIVE_OK) {
-    return reader->Error(result);
+    return Error(result);
   }
-  return reader;
+  return absl::OkStatus();
 }
 
 la_ssize_t LibarchiveReader::OnRead(
@@ -90,10 +103,14 @@ la_ssize_t LibarchiveReader::OnRead(
 
 absl::StatusOr<size_t> LibarchiveReader::ReadVolume(Volume &volume) {
   if (stop_.IsSet()) return absl::CancelledError("Stopped by a signal");
-  ASSIGN_OR_RETURN(
-      size_t count,
-      bedrock::syscalls::pread(*volume.file, buffer_.data(), buffer_.size(),
-                               static_cast<off_t>(volume.offset)));
+  size_t count = 0;
+  if (volume.source != nullptr) {
+    ASSIGN_OR_RETURN(count, volume.source->Read(buffer_));
+  } else {
+    ASSIGN_OR_RETURN(count, bedrock::syscalls::pread(
+                                *volume.file, buffer_.data(), buffer_.size(),
+                                static_cast<off_t>(volume.offset)));
+  }
   volume.offset += count;
   if (count > 0) last_read_ = count;
   ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
@@ -148,6 +165,15 @@ absl::StatusOr<std::optional<StreamEntry>> LibarchiveReader::Next() {
   found.link = type == AE_IFLNK || archive_entry_hardlink(entry) != nullptr;
   found.directory = type == AE_IFDIR && found.size == 0;
   found.regular = !found.link && (type == AE_IFREG || found.size > 0);
+  if (int stored = archive_entry_sparse_reset(entry); stored > 0) {
+    found.hole_bytes = found.size;
+    la_int64_t offset = 0;
+    la_int64_t length = 0;
+    while (archive_entry_sparse_next(entry, &offset, &length) == ARCHIVE_OK) {
+      found.hole_bytes -=
+          std::min(found.hole_bytes, static_cast<uint64_t>(length));
+    }
+  }
   found.encrypted = archive_entry_is_encrypted(entry) != 0;
   found.modification_time = archive_entry_mtime_is_set(entry) != 0;
   found.attributes = archive_entry_perm(entry) != 0;

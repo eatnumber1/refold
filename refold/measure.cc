@@ -54,9 +54,6 @@ constexpr size_t kMeteredStep = size_t{1} << 16;
 constexpr uint64_t kEnoughWaiting = uint64_t{1} << 20;
 // The most that a stream's meters keep of the bytes that they compress.
 constexpr uint64_t kMostKept = uint64_t{1} << 30;
-// How much of a Deflate stream zlib makes again. One that is the same for this
-// long can hardly differ later.
-constexpr uint64_t kMostRecompressed = uint64_t{64} << 20;
 // Buffers, zlib's encoders, and the bookkeeping of a short stream.
 constexpr uint64_t kSmallThings = uint64_t{16} << 20;
 

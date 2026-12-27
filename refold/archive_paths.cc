@@ -35,10 +35,12 @@ std::string Joined(std::string_view directory, std::string_view name) {
 }
 
 bool IsArchiveName(std::string_view name) {
-  return absl::EndsWithIgnoreCase(name, ".7z") ||
-         absl::EndsWithIgnoreCase(name, ".zip") ||
-         absl::EndsWithIgnoreCase(name, ".rar") ||
-         absl::EndsWithIgnoreCase(name, ".tar");
+  constexpr std::string_view kExtensions[] = {
+      ".7z",  ".zip",  ".rar",    ".tar", ".tar.gz",  ".tgz", ".tar.bz2",
+      ".tbz", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst"};
+  return absl::c_any_of(kExtensions, [&](std::string_view extension) {
+    return absl::EndsWithIgnoreCase(name, extension);
+  });
 }
 
 // Adds the archives directly in `directory` to `found` and its directories to

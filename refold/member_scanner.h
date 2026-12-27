@@ -32,7 +32,8 @@ struct MemberReport {
   std::optional<uint32_t> crc32;
   std::string blake3;
   ContentType type;
-  // A copy of a member that is an archive that SurveyArchive knows, or why
+  // A copy of a member that is an archive that SurveyArchive knows, but not of
+  // a compressed file that is no tar archive, or why
   // there is none.
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> archive;
   // Member's.
@@ -103,6 +104,8 @@ class MemberScanner {
   // Whether one more may be looked into.
   bool MayOpen();
   void Copy(std::span<const uint8_t> data);
+  // Copies these parts, which are all that has been seen of the member.
+  void BeginCopy(std::initializer_list<std::span<const uint8_t>> front);
   void ScanCdImage(std::span<const uint8_t> data);
   absl::Status Complete();
   // Forgets the member that is not complete.
@@ -123,6 +126,10 @@ class MemberScanner {
   Blake3 blake3_;
   std::vector<uint8_t> front_;
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> copy_;
+  // What has been seen of a compressed file, made by program_, until it is
+  // enough to know whether it holds a tar archive.
+  std::vector<uint8_t> compressed_front_;
+  std::string_view program_;
   // Set, null if it is none, once the member is known to be one or not.
   std::optional<std::unique_ptr<CdImageScanner>> cd_scanner_;
   absl::Status cd_status_;

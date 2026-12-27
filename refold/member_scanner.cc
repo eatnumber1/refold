@@ -19,18 +19,22 @@
 #include "absl/strings/match.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/termination_signals.h"
 #include "refold/archive_7z.h"
 #include "refold/cd_image_scanner.h"
 #include "refold/cd_sector.h"
 #include "refold/content_type.h"
 #include "refold/hash.h"
 #include "refold/sdk.h"
+#include "refold/unpacking_source.h"
 
 namespace refold {
 namespace {
 
 // Enough of a file's front to know an archive: tar's mark is at 257.
 constexpr size_t kSignature = 262;
+// More than the longest block of bzip2, which unpacks only whole ones.
+constexpr size_t kCompressedFront = size_t{1} << 20;
 // Enough of a file's front for MayBeRawCdImage: a sync pattern.
 constexpr size_t kCdFront = 12;
 constexpr uint64_t kSectorWithSubchannels = 2448;
@@ -54,6 +58,37 @@ absl::Status WriteAll(const bedrock::FileDescriptor &file,
     data = data.subspan(count);
   }
   return absl::OkStatus();
+}
+
+// The bytes that it is given, which must outlive it.
+class SpanSource final : public ByteSource {
+ public:
+  explicit SpanSource(std::span<const uint8_t> bytes) : left_(bytes) {}
+
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
+    size_t count = std::min(out.size(), left_.size());
+    std::ranges::copy(left_.first(count), out.begin());
+    left_ = left_.subspan(count);
+    return count;
+  }
+
+ private:
+  std::span<const uint8_t> left_;
+};
+
+// Whether the compressed file that begins with `front` holds a tar archive. One
+// that is damaged before that is known is taken for any other file: its
+// signature may be all that it has of a compressed one.
+absl::StatusOr<bool> HoldsTar(std::string_view program,
+                              std::span<const uint8_t> front) {
+  // It is short.
+  bedrock::TerminationFlag never;
+  ASSIGN_OR_RETURN(std::unique_ptr<UnpackingSource> source,
+                   UnpackingSource::Create(
+                       program, std::make_unique<SpanSource>(front), never));
+  absl::StatusOr<bool> is_tar = IsTar(*source);
+  if (absl::IsDataLoss(is_tar.status())) return false;
+  return is_tar;
 }
 
 }  // namespace
@@ -88,33 +123,61 @@ bool MemberScanner::MayOpen() {
 }
 
 void MemberScanner::Copy(std::span<const uint8_t> data) {
-  if (!copy_.has_value()) {
-    // The first call with the whole signature decides. All that came before
-    // it is in front_, and so is a part of `data`.
-    size_t needed = static_cast<size_t>(
-        std::min<uint64_t>(members_.front().size, kSignature));
-    if (done_ >= needed || front_.size() < needed ||
-        !IsSurveyed(ContentTypeOf(std::span(front_).first(needed)))) {
-      return;
-    }
-    if (!MayOpen()) return;
-    uint64_t size = members_.front().size;
-    if (size > spool_left_) {
-      copy_ = absl::OutOfRangeError("The archive is too large to copy");
-      return;
-    }
-    spool_left_ -= size;
-    copy_ = bedrock::syscalls::openat(bedrock::DirFd::kCwd, spool_.directory,
-                                      O_TMPFILE | O_RDWR, 0600);
+  if (copy_.has_value()) {
     if (!copy_->ok()) return;
-    if (absl::Status status = WriteAll(**copy_, std::span(front_).first(done_));
-        !status.ok()) {
+    if (absl::Status status = WriteAll(**copy_, data); !status.ok()) {
       copy_ = status;
     }
+    return;
   }
-  if (!copy_->ok()) return;
-  if (absl::Status status = WriteAll(**copy_, data); !status.ok()) {
-    copy_ = status;
+  uint64_t size = members_.front().size;
+  if (!compressed_front_.empty()) {
+    compressed_front_.insert(compressed_front_.end(), data.begin(), data.end());
+  } else {
+    // The first call with the whole signature decides. All that came before it
+    // is in front_, and so is a part of `data`.
+    size_t needed = static_cast<size_t>(std::min<uint64_t>(size, kSignature));
+    if (done_ >= needed || front_.size() < needed) return;
+    ContentType type = ContentTypeOf(std::span(front_).first(needed));
+    if (IsSurveyed(type)) {
+      BeginCopy({std::span(front_).first(done_), data});
+      return;
+    }
+    if (type.kind != "stream") return;
+    program_ = type.name;
+    compressed_front_.assign(front_.begin(),
+                             front_.begin() + static_cast<ptrdiff_t>(done_));
+    compressed_front_.insert(compressed_front_.end(), data.begin(), data.end());
+  }
+  if (compressed_front_.size() < std::min<uint64_t>(size, kCompressedFront)) {
+    return;
+  }
+  // Most compressed files hold no archive, and those are only counted.
+  std::vector<uint8_t> front = std::exchange(compressed_front_, {});
+  absl::StatusOr<bool> holds_tar = HoldsTar(program_, front);
+  if (!holds_tar.ok()) {
+    if (MayOpen()) copy_ = holds_tar.status();
+  } else if (*holds_tar) {
+    BeginCopy({front});
+  }
+}
+
+void MemberScanner::BeginCopy(
+    std::initializer_list<std::span<const uint8_t>> front) {
+  if (!MayOpen()) return;
+  uint64_t size = members_.front().size;
+  if (size > spool_left_) {
+    copy_ = absl::OutOfRangeError("The archive is too large to copy");
+    return;
+  }
+  spool_left_ -= size;
+  copy_ = bedrock::syscalls::openat(bedrock::DirFd::kCwd, spool_.directory,
+                                    O_TMPFILE | O_RDWR, 0600);
+  for (std::span<const uint8_t> part : front) {
+    if (!copy_->ok()) return;
+    if (absl::Status status = WriteAll(**copy_, part); !status.ok()) {
+      copy_ = status;
+    }
   }
 }
 
@@ -193,6 +256,7 @@ void MemberScanner::Reset() {
   blake3_ = Blake3();
   front_.clear();
   copy_.reset();
+  compressed_front_.clear();
   cd_scanner_.reset();
   cd_status_ = absl::OkStatus();
 }

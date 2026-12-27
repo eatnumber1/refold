@@ -59,6 +59,8 @@ cc_library(
     srcs = ["libarchive_reader.cc"],
     hdrs = ["libarchive_reader.h"],
     deps = [
+        ":byte_source",
+        "@absl//absl/memory",
         "@absl//absl/algorithm:container",
         ":clocks",
         ":hash",
@@ -66,6 +68,7 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
@@ -913,10 +916,37 @@ cc_library(
 )
 
 cc_library(
+    name = "unpacking_source",
+    srcs = ["unpacking_source.cc"],
+    hdrs = ["unpacking_source.h"],
+    deps = [
+        ":byte_source",
+        ":clocks",
+        ":hash",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/memory",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:termination_signals",
+        "@bzip2//:bz2",
+        "@xz//:lzma",
+        "@zlib",
+        "@zstd",
+    ],
+)
+
+cc_library(
     name = "member_scanner",
     srcs = ["member_scanner.cc"],
     hdrs = ["member_scanner.h"],
     deps = [
+        ":byte_source",
+        ":unpacking_source",
+        "@bedrock//bedrock:termination_signals",
         ":cd_sector",
         ":cd_image_scanner",
         "@absl//absl/container:btree",
@@ -941,6 +971,7 @@ cc_library(
         "@absl//absl/base:nullability",
         ":clocks",
         ":libarchive_reader",
+        ":unpacking_source",
         ":rar_archive",
         ":member_name",
         "@absl//absl/container:btree",
@@ -1759,6 +1790,28 @@ cc_test(
 )
 
 cc_test(
+    name = "unpacking_source_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["unpacking_source_test.cc"],
+    deps = [
+        ":byte_source",
+        ":hash",
+        ":unpacking_source",
+        "//refold/testonly:fake_tar",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:termination_signals",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+        "@zlib",
+    ],
+)
+
+cc_test(
     name = "zlib_matcher_test",
     size = "small",
     timeout = "short",
@@ -1883,6 +1936,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@googletest//:gtest_main",
+        "@zlib",
     ],
 )
 

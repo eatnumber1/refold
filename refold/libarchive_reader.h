@@ -18,6 +18,7 @@
 #include "archive.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/termination_signals.h"
+#include "refold/byte_source.h"
 #include "refold/clocks.h"
 #include "refold/hash.h"
 
@@ -28,6 +29,8 @@ enum class StreamFormat : uint8_t { kRar, kTar };
 struct StreamEntry {
   std::string name;
   uint64_t size = 0;
+  // Those of its bytes that a sparse file in a tar archive does not store.
+  uint64_t hole_bytes = 0;
   bool directory = false;
   // A symbolic or a hard one.
   bool link = false;
@@ -45,6 +48,11 @@ class LibarchiveReader {
   static absl::StatusOr<std::unique_ptr<LibarchiveReader>> Create(
       std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes,
       StreamFormat format, const bedrock::TerminationFlag &stop);
+  // An archive in one volume, which is all that `source` has. Its errors are
+  // those of the reader.
+  static absl::StatusOr<std::unique_ptr<LibarchiveReader>> Create(
+      ByteSource &source, StreamFormat format,
+      const bedrock::TerminationFlag &stop);
 
   // The next member, nullopt at the end. An error of any call is kUnimplemented
   // for what libarchive cannot unpack, kDataLoss for what is damaged,
@@ -66,7 +74,9 @@ class LibarchiveReader {
  private:
   struct Volume {
     LibarchiveReader *absl_nonnull reader;
-    const bedrock::FileDescriptor *absl_nonnull file;
+    // One of them is null.
+    const bedrock::FileDescriptor *absl_nullable file = nullptr;
+    ByteSource *absl_nullable source = nullptr;
     uint64_t offset = 0;
     Blake3 hash;
   };
@@ -76,9 +86,9 @@ class LibarchiveReader {
     }
   };
 
-  LibarchiveReader(
-      std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes,
-      const bedrock::TerminationFlag &stop);
+  explicit LibarchiveReader(const bedrock::TerminationFlag &stop);
+
+  absl::Status Open(StreamFormat format);
 
   static la_ssize_t OnRead(struct archive *absl_nonnull archive,
                            void *absl_nonnull volume,

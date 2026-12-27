@@ -46,6 +46,7 @@
 #include "refold/member_name.h"
 #include "refold/member_scanner.h"
 #include "refold/rar_archive.h"
+#include "refold/unpacking_source.h"
 #include "refold/zip_archive.h"
 #include "refold/zlib_matcher.h"
 
@@ -876,13 +877,151 @@ bool IsOldMethod(const RarMember &member) {
   return member.method != 0 && member.version < kVersion3;
 }
 
+// What a gzip file says of itself, and where its Deflate stream is, which ends
+// before the CRC-32 and the size.
+struct GzipHeader {
+  uint8_t flags = 0;
+  uint8_t extra_flags = 0;
+  uint8_t system = 0;
+  uint64_t end = 0;
+
+  static constexpr uint64_t kTrailerBytes = 8;
+};
+
+absl::StatusOr<GzipHeader> ReadGzipHeader(const bedrock::FileDescriptor &file,
+                                          uint64_t size) {
+  constexpr size_t kFixedBytes = 10;
+  constexpr uint8_t kHasCrc = 2;
+  constexpr uint8_t kHasExtra = 4;
+  constexpr uint8_t kHasName = 8;
+  constexpr uint8_t kHasComment = 16;
+  // Enough for any name; the extra field has at most as many.
+  std::vector<uint8_t> front(
+      static_cast<size_t>(std::min<uint64_t>(size, uint64_t{1} << 17)));
+  FileSource source(file, 0, front.size());
+  RETURN_IF_ERROR(ReadUpTo(source, front).status());
+  if (front.size() < kFixedBytes) {
+    return absl::DataLossError("A gzip header is cut");
+  }
+  GzipHeader header = {
+      .flags = front[3], .extra_flags = front[8], .system = front[9]};
+  size_t end = kFixedBytes;
+  if ((header.flags & kHasExtra) != 0) {
+    if (front.size() < end + 2) {
+      return absl::DataLossError("A gzip header is cut");
+    }
+    end += size_t{2} + front[end] + size_t{front[end + 1]} * 256;
+  }
+  for (uint8_t text : {kHasName, kHasComment}) {
+    if ((header.flags & text) == 0) continue;
+    while (end < front.size() && front[end] != 0) ++end;
+    ++end;
+  }
+  if ((header.flags & kHasCrc) != 0) end += 2;
+  if (end > front.size() || size - end < GzipHeader::kTrailerBytes) {
+    return absl::DataLossError("A gzip header is cut");
+  }
+  header.end = end;
+  return header;
+}
+
+// The tar archive in a compressed file, for one reader.
+class UnpackedTar : public ByteSource {
+ public:
+  // `size` bytes long. If `allowance` is not null, all it unpacks to is taken
+  // from that. All must outlive the source.
+  static absl::StatusOr<std::unique_ptr<UnpackedTar>> Create(
+      const bedrock::FileDescriptor &file, uint64_t size,
+      std::string_view program, MemberAllowance *absl_nullable allowance,
+      const bedrock::TerminationFlag &stop) {
+    std::unique_ptr<UnpackedTar> tar(new UnpackedTar(allowance));
+    ASSIGN_OR_RETURN(
+        tar->source_,
+        UnpackingSource::Create(
+            program, std::make_unique<FileSource>(file, 0, size), stop));
+    if (program != "gzip") return tar;
+    ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
+    ASSIGN_OR_RETURN(tar->gzip_, ReadGzipHeader(file, size));
+    // It reads the front of the file again, which was read just before, so not
+    // from the disk.
+    ASSIGN_OR_RETURN(tar->matcher_,
+                     ZlibMatcher::Create(std::make_unique<FileSource>(
+                                             file, tar->gzip_->end,
+                                             size - tar->gzip_->end -
+                                                 GzipHeader::kTrailerBytes),
+                                         kMostRecompressed));
+    ASSIGN_OR_RETURN(Clocks end, ReadClocks());
+    tar->match_clocks_ += end - begin;
+    return tar;
+  }
+
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
+    ASSIGN_OR_RETURN(size_t count, source_->Read(out));
+    size_ += count;
+    if (allowance_ != nullptr) {
+      if (count > allowance_->bytes) {
+        is_too_large_ = true;
+        return absl::OutOfRangeError("It unpacks to too much");
+      }
+      allowance_->bytes -= count;
+    }
+    if (matcher_ != nullptr) {
+      ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
+      RETURN_IF_ERROR(matcher_->Update(out.first(count)));
+      ASSIGN_OR_RETURN(Clocks end, ReadClocks());
+      match_clocks_ += end - begin;
+    }
+    return count;
+  }
+
+  // What was not decoding so far.
+  Clocks other_clocks() {
+    Clocks clocks = source_->hash_clocks();
+    clocks += match_clocks_;
+    return clocks;
+  }
+  bool is_too_large() const { return is_too_large_; }
+
+  // Adds what it knows once all is read, which `is_whole` says.
+  absl::StatusOr<std::string> Finish(bool is_whole, Json &json) {
+    if (gzip_.has_value()) {
+      json["gzip"] = {{"flags", gzip_->flags},
+                      {"extra_flags", gzip_->extra_flags},
+                      {"system", gzip_->system}};
+    }
+    json["tar_bytes"] = size_;
+    if (matcher_ != nullptr && is_whole) {
+      ASSIGN_OR_RETURN(ZlibMatch match, matcher_->Finish());
+      json["zlib"] = ZlibJson(match);
+    }
+    matcher_.reset();
+    ASSIGN_OR_RETURN(std::string hash, source_->HashPacked());
+    if (is_whole && source_->bytes_after_end() > 0) {
+      json["packed_after_end"] = source_->bytes_after_end();
+    }
+    return hash;
+  }
+
+ private:
+  explicit UnpackedTar(MemberAllowance *absl_nullable allowance)
+      : allowance_(allowance) {}
+
+  MemberAllowance *absl_nullable allowance_;
+  std::unique_ptr<UnpackingSource> source_;
+  std::optional<GzipHeader> gzip_;
+  std::unique_ptr<ZlibMatcher> matcher_;
+  Clocks match_clocks_;
+  uint64_t size_ = 0;
+  bool is_too_large_ = false;
+};
+
 // Unpacks a rar or tar archive from front to back into the record of its one
 // block.
 class StreamSurvey {
  public:
-  // `rar` is null for a tar archive. `options` must have an allowance. All
-  // must outlive it.
-  StreamSurvey(Volumes volumes, uint64_t size,
+  // `rar` is null for a tar archive, whose `compression` is empty if it has
+  // none. `options` must have an allowance. All must outlive it.
+  StreamSurvey(Volumes volumes, uint64_t size, std::string_view compression,
                const RarArchive *absl_nullable rar, int depth,
                const MeasureOptions &options)
       : volumes_(volumes),
@@ -891,13 +1030,15 @@ class StreamSurvey {
         options_(options),
         scanner_({}, options.spool, *options.allowance),
         buffer_(kReadSize),
-        tar_left_(size) {}
+        size_(size),
+        compression_(compression) {}
 
   // The error is kCancelled.
   absl::StatusOr<Json> Run() {
     json_ = {
-        {"method",
-         rar_ == nullptr ? "tar" : absl::StrFormat("RAR %d", rar_->format)},
+        {"method", rar_ != nullptr ? absl::StrFormat("RAR %d", rar_->format)
+                   : compression_.empty() ? "tar"
+                                          : absl::StrCat(compression_, " tar")},
         {"members", Json::array()}};
     if (std::string_view reason =
             rar_ == nullptr ? "" : ReasonNotToUnpack(*rar_);
@@ -934,17 +1075,49 @@ class StreamSurvey {
  private:
   static constexpr size_t kReadSize = size_t{1} << 18;
 
-  // What `call` returns, whose time counts as decoding, but for the hashes.
+  // What `call` returns, whose time counts as decoding, but for the hashes and
+  // the like.
   template <typename Call>
   auto Timed(Call call) {
     absl::StatusOr<Clocks> begin = ReadClocks();
-    Clocks hash_begin = reader_->hash_clocks();
+    Clocks other_begin = OtherClocks();
     auto result = call();
     absl::StatusOr<Clocks> end = ReadClocks();
     if (begin.ok() && end.ok()) {
-      decode_ += *end - *begin - (reader_->hash_clocks() - hash_begin);
+      decode_ += *end - *begin - (OtherClocks() - other_begin);
     }
     return result;
+  }
+
+  Clocks OtherClocks() {
+    Clocks clocks = other_clocks_;
+    if (reader_ != nullptr) clocks += reader_->hash_clocks();
+    if (unpacked_tar_ != nullptr) clocks += unpacked_tar_->other_clocks();
+    return clocks;
+  }
+
+  // Makes the reader of these volumes, which unpacks their beginning.
+  absl::Status OpenReader(Volumes volumes) {
+    // What the one before it took stays counted.
+    if (reader_ != nullptr) other_clocks_ += reader_->hash_clocks();
+    reader_.reset();
+    if (compression_.empty()) {
+      ASSIGN_OR_RETURN(reader_, LibarchiveReader::Create(
+                                    volumes,
+                                    rar_ == nullptr ? StreamFormat::kTar
+                                                    : StreamFormat::kRar,
+                                    *options_.stop));
+      return absl::OkStatus();
+    }
+    ASSIGN_OR_RETURN(
+        unpacked_tar_,
+        UnpackedTar::Create(*volumes.front(), size_, compression_,
+                            depth_ > 0 ? options_.allowance : nullptr,
+                            *options_.stop));
+    ASSIGN_OR_RETURN(
+        reader_, LibarchiveReader::Create(*unpacked_tar_, StreamFormat::kTar,
+                                          *options_.stop));
+    return absl::OkStatus();
   }
 
   // Reads these volumes, whose members end before `members_end`, and adds their
@@ -952,15 +1125,9 @@ class StreamSurvey {
   // all members were read.
   absl::Status ReadRun(Volumes volumes, size_t members_end,
                        std::optional<std::vector<std::string>> &hashes) {
-    absl::StatusOr<std::unique_ptr<LibarchiveReader>> reader =
-        LibarchiveReader::Create(
-            volumes, rar_ == nullptr ? StreamFormat::kTar : StreamFormat::kRar,
-            *options_.stop);
-    absl::Status end = reader.status();
-    if (reader.ok()) {
-      reader_ = *std::move(reader);
-      end = ReadMembers();
-    }
+    absl::Status opened = Timed([&] { return OpenReader(volumes); });
+    absl::Status end = opened;
+    if (end.ok()) end = ReadMembers();
     if (absl::IsCancelled(end)) return end;
     if (rar_ != nullptr) {
       // libarchive also takes some damage for the end.
@@ -975,13 +1142,30 @@ class StreamSurvey {
       }
       index_ = members_end;
     }
-    if (!reader.ok()) {
+    if (!opened.ok()) {
       hashes.reset();
       return end;
     }
-    absl::StatusOr<std::vector<std::string>> more = reader_->HashVolumes();
+    // For a compressed archive, that unpacks what is behind the last member.
+    absl::StatusOr<std::vector<std::string>> more =
+        compression_.empty() ? reader_->HashVolumes()
+                             : Timed([&] { return reader_->HashVolumes(); });
     if (absl::IsCancelled(more.status())) return more.status();
     end.Update(more.status());
+    if (unpacked_tar_ != nullptr) {
+      // That was of the tar archive.
+      if (more.ok()) json_["unpacked_blake3"] = more->front();
+      absl::StatusOr<std::string> packed =
+          unpacked_tar_->Finish(more.ok(), json_);
+      if (absl::IsCancelled(packed.status())) return packed.status();
+      end.Update(packed.status());
+      // The file was read, whatever it unpacks to.
+      if (packed.ok()) {
+        more = std::vector<std::string>{*std::move(packed)};
+      } else {
+        more = packed.status();
+      }
+    }
     if (!more.ok()) {
       hashes.reset();
     } else if (hashes.has_value()) {
@@ -994,14 +1178,10 @@ class StreamSurvey {
   }
 
   // Whether so much may be unpacked. The holes of a sparse file are in no
-  // byte of the archive, so what is longer than that is taken from the
-  // allowance.
-  bool TakeMember(uint64_t size) {
-    if (rar_ != nullptr) return true;
-    uint64_t real = std::min(size, tar_left_);
-    if (size - real > options_.allowance->bytes) return false;
-    tar_left_ -= real;
-    options_.allowance->bytes -= size - real;
+  // byte of the archive, so they are taken from the allowance.
+  bool TakeMember(const StreamEntry &entry) {
+    if (entry.hole_bytes > options_.allowance->bytes) return false;
+    options_.allowance->bytes -= entry.hole_bytes;
     return true;
   }
 
@@ -1030,7 +1210,7 @@ class StreamSurvey {
       std::u16string name((*entry)->name.begin(), (*entry)->name.end());
       AddFacts(**entry, name);
       if (!(*entry)->regular || (*entry)->size == 0) continue;
-      if (!TakeMember((*entry)->size)) {
+      if (!TakeMember(**entry)) {
         ++failed_["sparse and too large"];
         continue;
       }
@@ -1104,7 +1284,9 @@ class StreamSurvey {
     json_["member_count"] = members_;
     if (links_ > 0) json_["links"] = links_;
     json_["unpacked"] = unpacked_;
-    json_["packed"] = rar_ == nullptr ? unpacked_ : rar_->packed_bytes;
+    json_["packed"] = rar_ != nullptr        ? rar_->packed_bytes
+                      : compression_.empty() ? unpacked_
+                                             : size_;
     json_["checked"] = scanner_.checked_bytes();
     json_["decode_cpu_seconds"] = Seconds(decode_.cpu);
     json_["decode_wall_seconds"] = Seconds(decode_.wall);
@@ -1129,7 +1311,10 @@ class StreamSurvey {
     }
     AddMoreMembers(scanner_.unopened(), scanner_.TakeMoreMembers(), json_);
     if (!end.ok()) {
-      json_.update(Failure(ReasonOf(end), end));
+      bool is_too_large =
+          unpacked_tar_ != nullptr && unpacked_tar_->is_too_large();
+      json_.update(
+          Failure(is_too_large ? "unpacks to too much" : ReasonOf(end), end));
     }
     for (const auto &[reason, count] : failed_) {
       json_["failed_members"][reason] = count;
@@ -1144,6 +1329,10 @@ class StreamSurvey {
   const MeasureOptions &options_;
   MemberScanner scanner_;
   std::vector<uint8_t> buffer_;
+  // Before the reader, which reads it.
+  std::unique_ptr<UnpackedTar> unpacked_tar_;
+  // What earlier readers took for their hashes.
+  Clocks other_clocks_;
   std::unique_ptr<LibarchiveReader> reader_;
   HeldVolumes held_;
   Json json_;
@@ -1154,14 +1343,16 @@ class StreamSurvey {
   uint64_t members_ = 0;
   uint64_t links_ = 0;
   uint64_t unpacked_ = 0;
-  // Bytes of a tar archive that no member was longer than.
-  uint64_t tar_left_ = 0;
+  uint64_t size_;
+  std::string_view compression_;
   absl::btree_map<std::string, uint64_t> failed_;
   Clocks decode_;
 };
 
-// The archive's record of a rar or tar archive, from that of its block.
+// The archive's record of a rar or tar archive, from that of its block. A tar
+// archive may be in a file of this `compression`.
 absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
+                                  std::string_view compression,
                                   const RarArchive *absl_nullable rar,
                                   int depth, const MeasureOptions &options,
                                   SurveyCallbacks callbacks) {
@@ -1181,7 +1372,7 @@ absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
       MemberAllowance allowance = options.limits;
       MeasureOptions one = options;
       if (one.allowance == nullptr) one.allowance = &allowance;
-      return StreamSurvey(volumes, size, rar, depth, one).Run();
+      return StreamSurvey(volumes, size, compression, rar, depth, one).Run();
     }));
   }
   ArchiveFacts facts;
@@ -1202,6 +1393,7 @@ absl::StatusOr<Json> SurveyStream(Volumes volumes, uint64_t size,
   }
   Json json = ArchiveJson(rar == nullptr ? "tar" : "rar", facts, 1,
                           size - std::min(size, packed));
+  if (!compression.empty()) json["compression"] = compression;
   if (rar != nullptr) {
     json["solid"] = rar->solid;
     json["encrypted"] = absl::c_any_of(
@@ -1240,7 +1432,7 @@ absl::StatusOr<Json> SurveyRar(Volumes given, uint64_t size, int depth,
     json["first_volume"] = archive->is_first_volume;
     return json;
   }
-  return SurveyStream(volumes, size, &*archive, depth, options, callbacks);
+  return SurveyStream(volumes, size, "", &*archive, depth, options, callbacks);
 }
 
 absl::StatusOr<Json> Survey(Volumes volumes, int depth,
@@ -1259,7 +1451,8 @@ absl::StatusOr<Json> Survey(Volumes volumes, int depth,
   FileSource source(file, 0, std::min<uint64_t>(first_size, bytes.size()));
   absl::StatusOr<size_t> count = ReadUpTo(source, bytes);
   if (!count.ok()) return Failure(ReasonOf(count.status()), count.status());
-  std::string_view type = ContentTypeOf(std::span(bytes).first(*count)).name;
+  ContentType content = ContentTypeOf(std::span(bytes).first(*count));
+  std::string_view type = content.name;
   if (type == "rar") return SurveyRar(volumes, size, depth, options, callbacks);
   if (volumes.size() > 1) {
     return Failure("unsupported",
@@ -1267,7 +1460,24 @@ absl::StatusOr<Json> Survey(Volumes volumes, int depth,
   }
   if (type == "7z") return Survey7z(file, size, depth, options, callbacks);
   if (type == "tar") {
-    return SurveyStream(volumes, size, nullptr, depth, options, callbacks);
+    return SurveyStream(volumes, size, "", nullptr, depth, options, callbacks);
+  }
+  if (content.kind == "stream") {
+    ASSIGN_OR_RETURN(
+        std::unique_ptr<UnpackingSource> unpacked,
+        UnpackingSource::Create(content.name,
+                                std::make_unique<FileSource>(file, 0, size),
+                                *options.stop));
+    absl::StatusOr<bool> is_tar = IsTar(*unpacked);
+    if (absl::IsCancelled(is_tar.status())) return is_tar.status();
+    if (!is_tar.ok())
+      return Failure(ReasonOf(is_tar.status()), is_tar.status());
+    if (!*is_tar) {
+      return Failure("compressed, but no tar archive",
+                     absl::UnimplementedError("It does not begin with one"));
+    }
+    return SurveyStream(volumes, size, type, nullptr, depth, options,
+                        callbacks);
   }
   // A zip archive is known by its end: a program may stand in front of it.
   ASSIGN_OR_RETURN(Json json, SurveyZip(file, size, depth, options, callbacks));

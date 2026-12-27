@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -27,6 +28,9 @@
 #include "refold/cd_sheet.h"
 #include "refold/chd_reader.h"
 #include "refold/chd_track.h"
+#include "refold/core/bytes.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/testonly/file_bytes.h"
 
 namespace refold {
 namespace {
@@ -45,25 +49,14 @@ constexpr std::string_view kDiscs = "refold/testonly/discs/";
 // The files that a sheet names, with the content that each has.
 struct Files {
   std::vector<std::string> contents;
-  std::vector<bedrock::FileDescriptor> open;
-  std::vector<DiscFile> of_sheet;
+  std::vector<std::shared_ptr<const Bytes>> of_sheet;
 };
 
-absl::StatusOr<Files> OpenFiles(std::vector<std::string> contents) {
+Files FilesOf(std::vector<std::string> contents) {
   Files files;
   files.contents = std::move(contents);
-  for (size_t i = 0; i < files.contents.size(); ++i) {
-    std::string path = absl::StrCat(testing::TempDir(), "/", i);
-    RETURN_IF_ERROR(bedrock::WriteStringToFile(path, files.contents[i]));
-    ASSIGN_OR_RETURN(
-        bedrock::FileDescriptor file,
-        bedrock::syscalls::openat(bedrock::DirFd::kCwd, path, O_RDONLY));
-    files.open.push_back(std::move(file));
-  }
-  // Now that no descriptor moves any more.
-  for (size_t i = 0; i < files.open.size(); ++i) {
-    files.of_sheet.push_back(
-        {.file = files.open[i], .size = files.contents[i].size()});
+  for (const std::string &content : files.contents) {
+    files.of_sheet.push_back(InMemory(content));
   }
   return files;
 }
@@ -80,7 +73,8 @@ absl::StatusOr<std::vector<std::string>> Restore(const DiscPlan &plan,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
   RETURN_IF_ERROR(WriteDisc(plan, files.of_sheet, out).status());
-  ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(out));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> written, BytesOf(out));
+  ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(std::move(written)));
   std::vector<std::string> restored;
   for (size_t i = 0; i < plan.files.size(); ++i) {
     std::string &content = restored.emplace_back();
@@ -119,7 +113,7 @@ TEST_P(DiscSetTest, EachFileComesBack) {
     contents.push_back(content);
   }
   EXPECT_EQ(disc.subchannel_name.has_value(), GetParam() == "clone.ccd");
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles(contents));
+  Files files = FilesOf(contents);
 
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   ASSERT_OK_AND_ASSIGN(std::vector<std::string> restored, Restore(plan, files));
@@ -152,33 +146,40 @@ TEST(ParseDiscSheetTest, TheExtensionSaysWhatItIs) {
 TEST(FindDiscFileTest, FindsWhatTheSheetMeans) {
   const std::vector<std::string> kNames = {"a.bin", "Track 1.BIN", "B.bin",
                                            "b.bin"};
-  EXPECT_THAT(FindDiscFile("a.bin", kNames), Optional(0));
-  EXPECT_THAT(FindDiscFile("track 1.bin", kNames), Optional(1));
-  EXPECT_THAT(FindDiscFile("C:\\discs\\A.bin", kNames), Optional(0));
-  EXPECT_THAT(FindDiscFile("../discs/A.bin", kNames), Optional(0));
-  EXPECT_THAT(FindDiscFile("b.bin", kNames), Optional(3));
-  EXPECT_THAT(FindDiscFile("discs/b.bin", kNames), Optional(3));
+  EXPECT_THAT(FindDiscFile("a.bin", kNames), IsOkAndHolds(Optional(0)));
+  EXPECT_THAT(FindDiscFile("track 1.bin", kNames), IsOkAndHolds(Optional(1)));
+  EXPECT_THAT(FindDiscFile("C:\\discs\\A.bin", kNames),
+              IsOkAndHolds(Optional(0)));
+  EXPECT_THAT(FindDiscFile("../discs/A.bin", kNames),
+              IsOkAndHolds(Optional(0)));
+  EXPECT_THAT(FindDiscFile("b.bin", kNames), IsOkAndHolds(Optional(3)));
+  EXPECT_THAT(FindDiscFile("discs/b.bin", kNames), IsOkAndHolds(Optional(3)));
   // Two that it could be, and none.
-  EXPECT_EQ(FindDiscFile("B.BIN", kNames), std::nullopt);
-  EXPECT_EQ(FindDiscFile("c.bin", kNames), std::nullopt);
+  EXPECT_THAT(FindDiscFile("B.BIN", kNames),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(FindDiscFile("c.bin", kNames), IsOkAndHolds(std::nullopt));
 }
 
 TEST(FindDiscFileTest, TheWholeNameComesFirst) {
   const std::vector<std::string> kNames = {"DC.img", "AC\\DC.img"};
-  EXPECT_THAT(FindDiscFile("AC\\DC.img", kNames), Optional(1));
+  EXPECT_THAT(FindDiscFile("AC\\DC.img", kNames), IsOkAndHolds(Optional(1)));
 }
 
 TEST(FindDiscFileTest, FindsAllFilesOfASheet) {
   const std::vector<std::string> kNames = {"b.bin", "a.bin"};
   CdSheet sheet;
   sheet.files = {{.name = "A.bin"}, {.name = "b.bin"}, {.name = "A.bin"}};
-  EXPECT_THAT(FindDiscFiles(sheet, kNames), IsOkAndHolds(ElementsAre(1, 0, 1)));
+  EXPECT_THAT(FindDiscFiles(sheet, kNames),
+              IsOkAndHolds(ElementsAre(Optional(1), Optional(0), Optional(1))));
   sheet.files = {{.name = "1/a.bin"}, {.name = "2/a.bin"}};
   EXPECT_THAT(FindDiscFiles(sheet, kNames),
               StatusIs(absl::StatusCode::kInvalidArgument));
+  sheet.files = {{.name = "A.BIN"}};
+  EXPECT_THAT(FindDiscFiles(sheet, std::vector<std::string>{"a.bin", "A.bin"}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
   sheet.files = {{.name = "b.bin"}, {.name = "c.bin"}};
   EXPECT_THAT(FindDiscFiles(sheet, kNames),
-              StatusIs(absl::StatusCode::kNotFound));
+              IsOkAndHolds(ElementsAre(Optional(0), std::nullopt)));
 }
 
 // A CloneCD file with one data track, whose mode it does not give.
@@ -205,7 +206,7 @@ TEST(PlanDiscTest, TheFirstSectorSaysWhichModeATrackHas) {
         std::pair('\7', TrackType::kMode1)}) {
     std::string content(5 * 2352, '\0');
     content[15] = mode;
-    ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}));
+    Files files = FilesOf({content});
     ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
     EXPECT_THAT(plan.tracks,
                 ElementsAre(ChdTrack{
@@ -225,7 +226,7 @@ TEST(PlanDiscTest, EachTrackHasItsOwnMode) {
                        ParseDiscSheet("a.ccd", absl::StrCat(text, kSecond)));
   std::string content(5 * 2352, '\1');
   content[3 * 2352 + 15] = '\2';
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}));
+  Files files = FilesOf({content});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.tracks, ElementsAre(ChdTrack{.type = TrackType::kMode1,
                                                 .sector_bytes = 2352,
@@ -239,7 +240,7 @@ TEST(PlanDiscTest, EachTrackHasItsOwnMode) {
 TEST(PlanDiscTest, ADataTrackOfAGdiHasMode1) {
   ASSERT_OK_AND_ASSIGN(DiscSheet disc,
                        ParseDiscSheet("a.gdi", "1\n1 0 4 2352 a 0\n"));
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({std::string(2352, '\2')}));
+  Files files = FilesOf({std::string(2352, '\2')});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_EQ(plan.tracks[0].type, TrackType::kMode1);
 }
@@ -266,8 +267,7 @@ FILE "3.bin" BINARY
 TRACK 03 AUDIO
 INDEX 01 00:00:00
 )"));
-  ASSERT_OK_AND_ASSIGN(Files files,
-                       OpenFiles({TenSectors(1), "not WAVE", TenSectors(2)}));
+  Files files = FilesOf({TenSectors(1), "not WAVE", TenSectors(2)});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   constexpr ChdTrack kTrack = {
       .type = TrackType::kAudio, .sector_bytes = 2352, .sectors = 10};
@@ -290,12 +290,38 @@ FILE "2.bin" BINARY
 TRACK 03 AUDIO
 INDEX 01 00:00:00
 )"));
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({std::string(100, 'a'),
-                                               TenSectors(1), TenSectors(1)}));
+  Files files = FilesOf({std::string(100, 'a'), TenSectors(1), TenSectors(1)});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.tracks, SizeIs(2));
   EXPECT_THAT(plan.files[0], ElementsAre(DiscPiece{.size = 100}));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
+}
+
+TEST(PlanDiscTest, TheRestIsTakenIfAFileIsNotThere) {
+  ASSERT_OK_AND_ASSIGN(DiscSheet disc, ParseDiscSheet("a.cue", R"(
+FILE "1.bin" BINARY
+TRACK 01 MODE1/2352
+INDEX 01 00:00:00
+FILE "2.wav" WAVE
+TRACK 02 AUDIO
+INDEX 01 00:00:00
+FILE "3.bin" BINARY
+TRACK 03 AUDIO
+INDEX 01 00:00:00
+)"));
+  Files files = FilesOf({TenSectors(1), "", TenSectors(2)});
+  files.of_sheet[1] = nullptr;
+  ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
+  EXPECT_THAT(plan.tracks, SizeIs(2));
+  EXPECT_THAT(plan.files[1], SizeIs(0));
+  EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
+
+  ASSERT_OK_AND_ASSIGN(disc, ParseDiscSheet("a.ccd", kCcd));
+  EXPECT_THAT(PlanDisc(disc.sheet, std::vector{InMemory("")}),
+              StatusIs(absl::StatusCode::kUnimplemented));
+  EXPECT_THAT(
+      PlanDisc(disc.sheet, std::vector<std::shared_ptr<const Bytes>>(1)),
+      StatusIs(absl::StatusCode::kUnimplemented));
 }
 
 TEST(PlanDiscTest, AFileWithSectorsOfTwoSizesIsNotCut) {
@@ -307,11 +333,11 @@ TRACK 02 AUDIO
 INDEX 01 00:00:05
 )"));
   std::string content = TenSectors(1).substr(0, 5 * 2048 + 2 * 2352);
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({content}));
+  Files files = FilesOf({content});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.files[0], SizeIs(1));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
-  ASSERT_OK_AND_ASSIGN(files, OpenFiles({content + "a"}));
+  files = FilesOf({content + "a"});
   EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
               StatusIs(absl::StatusCode::kUnimplemented));
 }
@@ -319,7 +345,7 @@ INDEX 01 00:00:05
 TEST(PlanDiscTest, AFileMayEndWithinASector) {
   ASSERT_OK_AND_ASSIGN(DiscSheet disc, ParseDiscSheet("a.ccd", kCcd));
   std::string image = TenSectors(1) + std::string(1456, 'a');
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({image}));
+  Files files = FilesOf({image});
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.files[0],
               ElementsAre(DiscPiece{.in_chd = true, .size = 23'520},
@@ -332,18 +358,15 @@ TEST(PlanDiscTest, ASheetOfOtherAudioAloneIsRefused) {
       DiscSheet disc,
       ParseDiscSheet("a.cue",
                      "FILE \"a\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));
-  ASSERT_OK_AND_ASSIGN(Files files, OpenFiles({"fLaC and more"}));
+  Files files = FilesOf({"fLaC and more"});
   EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
               StatusIs(absl::StatusCode::kUnimplemented));
 }
 
-TEST(PlanDiscTest, FilesOfTheWrongLengthAreRefused) {
+TEST(PlanDiscTest, EachFileNeedsItsPlace) {
   ASSERT_OK_AND_ASSIGN(DiscSheet disc, ParseDiscSheet("a.ccd", kCcd));
-  ASSERT_OK_AND_ASSIGN(Files none, OpenFiles({}));
+  Files none = FilesOf({});
   EXPECT_THAT(PlanDisc(disc.sheet, none.of_sheet),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  ASSERT_OK_AND_ASSIGN(Files empty, OpenFiles({""}));
-  EXPECT_THAT(PlanDisc(disc.sheet, empty.of_sheet),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 

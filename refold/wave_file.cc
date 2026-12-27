@@ -9,11 +9,9 @@
 #include <span>
 #include <string_view>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
-#include "bedrock/syscalls.h"
-#include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 namespace {
@@ -47,15 +45,11 @@ bool IsOfCd(std::span<const uint8_t, kFormatBytes> format) {
 
 }  // namespace
 
-absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(
-    const bedrock::FileDescriptor &file, uint64_t size) {
-  auto read = [&](uint64_t offset, std::span<uint8_t> out) {
-    FileSource source(file, offset, out.size());
-    return ReadUpTo(source, out).status();
-  };
+absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(const Bytes &file) {
+  uint64_t size = file.size();
   std::array<uint8_t, kRiffHeaderBytes> riff;
   if (size < riff.size()) return std::nullopt;
-  RETURN_IF_ERROR(read(0, riff));
+  RETURN_IF_ERROR(file.ReadAt(0, riff));
   if (!HasTag(std::span(riff).first<4>(), "RIFF") ||
       !HasTag(std::span(riff).last<4>(), "WAVE")) {
     return std::nullopt;
@@ -65,7 +59,7 @@ absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(
   uint64_t offset = riff.size();
   for (int i = 0; i < kMaxChunks && size - offset >= kChunkHeaderBytes; ++i) {
     std::array<uint8_t, kChunkHeaderBytes> header;
-    RETURN_IF_ERROR(read(offset, header));
+    RETURN_IF_ERROR(file.ReadAt(offset, header));
     offset += header.size();
     uint64_t left = size - offset;
     uint64_t chunk = NumberOf(std::span(header).last<4>());
@@ -77,7 +71,7 @@ absl::StatusOr<std::optional<WaveSamples>> FindCdSamples(
     if (HasTag(tag, "fmt ")) {
       std::array<uint8_t, kFormatBytes> format;
       if (chunk < format.size() || left < format.size()) return std::nullopt;
-      RETURN_IF_ERROR(read(offset, format));
+      RETURN_IF_ERROR(file.ReadAt(offset, format));
       is_of_cd = IsOfCd(format);
     }
     // A chunk of an odd length has a byte after it.

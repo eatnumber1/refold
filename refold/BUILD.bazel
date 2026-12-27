@@ -67,7 +67,9 @@ cc_library(
     name = "byte_source",
     srcs = ["byte_source.cc"],
     hdrs = ["byte_source.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        "//refold/core:bytes",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -124,6 +126,7 @@ cc_library(
     srcs = ["chd_reader.cc"],
     hdrs = ["chd_reader.h"],
     deps = [
+        "//refold/core:bytes",
         ":cd_sheet",
         ":chd_track",
         ":sdk",
@@ -134,7 +137,6 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
         "@libchdr",
     ],
 )
@@ -283,10 +285,29 @@ cc_library(
 )
 
 cc_library(
+    name = "disc_functions",
+    srcs = ["disc_functions.cc"],
+    hdrs = ["disc_functions.h"],
+    deps = [
+        ":chd_reader",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "disc_set",
     srcs = ["disc_set.cc"],
     hdrs = ["disc_set.h"],
     deps = [
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sheet",
         ":chd_track",
@@ -424,6 +445,7 @@ cc_library(
     srcs = ["subchannel_codec.cc"],
     hdrs = ["subchannel_codec.h"],
     deps = [
+        "//refold/core:bytes",
         ":byte_source",
         ":sdk",
         ":subchannel_predictor",
@@ -460,11 +482,9 @@ cc_library(
     srcs = ["wave_file.cc"],
     hdrs = ["wave_file.h"],
     deps = [
-        ":byte_source",
-        "@absl//absl/status",
+        "//refold/core:bytes",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -539,6 +559,7 @@ cc_test(
     srcs = ["byte_source_test.cc"],
     deps = [
         ":byte_source",
+        "//refold/core/testonly:memory_bytes",
         "//refold/testonly:test_archives",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -601,6 +622,8 @@ cc_test(
     timeout = "short",
     srcs = ["chd_test.cc"],
     deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sector",
         ":cd_sheet",
@@ -632,6 +655,9 @@ cc_test(
     data = ["@mame//:chdman"],
     env = {"CHDMAN": "$(rootpath @mame//:chdman)"},
     deps = [
+        "@absl//absl/status:statusor",
+        "//refold/testonly:file_bytes",
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sheet",
         ":chd_reader",
@@ -856,12 +882,41 @@ cc_test(
 )
 
 cc_test(
+    name = "disc_functions_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["disc_functions_test.cc"],
+    deps = [
+        ":byte_source",
+        ":cd_sheet",
+        ":chd_track",
+        ":chd_writer",
+        ":disc_functions",
+        ":subchannel_codec",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:file_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "disc_set_test",
     size = "small",
     timeout = "short",
     srcs = ["disc_set_test.cc"],
     data = ["//refold/testonly:discs"],
     deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/core:bytes",
         ":cd_sheet",
         ":chd_reader",
         ":chd_track",
@@ -903,6 +958,9 @@ cc_test(
     timeout = "short",
     srcs = ["subchannel_codec_test.cc"],
     deps = [
+        "//refold/testonly:file_bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/core:bytes",
         ":byte_source",
         ":cd_sheet",
         ":subchannel_codec",
@@ -911,7 +969,6 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -972,13 +1029,12 @@ cc_test(
     timeout = "short",
     srcs = ["wave_file_test.cc"],
     deps = [
+        "//refold/core/testonly:memory_bytes",
         ":wave_file",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

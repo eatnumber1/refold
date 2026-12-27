@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/subchannel_codec.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -20,13 +19,14 @@
 #include "lzma_sdk/LzmaDec.h"
 #include "lzma_sdk/LzmaEnc.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
 #include "refold/sdk.h"
 #include "refold/subchannel_predictor.h"
 
 namespace refold {
 namespace {
 
-using Bytes = std::vector<uint8_t>;
+using Buffer = std::vector<uint8_t>;
 
 constexpr std::array<uint8_t, 7> kMagic = {'R', 'F', 'S', 'U', 'B', 'C', 'H'};
 constexpr uint8_t kVersion = 1;
@@ -44,7 +44,7 @@ constexpr int kLiteralPositionBits = 0;
 constexpr int kPositionBits = 0;
 constexpr uint32_t kDictionaryBytes = 1 << 21;
 
-void AppendNumber(Bytes &out, uint64_t number, size_t bytes) {
+void AppendNumber(Buffer &out, uint64_t number, size_t bytes) {
   for (size_t i = 0; i < bytes; ++i) {
     out.push_back(static_cast<uint8_t>(number >> (8 * i)));
   }
@@ -87,9 +87,9 @@ SubchannelSector Difference(const SubchannelSector &a,
 }
 
 // The kinds and the differences.
-Bytes PredictedForm(std::span<const uint8_t> original) {
+Buffer PredictedForm(std::span<const uint8_t> original) {
   size_t sectors = original.size() / kSubchannelBytes;
-  Bytes out(sectors);
+  Buffer out(sectors);
   out.reserve(sectors + original.size());
   SubchannelPredictor predictor;
   for (size_t i = 0; i < sectors; ++i) {
@@ -137,7 +137,7 @@ absl::Status Restore(std::span<const uint8_t> form, std::span<uint8_t> out) {
 }
 
 // `data` itself if LZMA does not make it shorter.
-absl::StatusOr<Bytes> Compress(Bytes data) {
+absl::StatusOr<Buffer> Compress(Buffer data) {
   CLzmaEncProps props;
   LzmaEncProps_Init(&props);
   props.level = 9;
@@ -147,7 +147,7 @@ absl::StatusOr<Bytes> Compress(Bytes data) {
   props.fb = 273;
   props.dictSize = kDictionaryBytes;
   props.numThreads = 1;
-  Bytes packed(data.size());
+  Buffer packed(data.size());
   size_t size = packed.size();
   std::array<Byte, LZMA_PROPS_SIZE> written;
   size_t written_size = written.size();
@@ -198,12 +198,6 @@ absl::Status WriteAll(const bedrock::FileDescriptor &file, uint64_t offset,
   return absl::OkStatus();
 }
 
-absl::Status ReadAll(const bedrock::FileDescriptor &file, uint64_t offset,
-                     std::span<uint8_t> out) {
-  FileSource source(file, offset, out.size());
-  return ReadUpTo(source, out).status();
-}
-
 }  // namespace
 
 absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,
@@ -211,19 +205,19 @@ absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,
   if (size > kMaxBytes) {
     return absl::InvalidArgumentError("far more subchannel data than a CD has");
   }
-  Bytes header(kMagic.begin(), kMagic.end());
+  Buffer header(kMagic.begin(), kMagic.end());
   header.push_back(kVersion);
   AppendNumber(header, size, 8);
   uint64_t end = kHeaderBytes + BlockCount(size) * kSizeBytes;
   for (uint64_t i = 0; i < BlockCount(size); ++i) {
-    Bytes bytes(BlockSize(size, i));
+    Buffer bytes(BlockSize(size, i));
     ASSIGN_OR_RETURN(size_t count, ReadUpTo(original, bytes));
     if (count != bytes.size()) {
       return absl::InvalidArgumentError("less subchannel data than was said");
     }
-    Bytes block;
+    Buffer block;
     AppendNumber(block, CrcOf(bytes), kCrcBytes);
-    ASSIGN_OR_RETURN(Bytes packed, Compress(PredictedForm(bytes)));
+    ASSIGN_OR_RETURN(Buffer packed, Compress(PredictedForm(bytes)));
     block.insert(block.end(), packed.begin(), packed.end());
     RETURN_IF_ERROR(WriteAll(out, end, block));
     AppendNumber(header, block.size(), kSizeBytes);
@@ -239,14 +233,13 @@ absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,
 }
 
 absl::StatusOr<SubchannelReader> SubchannelReader::Open(
-    const bedrock::FileDescriptor &file) {
-  ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
-  uint64_t file_bytes = static_cast<uint64_t>(stat.st_size);
+    std::shared_ptr<const Bytes> file) {
+  uint64_t file_bytes = file->size();
   std::array<uint8_t, kHeaderBytes> header;
   if (file_bytes < header.size()) {
     return absl::InvalidArgumentError("not refold's subchannel data");
   }
-  RETURN_IF_ERROR(ReadAll(file, 0, header));
+  RETURN_IF_ERROR(file->ReadAt(0, header));
   if (!absl::c_equal(std::span(header).first<kMagic.size()>(), kMagic)) {
     return absl::InvalidArgumentError("not refold's subchannel data");
   }
@@ -259,9 +252,9 @@ absl::StatusOr<SubchannelReader> SubchannelReader::Open(
   if (size > kMaxBytes || blocks > (file_bytes - header.size()) / kSizeBytes) {
     return absl::DataLossError("the length of the subchannel data is damaged");
   }
-  Bytes table(blocks * kSizeBytes);
-  RETURN_IF_ERROR(ReadAll(file, header.size(), table));
-  SubchannelReader reader(file, size);
+  Buffer table(blocks * kSizeBytes);
+  RETURN_IF_ERROR(file->ReadAt(header.size(), table));
+  SubchannelReader reader(std::move(file), size);
   uint64_t end = header.size() + table.size();
   for (uint64_t i = 0; i < blocks; ++i) {
     uint32_t bytes = static_cast<uint32_t>(
@@ -283,10 +276,10 @@ absl::StatusOr<SubchannelReader> SubchannelReader::Open(
 absl::Status SubchannelReader::Load(size_t block) {
   if (loaded_ == block) return absl::OkStatus();
   loaded_.reset();
-  Bytes packed(blocks_[block].size);
-  RETURN_IF_ERROR(ReadAll(*file_, blocks_[block].offset, packed));
+  Buffer packed(blocks_[block].size);
+  RETURN_IF_ERROR(file_->ReadAt(blocks_[block].offset, packed));
   bytes_.resize(BlockSize(size_, block));
-  Bytes form(bytes_.size() / kSubchannelBytes + bytes_.size());
+  Buffer form(bytes_.size() / kSubchannelBytes + bytes_.size());
   RETURN_IF_ERROR(Decompress(std::span(packed).subspan(kCrcBytes), form));
   RETURN_IF_ERROR(Restore(form, bytes_));
   if (CrcOf(bytes_) != NumberOf(std::span(packed).first(kCrcBytes))) {

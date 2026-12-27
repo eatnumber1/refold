@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +24,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/cd_sheet.h"
 #include "refold/chd_track.h"
+#include "refold/core/bytes.h"
 
 namespace refold {
 
@@ -42,20 +44,17 @@ absl::StatusOr<DiscSheet> ParseDiscSheet(std::string_view name,
 // `wanted`. A directory in that name is passed over: it is mostly one of
 // another machine. If no name is the same, it is the only one that differs just
 // in the case of ASCII letters, since most sheets were written for file systems
-// that ignore it.
-std::optional<size_t> FindDiscFile(std::string_view wanted,
-                                   std::span<const std::string> names);
+// that ignore it. kInvalidArgument if several do.
+absl::StatusOr<std::optional<size_t>> FindDiscFile(
+    std::string_view wanted, std::span<const std::string> names);
 
-// That of each file of `sheet`. kNotFound if one is not there, and
-// kInvalidArgument if two names give the same file, as those of two directories
-// can: it cannot be both.
-absl::StatusOr<std::vector<size_t>> FindDiscFiles(
+// That of each file of `sheet`, if it is there. kInvalidArgument if two names
+// give the same file, as those of two directories can: it cannot be both.
+absl::StatusOr<std::vector<std::optional<size_t>>> FindDiscFiles(
     const CdSheet &sheet, std::span<const std::string> names);
 
-struct DiscFile {
-  const bedrock::FileDescriptor &file;
-  uint64_t size;
-};
+// The files of a sheet, in its order, with null for one that is not there.
+using DiscFiles = std::span<const std::shared_ptr<const Bytes>>;
 
 // A stretch of a file.
 struct DiscPiece {
@@ -75,7 +74,7 @@ struct DiscPlan {
   std::vector<std::vector<DiscPiece>> files;
 };
 
-// `files` are those of `sheet`, in its order. It reads the first sector of each
+// A file that is not there has no pieces. It reads the first sector of each
 // data track whose mode a CloneCD file does not give, and the headers of audio
 // files.
 //
@@ -84,13 +83,11 @@ struct DiscPlan {
 // so does a damaged file without one whole sector. So does what a file has
 // after its last whole sector. The errors are those of ChdTracksOf, and
 // kUnimplemented if there is nothing for a CHD.
-absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet,
-                                  std::span<const DiscFile> files);
+absl::StatusOr<DiscPlan> PlanDisc(CdSheet sheet, DiscFiles files);
 
 // Writes the CHD of the same files to the empty file `out`, and returns how
 // many bytes that took. ChdReader::Read then gives each piece that is in it.
-absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan,
-                                   std::span<const DiscFile> files,
+absl::StatusOr<uint64_t> WriteDisc(const DiscPlan &plan, DiscFiles files,
                                    const bedrock::FileDescriptor &out);
 
 }  // namespace refold

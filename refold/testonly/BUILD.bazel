@@ -279,6 +279,13 @@ ZIPS = {
     "bzip2": ("7zip", ["-mm=BZip2"], ["text.txt"]),
     "deflate64": ("7zip", ["-mm=Deflate64"], ["text.txt"]),
     "encrypted": ("7zip", ["-mm=Deflate", "-psecret"], ["text.txt"]),
+    # A CD image with its subchannel data, in a zip, and that in another.
+    "disc": (
+        "torrentzip",
+        [],
+        ["discs/clone.ccd", "discs/clone.img", "discs/clone.sub"],
+    ),
+    "disc_twice": ("info_zip", ["-X"], ["disc.zip", "text.txt"]),
     "info_zip": ("info_zip", ["-X"], ["text.txt", "noise.bin"]),
     "lzma": ("7zip", ["-mm=LZMA"], ["text.txt"]),
     "torrentzip": ("torrentzip", [], ["text.txt", "noise.bin"]),

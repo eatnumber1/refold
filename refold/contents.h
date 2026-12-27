@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Chooses how the contents of a container are stored: each in the best form for
+// what it is (DESIGN.md, "Recompression").
+#ifndef REFOLD_CONTENTS_H_
+#define REFOLD_CONTENTS_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/functional/function_ref.h"
+#include "absl/status/statusor.h"
+#include "refold/core/bytes.h"
+#include "refold/core/recipe.h"
+#include "refold/object_plan.h"
+
+namespace refold {
+
+// Whether a file of this name describes a disc: .cue, .gdi or .ccd.
+bool IsSheet(std::string_view name);
+
+struct Content {
+  // With its directories, as the container has it. It says which files are
+  // those of one disc, and which are like each other. It need not be unique.
+  std::string name;
+  std::shared_ptr<const Bytes> bytes;
+  // Whether a reader of the container needs it between all the others, as the
+  // headers. It is then packed apart, so that it does not take their place in
+  // memory.
+  bool is_read_throughout = false;
+};
+
+// Of things that are to be packed together, given in the order in which they
+// are read: which go into one group, and in which order. A group is of things
+// that follow each other, and no longer than `most_bytes` unless it is of one
+// thing. In it like is beside like, by the names. So whoever reads the
+// container from front to back reads one group after another.
+struct Packable {
+  std::string_view name;
+  uint64_t size = 0;
+};
+std::vector<std::vector<size_t>> PackingGroups(std::span<const Packable> things,
+                                               uint64_t most_bytes);
+
+// Plans one of the contents that is a container itself, in a plan of its own.
+// Whether that is any smaller is not its concern. nullopt if it is none.
+using ContainerPlanner =
+    absl::FunctionRef<absl::StatusOr<std::optional<ObjectPlan>>(
+        const Content &content)>;
+
+// Plans the object that has all the contents, one after another, and returns
+// its id. The CD images whose sheets are among them become CHDs, containers are
+// planned by `plan_container` where that makes them smaller, and the rest is
+// packed together, like beside like.
+absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
+                                      std::span<const Content> contents,
+                                      ContainerPlanner plan_container);
+
+}  // namespace refold
+
+#endif  // REFOLD_CONTENTS_H_

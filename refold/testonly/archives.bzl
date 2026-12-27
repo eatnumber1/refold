@@ -19,7 +19,10 @@ def run_7zip(command, args):
 
 def _copies(members):
     """The steps that copy the members, and the members' names."""
-    names = [native.package_relative_label(member).name for member in members]
+    names = [
+        native.package_relative_label(member).name.rpartition("/")[2]
+        for member in members
+    ]
     return [
         ["copy", name, _path(member)]
         for name, member in zip(names, members)

@@ -766,20 +766,25 @@ not give the same file. Split it:
 - the **container** (local headers, central directory, order, extra
   fields, comments, data descriptors) is small: stored verbatim as a
   skeleton with holes where the compressed streams go;
-- each **compressed stream** is re-encoded exactly, in one of three
-  ways, tried in this order:
-  1. *A known deterministic packer.* Tools such as TorrentZip exist so
-     that the same files always produce the same archive, and
-     preservation sets are commonly distributed that way. The recipe is
-     that packer's exact encoder settings.
-  2. *Reconstruction data.* For an arbitrary deflate stream, find the
-     encoder parameters that come closest and store the corrections
-     that make the result exact (the approach of the preflate and
-     precomp tools). Small for streams made by the common encoder,
-     larger for exotic ones.
-  3. *No exact re-encoder* (proprietary or unidentified encoders, most
-     solid archives): the stream stays a stored object. No saving, no
-     risk.
+- each **compressed stream** is made again from what it unpacks to and a
+  *record* of its packer's choices, or stays stored. preflate, a library,
+  predicts what zlib would have done at each step, and the record is
+  where the packer did otherwise (decided 2026-12-27, by measurement:
+  `third_party/preflate/README.md`). For zlib, and so for TorrentZip, it
+  is next to nothing: a known deterministic packer needs no way of its
+  own. For 7-Zip, libdeflate and zopfli it is 1 to 7% of the stream. A
+  stream whose record would be more than half of it stays packed, and so
+  does any other method than deflate.
+
+The archive is then three objects: the **contents**, which are all that
+the members unpack to, the stored members and the skeleton, one after
+another; the record; and, from these two, the packed streams. The archive
+is gathered from the contents and the packed streams. The contents are
+planned by what they are: a disc image among them becomes a CHD, an
+archive among them is planned in the same way, and all the rest is packed
+together as an `.xz` file in blocks of 64 MiB: in the order of the archive,
+and within a block like beside like, so that who reads the archive from
+front to back decodes each block once.
 
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
@@ -805,13 +810,11 @@ Safety rules for exact re-encoding recipes, on top of section 7:
 Serving a re-encoded stream is slower than decoding one, as strong
 deflate settings encode at a small fraction of decode speed, and a
 torrent client asks for random pieces. It has to be constant all the same
-(section 6.0), so the **encoder** has checkpoints too: its state at a
-fixed spacing of its output, from which it goes on exactly as it did. For
-deflate that is the last 32 KiB of input, the match finder's tables,
-which can be made again from that input if the encoder is written for it,
-and the block that is being collected. (**To verify** for each encoder.)
-An encoder that cannot be stopped and resumed is not used for a member
-longer than the spacing, and that stream stays stored.
+(section 6.0). So a deflate stream is made in **runs** of about 1 MiB,
+each a whole number of its blocks, and each has a record that needs no
+other: a run is made from its own contents and the 32 KiB before them. An
+encoder that cannot be stopped and resumed in some such way is not used
+for a member longer than the spacing, and that stream stays stored.
 
 The block cache then only saves work. An archive that is requested often
 can end up living in it, and then recompressing it saved nothing:
@@ -1216,7 +1219,12 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    `refold/core/proof/cd_sector_proof.cc`: every sector comes back,
    whatever its codes are computed to be. The subchannel data of a sector
    depends on the sectors before it, so it is proven by induction, in
-   `subchannel_sector_proof.cc` beside that.
+   `subchannel_sector_proof.cc` beside that. The numbers of which the
+   recipes of a zip and the records of its packer's choices consist come
+   back for every value, and of damaged bytes the reader takes none that
+   are not there and refuses what is cut (`number_proof.cc`,
+   `short_number_proof.cc`, `any_short_number_proof.cc` and
+   `any_bytes_proof.cc`).
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for
@@ -1243,6 +1251,7 @@ Each proof states its bounds, and has a planted bug that it must find.
 | Not proven | Covered by |
 |---|---|
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
+| preflate, zlib and the LZMA libraries, at any size: nothing of them is proven yet, though point 6 asks for it. Nor is what refold does around them, such as where a run of a Deflate stream ends | the commit gate refuses whatever wrong bytes come out of them. They run in the same process, though, so it does not cover one that writes over other memory. Against that there is no proof: there are tests of every stream of 2 bytes, of every wrong bit in a small zip and of random damage, which also ran under the address sanitizer; and when a file is made again, a hash is checked before preflate gets a record |
 | that the premises and the models in Lean say what the C++ does | reading them beside each other; the full round trip of every conversion, before it commits |
 | that the bytes a `Bytes` reads are the same each time, and those of the file | the full round trip; the hash |
 | that a later run, or a later version, of refold rebuilds what the run at the commit rebuilt | the check of every read (section 7.0); pinned outputs; frozen recipes (section 6.5), no threads, clock or global state in the core; `verify` of the store with a new version before the old one is given up |

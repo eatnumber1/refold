@@ -438,6 +438,39 @@ TEST_F(RefoldTest, RemovesOnlyWhatNothingNeeds) {
   EXPECT_EQ(forget.status, 1);
 }
 
+TEST_F(RefoldTest, UpgradesWhatIsStoredWhole) {
+  std::string text;
+  for (int i = 0; i < 5000; ++i) absl::StrAppend(&text, i * i, "\n");
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(text)));
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File(text)}));
+  EXPECT_EQ(put.status, 0);
+
+  ASSERT_OK_AND_ASSIGN(Result list, Refold({"upgrade"}));
+  EXPECT_EQ(list.status, 0);
+  EXPECT_THAT(list.output,
+              AllOf(HasSubstr(id.Hex()), HasSubstr("{\"untried\":1,")));
+  ASSERT_OK_AND_ASSIGN(Result dry, Refold({"--dry_run", "--apply", "upgrade"}));
+  EXPECT_EQ(dry.status, 0);
+  EXPECT_THAT(dry.output, AllOf(HasSubstr("\"candidate\":\"contents\""),
+                                HasSubstr("{\"applied\":false,")));
+  ASSERT_OK_AND_ASSIGN(Result undo, Refold({"undo", id.Hex()}));
+  EXPECT_EQ(undo.status, 1);
+
+  ASSERT_OK_AND_ASSIGN(Result apply, Refold({"--apply", "upgrade"}));
+  EXPECT_EQ(apply.status, 0);
+  EXPECT_THAT(apply.output, HasSubstr("{\"applied\":true,"));
+  ASSERT_OK_AND_ASSIGN(list, Refold({"upgrade"}));
+  EXPECT_EQ(list.output, "{\"untried\":0,\"stored\":0}\n");
+  ASSERT_OK_AND_ASSIGN(undo, Refold({"--dry_run", "undo", id.Hex()}));
+  EXPECT_EQ(undo.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result gc, Refold({"--delete", "gc"}));
+  EXPECT_THAT(gc.output, HasSubstr(id.Hex()));
+  ASSERT_OK_AND_ASSIGN(undo, Refold({"undo", id.Hex()}));
+  EXPECT_EQ(undo.status, 1);
+  ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+  EXPECT_EQ(cat.output, text);
+}
+
 TEST_F(RefoldTest, RemovesNothingWhileAnotherHasTheStore) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   {

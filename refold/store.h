@@ -154,6 +154,8 @@ class Store {
   // The roots, the files of their manifests, and all that these are made from
   // by their recipes, also what the store has nothing of.
   absl::StatusOr<absl::flat_hash_set<ObjectId>> Needed() const;
+  // The roots, and the files of their manifests.
+  absl::StatusOr<std::vector<ObjectId>> AskedFor() const;
   // What the store had of an object before its recipe.
   absl::StatusOr<std::optional<Former>> FindFormer(const ObjectId &id) const;
 
@@ -177,10 +179,36 @@ class Store {
                                                    const absl::Status &status)>
                         report);
 
+  // How many bytes the store has for the object itself, and not for what it is
+  // made from: its own, its recipe and its hashes. Without bytes that Free
+  // removes. 0 for a file outside, and for what the store has nothing of.
+  absl::StatusOr<uint64_t> BytesFor(const ObjectId &id) const;
+  // How many of these are its own bytes beside a recipe, by Restore. They stay
+  // whatever other recipe it gets.
+  absl::StatusOr<uint64_t> RestoredBytes(const ObjectId &id) const;
+
+  // With what a better form of the object was looked for. Empty if that is not
+  // known, also because the note is damaged: then it is looked for again.
+  absl::StatusOr<Tried> FindTried(const ObjectId &id) const;
+  absl::Status NoteTried(const ObjectId &id, const std::string &candidate,
+                         uint32_t number);
+  // Puts back what the store had of the object before its recipe: its bytes if
+  // it still has them, and they are right, or else the recipe before, which is
+  // proved as by Commit. That one's own former form is then the recipe that it
+  // takes the place of. kFailedPrecondition if there is no former form.
+  absl::Status Undo(const ObjectId &id);
+  // Has the object only as its bytes, which must be stored and right: its
+  // recipe and any former form go. So other objects that it was made from can
+  // be made from it.
+  absl::Status KeepOnlyBytes(const ObjectId &id);
+
   // How many recipes of needed objects name each function, by name and version.
   absl::StatusOr<std::map<std::pair<std::string, uint32_t>, uint64_t>>
   FunctionsInUse() const;
   bool Knows(std::string_view function, uint32_t version) const;
+
+  // As it was given to Open.
+  const std::string &version() const { return version_; }
 
   // Reads the object, and all that it is made from, from the disk to its end.
   // kDataLoss if one of them is not what its id says. If they are, their hashes
@@ -306,6 +334,9 @@ class Store {
                          std::string_view text);
   // Removes the note if there is nothing in it.
   absl::Status WriteFormer(const Former &former);
+  // Of the file, or 0 if there is none.
+  absl::StatusOr<uint64_t> SizeOf(std::string_view kind,
+                                  const ObjectId &id) const;
   // OK if there is none.
   absl::Status Remove(std::string_view kind, const ObjectId &id);
   absl::Status ListKind(std::string_view kind,
@@ -323,8 +354,6 @@ class Store {
   // Adds the objects and all that they are made from by their recipes.
   absl::Status AddNeeded(std::vector<ObjectId> next,
                          absl::flat_hash_set<ObjectId> &needed) const;
-  // The roots, and the files of their manifests.
-  absl::StatusOr<std::vector<ObjectId>> AskedFor() const;
   // Checks what the proof that nothing needed is removed begins with
   // (refold/core/proof/lean/Refold/Sweep.lean).
   absl::Status CheckClosed(const absl::flat_hash_set<ObjectId> &needed) const;

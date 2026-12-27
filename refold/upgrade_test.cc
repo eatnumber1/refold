@@ -1,0 +1,599 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/upgrade.h"
+
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/status.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "refold/archive_functions.h"
+#include "refold/core/bytes.h"
+#include "refold/core/note.h"
+#include "refold/core/recipe.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/functions.h"
+#include "refold/object_plan.h"
+#include "refold/scratch.h"
+#include "refold/store.h"
+#include "refold/testonly/disk_recorder.h"
+
+namespace refold {
+namespace {
+
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+using ::testing::IsEmpty;
+using ::testing::SizeIs;
+
+// Bytes that say `name`, and that nothing makes smaller by halves.
+std::string Half(std::string_view name) {
+  std::string text;
+  for (int i = 0; text.size() < 2000; ++i) absl::StrAppend(&text, name, i);
+  return text;
+}
+std::string Twice(std::string_view name) {
+  return absl::StrCat(Half(name), Half(name));
+}
+
+// Makes an object that has the same bytes twice of one half. If it is wrong, it
+// takes that once.
+Candidate Halves(uint32_t number, bool is_wrong = false) {
+  auto plan = [is_wrong](const std::shared_ptr<const Bytes> &bytes,
+                         const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    std::string half = text.substr(0, text.size() / 2);
+    if (absl::StrCat(half, half) != text) return std::nullopt;
+    ObjectPlan made(scratch);
+    ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
+    RETURN_IF_ERROR(
+        made.Make({.function = JoinFunction(),
+                   .parameters = "",
+                   .inputs = is_wrong ? std::vector{id} : std::vector{id, id}},
+                  bytes)
+            .status());
+    return made;
+  };
+  return {.name = "halves", .number = number, .plan = plan};
+}
+
+// Makes an object from so many pieces of it.
+Candidate Pieces(std::string_view name, size_t count) {
+  auto plan = [count](const std::shared_ptr<const Bytes> &bytes,
+                      const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    ObjectPlan made(scratch);
+    std::vector<ObjectId> inputs;
+    size_t size = text.size() / count + 1;
+    for (size_t at = 0; at < text.size(); at += size) {
+      ASSIGN_OR_RETURN(inputs.emplace_back(),
+                       made.Keep(InMemory(text.substr(at, size))));
+    }
+    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                               .parameters = "",
+                               .inputs = inputs},
+                              bytes)
+                        .status());
+    return made;
+  };
+  return {.name = std::string(name), .number = 1, .plan = plan};
+}
+
+struct Report {
+  ObjectId id;
+  absl::StatusOr<Upgraded> result;
+};
+
+class UpgradeTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(std::string root, bedrock::MakeTempDirectory(
+                                               testing::TempDir(), "upgrade"));
+    root_ = std::filesystem::canonical(root).string();
+    Open();
+  }
+  void Open() {
+    store_.reset();
+    ASSERT_OK_AND_ASSIGN(store_,
+                         Store::Open(root_ + "/store", AllFunctions(root_)));
+  }
+
+  ObjectId Ask(const std::string &text) {
+    absl::StatusOr<ObjectId> id = store_->Put(*InMemory(text));
+    EXPECT_THAT(id, IsOk());
+    EXPECT_THAT(store_->AddRoot(*id), IsOk());
+    return *id;
+  }
+  std::string Read(const ObjectId &id) {
+    absl::StatusOr<std::shared_ptr<const Bytes>> bytes = store_->Get(id);
+    if (!bytes.ok()) return bytes.status().ToString();
+    absl::StatusOr<std::string> text = ReadAll(**bytes);
+    return text.ok() ? *text : text.status().ToString();
+  }
+  std::vector<Report> Run(const Candidate &candidate, bool apply = true) {
+    std::vector<Report> reports;
+    EXPECT_THAT(
+        Upgrade(*store_, {candidate}, {.scratch = root_, .apply = apply},
+                [&](const ObjectId &id, const absl::StatusOr<Upgraded> &one) {
+                  reports.push_back({id, one});
+                  return absl::OkStatus();
+                }),
+        IsOk());
+    return reports;
+  }
+  void Free() {
+    EXPECT_THAT(store_->Free([](const Store::Spare &, const absl::Status &one) {
+      return one;
+    }),
+                IsOk());
+  }
+  // Of all objects that the store has anything of.
+  uint64_t Size() {
+    uint64_t size = 0;
+    absl::StatusOr<std::vector<ObjectId>> ids = store_->List();
+    EXPECT_THAT(ids, IsOk());
+    for (const ObjectId &id : *ids) size += store_->BytesFor(id).value_or(0);
+    return size;
+  }
+
+  // Has the store make the half, which is not in it, from the whole.
+  ObjectId AskForHalfOf(const ObjectId &id, const std::string &half) {
+    absl::StatusOr<ObjectId> half_id = IdOf(*InMemory(half));
+    EXPECT_THAT(half_id, IsOk());
+    Conversion conversion = {
+        .recipe = {.object = *half_id,
+                   .size = half.size(),
+                   .function = std::string(SliceFunction()->name()),
+                   .version = SliceFunction()->version(),
+                   .parameters = SliceParameters(0, half.size()),
+                   .inputs = {id}},
+        .original = nullptr};
+    EXPECT_THAT(store_->Commit(std::span(&conversion, 1)), IsOk());
+    EXPECT_THAT(store_->AddRoot(*half_id), IsOk());
+    return *half_id;
+  }
+  void StopEverywhere(const ObjectId &id,
+                      const std::map<ObjectId, std::string> &asked_for);
+
+  std::string root_;
+  std::unique_ptr<Store> store_;
+};
+
+TEST_F(UpgradeTest, TakesASmallerFormAndSaysHowMuchItSaves) {
+  std::string text = Twice("a");
+  ObjectId id = Ask(text);
+  Ask(Half("b"));
+  uint64_t before = Size();
+  EXPECT_THAT(FindUntried(*store_, {Halves(1)}), IsOkAndHolds(SizeIs(2)));
+
+  std::vector<Report> tried = Run(Halves(1), /*apply=*/false);
+  ASSERT_THAT(tried, SizeIs(2));
+  uint64_t would_save = 0;
+  for (const Report &one : tried) {
+    ASSERT_THAT(one.result, IsOk());
+    if (one.id == id) would_save = one.result->saved;
+    if (one.id != id) EXPECT_EQ(one.result->saved, 0);
+  }
+  EXPECT_GT(would_save, 1500);
+  EXPECT_THAT(store_->FindRecipe(id), IsOkAndHolds(std::nullopt));
+  EXPECT_THAT(store_->FindTried(id),
+              IsOkAndHolds(Tried{.object = id, .candidates = {}}));
+  EXPECT_THAT(store_->List(), IsOkAndHolds(SizeIs(2)));
+
+  for (const Report &one : Run(Halves(1))) {
+    ASSERT_THAT(one.result, IsOk());
+    EXPECT_EQ(one.result->saved, one.id == id ? would_save : 0);
+    EXPECT_EQ(one.result->candidate, one.id == id ? "halves" : "");
+  }
+  EXPECT_EQ(Read(id), text);
+  Free();
+  EXPECT_EQ(Read(id), text);
+  EXPECT_EQ(Size(), before - would_save);
+}
+
+TEST_F(UpgradeTest, TriesNothingTwiceButWithABetterCandidate) {
+  ObjectId id = Ask(Twice("a"));
+  EXPECT_THAT(Run(Halves(1)), SizeIs(1));
+  // The half was part of the plan.
+  EXPECT_THAT(FindUntried(*store_, {Halves(1)}), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(Run(Halves(1)), IsEmpty());
+  EXPECT_THAT(FindUntried(*store_, {Halves(2)}), IsOkAndHolds(SizeIs(2)));
+  // It finds the same form, and then has to look at the half by itself.
+  std::vector<Report> again = Run(Halves(2));
+  ASSERT_THAT(again, SizeIs(2));
+  EXPECT_EQ(again[0].id, id);
+  for (const Report &one : again) {
+    ASSERT_THAT(one.result, IsOk());
+    EXPECT_EQ(one.result->saved, 0);
+  }
+  EXPECT_THAT(FindUntried(*store_, {Halves(2)}), IsOkAndHolds(IsEmpty()));
+}
+
+TEST_F(UpgradeTest, CountsWhatIsSharedOnce) {
+  // The half stays for its own sake.
+  ObjectId id = Ask(Twice("a"));
+  Ask(Half("a"));
+  uint64_t before = Size();
+  uint64_t saved = 0;
+  for (const Report &one : Run(Halves(1))) saved += one.result->saved;
+  EXPECT_GT(saved, 3500);
+  Free();
+  EXPECT_EQ(Size(), before - saved);
+
+  // The object is made of something else that another needs too, so that a new
+  // form of it alone saves nothing.
+  std::string text = Twice("b");
+  std::string first = text.substr(0, 10);
+  std::string rest = text.substr(10);
+  std::vector<Conversion> plan;
+  for (const std::string &whole : {text, text + first}) {
+    std::vector<ObjectId> inputs;
+    for (const std::string &part : whole == text
+                                       ? std::vector{first, rest}
+                                       : std::vector{first, rest, first}) {
+      ASSERT_OK_AND_ASSIGN(inputs.emplace_back(), store_->Put(*InMemory(part)));
+    }
+    ASSERT_OK_AND_ASSIGN(ObjectId made, IdOf(*InMemory(whole)));
+    plan.push_back({.recipe = {.object = made,
+                               .size = whole.size(),
+                               .function = "join",
+                               .version = 1,
+                               .parameters = "",
+                               .inputs = inputs},
+                    .original = nullptr});
+  }
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  for (const Conversion &one : plan) {
+    ASSERT_THAT(store_->AddRoot(one.recipe.object), IsOk());
+  }
+  for (const Report &one : Run(Halves(1))) {
+    ASSERT_THAT(one.result, IsOk());
+    EXPECT_EQ(one.result->saved, 0);
+  }
+  EXPECT_EQ(Read(id), Twice("a"));
+}
+
+TEST_F(UpgradeTest, CountsWhatWasRestored) {
+  std::string text = Twice("a");
+  ObjectId id = Ask(text);
+  Run(Halves(1));
+  Free();
+  ASSERT_THAT(store_->Restore(id), IsOk());
+  uint64_t before = Size();
+  // The same form again, and another. Neither takes the bytes away.
+  Candidate thirds = Pieces("thirds", 3);
+  for (const Candidate &candidate : {Halves(2), thirds}) {
+    for (const Report &one : Run(candidate)) {
+      ASSERT_THAT(one.result, IsOk());
+      EXPECT_EQ(one.result->saved, 0);
+    }
+    Free();
+    EXPECT_EQ(Size(), before);
+  }
+  EXPECT_EQ(Read(id), text);
+}
+
+// The plan of the whole has a better form of a part, and is not taken.
+TEST_F(UpgradeTest, TriesAPartOfAFormThatWasNotTaken) {
+  std::string part = Twice("a");
+  std::string rest = Half("b");
+  Candidate candidate = {
+      .name = "one",
+      .number = 1,
+      .plan = [&](const std::shared_ptr<const Bytes> &bytes,
+                  const std::shared_ptr<Scratch> &scratch)
+          -> absl::StatusOr<std::optional<ObjectPlan>> {
+        ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+        if (text != part + rest) return Halves(1).plan(bytes, scratch);
+        ObjectPlan made(scratch);
+        std::string half = part.substr(0, part.size() / 2);
+        ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
+        ASSIGN_OR_RETURN(ObjectId both, made.Make({.function = JoinFunction(),
+                                                   .parameters = "",
+                                                   .inputs = {id, id}},
+                                                  InMemory(part)));
+        // In two pieces, though the store needs the rest as a whole.
+        ASSIGN_OR_RETURN(ObjectId first,
+                         made.Keep(InMemory(rest.substr(0, 1000))));
+        ASSIGN_OR_RETURN(ObjectId second,
+                         made.Keep(InMemory(rest.substr(1000))));
+        RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                                   .parameters = "",
+                                   .inputs = {both, first, second}},
+                                  bytes)
+                            .status());
+        return made;
+      }};
+  Ask(part);
+  Ask(rest);
+  ASSERT_OK_AND_ASSIGN(ObjectId a, IdOf(*InMemory(part)));
+  ASSERT_OK_AND_ASSIGN(ObjectId b, IdOf(*InMemory(rest)));
+  ASSERT_OK_AND_ASSIGN(ObjectId whole, IdOf(*InMemory(part + rest)));
+  Conversion conversion = {.recipe = {.object = whole,
+                                      .size = part.size() + rest.size(),
+                                      .function = "join",
+                                      .version = 1,
+                                      .parameters = "",
+                                      .inputs = {a, b}},
+                           .original = nullptr};
+  ASSERT_THAT(store_->Commit(std::span(&conversion, 1)), IsOk());
+  ASSERT_THAT(store_->AddRoot(whole), IsOk());
+  uint64_t before = Size();
+  uint64_t saved = 0;
+  for (const Report &one : Run(candidate)) {
+    ASSERT_THAT(one.result, IsOk());
+    if (one.id == whole) EXPECT_EQ(one.result->saved, 0);
+    saved += one.result->saved;
+  }
+  EXPECT_GT(saved, 1500);
+  Free();
+  EXPECT_EQ(Size(), before - saved);
+}
+
+// As a file that lies in an archive, which the archive is then to be made from.
+TEST_F(UpgradeTest, MakesAnObjectFromWhatWasMadeFromIt) {
+  std::string text = Twice("a");
+  ObjectId id = Ask(text);
+  std::string half = Half("a");
+  ObjectId half_id = AskForHalfOf(id, half);
+  uint64_t before = Size();
+
+  // A wrong plan costs the half no recipe.
+  for (const Report &one : Run(Halves(1, /*is_wrong=*/true))) {
+    if (one.id == id) EXPECT_FALSE(one.result.ok());
+  }
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                       store_->FindRecipe(half_id));
+  EXPECT_TRUE(recipe.has_value());
+
+  for (bool apply : {false, true}) {
+    uint64_t saved = 0;
+    for (const Report &one : Run(Halves(1), apply)) {
+      ASSERT_THAT(one.result, IsOk());
+      saved += one.result->saved;
+    }
+    EXPECT_GT(saved, 1500);
+    if (!apply) continue;
+    Free();
+    EXPECT_EQ(Size(), before - saved);
+  }
+  EXPECT_EQ(Read(id), text);
+  EXPECT_EQ(Read(half_id), half);
+  EXPECT_THAT(FindUntried(*store_, {Halves(1)}), IsOkAndHolds(IsEmpty()));
+}
+
+TEST_F(UpgradeTest, TakesTheSmallestOfSeveralForms) {
+  Candidate longer = {
+      .name = "longer",
+      .number = 1,
+      .plan = [](const std::shared_ptr<const Bytes> &bytes,
+                 const std::shared_ptr<Scratch> &scratch)
+          -> absl::StatusOr<std::optional<ObjectPlan>> {
+        ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+        ObjectPlan made(scratch);
+        ASSIGN_OR_RETURN(ObjectId id,
+                         made.Keep(InMemory(absl::StrCat(text, text))));
+        RETURN_IF_ERROR(
+            made.Make({.function = SliceFunction(),
+                       .parameters = SliceParameters(0, text.size()),
+                       .inputs = {id}},
+                      bytes)
+                .status());
+        return made;
+      }};
+  ObjectId id = Ask(Twice("a"));
+  uint64_t before = Size();
+  uint64_t saved = 0;
+  ASSERT_THAT(
+      Upgrade(*store_, {longer, Halves(1), longer},
+              {.scratch = root_, .apply = true},
+              [&](const ObjectId &, const absl::StatusOr<Upgraded> &one) {
+                EXPECT_THAT(one, IsOk());
+                if (one.ok() && one->saved != 0) {
+                  saved += one->saved;
+                  EXPECT_EQ(one->candidate, "halves");
+                }
+                return absl::OkStatus();
+              }),
+      IsOk());
+  Free();
+  EXPECT_EQ(Size(), before - saved);
+  EXPECT_GT(saved, 1500);
+  EXPECT_EQ(Read(id), Twice("a"));
+}
+
+TEST_F(UpgradeTest, AWrongFormIsNotTakenAndNotKeptFromTheNextRun) {
+  std::string text = Twice("a");
+  ObjectId id = Ask(text);
+  for (bool apply : {false, true, true}) {
+    std::vector<Report> reports = Run(Halves(1, /*is_wrong=*/true), apply);
+    ASSERT_THAT(reports, SizeIs(1));
+    EXPECT_THAT(reports[0].result, StatusIs(absl::StatusCode::kDataLoss));
+    EXPECT_THAT(store_->FindRecipe(id), IsOkAndHolds(std::nullopt));
+    EXPECT_EQ(Read(id), text);
+  }
+  std::vector<Report> reports = Run(Halves(1));
+  ASSERT_THAT(reports, SizeIs(1));
+  EXPECT_THAT(reports[0].result, IsOk());
+}
+
+TEST_F(UpgradeTest, GoesOnWhereItWasStopped) {
+  std::vector<ObjectId> ids = {Ask(Twice("a")), Ask(Twice("b"))};
+  std::vector<ObjectId> done;
+  for (int i = 0; i < 3; ++i) {
+    absl::Status status =
+        Upgrade(*store_, {Halves(1)}, {.scratch = root_, .apply = true},
+                [&](const ObjectId &id, const absl::StatusOr<Upgraded> &one) {
+                  EXPECT_THAT(one, IsOk());
+                  done.push_back(id);
+                  return absl::CancelledError();
+                });
+    EXPECT_EQ(status.ok(), i == 2);
+  }
+  EXPECT_THAT(done, testing::UnorderedElementsAreArray(ids));
+}
+
+TEST_F(UpgradeTest, UndoPutsBackWhatWasThere) {
+  ObjectId id = Ask(Twice("a"));
+  uint64_t before = Size();
+  Run(Halves(1));
+  ASSERT_THAT(store_->Undo(id), IsOk());
+  Free();
+  EXPECT_EQ(Size(), before);
+  EXPECT_EQ(Read(id), Twice("a"));
+  // It is not taken again right away.
+  EXPECT_THAT(Run(Halves(1)), IsEmpty());
+}
+
+// With what this refold has.
+TEST_F(UpgradeTest, PacksWhatIsStoredWhole) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i * i, "\n");
+  ObjectId id = Ask(text);
+  std::vector<Report> reports;
+  ASSERT_THAT(
+      Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+              [&](const ObjectId &one, const absl::StatusOr<Upgraded> &result) {
+                reports.push_back({one, result});
+                return absl::OkStatus();
+              }),
+      IsOk());
+  ASSERT_THAT(reports, SizeIs(1));
+  ASSERT_THAT(reports[0].result, IsOk());
+  EXPECT_GT(reports[0].result->saved, text.size() / 2);
+  Free();
+  EXPECT_EQ(Read(id), text);
+  EXPECT_LT(Size(), text.size() / 2);
+}
+
+// Stopped at any step, by a kill, a power cut or a full disk, the store still
+// has the object, and the next run ends what this one began.
+void UpgradeTest::StopEverywhere(
+    const ObjectId &id, const std::map<ObjectId, std::string> &asked_for) {
+  std::string path = root_ + "/store";
+  auto read_files = [&] {
+    Files files;
+    for (const auto &entry :
+         std::filesystem::recursive_directory_iterator(path)) {
+      std::string name = std::filesystem::relative(entry.path(), path).string();
+      if (!entry.is_regular_file() || name.starts_with("new")) continue;
+      absl::StatusOr<std::string> bytes =
+          bedrock::ReadFileToString(entry.path().string());
+      EXPECT_THAT(bytes, IsOk());
+      files[name] = *bytes;
+    }
+    return files;
+  };
+  auto write_files = [&](const Files &files) {
+    store_.reset();
+    bedrock::RemoveAll(path);
+    for (const auto &[name, bytes] : files) {
+      std::filesystem::path file = path + "/" + name;
+      std::filesystem::create_directories(file.parent_path());
+      ASSERT_THAT(bedrock::WriteStringToFile(file.string(), bytes), IsOk());
+    }
+    Open();
+  };
+  const Files kBefore = read_files();
+  std::vector<DiskChange> changes;
+  {
+    DiskRecorder recorder(path);
+    EXPECT_THAT(Run(Halves(1)),
+                SizeIs(asked_for.contains(id) ? asked_for.size() : 2));
+    changes = recorder.changes();
+  }
+  ASSERT_GT(changes.size(), 10);
+
+  auto check = [&](const Files &files) {
+    auto expect_all = [&] {
+      for (const auto &[one, text] : asked_for) EXPECT_EQ(Read(one), text);
+    };
+    // Without an upgrade after it, and with one.
+    write_files(files);
+    expect_all();
+    Free();
+    expect_all();
+    write_files(files);
+    for (const Report &one : Run(Halves(1))) EXPECT_THAT(one.result, IsOk());
+    Free();
+    expect_all();
+    // It ends as if it had not been stopped.
+    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe, store_->FindRecipe(id));
+    EXPECT_EQ(recipe.has_value(), asked_for.contains(id));
+    EXPECT_THAT(store_->List(),
+                IsOkAndHolds(SizeIs(asked_for.contains(id) ? 2 : 1)));
+  };
+  std::set<Files> seen;
+  for (size_t count = 0; count <= changes.size(); ++count) {
+    ForEachCrash(kBefore, changes, count, [&](const Files &files) {
+      if (seen.insert(files).second) check(files);
+    });
+  }
+  EXPECT_GT(seen.size(), 5);
+  int not_noted = 0;
+  for (size_t i = 0; i < changes.size(); ++i) {
+    write_files(kBefore);
+    std::vector<Report> reports;
+    {
+      DiskRecorder recorder(path, i, ENOSPC);
+      reports = Run(Halves(1));
+    }
+    bool is_told = false;
+    for (const Report &one : reports) {
+      if (!one.result.ok() || !one.result->noted.ok()) is_told = true;
+      if (one.id != id || !one.result.ok()) continue;
+      EXPECT_GT(one.result->saved, 1500);
+      ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                           store_->FindRecipe(id));
+      EXPECT_TRUE(recipe.has_value());
+      // Only a note of what was tried is missing.
+      if (!one.result->noted.ok()) ++not_noted;
+    }
+    EXPECT_TRUE(is_told);
+    check(read_files());
+  }
+  EXPECT_GT(not_noted, 0);
+}
+
+TEST_F(UpgradeTest, LosesNothingWhereverItIsStopped) {
+  ObjectId id = Ask(Twice("a"));
+  StopEverywhere(id, {{id, Twice("a")}});
+}
+
+// The half loses its recipe on the way.
+TEST_F(UpgradeTest, LosesNothingWhereACircleIsOpened) {
+  ObjectId id = Ask(Twice("a"));
+  ObjectId half = AskForHalfOf(id, Half("a"));
+  StopEverywhere(id, {{id, Twice("a")}, {half, Half("a")}});
+}
+
+// What it was made from is needless in the end.
+TEST_F(UpgradeTest, LosesNothingWhereOnlyAPartWasAskedFor) {
+  ObjectId id = Ask(Twice("a"));
+  ObjectId half = AskForHalfOf(id, Half("a"));
+  ASSERT_THAT(store_->RemoveRoot(id), IsOk());
+  StopEverywhere(id, {{half, Half("a")}});
+}
+
+}  // namespace
+}  // namespace refold

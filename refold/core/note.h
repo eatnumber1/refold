@@ -4,6 +4,8 @@
 #ifndef REFOLD_CORE_NOTE_H_
 #define REFOLD_CORE_NOTE_H_
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,13 +36,25 @@ struct Former {
   bool operator==(const Former &) const = default;
 };
 
+// With which candidates a better form of an object was looked for, whether or
+// not one was found.
+struct Tried {
+  ObjectId object;
+  // By name: the greatest number (refold/upgrade.h).
+  std::map<std::string, uint32_t> candidates;
+
+  bool operator==(const Tried &) const = default;
+};
+
 // Two equal ones have the same bytes.
 std::string EncodeRoot(const Root &root);
 std::string EncodeFormer(const Former &former);
+std::string EncodeTried(const Tried &tried);
 
 // kDataLoss unless `bytes` are what the function above wrote.
 absl::StatusOr<Root> DecodeRoot(std::string_view bytes);
 absl::StatusOr<Former> DecodeFormer(std::string_view bytes);
+absl::StatusOr<Tried> DecodeTried(std::string_view bytes);
 
 }  // namespace refold
 

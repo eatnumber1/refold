@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -29,6 +30,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::IsEmpty;
+using ::testing::SizeIs;
 
 // Plans `original` as the three bytes from the second on of `kept`.
 absl::StatusOr<ObjectId> PlanSlice(ObjectPlan &plan, std::string_view kept,
@@ -54,6 +56,24 @@ class ObjectPlanTest : public testing::Test {
   std::shared_ptr<Scratch> scratch_;
   std::unique_ptr<Store> store_;
 };
+
+TEST_F(ObjectPlanTest, SaysWhatItHas) {
+  ObjectPlan plan(scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId bcd, PlanSlice(plan, "abcde", "bcd"));
+  ASSERT_OK_AND_ASSIGN(ObjectId kept, IdOf(*InMemory("abcde")));
+  uint64_t bytes = 0;
+  int made = 0;
+  for (const ObjectPlan::Part &part : plan.Parts()) {
+    bytes += part.stored_bytes;
+    if (part.is_made) ++made;
+    EXPECT_EQ(part.id, part.is_made ? bcd : kept);
+    EXPECT_EQ(part.inputs,
+              part.is_made ? std::vector{kept} : std::vector<ObjectId>());
+  }
+  EXPECT_THAT(plan.Parts(), SizeIs(2));
+  EXPECT_EQ(made, 1);
+  EXPECT_EQ(bytes, plan.stored_bytes());
+}
 
 TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
   ObjectPlan plan(scratch_);

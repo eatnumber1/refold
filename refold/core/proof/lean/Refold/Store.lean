@@ -5,7 +5,7 @@ import Refold.Reach
 A store of any number of objects, with recipes on recipes to any depth
 (refold/store.h and store.cc).
 
-Proved: whatever is put, committed, restored and removed, in any order and any
+Proved: whatever is put, committed, restored, removed and undone, in any order and any
 number of times, each object that the store could make it still can, with the
 same bytes.
 
@@ -112,6 +112,10 @@ inductive Step (gate : GateCode) (search : ComeUponCode) :
     (makes : Makes ((store.withBytes id none).withRecipe id none) recipe content)
     (was : store.bytes id = some stored) (passed : Passed gate stored content) :
     Step gate search store (store.withBytes id none)
+  /-- KeepOnlyBytes, and with it Undo of an object whose bytes are stored. One
+  that has only a former recipe gets it back by `commit`. -/
+  | undo {store id stored} (was : store.bytes id = some stored) :
+    Step gate search store (store.withRecipe id none)
 
 /-- Any number of steps. -/
 inductive Steps (gate : GateCode) (search : ComeUponCode) :
@@ -272,6 +276,14 @@ theorem step_keeps (gateFacts : gate.Facts) (searchFacts : search.Facts)
       (by simp [Store.withBytes, Store.withRecipe])
       (fun _ it => by simp [Store.withBytes, Store.withRecipe, it])
       (fun _ it => by simp [Store.withBytes, Store.withRecipe, it]) all
+  | @undo id stored was =>
+    refine keeps (before := before)
+      (after := before.withRecipe id none) id ?_ (fun _ _ => rfl)
+      (fun _ it => by simp [Store.withRecipe, it]) h
+    intro old gets
+    cases gets with
+    | stored e => exact .stored e
+    | derived none => simp [was] at none
 
 /-- **Nothing is lost:** after any number of steps, the store answers each object
 that it answered before, with the bytes that it had. -/

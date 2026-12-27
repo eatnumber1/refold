@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -17,6 +18,7 @@ namespace {
 // The numbers are the versions of these forms.
 constexpr std::string_view kRootMagic = "refold root 1\n";
 constexpr std::string_view kFormerMagic = "refold former 1\n";
+constexpr std::string_view kTriedMagic = "refold tried 1\n";
 
 // 0 or 1: anything else is not what was written.
 bool TakeFlag(Decoder &decoder) {
@@ -41,6 +43,18 @@ std::string EncodeFormer(const Former &former) {
   AppendNumber(out, former.has_bytes ? 1 : 0);
   AppendText(out,
              former.recipe.has_value() ? EncodeRecipe(*former.recipe) : "");
+  AppendHash(out);
+  return out;
+}
+
+std::string EncodeTried(const Tried &tried) {
+  std::string out(kTriedMagic);
+  AppendId(out, tried.object);
+  AppendNumber(out, tried.candidates.size());
+  for (const auto &[name, number] : tried.candidates) {
+    AppendText(out, name);
+    AppendNumber(out, number);
+  }
   AppendHash(out);
   return out;
 }
@@ -77,6 +91,28 @@ absl::StatusOr<Former> DecodeFormer(std::string_view bytes) {
     ASSIGN_OR_RETURN(former.recipe, DecodeRecipe(recipe));
   }
   return former;
+}
+
+absl::StatusOr<Tried> DecodeTried(std::string_view bytes) {
+  std::string_view whole = bytes;
+  if (!TakeHash(bytes)) {
+    return absl::DataLossError("The hash of a note of what was tried is wrong");
+  }
+  Decoder decoder = {.left = bytes};
+  bool known = decoder.Bytes(kTriedMagic.size()) == kTriedMagic;
+  Tried tried;
+  tried.object = TakeId(decoder);
+  uint64_t count = decoder.Number();
+  for (uint64_t i = 0; decoder.ok && i < count; ++i) {
+    std::string name(decoder.Text());
+    tried.candidates[std::move(name)] = static_cast<uint32_t>(decoder.Number());
+  }
+  // Nor is it one if the names are in another order, or a number is too large.
+  if (!known || !decoder.ok || EncodeTried(tried) != whole) {
+    return absl::DataLossError(
+        "A note of what was tried is of a form that is not known");
+  }
+  return tried;
 }
 
 }  // namespace refold

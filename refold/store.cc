@@ -61,10 +61,11 @@ constexpr std::string_view kHashes = "hashes";
 constexpr std::string_view kNew = "new";
 constexpr std::string_view kRoots = "roots";
 constexpr std::string_view kFormer = "former";
+constexpr std::string_view kTried = "tried";
 constexpr std::string_view kNewNote = "new-note";
 constexpr std::string_view kMarker = "refold-store";
 // The number is that of the form of the whole store.
-constexpr std::string_view kMarkerText = "refold store 3\n";
+constexpr std::string_view kMarkerText = "refold store 4\n";
 constexpr size_t kBlock = size_t{1} << 20;
 // Far below 1024, what a process may usually have.
 constexpr size_t kOpenFiles = 128;
@@ -315,7 +316,7 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
     RETURN_IF_ERROR(MarkEmptyDirectory(directory));
   }
   for (std::string_view kind :
-       {kObjects, kRecipes, kPlaces, kHashes, kRoots, kFormer}) {
+       {kObjects, kRecipes, kPlaces, kHashes, kRoots, kFormer, kTried}) {
     RETURN_IF_ERROR(MakeDirectory(directory, kind, "."));
   }
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
@@ -1038,6 +1039,86 @@ absl::StatusOr<std::optional<Root>> Store::FindRoot(const ObjectId &id) const {
                                           " is that of ", root.object.Hex()));
 }
 
+absl::StatusOr<uint64_t> Store::SizeOf(std::string_view kind,
+                                       const ObjectId &id) const {
+  absl::StatusOr<struct stat> stat =
+      bedrock::syscalls::fstatat(directory_, PathOf(kind, id), 0);
+  if (stat.ok()) return static_cast<uint64_t>(stat->st_size);
+  RETURN_IF_ERROR(bedrock::OkIfErrno(stat.status(), ENOENT));
+  return 0;
+}
+
+absl::StatusOr<uint64_t> Store::RestoredBytes(const ObjectId &id) const {
+  ASSIGN_OR_RETURN(uint64_t recipe, SizeOf(kRecipes, id));
+  if (recipe == 0) return 0;
+  ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
+  if (former.has_value() && former->has_bytes) return 0;
+  return SizeOf(kObjects, id);
+}
+
+absl::StatusOr<uint64_t> Store::BytesFor(const ObjectId &id) const {
+  ASSIGN_OR_RETURN(uint64_t recipe, SizeOf(kRecipes, id));
+  ASSIGN_OR_RETURN(uint64_t hashes, SizeOf(kHashes, id));
+  ASSIGN_OR_RETURN(uint64_t bytes,
+                   recipe == 0 ? SizeOf(kObjects, id) : RestoredBytes(id));
+  return bytes == 0 && recipe == 0 ? 0 : bytes + recipe + hashes;
+}
+
+absl::StatusOr<Tried> Store::FindTried(const ObjectId &id) const {
+  ASSIGN_OR_RETURN(std::optional<std::string> text,
+                   ReadNamed(kTried, id, Care::kServe));
+  Tried none = {.object = id, .candidates = {}};
+  if (!text.has_value()) return none;
+  absl::StatusOr<Tried> tried = DecodeTried(*text);
+  return tried.ok() && tried->object == id ? *tried : none;
+}
+
+absl::Status Store::NoteTried(const ObjectId &id, const std::string &candidate,
+                              uint32_t number) {
+  ASSIGN_OR_RETURN(Tried tried, FindTried(id));
+  tried.candidates[candidate] = number;
+  return WriteNote(kTried, id, EncodeTried(tried));
+}
+
+absl::Status Store::Undo(const ObjectId &id) {
+  kept_.Clear();
+  absl::Cleanup clear = [&] { kept_.Clear(); };
+  ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
+  ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
+  if (former.has_value() && former->has_bytes && is_stored) {
+    return KeepOnlyBytes(id);
+  }
+  if (!former.has_value() || !former->recipe.has_value()) {
+    return absl::FailedPreconditionError(
+        absl::StrCat("The store has no former form of object ", id.Hex()));
+  }
+  Conversion conversion = {.recipe = *former->recipe, .original = nullptr};
+  RETURN_IF_ERROR(Commit(std::span(&conversion, 1)));
+  ASSIGN_OR_RETURN(std::optional<Recipe> now, FindRecipe(id));
+  conversion.recipe.proved_by = version_;
+  if (now == conversion.recipe) return absl::OkStatus();
+  return absl::FailedPreconditionError(absl::StrCat(
+      "The former form of object ", id.Hex(),
+      " needs a file outside the store, and the present one does not"));
+}
+
+absl::Status Store::KeepOnlyBytes(const ObjectId &id) {
+  kept_.Clear();
+  absl::Cleanup clear = [&] { kept_.Clear(); };
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
+                   OpenNamed(kObjects, id, Care::kProve));
+  RETURN_IF_ERROR(
+      HashesOf(*stored, id, "its stored bytes are damaged").status());
+  RETURN_IF_ERROR(Remove(kRecipes, id));
+  // A run that was stopped may have removed it, and not waited until it was
+  // gone.
+  RETURN_IF_ERROR(bedrock::OkIfErrno(
+      SyncDirectory(directory_, DirectoryOf(kRecipes, id)), ENOENT));
+  // The note is last: without the recipe, it says no more than that there was
+  // one.
+  return Remove(kFormer, id);
+}
+
 absl::StatusOr<std::optional<Former>> Store::FindFormer(
     const ObjectId &id) const {
   ASSIGN_OR_RETURN(std::optional<std::string> text,
@@ -1299,7 +1380,7 @@ absl::Status Store::Free(absl::FunctionRef<absl::Status(
       RETURN_IF_ERROR(Remove(kObjects, spare.id));
     } else {
       for (std::string_view kind :
-           {kFormer, kRecipes, kPlaces, kObjects, kHashes}) {
+           {kTried, kFormer, kRecipes, kPlaces, kObjects, kHashes}) {
         RETURN_IF_ERROR(Remove(kind, spare.id));
       }
     }

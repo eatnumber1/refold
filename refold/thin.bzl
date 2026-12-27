@@ -11,6 +11,7 @@ load("//tools:verdict.bzl", "VERDICT_ATTRS", "verdict")
 _CORE = [
     "//refold:compare_trees",
     "//refold/core:bytes",
+    "//refold/core:note",
     "//refold/core:place",
     "//refold/core:recipe",
     "//refold:file_bytes",
@@ -19,6 +20,7 @@ _CORE = [
     "//refold:materialize",
     "//refold:recompress",
     "//refold:store",
+    "//refold:upgrade",
     "@nlohmann_json//:json",
     # rules_cc adds it to every program.
     "@rules_cc//:link_extra_lib",

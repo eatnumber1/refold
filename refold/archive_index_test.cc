@@ -223,6 +223,11 @@ TEST_F(ArchiveIndexTest, ReadsAnArchiveThatOnlyLiesInABlock) {
   ASSERT_TRUE(index_->Has(Id(inner)));
   EXPECT_FALSE(index_->Has(Id(Text("noise.bin"))));
   ASSERT_NO_FATAL_FAILURE(AddBytes("copy.7z", inner));
+  ObjectId noise = Id(Text("noise.bin"));
+  ASSERT_TRUE(index_->Has(noise));
+  // It is the first archive that is stored for it.
+  EXPECT_EQ(index_->ArchiveOf(noise), 0);
+  EXPECT_THAT(index_->PlanOf({noise}).archives, ElementsAre(0));
   Make({Text("noise.bin")}, 2);
 }
 

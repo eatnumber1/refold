@@ -14,6 +14,7 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -750,6 +751,134 @@ TEST(SurveyStreamTest, SaysThatATarArchiveIsCut) {
   ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
   EXPECT_EQ(surveyed.blocks[0]["reason"], "damaged");
   EXPECT_THAT(surveyed.blocks[0]["members"], SizeIs(1));
+}
+
+// This header of a tar archive for a file of another type and size.
+std::string TarHeader(std::string header, char type, size_t size) {
+  header.replace(124, 11, absl::StrFormat("%011o", size));
+  header[156] = type;
+  header.replace(148, 8, 8, ' ');
+  uint32_t sum = 0;
+  for (char byte : header) sum += static_cast<uint8_t>(byte);
+  header.replace(148, 6, absl::StrFormat("%06o", sum));
+  return header;
+}
+
+constexpr size_t kTarBlock = 512;
+
+void PadTar(std::string &tar) {
+  tar.resize((tar.size() + kTarBlock - 1) / kTarBlock * kTarBlock);
+}
+
+// A small compressed file can hold any of these three. The programs write none
+// of them, so they are made from what the programs do write.
+TEST(SurveyStreamTest, HasALimitForTheMapsOfSparseFiles) {
+  constexpr size_t kEntries = 4'000'001;
+  std::vector<TarMember> members = {
+      {.name = "a", .contents = "text", .sparse_size = 1 << 20}};
+  std::string tar = Tar(members, "pax");
+  size_t map = tar.find("\n0\n");
+  ASSERT_NE(map, std::string::npos);
+  size_t begin = map / kTarBlock * kTarBlock;
+  std::string body = absl::StrCat(kEntries, "\n");
+  for (size_t i = 0; i < kEntries; ++i) body += "0\n0\n";
+  PadTar(body);
+  std::string header =
+      TarHeader(tar.substr(begin - kTarBlock, kTarBlock), '0', body.size());
+  std::string large = absl::StrCat(tar.substr(0, begin - kTarBlock), header,
+                                   body, std::string(2 * kTarBlock, '\0'));
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({large}));
+  ASSERT_THAT(surveyed.blocks, SizeIs(1));
+  EXPECT_EQ(surveyed.blocks[0]["reason"], "unsupported") << surveyed.blocks[0];
+}
+
+// A tar archive of `files` files, before each of which is a header of this type
+// with this body.
+std::string TarWithHeaders(char type, std::string_view body, size_t files = 1) {
+  std::vector<TarMember> members = {{.name = "a", .contents = "text"}};
+  std::string file = Tar(members, "ustar");
+  std::string one = absl::StrCat(
+      TarHeader(file.substr(0, kTarBlock), type, body.size()), body);
+  PadTar(one);
+  one += file.substr(0, 2 * kTarBlock);
+  std::string tar;
+  for (size_t i = 0; i < files; ++i) tar += one;
+  return tar + std::string(2 * kTarBlock, '\0');
+}
+
+TEST(SurveyStreamTest, HasALimitForTheAttributesOfAFileInATar) {
+  std::string records;
+  while (records.size() <= size_t{64} << 20) records += "20 SCHILY.xattr.a=b\n";
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({TarWithHeaders('x', records)}));
+  EXPECT_EQ(surveyed.blocks[0]["reason"], "unsupported") << surveyed.blocks[0];
+}
+
+TEST(SurveyStreamTest, TheLimitForAttributesIsForEachFileOfATar) {
+  constexpr size_t kValue = 10'000'000;
+  std::string record =
+      absl::StrCat("SCHILY.xattr.a=", std::string(kValue, 'b'));
+  // The length has 8 digits, and a space and a newline are in it too.
+  record = absl::StrCat(record.size() + 10, " ", record, "\n");
+  std::string records = record + record + record + record;
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({TarWithHeaders('x', records, 2)}));
+  EXPECT_FALSE(Has(surveyed.blocks[0], "reason")) << surveyed.blocks[0];
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 2);
+}
+
+// Without a limit this takes minutes, as the time grows with the square of the
+// entries.
+TEST(SurveyStreamTest, HasALimitForTheAccessListsOfAFileInATar) {
+  std::string records;
+  for (int user = 100'000; user < 300'000; ++user) {
+    absl::StrAppend(&records, "37 SCHILY.acl.access=user:", user, ":rwx\n");
+  }
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({TarWithHeaders('x', records)}));
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 1) << surveyed.blocks[0];
+}
+
+// Those of Solaris are in a header of their own.
+TEST(SurveyStreamTest, HasALimitForTheAccessListsOfSolarisInATar) {
+  constexpr int kEntries = 60'000;
+  std::string list = absl::StrFormat("1%06o", kEntries);
+  list.push_back('\0');
+  for (int user = 0; user < kEntries; ++user) {
+    absl::StrAppend(&list, user == 0 ? "" : ",", "user:", user, ":rwx");
+  }
+  list.push_back('\0');
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       Survey({TarWithHeaders('A', list, 10)}));
+  EXPECT_EQ(surveyed.blocks[0]["member_count"], 10) << surveyed.blocks[0];
+}
+
+TEST(SurveyStreamTest, SaysThatTheHeaderOfA7zIsTooLarge) {
+  constexpr uint32_t kFiles = 10'000'001;
+  auto little_endian = [](uint64_t value, size_t bytes) {
+    std::string out;
+    for (size_t i = 0; i < bytes; ++i) {
+      out.push_back(static_cast<char>(value >> (8 * i) & 0xFF));
+    }
+    return out;
+  };
+  auto crc_of = [&](const std::string &bytes) {
+    return little_endian(crc32(0, bedrock::BlobOf(bytes).data(),
+                               static_cast<uInt>(bytes.size())),
+                         4);
+  };
+  // Files without contents, as in archive_7z_test.
+  std::string empty((kFiles + 7) / 8, '\xFF');
+  std::string header =
+      absl::StrCat("\x01\x05\xFF", little_endian(kFiles, 8), "\x0E\xFF",
+                   little_endian(empty.size(), 8), empty, std::string(2, '\0'));
+  std::string start = absl::StrCat(
+      little_endian(0, 8), little_endian(header.size(), 8), crc_of(header));
+  ASSERT_OK_AND_ASSIGN(
+      Surveyed surveyed,
+      Survey({absl::StrCat("7z\xBC\xAF\x27\x1C", std::string("\0\4", 2),
+                           crc_of(start), start, header)}));
+  EXPECT_EQ(surveyed.archive["reason"], "header too large");
 }
 
 TEST(SurveyStreamTest, HasALimitForTheHolesOfSparseFiles) {

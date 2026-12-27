@@ -80,6 +80,35 @@ SRes SeekSdkFile(ISeekInStreamPtr interface, Int64 *position, ESzSeek origin) {
   return SZ_OK;
 }
 
+// The most that is read of a header, which may be compressed to next to
+// nothing.
+constexpr size_t kMostBlocks = 1'000'000;
+constexpr size_t kMostFiles = 10'000'000;
+constexpr size_t kMostHeaderMemory = size_t{1} << 30;
+
+// Gives the SDK memory for a header, up to a limit.
+struct HeaderAllocator {
+  // First, as in SdkFile.
+  ISzAlloc interface = {
+      .Alloc = [](ISzAllocPtr allocator, size_t size) -> void * {
+        HeaderAllocator &self = *reinterpret_cast<HeaderAllocator *>(
+            const_cast<ISzAlloc *>(allocator));
+        if (size > self.left) {
+          self.is_used_up = true;
+          return nullptr;
+        }
+        self.left -= size;
+        return SdkAllocator()->Alloc(SdkAllocator(), size);
+      },
+      .Free =
+          [](ISzAllocPtr, void *address) {
+            SdkAllocator()->Free(SdkAllocator(), address);
+          }};
+  // What is freed is not given back. It is little beside the rest.
+  size_t left = kMostHeaderMemory;
+  bool is_used_up = false;
+};
+
 // Whether each coder is reached from the main one. A header may link the
 // others in a circle, which has no first byte to decode.
 bool AllCodersReached(const Block &block) {
@@ -253,11 +282,21 @@ absl::StatusOr<Archive7z> ReadArchive7z(const Bytes &file) {
       Crc32 crc_table;
   CSzArEx archive;
   SzArEx_Init(&archive);
-  absl::Cleanup free_archive = [&] { SzArEx_Free(&archive, SdkAllocator()); };
-  SRes result =
-      SzArEx_Open(&archive, &stream.vt, SdkAllocator(), SdkAllocator());
+  HeaderAllocator allocator;
+  absl::Cleanup free_archive = [&] {
+    SzArEx_Free(&archive, &allocator.interface);
+  };
+  SRes result = SzArEx_Open(&archive, &stream.vt, &allocator.interface,
+                            &allocator.interface);
   RETURN_IF_ERROR(sdk_file.status);
+  if (allocator.is_used_up) {
+    return absl::OutOfRangeError("A 7z header that needs over a GiB");
+  }
   RETURN_IF_ERROR(SdkStatus(result, "7z header"));
+  if (archive.db.NumFolders > kMostBlocks || archive.NumFiles > kMostFiles) {
+    return absl::OutOfRangeError(
+        "More than a million blocks or ten million files");
+  }
 
   Archive7z blocks = {.facts = FactsOf(archive), .blocks = {}};
   for (UInt32 i = 0; i < archive.db.NumFolders; ++i) {

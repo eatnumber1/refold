@@ -1,0 +1,105 @@
+--- a/libarchive/archive_read_support_format_tar.c
++++ b/libarchive/archive_read_support_format_tar.c
+@@ -136,6 +136,10 @@
+ 	int64_t			 pax_size;
+ 	struct sparse_block	*sparse_list;
+ 	struct sparse_block	*sparse_last;
++	int			 sparse_count;
++	/* What the pax headers of this entry have so far, and its ACLs. */
++	int64_t			 pax_bytes;
++	size_t			 acl_bytes;
+ 	int64_t			 sparse_offset;
+ 	int64_t			 sparse_numbytes;
+ 	int			 sparse_gnu_major;
+@@ -248,6 +252,12 @@
+ static const size_t acl_limit = 131072; /* Longest textual ACL: 128kiB */
+ static const int64_t entry_limit = 0xfffffffffffffffLL; /* 2^60 bytes = 1 ExbiByte */
+ 
++/* The most entries of a sparse map. */
++static const int sparse_count_limit = 4000000;
++/* The most that all pax headers of an entry may have: 64MiB. Each attribute
++ * takes far more memory than it has bytes there. */
++static const int64_t pax_bytes_limit = 64 * 1048576;
++
+ int
+ archive_read_support_format_gnutar(struct archive *a)
+ {
+@@ -699,6 +709,8 @@
+ {
+ 	tar->pax_hdrcharset_utf8 = 1;
+ 	tar->sparse_gnu_attributes_seen = 0;
++	tar->pax_bytes = 0;
++	tar->acl_bytes = 0;
+ 	archive_string_empty(&(tar->entry_gname));
+ 	archive_string_empty(&(tar->entry_pathname));
+ 	archive_string_empty(&(tar->entry_pathname_override));
+@@ -1139,6 +1151,14 @@
+ 	while (*p != '\0' && p < acl + size)
+ 		p++;
+ 
++	if ((size_t)(p - acl) > acl_limit - tar->acl_bytes) {
++		archive_set_error(&a->archive, ARCHIVE_ERRNO_MISC,
++		    "Unreasonably large Solaris ACL");
++		archive_string_free(&acl_text);
++		return (ARCHIVE_WARN);
++	}
++	tar->acl_bytes += p - acl;
++
+ 	if (tar->sconv_acl == NULL) {
+ 		tar->sconv_acl = archive_string_conversion_from_charset(
+ 		    &(a->archive), "UTF-8", 1);
+@@ -1890,6 +1910,12 @@
+ 	}
+ 
+ 	ext_padding = 0x1ff & (-ext_size);
++	if (ext_size > pax_bytes_limit - tar->pax_bytes) {
++		archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
++		    "Pax headers of so many bytes are not supported");
++		return (ARCHIVE_FATAL);
++	}
++	tar->pax_bytes += ext_size;
+ 	if (ext_size > ext_size_limit) {
+ 		/* Consume the pax extension body and return an error */
+ 		if (ext_size + ext_padding != __archive_read_consume(a, ext_size + ext_padding)) {
+@@ -2209,7 +2235,8 @@
+ 			return (ARCHIVE_FATAL);
+ 	}
+ 
+-	if (value_length > acl_limit) {
++	/* The time grows with the square of the entries, in all records. */
++	if (value_length > acl_limit - tar->acl_bytes) {
+ 		__archive_read_consume(a, value_length);
+ 		archive_set_error(&a->archive, ARCHIVE_ERRNO_MISC,
+ 				  "Unreasonably large ACL: %llu > %llu",
+@@ -2218,6 +2245,8 @@
+ 		return (ARCHIVE_WARN);
+ 	}
+ 
++	tar->acl_bytes += value_length;
++
+ 	p = __archive_read_ahead(a, value_length, NULL);
+ 	if (p == NULL) {
+ 		archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+@@ -3030,6 +3059,14 @@
+ {
+ 	struct sparse_block *p;
+ 
++	/* A small compressed file can hold a map that fills the memory. */
++	if (tar->sparse_count >= sparse_count_limit) {
++		archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
++		    "A sparse map of so many entries is not supported");
++		return (ARCHIVE_FATAL);
++	}
++	tar->sparse_count++;
++
+ 	p = calloc(1, sizeof(*p));
+ 	if (p == NULL) {
+ 		archive_set_error(&a->archive, ENOMEM, "Out of memory");
+@@ -3060,6 +3097,7 @@
+ 		free(p);
+ 	}
+ 	tar->sparse_last = NULL;
++	tar->sparse_count = 0;
+ }
+ 
+ /*

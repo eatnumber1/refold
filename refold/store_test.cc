@@ -40,6 +40,7 @@ using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
+using ::testing::UnorderedElementsAre;
 
 // Counts the reads that begin at the first byte.
 class Counted : public Bytes {
@@ -277,6 +278,98 @@ TEST_F(StoreTest, APlanMayHaveMoreFilesThanCanBeOpen) {
                     .original = nullptr});
   }
   EXPECT_THAT(store_->Commit(plan), IsOk());
+}
+
+TEST_F(StoreTest, AnObjectMayBeMadeOfMoreFilesThanCanBeOpen) {
+  std::string whole;
+  std::vector<ObjectId> parts;
+  for (int i = 0; i < 300; ++i) {
+    std::string part = absl::StrCat("part ", i, ";");
+    ASSERT_THAT(store_->Put(*InMemory(part)), IsOk());
+    parts.push_back(IdOf(part));
+    whole += part;
+  }
+  ASSERT_OK_AND_ASSIGN(struct rlimit limit,
+                       bedrock::syscalls::getrlimit(kOpenFiles));
+  absl::Cleanup restore = [&] {
+    EXPECT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, limit), IsOk());
+  };
+  struct rlimit low = limit;
+  low.rlim_cur = 200;
+  ASSERT_THAT(bedrock::syscalls::setrlimit(kOpenFiles, low), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory(whole)), IsOk());
+  ASSERT_THAT(CommitOne(Appended(whole, parts, "")), IsOk());
+  ASSERT_THAT(store_->RemoveStored(IdOf(whole)), IsOk());
+  EXPECT_THAT(Read(whole), IsOkAndHolds(whole));
+  EXPECT_THAT(store_->Verify(IdOf(whole)), IsOk());
+}
+
+TEST_F(StoreTest, IsNotMadeAmongOtherFiles) {
+  std::string other = path_ + "-other";
+  std::string file = other + "/new";
+  // With directories that a store has too.
+  for (const std::string &directory :
+       {other, other + "/objects", other + "/recipes"}) {
+    ASSERT_THAT(bedrock::syscalls::mkdir(directory, 0777), IsOk());
+  }
+  ASSERT_THAT(bedrock::WriteStringToFile(file, "somebody's"), IsOk());
+  EXPECT_THAT(Store::Open(other, OurFunctions()),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+  EXPECT_THAT(Store::Open(other, OurFunctions(), Store::IfMissing::kFail),
+              StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(bedrock::ListDirectory(other),
+              IsOkAndHolds(UnorderedElementsAre("new", "objects", "recipes")));
+  EXPECT_THAT(bedrock::ReadFileToString(file), IsOkAndHolds("somebody's"));
+}
+
+TEST_F(StoreTest, IsMadeOnAnEmptyFileSystemAndAfterACrash) {
+  std::string other = path_ + "-other";
+  std::string marker = other + "/refold-store";
+  ASSERT_THAT(bedrock::syscalls::mkdir(other, 0777), IsOk());
+  ASSERT_THAT(bedrock::syscalls::mkdir(other + "/lost+found", 0777), IsOk());
+  // The marker was not all written, or its bytes did not reach the disk.
+  for (const std::string &left :
+       {std::string(), std::string("refold st"), std::string(15, '\0')}) {
+    ASSERT_THAT(bedrock::WriteStringToFile(marker, left), IsOk());
+    EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
+    EXPECT_THAT(bedrock::ReadFileToString(marker),
+                IsOkAndHolds("refold store 1\n"));
+    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/objects"), IsOk());
+    ASSERT_THAT(bedrock::syscalls::rmdir(other + "/recipes"), IsOk());
+  }
+  EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
+  // Only the marker was, or a copy left out what was empty.
+  for (std::string_view part : {"/objects", "/recipes"}) {
+    ASSERT_THAT(bedrock::syscalls::rmdir(absl::StrCat(other, part)), IsOk());
+    EXPECT_THAT(Store::Open(other, OurFunctions()), IsOk());
+  }
+}
+
+TEST_F(StoreTest, AMarkerThatIsNotItsOwnIsLeftAlone) {
+  std::string other = path_ + "-other";
+  std::string marker = other + "/refold-store";
+  ASSERT_THAT(bedrock::syscalls::mkdir(other, 0777), IsOk());
+  for (std::string_view text :
+       {"refold store 2\n", "refold store 10\n", "somebody's",
+        "refold store 1\nand a line that somebody added\n"}) {
+    ASSERT_THAT(bedrock::WriteStringToFile(marker, text), IsOk());
+    EXPECT_THAT(Store::Open(other, OurFunctions()),
+                StatusIs(absl::StatusCode::kFailedPrecondition,
+                         HasSubstr("not one that this version knows")));
+    EXPECT_THAT(bedrock::ReadFileToString(marker), IsOkAndHolds(text));
+    EXPECT_THAT(bedrock::ListDirectory(other),
+                IsOkAndHolds(ElementsAre("refold-store")));
+  }
+}
+
+TEST_F(StoreTest, StaysLockedWhileAnObjectOfItIsKept) {
+  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> kept,
+                       store_->Get(IdOf("abc")));
+  EXPECT_THAT(Reopen(), StatusIs(absl::StatusCode::kFailedPrecondition));
+  EXPECT_THAT(ReadAll(*kept), IsOkAndHolds("abc"));
+  kept = nullptr;
+  EXPECT_THAT(Reopen(), IsOk());
 }
 
 TEST_F(StoreTest, IsOpenOnlyOnce) {

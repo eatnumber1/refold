@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@bedrock//tools:run_program.bzl", "run_program")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
 load(":type_names.bzl", "type_lists")
@@ -185,6 +186,25 @@ runs(
     tags = ["manual"],
 )
 
+# A guest's scripts: packed for it, packed by another program, and run to pack
+# them.
+[
+    run_program(
+        name = name,
+        srcs = ["workspace_status.sh"] if script_in_srcs else [],
+        outs = [name + ".txt"],
+        arguments = [],
+        program = program,
+        tags = ["manual"],
+        tools = [] if script_in_srcs else ["workspace_status.sh"],
+    )
+    for name, program, script_in_srcs in [
+        ("a_guests_script", "@bedrock//test/qemu:make_scripts_archive", True),
+        ("a_guests_script_elsewhere", ":verdict", True),
+        ("a_guests_tool", "@bedrock//test/qemu:make_scripts_archive", False),
+    ]
+]
+
 run_binary(
     name = "a_source",
     outs = ["a_source.txt"],
@@ -206,6 +226,9 @@ writes_script(
         target = name,
     )
     for name, finds in {
+        "a_guests_script": [],
+        "a_guests_script_elsewhere": ["workspace_status.sh is a script"],
+        "a_guests_tool": ["workspace_status.sh is a script"],
         "a_genrule": ["a genrule runs its command in the host's shell"],
         "a_script": ["a_script.sh is a script for /bin/sh"],
         "a_name": ["Action runs python3 of the host"],

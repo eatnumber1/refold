@@ -48,6 +48,14 @@ it has, these stand in place of the dcfs rules that need them:
 <!-- rule: style/no-timers -->
 <!-- rule: style/test-each-behaviour-one-way -->
 
+## What protects the data
+
+These rules are refold's own.
+
+<!-- rule: data/private-data -->
+<!-- rule: data/fake-test-data -->
+<!-- rule: data/no-binary-files -->
+
 ## What protects the machine
 
 <!-- rule: process/docker-is-production -->

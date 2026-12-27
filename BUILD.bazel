@@ -8,9 +8,7 @@ agents_page(
     name = "agents",
     commit = "5012c3a3f6329f66248f2d0a2927bf4bd0dcfbf0",
     page = "AGENTS.md",
-    rules = glob(
-        ["docs/rules/*/*.md"],
-        allow_empty = True,
-    ),
+    rules = glob(["docs/rules/*/*.md"]),
     template = "docs/rules/_agents.md",
+    words = ["docs/rules/words.txt"],
 )

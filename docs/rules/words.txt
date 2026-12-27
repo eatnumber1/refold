@@ -1,0 +1,6 @@
+# The words that only refold's own rules need (groundrules' docs/rules/words.txt
+# has the others, and says what a line is).
+term fake data : data
+term personal information
+term private data : data
+verb generate generates

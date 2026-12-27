@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+cc_binary(
+    name = "zip",
+    srcs = [
+        "crc32.c",
+        "crypt.c",
+        "deflate.c",
+        "fileio.c",
+        "globals.c",
+        "trees.c",
+        "ttyio.c",
+        "unix/unix.c",
+        "util.c",
+        "zbz2err.c",
+        "zip.c",
+        "zipfile.c",
+        "zipup.c",
+    ] + glob([
+        "*.h",
+        "unix/*.h",
+    ]),
+    copts = [
+        # Its warnings are not ours to fix: it is used as it is.
+        "-w",
+        # It is C from before C99.
+        "-std=gnu89",
+    ],
+    includes = [
+        ".",
+        "unix",
+    ],
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = ["-static"],
+    # What unix/configure finds on Linux, without bzip2.
+    local_defines = [
+        "UNIX",
+        "HAVE_DIRENT_H",
+        "HAVE_TERMIOS_H",
+        "LARGE_FILE_SUPPORT",
+        "UIDGID_NOT_16BIT",
+        "UNICODE_SUPPORT",
+        "ZIP64_SUPPORT",
+    ],
+    visibility = ["//visibility:public"],
+)

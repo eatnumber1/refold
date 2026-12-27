@@ -29,11 +29,17 @@
 namespace refold {
 namespace {
 
-// The length of the signature that a 7z archive begins with.
+// The length of the signature that a 7z archive begins with. That of a zip
+// archive is shorter.
 constexpr size_t kSignature = 6;
 // Enough of a file's front for MayBeRawCdImage: a sync pattern.
 constexpr size_t kCdFront = 12;
 constexpr uint64_t kSectorWithSubchannels = 2448;
+
+// Whether SurveyArchive knows the format.
+bool IsSurveyed(const ContentType &type) {
+  return type.name == "7z" || type.name == "zip";
+}
 
 bool IsNamedLikeAnImage(std::string_view name) {
   return absl::EndsWithIgnoreCase(name, ".bin") ||
@@ -86,7 +92,7 @@ void MemberScanner::Copy(std::span<const uint8_t> data) {
     // The first call with the whole signature decides. All that came before
     // it is in front_, and so is a part of `data`.
     if (done_ >= kSignature || front_.size() < kSignature ||
-        ContentTypeOf(std::span(front_).first(kSignature)).name != "7z") {
+        !IsSurveyed(ContentTypeOf(std::span(front_).first(kSignature)))) {
       return;
     }
     if (!MayOpen()) return;

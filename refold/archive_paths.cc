@@ -34,6 +34,11 @@ std::string Joined(std::string_view directory, std::string_view name) {
                       name);
 }
 
+bool IsArchiveName(std::string_view name) {
+  return absl::EndsWithIgnoreCase(name, ".7z") ||
+         absl::EndsWithIgnoreCase(name, ".zip");
+}
+
 // Adds the archives directly in `directory` to `found` and its directories to
 // `pending`.
 absl::Status ListDirectory(const std::string &directory,
@@ -57,8 +62,7 @@ absl::Status ListDirectory(const std::string &directory,
             status.Update(stat.status());
           } else if (S_ISDIR(stat->st_mode)) {
             pending.push_back(Joined(directory, name));
-          } else if (S_ISREG(stat->st_mode) &&
-                     absl::EndsWithIgnoreCase(name, ".7z")) {
+          } else if (S_ISREG(stat->st_mode) && IsArchiveName(name)) {
             found.push_back(Joined(directory, name));
           }
         }));

@@ -32,7 +32,7 @@ struct MemberReport {
   std::optional<uint32_t> crc32;
   std::string blake3;
   ContentType type;
-  // A copy of a member that is a 7z archive, or why there is none.
+  // A copy of a member that is a 7z or zip archive, or why there is none.
   std::optional<absl::StatusOr<bedrock::FileDescriptor>> archive;
   // Of a member that MayBeRawCdImage.
   std::optional<absl::StatusOr<CdImageCounts>> cd_image;
@@ -65,6 +65,8 @@ struct MemberAllowance {
   size_t opened = 20'000;
   // Blocks of the archives inside that are measured.
   size_t blocks = 20'000;
+  // What those may unpack to: a small file can hold days of work.
+  uint64_t bytes = uint64_t{256} << 30;
 };
 
 class MemberScanner {

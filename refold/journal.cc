@@ -144,7 +144,10 @@ void Journal::Learn(const Json &line, Line place) {
   }
   if (auto archive = line.find("archive"); archive != line.end()) {
     entry.archive = place;
-    entry.retry = Has(*archive, "retry");
+    // The reason was the word of versions that knew no other format.
+    auto reason = archive->find("reason");
+    entry.retry = Has(*archive, "retry") ||
+                  (reason != archive->end() && *reason == "not 7z");
     entry.failure = Line();
   } else {
     entry.blocks[NumberIn(line, "block")] = place;

@@ -16,6 +16,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
+#include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 
 namespace refold {
@@ -29,6 +30,9 @@ std::string MethodNames(const Block &block);
 // The format of an LZMA or LZMA2 coder, nullopt for any other.
 std::optional<LzmaFormat> LzmaFormatOf(const Coder &coder);
 
+// The same for Deflate and Deflate64.
+std::optional<DeflateFormat> DeflateFormatOf(const Coder &coder);
+
 struct PpmdProps {
   unsigned order = 0;
   uint32_t memory = 0;
@@ -36,7 +40,7 @@ struct PpmdProps {
 absl::StatusOr<PpmdProps> ParsePpmdProps(std::span<const uint8_t> props);
 
 // The memory that decoding the block keeps: LZMA dictionaries, no longer than
-// what they hold, and PPMd models.
+// what they hold, Deflate windows, and PPMd models.
 absl::StatusOr<uint64_t> DecoderMemory(const Block &block);
 
 // Opens the packed bytes that Block::inputs[index] names.

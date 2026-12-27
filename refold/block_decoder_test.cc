@@ -197,6 +197,8 @@ TEST(DecoderMemoryTest, IsTheDictionariesNoLongerThanTheirStreams) {
   // 7-Zip's default model.
   ASSERT_OK_AND_ASSIGN(OpenArchive ppmd, OpenFirstBlock("ppmd.7z"));
   EXPECT_THAT(DecoderMemory(ppmd.block), IsOkAndHolds(uint64_t{16} << 20));
+  ASSERT_OK_AND_ASSIGN(OpenArchive deflate, OpenFirstBlock("deflate64.7z"));
+  EXPECT_THAT(DecoderMemory(deflate.block), IsOkAndHolds(65'536));
 }
 
 TEST(MethodNameTest, AnUnknownMethodIsItsNumber) {

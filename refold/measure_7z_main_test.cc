@@ -90,6 +90,15 @@ TEST(Measure7zTest, SummarizesTheArchivesItIsGiven) {
   EXPECT_EQ(WEXITSTATUS(other.wait_status), 2);
 }
 
+TEST(Measure7zTest, TakesZipArchivesToo) {
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::ProgramRun run,
+      Measure7z({TestFilePath("deflate64.zip"), TestFilePath("copy.7z")}));
+  EXPECT_EQ(WEXITSTATUS(run.wait_status), 0);
+  EXPECT_THAT(run.output, AllOf(HasSubstr("2 archives, 2 blocks measured"),
+                                HasSubstr("## Zip archives")));
+}
+
 TEST(Measure7zTest, AnotherRunMeasuresOnlyWhatIsNotFinished) {
   ASSERT_OK_AND_ASSIGN(
       std::string directory,
@@ -194,10 +203,11 @@ TEST(Measure7zTest, GoesOnAfterAnArchiveItCannotMeasure) {
       Measure7z({"/nowhere.7z", TestFilePath("text.txt"),
                  TestFilePath("bzip2.7z"), TestFilePath("copy.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output, AllOf(HasSubstr("4 archives, 1 blocks measured"),
-                                HasSubstr("| input or output | 1 | 0 |"),
-                                HasSubstr("| not 7z | 1 | 0 |"),
-                                HasSubstr("| unsupported (BZip2) | 0 | 1 |")));
+  EXPECT_THAT(run.output,
+              AllOf(HasSubstr("4 archives, 1 blocks measured"),
+                    HasSubstr("| input or output | 1 | 0 |"),
+                    HasSubstr("| not a 7z or zip archive | 1 | 0 |"),
+                    HasSubstr("| unsupported (BZip2) | 0 | 1 |")));
 }
 
 TEST(Measure7zTest, RefusesACommandLineThatAsksForNothing) {
@@ -272,8 +282,9 @@ TEST(Measure7zTest, AFileThatIsNoRegularOneDoesNotStopIt) {
   ASSERT_OK_AND_ASSIGN(bedrock::ProgramRun run,
                        Measure7z({fifo, TestFilePath("copy.7z")}));
   EXPECT_EQ(WEXITSTATUS(run.wait_status), 1);
-  EXPECT_THAT(run.output, AllOf(HasSubstr("2 archives, 1 blocks measured"),
-                                HasSubstr("| not 7z | 1 | 0 |")));
+  EXPECT_THAT(run.output,
+              AllOf(HasSubstr("2 archives, 1 blocks measured"),
+                    HasSubstr("| not a 7z or zip archive | 1 | 0 |")));
 }
 
 TEST(Measure7zTest, AnArchiveThatWasAwayIsNotMeasuredAgain) {

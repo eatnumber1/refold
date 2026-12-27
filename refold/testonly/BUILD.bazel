@@ -164,6 +164,7 @@ ARCHIVES = {
     "armt": ("-m0=ARMT -m1=LZMA2", ["code.bin"]),
     "bcj": ("-m0=BCJ -m1=LZMA:d=64k", ["code.bin"]),
     "bcj2": ("-mf=BCJ2 -m0=LZMA2", ["code.bin"]),
+    "bcj_deflate": ("-m0=BCJ -m1=Deflate", ["code.bin"]),
     "bzip2": ("-m0=BZip2", ["text.txt"]),
     "copy": ("-m0=Copy", ["noise.bin"]),
     "delta": ("-m0=Delta:4 -m1=LZMA2", ["code.bin"]),
@@ -173,6 +174,8 @@ ARCHIVES = {
     "ia64": ("-m0=IA64 -m1=LZMA2", ["code.bin"]),
     # The dictionary is shorter than the block, so the window wraps.
     "lzma": ("-m0=LZMA:d=64k", ["noise.bin", "text.txt"]),
+    "deflate": ("-m0=Deflate", ["noise.bin", "text.txt"]),
+    "deflate64": ("-m0=Deflate64", ["noise.bin", "text.txt"]),
     # Longer than any buffer, and no shorter packed than unpacked.
     "long": ("-mx=1 -m0=LZMA:d=1m", ["long_noise.bin"]),
     # c=256k begins a new dictionary every 256 KiB. The noise is stored in
@@ -206,6 +209,26 @@ ARCHIVES = {
         tools = ["@7zip//:7zzs_bin"],
     )
     for name, (switches, members) in ARCHIVES.items()
+]
+
+# Zip archives, for what fake_zip.h does not make.
+ZIPS = {
+    "bzip2": ("-mm=BZip2", ["text.txt"]),
+    "deflate64": ("-mm=Deflate64", ["text.txt"]),
+    "encrypted": ("-mm=Deflate -psecret", ["text.txt"]),
+    "lzma": ("-mm=LZMA", ["text.txt"]),
+}
+
+[
+    genrule(
+        name = name + "_zip",
+        srcs = members,
+        outs = [name + ".zip"],
+        cmd = "$(execpath @7zip//:7zzs_bin) a -tzip -bso0 -bsp0 -mmt=1 " +
+              switches + " $@ $(SRCS)",
+        tools = ["@7zip//:7zzs_bin"],
+    )
+    for name, (switches, members) in ZIPS.items()
 ]
 
 # Names that 7-Zip only gives to a file that is in an archive already: one of
@@ -264,6 +287,9 @@ $$zip a -bso0 -bsp0 -mmt=1 -mtm- -m0=LZMA2 $$out *
 filegroup(
     name = "archives",
     srcs = [name + ".7z" for name in ARCHIVES] + [
+        name + ".zip"
+        for name in ZIPS
+    ] + [
         "deep.7z",
         "forty.7z",
         "names.7z",
@@ -282,6 +308,23 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "fake_zip",
+    srcs = ["fake_zip.cc"],
+    hdrs = ["fake_zip.h"],
+    deps = [
+        "//refold:sdk",
+        "@absl//absl/log:check",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@zlib",
     ],
 )
 

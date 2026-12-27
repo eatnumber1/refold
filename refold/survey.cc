@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
@@ -22,15 +23,19 @@
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/termination_signals.h"
 #include "nlohmann/json.hpp"
 #include "refold/archive_7z.h"
 #include "refold/block_decoder.h"
 #include "refold/byte_source.h"
 #include "refold/cd_image_scanner.h"
+#include "refold/content_type.h"
 #include "refold/hash.h"
 #include "refold/lzma_source.h"
 #include "refold/measure.h"
 #include "refold/member_scanner.h"
+#include "refold/zip_archive.h"
+#include "refold/zlib_matcher.h"
 
 namespace refold {
 namespace {
@@ -39,13 +44,23 @@ namespace {
 // itself.
 constexpr int kDeepest = 8;
 
+// The members of a zip archive whose record is written at once: few enough that
+// little is lost with it, and enough that the file is not made of tiny records.
+constexpr size_t kMostGrouped = 1000;
+constexpr uint64_t kMostGroupedBytes = uint64_t{256} << 20;
+// What an empty member of an archive inside takes from the allowance: about as
+// much as can be decoded while its headers are read.
+constexpr uint64_t kEmptyMemberCost = uint64_t{64} << 10;
+
+constexpr std::string_view kUnknownFormat = "not a 7z or zip archive";
+
 // The word for a failure in the summary. A message may hold a name, so it goes
 // only into the records.
 std::string_view ReasonOf(const absl::Status &status) {
   if (absl::IsUnimplemented(status)) return "unsupported";
   if (absl::IsDataLoss(status)) return "damaged";
   if (absl::IsResourceExhausted(status)) return "memory";
-  if (absl::IsInvalidArgument(status)) return "not 7z";
+  if (absl::IsInvalidArgument(status)) return kUnknownFormat;
   if (absl::IsOutOfRange(status)) return "too large to copy";
   return "input or output";
 }
@@ -138,26 +153,15 @@ absl::StatusOr<Json> SurveyNested(
     return Failure("too deep", absl::OutOfRangeError("Too many archives deep"));
   }
   Json blocks = Json::array();
-  uint64_t unmeasured = 0;
   ASSIGN_OR_RETURN(Json record,
                    Survey(*file, depth, options,
-                          {.find_block =
-                               [&](size_t) {
-                                 if (options.allowance->blocks > 0) {
-                                   --options.allowance->blocks;
-                                   return Json();
-                                 }
-                                 ++unmeasured;
-                                 // Any record that is not null will do.
-                                 return Json::object();
-                               },
+                          {.find_block = [](size_t) { return Json(); },
                            .on_block =
                                [&](size_t, const Json &block) {
                                  blocks.push_back(block);
                                  return absl::OkStatus();
                                }}));
   record["block_records"] = std::move(blocks);
-  if (unmeasured > 0) record["unmeasured_blocks"] = unmeasured;
   return record;
 }
 
@@ -184,6 +188,27 @@ absl::StatusOr<Json> MemberJson(const MemberReport &member, int depth,
   return json;
 }
 
+Json ZlibJson(const ZlibMatch &match) {
+  Json settings = Json::array();
+  for (const ZlibSettings &one : match.settings) {
+    settings.push_back({{"level", one.level}, {"memory", one.memory}});
+  }
+  return {{"settings", std::move(settings)},
+          {"longest_prefix", match.longest_prefix},
+          {"complete", match.is_complete}};
+}
+
+// What the headers say of a block.
+Json BlockJson(const Block &block) {
+  Json coders = Json::array();
+  for (const Coder &coder : block.coders) coders.push_back(CoderJson(coder));
+  return {{"method", MethodNames(block)},
+          {"coders", std::move(coders)},
+          {"packed", block.packed_size},
+          {"unpacked", block.unpacked_size()},
+          {"member_count", block.members.size()}};
+}
+
 absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
                                  const absl::StatusOr<Block> &block, int depth,
                                  MeasureOptions options) {
@@ -191,13 +216,7 @@ absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
   MemberAllowance allowance = options.limits;
   if (options.allowance == nullptr) options.allowance = &allowance;
   if (!block.ok()) return Failure(ReasonOf(block.status()), block.status());
-  Json coders = Json::array();
-  for (const Coder &coder : block->coders) coders.push_back(CoderJson(coder));
-  Json json = {{"method", MethodNames(*block)},
-               {"coders", std::move(coders)},
-               {"packed", block->packed_size},
-               {"unpacked", block->unpacked_size()},
-               {"member_count", block->members.size()}};
+  Json json = BlockJson(*block);
   absl::StatusOr<BlockReport> report = MeasureBlock(file, *block, options);
   if (absl::IsCancelled(report.status())) return report.status();
   if (!report.ok()) {
@@ -216,6 +235,7 @@ absl::StatusOr<Json> SurveyBlock(const bedrock::FileDescriptor &file,
   json["state_resets"] = report->resets.state;
   json["longest_run"] = report->resets.longest_run;
   json["packed_blake3"] = report->packed_hashes;
+  if (report->zlib.has_value()) json["zlib"] = ZlibJson(*report->zlib);
   json["spacings"] = Json::array();
   for (const SpacingReport &spacing : report->spacings) {
     json["spacings"].push_back(SpacingJson(spacing));
@@ -261,30 +281,289 @@ bool EndsTooEarly(const bedrock::FileDescriptor &file, uint64_t size) {
   return header_offset > rest || load(20) > rest - header_offset;
 }
 
+// Adds the bytes [begin, end) of the file. kCancelled soon after `stop` is
+// set.
+absl::Status HashRange(const bedrock::FileDescriptor &file, uint64_t begin,
+                       uint64_t end, const bedrock::TerminationFlag &stop,
+                       Blake3 &hash) {
+  std::vector<uint8_t> buffer(
+      static_cast<size_t>(std::min<uint64_t>(uint64_t{1} << 16, end - begin)));
+  FileSource source(file, begin, end - begin);
+  while (true) {
+    if (stop.IsSet()) return absl::CancelledError("Stopped by a signal");
+    ASSIGN_OR_RETURN(size_t count, source.Read(buffer));
+    if (count == 0) return absl::OkStatus();
+    hash.Update(std::span(buffer).first(count));
+  }
+}
+
 // The BLAKE3 of the parts of the file that are not packed streams.
 absl::StatusOr<std::string> HashHeaders(const bedrock::FileDescriptor &file,
                                         const ArchiveFacts &facts,
-                                        uint64_t size) {
+                                        uint64_t size,
+                                        const bedrock::TerminationFlag &stop) {
   Blake3 hash;
-  std::vector<uint8_t> buffer(size_t{1} << 16);
-  for (auto [begin, end] : {std::pair(uint64_t{0}, facts.packed_begin),
-                            std::pair(facts.packed_end, size)}) {
-    FileSource source(file, begin, end - std::min(begin, end));
-    while (true) {
-      ASSIGN_OR_RETURN(size_t count, source.Read(buffer));
-      if (count == 0) break;
-      hash.Update(std::span(buffer).first(count));
-    }
-  }
+  RETURN_IF_ERROR(HashRange(file, 0, facts.packed_begin, stop, hash));
+  RETURN_IF_ERROR(
+      HashRange(file, std::min(facts.packed_end, size), size, stop, hash));
   return hash.Hex();
 }
 
-absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
-                            const MeasureOptions &options,
-                            SurveyCallbacks callbacks) {
-  absl::StatusOr<struct stat> stat = bedrock::syscalls::fstat(file);
-  if (!stat.ok()) return Failure(ReasonOf(stat.status()), stat.status());
-  uint64_t size = static_cast<uint64_t>(stat->st_size);
+void UpdateWithText(Blake3 &hash, const Json &text) {
+  std::string bytes = text.get<std::string>();
+  hash.Update(bedrock::BlobOf(bytes));
+}
+
+// What all formats have in the record of an archive.
+Json ArchiveJson(std::string_view format, const ArchiveFacts &facts,
+                 size_t blocks, uint64_t header_bytes) {
+  return {{"format", format},
+          {"blocks", blocks},
+          {"header_bytes", header_bytes},
+          {"files", facts.files},
+          {"empty_files", facts.empty_files},
+          {"directories", facts.directories},
+          {"with_modification_time", facts.with_modification_time},
+          {"with_creation_time", facts.with_creation_time},
+          {"with_attributes", facts.with_attributes},
+          {"duplicate_names", facts.duplicate_names},
+          {"unsafe_names", facts.unsafe_names}};
+}
+
+// Whether a block that unpacks to this much may be measured, which takes it
+// from the allowance.
+bool TakeBlock(MemberAllowance &allowance, uint64_t unpacked) {
+  if (allowance.blocks == 0 || allowance.bytes < unpacked) return false;
+  --allowance.blocks;
+  allowance.bytes -= unpacked;
+  return true;
+}
+
+// The records of an archive's blocks, as they are finished.
+class Blocks {
+ public:
+  Blocks(const bedrock::FileDescriptor &file, const MeasureOptions &options,
+         SurveyCallbacks callbacks)
+      : file_(file), options_(options), callbacks_(callbacks) {}
+
+  // Passes over the next block, as the allowance is too small.
+  void PassOver() {
+    ++count_;
+    ++unmeasured_;
+    all_read_ = false;
+  }
+
+  // Takes the record of the next block from an earlier run, or measures it.
+  absl::Status Add(absl::FunctionRef<absl::StatusOr<Json>()> survey) {
+    size_t index = count_++;
+    Json record = callbacks_.find_block(index);
+    if (record.is_null()) {
+      ASSIGN_OR_RETURN(record, survey());
+      RETURN_IF_ERROR(callbacks_.on_block(index, record));
+    }
+    retry_ = retry_ || Has(record, "retry");
+    all_read_ = all_read_ && record.contains("packed_blake3");
+    if (!all_read_) return absl::OkStatus();
+    for (const Json &hash : record["packed_blake3"]) {
+      UpdateWithText(content_, hash);
+    }
+    return absl::OkStatus();
+  }
+
+  // Adds what they say together to the archive's record. The error is
+  // kCancelled.
+  absl::Status Finish(const ArchiveFacts &facts, uint64_t size, Json &archive) {
+    if (unmeasured_ > 0) archive["unmeasured_blocks"] = unmeasured_;
+    if (retry_) archive["retry"] = true;
+    if (!all_read_) return absl::OkStatus();
+    absl::StatusOr<std::string> headers =
+        HashHeaders(file_, facts, size, *options_.stop);
+    if (absl::IsCancelled(headers.status())) return headers.status();
+    if (!headers.ok()) {
+      archive.update(Failure(ReasonOf(headers.status()), headers.status()));
+      return absl::OkStatus();
+    }
+    content_.Update(bedrock::BlobOf(*headers));
+    archive["content_id"] = content_.Hex();
+    return absl::OkStatus();
+  }
+
+ private:
+  const bedrock::FileDescriptor &file_;
+  const MeasureOptions &options_;
+  SurveyCallbacks callbacks_;
+  size_t count_ = 0;
+  uint64_t unmeasured_ = 0;
+  bool retry_ = false;
+  bool all_read_ = true;
+  Blake3 content_;
+};
+
+// Whether its few bytes, if any, can only be those of nothing.
+bool IsEmpty(const ZipMember &member) {
+  constexpr uint16_t kDeflated = 8;
+  constexpr uint64_t kEmptyDeflate = 2;
+  return member.unpacked_size == 0 &&
+         (member.packed_size == 0 ||
+          (member.method == kDeflated && member.packed_size == kEmptyDeflate));
+}
+
+// The record of a member of a zip archive, which is that of a block. `hash`
+// gets a hash of all bytes up to the next member.
+absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
+                                     const ZipMember &member, int depth,
+                                     const MeasureOptions &options,
+                                     absl::StatusOr<Blake3> &hash) {
+  auto add_range = [&](uint64_t begin, uint64_t end) {
+    if (!hash.ok()) return;
+    Blake3 range;
+    if (absl::Status status = HashRange(file, begin, end, *options.stop, range);
+        !status.ok()) {
+      hash = status;
+      return;
+    }
+    UpdateWithText(*hash, range.Hex());
+  };
+  absl::StatusOr<ZipLocalHeader> header = ReadLocalHeader(file, member);
+  Json zip = {{"method", member.method},
+              {"flags", member.flags},
+              {"made_by", member.made_by},
+              {"version_needed", member.version_needed},
+              {"attributes", member.attributes},
+              {"extra_fields", member.extra_fields},
+              {"zip64", member.zip64}};
+  if (!header.ok()) {
+    add_range(member.begin, member.end);
+    if (absl::IsCancelled(hash.status())) return hash.status();
+    Json json = Failure(ReasonOf(header.status()), header.status());
+    json["zip"] = std::move(zip);
+    return json;
+  }
+  zip["local_extra_fields"] = header->extra_fields;
+  zip["local_header_matches"] = header->matches_directory;
+  Json json;
+  if (IsEmpty(member)) {
+    json = BlockJson(header->block);
+    json["empty"] = true;
+  } else if (member.is_encrypted()) {
+    json = BlockJson(header->block);
+    json.update(Failure("encrypted", absl::UnimplementedError("Encrypted")));
+  } else {
+    ASSIGN_OR_RETURN(json, SurveyBlock(file, header->block, depth, options));
+  }
+  json["zip"] = std::move(zip);
+  uint64_t packed_end = header->packed_begin + header->block.packed_size;
+  add_range(member.begin, header->packed_begin);
+  if (!json.contains("packed_blake3")) {
+    add_range(header->packed_begin, packed_end);
+  } else if (hash.ok()) {
+    UpdateWithText(*hash, json["packed_blake3"][0]);
+  }
+  add_range(packed_end, member.end);
+  if (absl::IsCancelled(hash.status())) return hash.status();
+  return json;
+}
+
+// The record of members that lie one after the other.
+absl::StatusOr<Json> SurveyZipGroup(const bedrock::FileDescriptor &file,
+                                    std::span<const ZipMember> members,
+                                    int depth, MeasureOptions options) {
+  // As in SurveyBlock.
+  MemberAllowance allowance = options.limits;
+  if (options.allowance == nullptr) options.allowance = &allowance;
+  Json json = {{"streams", Json::array()}};
+  absl::StatusOr<Blake3> hash = Blake3();
+  uint64_t unmeasured = 0;
+  uint64_t empty = 0;
+  for (const ZipMember &member : members) {
+    if (options.stop->IsSet()) {
+      return absl::CancelledError("Stopped by a signal");
+    }
+    if (depth > 0) {
+      bool taken = false;
+      if (IsEmpty(member)) {
+        // It leaves no record, but takes time.
+        taken = options.allowance->bytes >= kEmptyMemberCost;
+        if (taken) options.allowance->bytes -= kEmptyMemberCost;
+      } else {
+        taken = TakeBlock(*options.allowance, member.unpacked_size);
+      }
+      if (!taken) {
+        ++unmeasured;
+        continue;
+      }
+    }
+    ASSIGN_OR_RETURN(Json one,
+                     SurveyZipMember(file, member, depth, options, hash));
+    if (Has(one, "retry")) json["retry"] = true;
+    // Only the archive's record counts those.
+    if (Has(one, "empty")) {
+      ++empty;
+      continue;
+    }
+    // One that only seemed empty has a record after all.
+    if (depth > 0 && IsEmpty(member) && !TakeBlock(*options.allowance, 0)) {
+      ++unmeasured;
+      continue;
+    }
+    json["streams"].push_back(std::move(one));
+  }
+  if (empty > 0) json["empty_streams"] = empty;
+  if (unmeasured > 0) {
+    json["unmeasured_blocks"] = unmeasured;
+  } else if (hash.ok()) {
+    json["packed_blake3"] = {hash->Hex()};
+  } else {
+    json.update(Failure(ReasonOf(hash.status()), hash.status()));
+  }
+  return json;
+}
+
+// How many of the first `members` make the next group.
+size_t GroupSize(std::span<const ZipMember> members) {
+  uint64_t packed = 0;
+  size_t count = 0;
+  while (count < std::min(members.size(), kMostGrouped) &&
+         (count == 0 ||
+          members[count].packed_size <= kMostGroupedBytes - packed)) {
+    packed += std::min(members[count++].packed_size, kMostGroupedBytes);
+  }
+  return count;
+}
+
+absl::StatusOr<Json> SurveyZip(const bedrock::FileDescriptor &file,
+                               uint64_t size, int depth,
+                               const MeasureOptions &options,
+                               SurveyCallbacks callbacks) {
+  absl::StatusOr<ZipArchive> archive = ReadZipArchive(file);
+  if (!archive.ok()) {
+    return Failure(ReasonOf(archive.status()), archive.status());
+  }
+  Blocks blocks(file, options, callbacks);
+  size_t groups = 0;
+  for (std::span<const ZipMember> rest = archive->members; !rest.empty();) {
+    std::span<const ZipMember> group = rest.first(GroupSize(rest));
+    rest = rest.subspan(group.size());
+    RETURN_IF_ERROR(blocks.Add(
+        [&] { return SurveyZipGroup(file, group, depth, options); }));
+    ++groups;
+  }
+  Json json = ArchiveJson("zip", archive->facts, groups,
+                          size - std::min(size, archive->packed_bytes));
+  json["encrypted"] = absl::c_any_of(
+      archive->members,
+      [](const ZipMember &member) { return member.is_encrypted(); });
+  json["zip64"] = archive->zip64;
+  json["mark"] = ZipMarkName(archive->mark);
+  json["comment_bytes"] = archive->comment_bytes;
+  RETURN_IF_ERROR(blocks.Finish(archive->facts, size, json));
+  return json;
+}
+
+absl::StatusOr<Json> Survey7z(const bedrock::FileDescriptor &file,
+                              uint64_t size, int depth,
+                              const MeasureOptions &options,
+                              SurveyCallbacks callbacks) {
   absl::StatusOr<Archive7z> archive = ReadArchive7z(file);
   if (!archive.ok()) {
     std::string_view reason = ReasonOf(archive.status());
@@ -295,14 +574,10 @@ absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
     if (reason == "unsupported") reason = "encrypted header";
     return Failure(reason, archive.status());
   }
-
   bool solid = false;
   bool encrypted = false;
-  bool retry = false;
-  bool all_read = true;
-  Blake3 content;
-  for (size_t i = 0; i < archive->blocks.size(); ++i) {
-    const absl::StatusOr<Block> &block = archive->blocks[i];
+  Blocks blocks(file, options, callbacks);
+  for (const absl::StatusOr<Block> &block : archive->blocks) {
     if (block.ok()) {
       solid = solid || block->members.size() > 1;
       encrypted =
@@ -310,42 +585,39 @@ absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
             return coder.method == Method::kAes;
           });
     }
-    Json record = callbacks.find_block(i);
-    if (record.is_null()) {
-      ASSIGN_OR_RETURN(record, SurveyBlock(file, block, depth, options));
-      RETURN_IF_ERROR(callbacks.on_block(i, record));
+    if (depth > 0 && !TakeBlock(*options.allowance,
+                                block.ok() ? block->unpacked_size() : 0)) {
+      blocks.PassOver();
+      continue;
     }
-    retry = retry || Has(record, "retry");
-    all_read = all_read && record.contains("packed_blake3");
-    if (!all_read) continue;
-    for (const Json &hash : record["packed_blake3"]) {
-      std::string text = hash.get<std::string>();
-      content.Update(bedrock::BlobOf(text));
-    }
+    RETURN_IF_ERROR(
+        blocks.Add([&] { return SurveyBlock(file, block, depth, options); }));
   }
-
   const ArchiveFacts &facts = archive->facts;
-  Json json = {{"blocks", archive->blocks.size()},
-               {"solid", solid},
-               {"encrypted", encrypted},
-               {"header_bytes", size - (facts.packed_end - facts.packed_begin)},
-               {"files", facts.files},
-               {"empty_files", facts.empty_files},
-               {"directories", facts.directories},
-               {"with_modification_time", facts.with_modification_time},
-               {"with_creation_time", facts.with_creation_time},
-               {"with_attributes", facts.with_attributes},
-               {"duplicate_names", facts.duplicate_names},
-               {"unsafe_names", facts.unsafe_names}};
-  if (retry) json["retry"] = true;
-  if (all_read) {
-    absl::StatusOr<std::string> headers = HashHeaders(file, facts, size);
-    if (!headers.ok()) {
-      json.update(Failure(ReasonOf(headers.status()), headers.status()));
-      return json;
-    }
-    content.Update(bedrock::BlobOf(*headers));
-    json["content_id"] = content.Hex();
+  Json json = ArchiveJson("7z", facts, archive->blocks.size(),
+                          size - (facts.packed_end - facts.packed_begin));
+  json["solid"] = solid;
+  json["encrypted"] = encrypted;
+  RETURN_IF_ERROR(blocks.Finish(facts, size, json));
+  return json;
+}
+
+absl::StatusOr<Json> Survey(const bedrock::FileDescriptor &file, int depth,
+                            const MeasureOptions &options,
+                            SurveyCallbacks callbacks) {
+  absl::StatusOr<struct stat> stat = bedrock::syscalls::fstat(file);
+  if (!stat.ok()) return Failure(ReasonOf(stat.status()), stat.status());
+  uint64_t size = static_cast<uint64_t>(stat->st_size);
+  std::array<uint8_t, 8> bytes{};
+  FileSource source(file, 0, std::min<uint64_t>(size, bytes.size()));
+  absl::StatusOr<size_t> count = ReadUpTo(source, bytes);
+  if (!count.ok()) return Failure(ReasonOf(count.status()), count.status());
+  std::string_view type = ContentTypeOf(std::span(bytes).first(*count)).name;
+  if (type == "7z") return Survey7z(file, size, depth, options, callbacks);
+  // A zip archive is known by its end: a program may stand in front of it.
+  ASSIGN_OR_RETURN(Json json, SurveyZip(file, size, depth, options, callbacks));
+  if (type == "zip" && json.value("reason", "") == kUnknownFormat) {
+    json["reason"] = "cut or multi-volume";
   }
   return json;
 }

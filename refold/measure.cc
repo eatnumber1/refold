@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
@@ -30,10 +31,12 @@
 #include "refold/block_decoder.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
 #include "refold/member_scanner.h"
 #include "refold/memory_budget.h"
 #include "refold/shared_stream.h"
+#include "refold/zlib_matcher.h"
 
 namespace refold {
 namespace {
@@ -50,7 +53,10 @@ constexpr size_t kMeteredStep = size_t{1} << 16;
 constexpr uint64_t kEnoughWaiting = uint64_t{1} << 20;
 // The most that a stream's meters keep of the bytes that they compress.
 constexpr uint64_t kMostKept = uint64_t{1} << 30;
-// Buffers, and the bookkeeping of a short stream.
+// How much of a Deflate stream zlib makes again. One that is the same for this
+// long can hardly differ later.
+constexpr uint64_t kMostRecompressed = uint64_t{64} << 20;
+// Buffers, zlib's encoders, and the bookkeeping of a short stream.
 constexpr uint64_t kSmallThings = uint64_t{16} << 20;
 
 struct Clocks {
@@ -77,8 +83,10 @@ class PackedStreams {
     for (size_t i = 0; i < streams_.size(); ++i) {
       const CoderInput &input = block.inputs[i];
       if (input.coder.has_value()) continue;
-      streams_[i] = std::make_unique<SharedStream>(file, input.offset,
-                                                   input.size, kReadChunk);
+      streams_[i] = std::make_unique<SharedStream>(
+          file, input.offset, input.size,
+          static_cast<size_t>(std::min<uint64_t>(
+              kReadChunk, std::max<uint64_t>(input.size, 1))));
     }
   }
 
@@ -107,7 +115,19 @@ class PackedStreams {
   std::vector<std::unique_ptr<SharedStream>> streams_;
 };
 
-// Decodes one LZMA stream of a block a second time, with meters.
+// How far back a coder's matches reach, nullopt if it has none that a meter can
+// be told of.
+absl::StatusOr<std::optional<uint64_t>> WindowOf(const Coder &coder) {
+  if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
+    return LzmaDictionarySize(*format, coder.props);
+  }
+  if (std::optional<DeflateFormat> format = DeflateFormatOf(coder)) {
+    return DeflateWindow(*format);
+  }
+  return std::nullopt;
+}
+
+// Decodes one LZMA or Deflate stream of a block a second time, with meters.
 class MeteredCoder {
  public:
   static uint64_t Memory(uint64_t window, size_t spacings, bool compress) {
@@ -116,12 +136,10 @@ class MeteredCoder {
   }
 
   static absl::StatusOr<std::unique_ptr<MeteredCoder>> Create(
-      const Block &block, const Coder &coder, LzmaFormat format,
+      const Block &block, const Coder &coder, uint64_t farthest,
       std::span<const SpacingReport> spacings, bool compress,
       PackedStreams &packed) {
-    ASSIGN_OR_RETURN(uint64_t dictionary,
-                     LzmaDictionarySize(format, coder.props));
-    uint64_t window = std::min(dictionary, coder.unpacked_size);
+    uint64_t window = std::min(farthest, coder.unpacked_size);
     std::unique_ptr<MeteredCoder> metered(new MeteredCoder());
     if (compress) {
       ASSIGN_OR_RETURN(metered->store_,
@@ -130,7 +148,7 @@ class MeteredCoder {
     for (const SpacingReport &spacing : spacings) {
       ASSIGN_OR_RETURN(
           CheckpointMeter meter,
-          CheckpointMeter::Create(spacing.spacing, dictionary,
+          CheckpointMeter::Create(spacing.spacing, farthest,
                                   coder.unpacked_size, metered->store_.get()));
       metered->meters_.push_back(std::move(meter));
     }
@@ -140,10 +158,19 @@ class MeteredCoder {
                        metered->reads_.emplace_back(&stream, stream.readers());
                        return packed.NewReader(index);
                      }));
-    ASSIGN_OR_RETURN(
-        metered->source_,
-        LzmaSource::Create(format, coder.props, coder.unpacked_size,
-                           std::move(input), absl::MakeSpan(metered->meters_)));
+    std::span<CheckpointMeter> meters = metered->meters_;
+    if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
+      ASSIGN_OR_RETURN(
+          std::unique_ptr<LzmaSource> source,
+          LzmaSource::Create(*format, coder.props, coder.unpacked_size,
+                             std::move(input), meters));
+      metered->lzma_ = source.get();
+      metered->source_ = std::move(source);
+    } else {
+      metered->source_ = std::make_unique<DeflateSource>(
+          *DeflateFormatOf(coder), coder.unpacked_size, std::move(input),
+          meters);
+    }
     return metered;
   }
 
@@ -167,7 +194,8 @@ class MeteredCoder {
       meters_[i].Finish();
       report.spacings[i].index += meters_[i].index_size();
     }
-    Lzma2Resets resets = source_->resets();
+    if (lzma_ == nullptr) return;
+    Lzma2Resets resets = lzma_->resets();
     report.resets.dictionary += resets.dictionary;
     report.resets.state += resets.state;
     report.resets.longest_run =
@@ -185,7 +213,9 @@ class MeteredCoder {
   std::vector<CheckpointMeter> meters_;
   // The streams that it reads, with the number of its reader of each.
   std::vector<std::pair<const SharedStream *, size_t>> reads_;
-  std::unique_ptr<LzmaSource> source_;
+  std::unique_ptr<ByteSource> source_;
+  // The same, if it is of LZMA.
+  const LzmaSource *absl_nullable lzma_ = nullptr;
   bool done_ = false;
 };
 
@@ -202,10 +232,9 @@ absl::StatusOr<uint64_t> MemoryNeeded(const Block &block, size_t spacings,
   memory += kSmallThings;
   if (spacings == 0) return memory;
   for (const Coder &coder : block.coders) {
-    if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
-      ASSIGN_OR_RETURN(uint64_t dictionary,
-                       LzmaDictionarySize(*format, coder.props));
-      memory += MeteredCoder::Memory(std::min(dictionary, coder.unpacked_size),
+    ASSIGN_OR_RETURN(std::optional<uint64_t> window, WindowOf(coder));
+    if (window.has_value()) {
+      memory += MeteredCoder::Memory(std::min(*window, coder.unpacked_size),
                                      spacings, compress);
     }
   }
@@ -248,11 +277,13 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
                         .spacings = {},
                         .members = {},
                         .more_members = {},
+                        .zlib = {},
                         .packed_hashes = {}};
   ASSIGN_OR_RETURN(report.decoder_memory, DecoderMemory(block));
   uint64_t size = block.unpacked_size();
   if (absl::c_any_of(block.coders, [](const Coder &coder) {
-        return LzmaFormatOf(coder).has_value();
+        return LzmaFormatOf(coder).has_value() ||
+               DeflateFormatOf(coder).has_value();
       })) {
     for (uint64_t spacing : options.spacings) {
       if (size > spacing) {
@@ -279,14 +310,22 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
   std::vector<std::unique_ptr<MeteredCoder>> metered;
   if (!report.spacings.empty()) {
     for (const Coder &coder : block.coders) {
-      if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
+      ASSIGN_OR_RETURN(std::optional<uint64_t> window, WindowOf(coder));
+      if (window.has_value()) {
         ASSIGN_OR_RETURN(
             std::unique_ptr<MeteredCoder> one,
-            MeteredCoder::Create(block, coder, *format, report.spacings,
+            MeteredCoder::Create(block, coder, *window, report.spacings,
                                  compress, packed));
         metered.push_back(std::move(one));
       }
     }
+  }
+
+  std::unique_ptr<ZlibMatcher> matcher;
+  if (block.coders.size() == 1 && block.coders[0].method == Method::kDeflate) {
+    ASSIGN_OR_RETURN(matcher, ZlibMatcher::Create(
+                                  packed.NewReader(block.coders[0].inputs[0]),
+                                  kMostRecompressed));
   }
 
   // The meters go on whenever the file has been read further for the decoder,
@@ -295,7 +334,9 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
   MemberScanner scanner(
       block.members, options.spool,
       options.allowance == nullptr ? own_allowance : *options.allowance);
-  std::vector<uint8_t> buffer(kStep);
+  // One byte more than a short block has, so that the end is seen at once.
+  std::vector<uint8_t> buffer(
+      static_cast<size_t>(std::min<uint64_t>(kStep - 1, size) + 1));
   std::vector<absl::Duration> time_up_to = {absl::ZeroDuration()};
   uint64_t unpacked = 0;
   bool decoded = false;
@@ -307,7 +348,8 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
       return decoded ? !coder->done() : coder->IsBehind();
     });
     if (next != metered.end()) {
-      RETURN_IF_ERROR((*next)->Read(std::span(buffer).first(kMeteredStep)));
+      RETURN_IF_ERROR((*next)->Read(
+          std::span(buffer).first(std::min(buffer.size(), kMeteredStep))));
     } else if (!decoded) {
       ASSIGN_OR_RETURN(Clocks begin, ReadClocks());
       ASSIGN_OR_RETURN(size_t count, ReadUpTo(*decoder, buffer));
@@ -315,15 +357,22 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
       report.decode_cpu += end.cpu - begin.cpu;
       report.decode_wall += end.wall - begin.wall;
       unpacked += count;
+      if (unpacked > size) return CheckSize(unpacked, size);
       if (count > 0) time_up_to.push_back(report.decode_cpu);
       decoded = count < buffer.size();
       RETURN_IF_ERROR(scanner.Update(std::span(buffer).first(count)));
+      if (matcher != nullptr) {
+        RETURN_IF_ERROR(matcher->Update(std::span(buffer).first(count)));
+      }
     } else {
       break;
     }
     packed.UpdateHashes();
   }
   RETURN_IF_ERROR(CheckSize(unpacked, size));
+  if (matcher != nullptr) {
+    ASSIGN_OR_RETURN(report.zlib, matcher->Finish());
+  }
 
   for (const std::unique_ptr<MeteredCoder> &coder : metered) {
     coder->AddTo(report);
@@ -341,6 +390,7 @@ absl::StatusOr<BlockReport> MeasureBlock(const bedrock::FileDescriptor &file,
   report.checked_bytes = scanner.checked_bytes();
   // The readers go first: what they left unread is then not kept.
   metered.clear();
+  matcher.reset();
   decoder.reset();
   ASSIGN_OR_RETURN(report.packed_hashes, packed.HashWhole());
   return report;

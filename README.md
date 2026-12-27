@@ -4,24 +4,25 @@ refold stores data in one encoding and presents it, byte for byte, in any other
 that it can derive. [DESIGN.md](DESIGN.md) says what it is to be. What exists so
 far is `measure_7z`, the tool of its first milestone.
 
-## Measuring 7z archives
+## Measuring archives
 
 `measure_7z` answers whether an index into a long 7z block is small enough to
 be worth keeping ([the design](DESIGN.md), "Sparse checkpoints for long
-streams"), and what else a collection of archives holds. For each block of each
-archive it
+streams"), and what else a collection of 7z and zip archives holds. Each member
+of a zip archive counts as a block. For each block of each archive it
 
 - decodes the whole block, checks it against the CRC-32s in the archive, and
   takes the time and the decoder's memory;
-- counts what checkpoints at each spacing would store in its LZMA and LZMA2
-  streams;
+- counts what checkpoints at each spacing would store in its LZMA, LZMA2 and
+  Deflate streams;
+- finds the settings with which zlib makes a Deflate stream again, bit for bit;
 - hashes each member, recognises its type by its content, and does all of this
-  again for a member that is itself a 7z archive;
+  again for a member that is itself a 7z or zip archive;
 - counts the sectors of a member that is a raw image of a CD, and how many can
   be made again from their user data.
 
 It reads the packed bytes once. Only an archive's headers, a small part of it,
-are read twice.
+are read twice, and the packed bytes of a zip member that is damaged.
 
 It opens archives read-only and writes nothing but its records, and copies of
 archives inside archives, which have no names and are gone when it ends. It
@@ -37,7 +38,7 @@ nice -n 19 ionice -c3 bazel-bin/refold/measure_7z \
 
 `paths` has archives and directories, each ended by a NUL byte, as `find
 -print0` writes them. They can also be arguments. A directory is searched for
-names that end in `.7z`. The other options:
+names that end in `.7z` or `.zip`. The other options:
 
 | option | default | |
 |---|---|---|
@@ -77,20 +78,30 @@ it. Each line is a JSON object:
 - One with a `failure` says why a path could not be opened or searched, or is
   null when it could be again.
 
+The record of a zip archive has a `mark` that says whether it has TorrentZip's,
+and whether the directory still matches it. Its members are taken in the order
+in which they lie in the file, in groups of up to 1,000 members or 256 MiB, and
+a `block` line has such a group: its `streams` are the records of the members
+that are not empty, each like that of a block, with a `zip` for what the
+headers say of it. In the record of a Deflate stream, `zlib` lists the
+`settings` that make the stream, and has the `longest_prefix` that any of them
+makes. If more than the first 64 MiB of the output would have to be compared,
+`complete` is false.
+
 Those of blocks and archives begin with the archive's `path` (with what is not printable
 ASCII escaped), `size` and `modified_ns`. What was not measured has a `reason`
 and a `detail`. The record of a block has its coders and their settings, the
 times, a `spacings` list and a `members` list. A member has no name, only its
-size, CRC-32, BLAKE3 hash, type and, if it is a 7z archive, an `archive` with
+size, CRC-32, BLAKE3 hash, type and, if it is a 7z or zip archive, an `archive` with
 that archive's record and, in `block_records`, those of its blocks. An image of
 a CD has a `cd_image` with the counts of
 [cd_image_scanner.h](refold/cd_image_scanner.h). After the first 100,000
 members of a block, with those of the archives inside it, only these two kinds
 are listed, and `more_members` counts the others by type and by the number of
 bits in their size. After 20,000 of the two kinds, `unopened_members` counts
-those that were not looked into. After 20,000 blocks of archives inside,
-`unmeasured_blocks` counts an archive's others. The summary has both under "Not
-measured".
+those that were not looked into. After 20,000 blocks of archives inside, or 256
+GiB of what they unpack to, `unmeasured_blocks` counts an archive's others. The
+summary has both under "Not measured".
 
 An archive's `content_id` depends on every byte of the file, so that two copies
 have the same one. It is the BLAKE3 of the BLAKE3 hashes of its packed streams
@@ -108,6 +119,10 @@ zstd if the memory limit is too small for that. The list of an archive's files
 and the records of a block's members are not counted against the limit: 150,000
 small files took 200 MiB.
 
+A zip archive with one member of 668 MiB, packed at zlib's level 9, took 11 s, 2
+s of it for the plain decode, and 13 MiB of memory. One with 20,000 small
+members took 5 s: each is compressed again with 18 settings of zlib.
+
 ### What the numbers leave out
 
 - The index is counted before any compression, and with zstd at its default
@@ -120,8 +135,11 @@ small files took 200 MiB.
   as it saves no more than the state, about 16 KiB.
 - For BCJ2, the spacing is measured in each of its LZMA streams' own output,
   not in the block's.
-- Methods other than Copy, LZMA, LZMA2, PPMd, Delta, BCJ2 and the branch
-  filters are counted as not measured, and so are encrypted archives,
+- A checkpoint in a Deflate stream may stand anywhere in a block of it. Its
+  state is 24 bytes: decoding from it begins with the header of that block,
+  which is read again from the archive.
+- Methods other than Copy, Deflate, Deflate64, LZMA, LZMA2, PPMd (in 7z), Delta,
+  BCJ2 and the branch filters are counted as not measured, and so are encrypted archives,
   multi-volume archives and blocks of more than four coders.
 - An image of a CD that begins with audio and has subchannel data in the same
   file is not recognised. Members that may be one, by name and size, are counted

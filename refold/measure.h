@@ -6,6 +6,7 @@
 #define REFOLD_MEASURE_H_
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 #include "refold/lzma_source.h"
 #include "refold/member_scanner.h"
 #include "refold/memory_budget.h"
+#include "refold/zlib_matcher.h"
 
 namespace refold {
 
@@ -53,6 +55,9 @@ struct BlockReport {
   std::vector<MemberCount> more_members;
   // Archives and CD images among those that were too many to look into.
   uint64_t unopened_members = 0;
+  // How zlib makes the block again, if it is one Deflate stream and nothing
+  // else.
+  std::optional<ZlibMatch> zlib;
   // The BLAKE3 of each packed stream, in the order of Block::inputs.
   std::vector<std::string> packed_hashes;
 };

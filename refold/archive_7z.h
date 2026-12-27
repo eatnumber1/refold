@@ -31,9 +31,9 @@ enum class Method : uint32_t {
   kArmThumb = 0x3030701,
   kSparc = 0x3030805,
   kPpmd = 0x30401,
-  // Known by name only: nothing here decodes them.
   kDeflate = 0x40108,
   kDeflate64 = 0x40109,
+  // Known by name only: nothing here decodes them.
   kBzip2 = 0x40202,
   kAes = 0x6F10701,
 };

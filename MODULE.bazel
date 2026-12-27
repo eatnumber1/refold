@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+module(name = "refold")
+
+bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "rules_cc", version = "0.2.25")
+
+# bedrock: system calls, Status helpers and escaping. It still lives in the
+# dircachefs repository. Every label here says @bedrock//bedrock:TARGET, so
+# when bedrock has a repository of its own only this pin and the toolchain
+# below change (README.md, "The bedrock pin").
+bazel_dep(name = "dircachefs", repo_name = "bedrock")
+archive_override(
+    module_name = "dircachefs",
+    sha256 = "31eab659d0adf5b3806255ef1d9f864f60043a1302f77ce265e0b08798cf9294",
+    strip_prefix = "dircachefs-6504d4e9cdd01929405743aef15e549bf70097d6",
+    urls = ["https://github.com/eatnumber1/dircachefs/archive/6504d4e9cdd01929405743aef15e549bf70097d6.tar.gz"],
+)
+
+# The pinned clang and libc++ that dircachefs builds bedrock with.
+llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
+use_repo(llvm, "llvm_toolchain")
+
+register_toolchains("@llvm_toolchain//:all")
+
+http_archive = use_repo_rule(
+    "@bazel_tools//tools/build_defs/repo:http.bzl",
+    "http_archive",
+)
+
+# The LZMA SDK's C decoders and 7z container parser, from 7-Zip's source
+# release (third_party/lzma_sdk/README.md).
+http_archive(
+    name = "lzma_sdk",
+    build_file = "//third_party/lzma_sdk:BUILD.lzma_sdk",
+    sha256 = "9cbde5099c6deb73691b0579063da5827522ccbbcba3f0020fd04e8c8c16c0d4",
+    urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-src.tar.xz"],
+)
+
+# 7-Zip's own program, which makes the archives that the tests read
+# (third_party/7zip/README.md). Nothing links it.
+http_archive(
+    name = "7zip",
+    build_file = "//third_party/7zip:BUILD.7zip",
+    sha256 = "dc99eff5008f1ab79bd7084c68513701547a808a89502bf4133683535ab3c695",
+    urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-linux-x64.tar.xz"],
+)

@@ -444,6 +444,10 @@ cc_library(
     name = "rar3_files",
     srcs = ["rar3_files.cc"],
     hdrs = ["rar3_files.h"],
+    visibility = [
+        "//refold:__pkg__",
+        "//refold/testonly/rar:__pkg__",
+    ],
     deps = [
         ":rar3_encoder",
         "@absl//absl/strings",

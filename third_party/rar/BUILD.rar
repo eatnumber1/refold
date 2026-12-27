@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Both versions are statically linked: they need nothing of the host.
+filegroup(
+    name = "rar",
+    testonly = True,
+    srcs = ["usr/bin/rar"],
+    visibility = ["//visibility:public"],
+)

@@ -22,6 +22,15 @@
  
  	/* After skipping, try parsing another block automatically. */
  	return ARCHIVE_RETRY;
+@@ -2989,7 +2991,7 @@
+ 	 * allow only DELTA, E8/E9 and ARM filters here, because rest of
+ 	 * filters are not used in RARv5. */
+ 
+-	if(block_length < 4 ||
++	if(block_length < 1 ||
+ 	    block_length > 0x400000 ||
+ 	    filter_type > FILTER_ARM ||
+ 	    !is_valid_filter_block_start(rar, block_start))
 @@ -3303,8 +3305,7 @@
  /* Binary search for the RARv5 signature. */
  static int scan_for_signature(struct archive_read* a) {

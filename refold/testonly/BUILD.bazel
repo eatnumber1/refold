@@ -410,7 +410,6 @@ cc_library(
         "//refold:sdk",
         "@absl//absl/log:check",
         "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
@@ -493,6 +492,32 @@ cc_library(
     srcs = ["real_tar.cc"],
     hdrs = ["real_tar.h"],
     data = [":tar_programs"],
+    deps = [
+        ":test_archives",
+        "@absl//absl/log:absl_check",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
+program_directory(
+    name = "zip_programs",
+    programs = {
+        "@7zip//:7zzs_bin": "7zz",
+        "@info_zip//:zip": "zip",
+        "@trrntzip//:trrntzip": "trrntzip",
+    },
+)
+
+cc_library(
+    name = "real_zip",
+    srcs = ["real_zip.cc"],
+    hdrs = ["real_zip.h"],
+    data = [":zip_programs"],
     deps = [
         ":test_archives",
         "@absl//absl/log:absl_check",

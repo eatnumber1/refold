@@ -23,6 +23,7 @@
 #include "refold/memory_budget.h"
 #include "refold/survey.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 
 namespace refold {
@@ -84,13 +85,11 @@ absl::StatusOr<std::string> TestFile(std::string_view name) {
 
 TEST(SurveyZipTest, DescribesAnArchiveAndItsMembers) {
   ASSERT_OK_AND_ASSIGN(std::string text, TestFile("text.txt"));
-  FakeZip zip = {.members = {{.name = "directory/"},
-                             {.name = "text.txt", .contents = text, .level = 9},
-                             {.name = "silence.bin",
-                              .contents = std::string(3 * 2352, '\0'),
-                              .level = {}}},
-                 .torrentzip = true};
-  std::string bytes = zip.Bytes();
+  std::vector<ZippedFile> members = {
+      {.name = "directory/"},
+      {.name = "text.txt", .contents = text},
+      {.name = "silence.bin", .contents = std::string(3 * 2352, '\0')}};
+  std::string bytes = Zip(members, ZipProgram::kTorrentZip);
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(bytes));
   const Json &archive = surveyed.archive;
   EXPECT_EQ(archive["format"], "zip");
@@ -105,7 +104,8 @@ TEST(SurveyZipTest, DescribesAnArchiveAndItsMembers) {
   const Json &group = surveyed.blocks[0];
   EXPECT_EQ(group["empty_streams"], 1);
   ASSERT_THAT(group["streams"], SizeIs(2));
-  const Json &one = group["streams"][0];
+  // It sorts them by name.
+  const Json &one = group["streams"][1];
   EXPECT_EQ(one["method"], "Deflate");
   EXPECT_EQ(one["unpacked"], 600'000);
   EXPECT_EQ(one["checked"], 600'000);
@@ -117,13 +117,12 @@ TEST(SurveyZipTest, DescribesAnArchiveAndItsMembers) {
   EXPECT_EQ(one["zlib"]["longest_prefix"], one["packed"]);
   EXPECT_THAT(one["zlib"]["settings"],
               ::testing::Contains(Json({{"level", 9}, {"memory", 8}})));
-  const Json &two = group["streams"][1];
-  EXPECT_FALSE(two.contains("zlib"));
+  const Json &two = group["streams"][0];
   EXPECT_EQ(two["members"][0]["cd_image"]["silent_sectors"], 3);
   // All but the packed streams.
   EXPECT_EQ(archive["header_bytes"],
             bytes.size() - one["packed"].get<uint64_t>() -
-                two["packed"].get<uint64_t>() - ZlibDeflate("", 6).size());
+                two["packed"].get<uint64_t>() - ZlibDeflate("", 9).size());
 }
 
 TEST(SurveyZipTest, MeasuresTheOtherMethods) {
@@ -148,6 +147,7 @@ TEST(SurveyZipTest, SaysWhyAMemberWasNotMeasured) {
   EXPECT_EQ(bzip2.blocks[0]["streams"][0]["reason"], "unsupported");
   EXPECT_EQ(bzip2.blocks[0]["streams"][0]["method"], "BZip2");
 
+  // Made here, because no program writes these faults.
   FakeZip zip = {
       .members = {{.name = "a", .contents = "aaaa", .crc32 = 1},
                   {.name = "b", .contents = "bbbb"},
@@ -168,8 +168,9 @@ TEST(SurveyZipTest, SaysWhyAMemberWasNotMeasured) {
 }
 
 TEST(SurveyZipTest, KnowsAZipThatIsCutFromAnotherFile) {
-  FakeZip zip = {.members = {{.name = "a", .contents = std::string(99, 'a')}}};
-  std::string bytes = zip.Bytes();
+  std::vector<ZippedFile> members = {
+      {.name = "a", .contents = std::string(99, 'a')}};
+  std::string bytes = Zip(members, ZipProgram::kInfoZip);
   ASSERT_OK_AND_ASSIGN(Surveyed cut,
                        SurveyBytes(std::string_view(bytes).substr(0, 40)));
   EXPECT_EQ(cut.archive["reason"], "cut or multi-volume");
@@ -180,10 +181,11 @@ TEST(SurveyZipTest, KnowsAZipThatIsCutFromAnotherFile) {
 
 // Every byte of the file, of a member or not, counts.
 TEST(SurveyZipTest, TheContentIdDependsOnEveryByte) {
-  FakeZip zip = {.members = {{.name = "a", .contents = "aaaa", .level = {}},
-                             {.name = "b", .contents = "", .descriptor = true}},
-                 .comment = "x"};
-  std::string bytes = absl::StrCat("front", zip.Bytes());
+  // With what can stand behind a member, and a comment.
+  std::vector<ZippedFile> members = {{.name = "a", .contents = "aaaa"},
+                                     {.name = "b"}};
+  std::string bytes = absl::StrCat(
+      "front", Zip(members, ZipProgram::kInfoZip, {"-fd", "-z"}, "x\n"));
   ASSERT_OK_AND_ASSIGN(Surveyed whole, SurveyBytes(bytes));
   ASSERT_OK_AND_ASSIGN(Surveyed again, SurveyBytes(bytes));
   EXPECT_EQ(whole.archive["content_id"], again.archive["content_id"]);
@@ -202,12 +204,14 @@ TEST(SurveyZipTest, TheContentIdDependsOnEveryByte) {
 
 TEST(SurveyZipTest, GoesIntoZipArchivesInsideArchives) {
   ASSERT_OK_AND_ASSIGN(std::string separate, TestFile("separate.7z"));
-  FakeZip inner = {.members = {{.name = "a", .contents = "aaaa"},
-                               {.name = "b.7z", .contents = separate}}};
-  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(outer.Bytes()));
+  std::vector<ZippedFile> inner = {{.name = "a", .contents = "aaaa"},
+                                   {.name = "b.7z", .contents = separate}};
+  std::string inner_zip = Zip(inner, ZipProgram::kInfoZip);
+  std::vector<ZippedFile> outer = {{.name = "c", .contents = inner_zip}};
+  std::string outer_zip = Zip(outer, ZipProgram::k7Zip);
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(outer_zip));
   const Json &zip = surveyed.blocks[0]["streams"][0]["members"][0]["archive"];
-  ASSERT_OK_AND_ASSIGN(Surveyed alone, SurveyBytes(inner.Bytes()));
+  ASSERT_OK_AND_ASSIGN(Surveyed alone, SurveyBytes(inner_zip));
   EXPECT_EQ(zip["content_id"], alone.archive["content_id"]);
   const Json &in_zip = zip["block_records"][0]["streams"][1]["members"][0];
   ASSERT_OK_AND_ASSIGN(Surveyed separately, SurveyFile("separate.7z"));
@@ -215,7 +219,7 @@ TEST(SurveyZipTest, GoesIntoZipArchivesInsideArchives) {
 
   // The members of a zip inside count as its blocks.
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+                       OpenBytes(outer_zip, ::testing::TempDir()));
   ASSERT_OK_AND_ASSIGN(surveyed,
                        Survey(file, {}, uint64_t{1} << 30,
                               {.listed = 9, .opened = 9, .blocks = 1}));
@@ -226,16 +230,17 @@ TEST(SurveyZipTest, GoesIntoZipArchivesInsideArchives) {
 }
 
 TEST(SurveyZipTest, CountsEachMemberInsideThatItPassesOver) {
-  FakeZip inner;
+  std::vector<ZippedFile> inner;
   for (int i = 0; i < 3000; ++i) {
     // Each second one is empty, which takes no block but 64 KiB.
-    inner.members.push_back({.name = absl::StrCat(i),
-                             .contents = i % 2 == 0 ? "" : "a",
-                             .level = {}});
+    inner.push_back(
+        {.name = absl::StrCat(i), .contents = i % 2 == 0 ? "" : "a"});
   }
-  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  std::vector<ZippedFile> outer = {
+      {.name = "c", .contents = Zip(inner, ZipProgram::kInfoZip)}};
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(outer, ZipProgram::kInfoZip), ::testing::TempDir()));
   auto count = [&](MemberAllowance limits)
       -> absl::StatusOr<std::pair<size_t, uint64_t>> {
     ASSIGN_OR_RETURN(Surveyed surveyed,
@@ -252,16 +257,18 @@ TEST(SurveyZipTest, CountsEachMemberInsideThatItPassesOver) {
   EXPECT_THAT(count({.bytes = 20}), IsOkAndHolds(Pair(20, 2980)));
 }
 
-// Each leaves the record of a failure, which has to be kept.
+// Each leaves the record of a failure, which has to be kept. Made here, because
+// no program puts all members in one place.
 TEST(SurveyZipTest, MembersThatOnlySeemEmptyTakeBlocks) {
   FakeZip inner;
   for (int i = 0; i < 100; ++i) {
     inner.members.push_back(
         {.name = absl::StrCat(i), .level = {}, .offset = 0});
   }
-  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  std::vector<ZippedFile> outer = {{.name = "c", .contents = inner.Bytes()}};
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(outer, ZipProgram::kInfoZip), ::testing::TempDir()));
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
                        Survey(file, {}, uint64_t{1} << 30, {.blocks = 10}));
   const Json &group =
@@ -274,13 +281,13 @@ TEST(SurveyZipTest, MembersThatOnlySeemEmptyTakeBlocks) {
 }
 
 TEST(SurveyZipTest, EachEmptyMemberInsideTakesBytes) {
-  FakeZip inner;
-  for (int i = 0; i < 100; ++i) {
-    inner.members.push_back({.name = absl::StrCat(i), .level = {}});
-  }
-  FakeZip outer = {.members = {{.name = "c", .contents = inner.Bytes()}}};
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  std::vector<ZippedFile> inner;
+  for (int i = 0; i < 100; ++i) inner.push_back({.name = absl::StrCat(i)});
+  std::vector<ZippedFile> outer = {
+      {.name = "c", .contents = Zip(inner, ZipProgram::kInfoZip)}};
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(outer, ZipProgram::kInfoZip), ::testing::TempDir()));
   ASSERT_OK_AND_ASSIGN(
       Surveyed surveyed,
       Survey(file, {}, uint64_t{1} << 30, {.bytes = uint64_t{10} << 16}));
@@ -293,9 +300,10 @@ TEST(SurveyZipTest, EachEmptyMemberInsideTakesBytes) {
 
 TEST(SurveyZipTest, TheBlocksOfA7zInsideTakeTheirBytes) {
   ASSERT_OK_AND_ASSIGN(std::string separate, TestFile("separate.7z"));
-  FakeZip outer = {.members = {{.name = "b", .contents = separate}}};
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(outer.Bytes(), ::testing::TempDir()));
+  std::vector<ZippedFile> outer = {{.name = "b", .contents = separate}};
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(outer, ZipProgram::kInfoZip), ::testing::TempDir()));
   // Its blocks are of 100,000 and 600,000 bytes.
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
                        Survey(file, {}, uint64_t{1} << 30, {.bytes = 100'000}));
@@ -307,12 +315,13 @@ TEST(SurveyZipTest, TheBlocksOfA7zInsideTakeTheirBytes) {
 }
 
 TEST(SurveyZipTest, StopsWhileAMemberIsOnlyHashed) {
-  FakeZip zip = {.members = {{.name = "a",
-                              .contents = std::string(size_t{200} << 20, 'a'),
-                              .level = {},
-                              .method = 99}}};
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(zip.Bytes(), ::testing::TempDir()));
+  // What is encrypted is only hashed.
+  std::vector<ZippedFile> members = {
+      {.name = "a", .contents = std::string(size_t{200} << 20, 'a')}};
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(members, ZipProgram::k7Zip, {"-mm=Copy", "-psecret"}),
+                ::testing::TempDir()));
   MemoryBudget memory(uint64_t{1} << 30);
   bedrock::TerminationFlag stop;
   MeasureOptions options = {.spacings = {100'000},
@@ -333,8 +342,8 @@ TEST(SurveyZipTest, StopsWhileAMemberIsOnlyHashed) {
 }
 
 TEST(SurveyZipTest, AMemberThatSaysItIsEmptyIsChecked) {
-  FakeZip zip = {.members = {{.name = "a", .contents = "aaaaaaaa"}}};
-  std::string bytes = zip.Bytes();
+  std::vector<ZippedFile> members = {{.name = "a", .contents = "aaaaaaaa"}};
+  std::string bytes = Zip(members, ZipProgram::kInfoZip);
   // Its unpacked size in the directory.
   bytes[bytes.find("PK\x01\x02") + 24] = 0;
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(bytes));
@@ -349,9 +358,10 @@ TEST(SurveyZipTest, StopsAmongMembersThatItDoesNotMeasure) {
                             .spool = {.directory = "/", .limit = 0},
                             .memory = &memory,
                             .stop = &stop};
-  FakeZip empty = {.members = {{.name = "a", .level = {}}}};
+  std::vector<ZippedFile> empty = {{.name = "a"}};
   // The flag is set, and there is nothing but headers to read.
-  for (const std::string &bytes : {empty.Bytes(), FakeZip().Bytes()}) {
+  for (const std::string &bytes :
+       {Zip(empty, ZipProgram::kInfoZip), Zip({}, ZipProgram::k7Zip)}) {
     ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
                          OpenBytes(bytes, ::testing::TempDir()));
     EXPECT_THAT(
@@ -366,12 +376,13 @@ TEST(SurveyZipTest, StopsAmongMembersThatItDoesNotMeasure) {
 }
 
 TEST(SurveyZipTest, GoesOnFromTheGroupsOfAnEarlierRun) {
-  FakeZip zip;
+  std::vector<ZippedFile> members;
   for (int i = 0; i < 2500; ++i) {
-    zip.members.push_back({.name = absl::StrCat(i), .contents = "a"});
+    members.push_back({.name = absl::StrCat(i), .contents = "a"});
   }
-  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
-                       OpenBytes(zip.Bytes(), ::testing::TempDir()));
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      OpenBytes(Zip(members, ZipProgram::kInfoZip), ::testing::TempDir()));
   ASSERT_OK_AND_ASSIGN(Surveyed whole, Survey(file));
   ASSERT_THAT(whole.blocks, SizeIs(3));
   EXPECT_THAT(whole.blocks[0]["streams"], SizeIs(1000));
@@ -385,12 +396,15 @@ TEST(SurveyZipTest, GoesOnFromTheGroupsOfAnEarlierRun) {
 
 TEST(SurveyZipTest, ALargeMemberIsAGroupOfItsOwn) {
   std::string large(size_t{130} << 20, 'a');
-  FakeZip zip = {.members = {{.name = "a", .contents = large, .level = {}},
-                             {.name = "b", .contents = large, .level = {}},
-                             {.name = "c", .contents = "c"}}};
-  ASSERT_OK_AND_ASSIGN(Surveyed surveyed, SurveyBytes(zip.Bytes()));
+  std::vector<ZippedFile> members = {{.name = "a", .contents = large},
+                                     {.name = "b", .contents = large},
+                                     {.name = "c", .contents = "c"}};
+  ASSERT_OK_AND_ASSIGN(Surveyed surveyed,
+                       SurveyBytes(Zip(members, ZipProgram::kInfoZip, {"-0"})));
   ASSERT_THAT(surveyed.blocks, SizeIs(2));
   EXPECT_THAT(surveyed.blocks[1]["streams"], SizeIs(2));
+  EXPECT_EQ(surveyed.blocks[0]["streams"][0]["method"], "Copy");
+  EXPECT_FALSE(surveyed.blocks[0]["streams"][0].contains("zlib"));
 }
 
 }  // namespace

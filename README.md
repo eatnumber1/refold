@@ -300,7 +300,9 @@ form of its own, and the sheet as it is. It also stores a zip archive: what its
 members unpack to, each in the best form for what it is, and a small record of
 what the zip's packer chose, from which the same archive is made again. A rar
 archive is stored in the same way, in one file or in volumes, if RAR 3 or 4 packed
-it: what RAR 5 packed stays packed. A disc or an archive inside an archive is stored
+it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264 slices
+are stored in about 5% less and all else as it is: `refold/video_pack.h` finds them,
+and `refold/h264_pack.h` stores them. A disc, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
 files themselves stay where they are.
 
@@ -331,7 +333,7 @@ all of it back, and says every difference from what was recorded
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip archive, a rar archive or a GameCube disc. For a rar in volumes name one of
+`recompress` gets has to be a zip archive, a rar archive, a GameCube disc or a video with H.264. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out

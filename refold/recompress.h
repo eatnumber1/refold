@@ -95,21 +95,24 @@ struct StoredContainer {
   ContainerFacts facts;
 };
 
-// Stores the zip archive or the GameCube disc at `path`.
+// Stores the zip archive, the GameCube disc or the video at `path`.
 //
 // Of an archive: what its members unpack to, each in the
 // best form for what it is, and what it takes to make the same archive of that.
-// CD images, GameCube discs and archives inside it are stored as they are
-// outside of one.
+// CD images, GameCube discs, videos and archives inside it are stored as they
+// are outside of one.
 // Of a damaged archive, what cannot be unpacked is kept as it is.
 //
 // Of a disc, as an image or as a GCZ: see gamecube_plan.h. One that no plan can
 // be made for is stored as it is.
 //
+// Of a video, its H.264 slices are stored in less than they take, and all else
+// as it is.
+//
 // The store proves that the file comes back byte for byte before it takes any
 // recipe, and a dry run compares the same; the file itself stays where it is.
 //
-// kInvalidArgument for what is neither.
+// kInvalidArgument for what is none of them.
 absl::StatusOr<StoredContainer> RecompressContainer(
     Store &store, const std::string &path, const RecompressOptions &options);
 

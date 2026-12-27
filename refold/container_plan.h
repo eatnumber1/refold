@@ -15,6 +15,7 @@
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/scratch.h"
+#include "refold/video_plan.h"
 #include "refold/zip_plan.h"
 
 namespace refold {
@@ -24,6 +25,7 @@ struct ContainerFacts {
   ZipFacts zips;
   RarFacts rars;
   GameCubeFacts gamecube;
+  VideoFacts videos;
 };
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes

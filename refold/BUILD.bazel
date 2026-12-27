@@ -267,6 +267,7 @@ cc_library(
         ":object_plan",
         ":rar_plan",
         ":scratch",
+        ":video_plan",
         ":zip_plan",
         "//refold/core:bytes",
         "@absl//absl/status:statusor",
@@ -592,6 +593,23 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "video_plan",
+    srcs = ["video_plan.cc"],
+    hdrs = ["video_plan.h"],
+    deps = [
+        ":h264_pack",
+        ":object_plan",
+        ":scratch",
+        ":video_pack",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -1132,6 +1150,7 @@ cc_library(
         ":disc_functions",
         ":gamecube_disc",
         ":gcz",
+        ":h264_pack",
         ":isolated",
         ":rar3_pack",
         ":store",
@@ -2375,6 +2394,7 @@ cc_test(
         "//refold/testonly:discs",
         "//refold/testonly:gamecube_discs",
         "//refold/testonly:members",
+        "//refold/testonly:high.mkv",
         "//refold/testonly/rar:old_names",
     ],
     deps = [
@@ -2668,6 +2688,30 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "recompress_video_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["recompress_video_test.cc"],
+    deps = [
+        ":functions",
+        ":recompress",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:real_zip",
+        "//refold/testonly:test_archives",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

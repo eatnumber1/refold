@@ -14,6 +14,7 @@
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/scratch.h"
+#include "refold/video_plan.h"
 #include "refold/zip_plan.h"
 
 namespace refold {
@@ -39,7 +40,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> disc,
                    PlanGameCube(content.bytes, scratch, facts.gamecube));
   if (disc.has_value()) return disc;
-  return PlanZip(content.bytes, scratch, plan_inner, facts.zips);
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> zip,
+                   PlanZip(content.bytes, scratch, plan_inner, facts.zips));
+  if (zip.has_value()) return zip;
+  return PlanVideo(content.bytes, scratch, facts.videos);
 }
 
 }  // namespace

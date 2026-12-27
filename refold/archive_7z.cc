@@ -120,9 +120,11 @@ std::vector<Member> MembersOf(const CSzArEx &archive, UInt32 folder) {
   for (size_t i = first_file[folder]; i < first_file[folder + 1]; ++i) {
     // An empty file or a directory stands between the files of a block.
     if (folder_of[i] != folder) continue;
+    std::u16string name = NameOf(archive, i);
     Member member = {.size = positions[i + 1] - positions[i],
                      .crc32 = {},
-                     .name_end = NameEnd(NameOf(archive, i))};
+                     .name_end = NameEnd(name),
+                     .volume_set = VolumeSet(name)};
     if (!has_crc.empty() && (has_crc[i / 8] & (0x80U >> (i % 8))) != 0) {
       member.crc32 = crcs[i];
     }

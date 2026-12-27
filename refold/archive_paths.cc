@@ -36,7 +36,9 @@ std::string Joined(std::string_view directory, std::string_view name) {
 
 bool IsArchiveName(std::string_view name) {
   return absl::EndsWithIgnoreCase(name, ".7z") ||
-         absl::EndsWithIgnoreCase(name, ".zip");
+         absl::EndsWithIgnoreCase(name, ".zip") ||
+         absl::EndsWithIgnoreCase(name, ".rar") ||
+         absl::EndsWithIgnoreCase(name, ".tar");
 }
 
 // Adds the archives directly in `directory` to `found` and its directories to

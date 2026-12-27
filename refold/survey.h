@@ -6,8 +6,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -40,6 +42,10 @@ struct SurveyCallbacks {
 absl::StatusOr<Json> SurveyArchive(const bedrock::FileDescriptor &file,
                                    const MeasureOptions &options,
                                    SurveyCallbacks callbacks);
+// That of an archive in several volumes, which are at least one.
+absl::StatusOr<Json> SurveyVolumes(
+    std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes,
+    const MeasureOptions &options, SurveyCallbacks callbacks);
 
 // A field for each count.
 Json CdImageJson(const CdImageCounts &counts);

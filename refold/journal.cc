@@ -144,10 +144,12 @@ void Journal::Learn(const Json &line, Line place) {
   }
   if (auto archive = line.find("archive"); archive != line.end()) {
     entry.archive = place;
-    // The reason was the word of versions that knew no other format.
+    // The reasons were the words of versions that knew fewer formats.
     auto reason = archive->find("reason");
-    entry.retry = Has(*archive, "retry") ||
-                  (reason != archive->end() && *reason == "not 7z");
+    entry.retry =
+        Has(*archive, "retry") ||
+        (reason != archive->end() &&
+         (*reason == "not 7z" || *reason == "not a 7z or zip archive"));
     entry.failure = Line();
   } else {
     entry.blocks[NumberIn(line, "block")] = place;

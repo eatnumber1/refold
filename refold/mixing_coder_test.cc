@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -16,6 +17,8 @@
 namespace refold {
 namespace {
 
+using ::testing::Eq;
+using ::testing::Gt;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
@@ -107,6 +110,57 @@ TEST(MixingCoderTest, ReadsWhatNeverChangesAndThenDoes) {
   }
 }
 
+TEST(MixingCoderTest, RowsDoNotOverlap) {
+  MixingCoder coder;
+  std::mt19937 random(1);
+  std::set<uint32_t> rows;
+  for (int i = 0; i < 10'000; ++i) {
+    uint32_t kind = static_cast<uint32_t>(random() % MixingCoder::kKinds);
+    uint32_t place = static_cast<uint32_t>(random() % 12);
+    auto context = static_cast<uint32_t>(random());
+    uint32_t row = coder.Row(kind, place, context);
+    ASSERT_THAT(row % MixingCoder::kRow, Eq(0U));
+    ASSERT_THAT(coder.Row(kind, place, context), Eq(row));
+    rows.insert(row);
+  }
+  // Few of them share one: there are 262,144.
+  EXPECT_THAT(rows, SizeIs(Gt(9'500U)));
+}
+
+TEST(MixingCoderTest, ReadsBitsWithCellsOfTheirOwn) {
+  constexpr int kBits = 50'000;
+  // Some cells are beyond those that there are, and some bits have too many.
+  auto cells_at = [](std::mt19937 &random) {
+    std::vector<uint32_t> cells(random() % (MixingCoder::kMostContexts + 3));
+    for (uint32_t &cell : cells) {
+      cell = random() % 9 == 0 ? static_cast<uint32_t>(random())
+                               : static_cast<uint32_t>(random() % 64);
+    }
+    return cells;
+  };
+  auto bit_of = [](std::span<const uint32_t> cells) {
+    return !cells.empty() && cells[0] % 3 == 0;
+  };
+  MixingCoder writer;
+  std::mt19937 random(1);
+  for (int i = 0; i < kBits; ++i) {
+    std::vector<uint32_t> cells = cells_at(random);
+    uint32_t kind = static_cast<uint32_t>(random() % 200);
+    ASSERT_THAT(writer.BitAt(bit_of(cells), kind, kind, cells),
+                Eq(bit_of(cells)));
+  }
+  std::vector<uint8_t> bytes = writer.Finish();
+  // They hang on their cells.
+  EXPECT_THAT(bytes, SizeIs(Lt(size_t{kBits} / 8 * 8 / 10)));
+  MixingCoder reader(bytes);
+  random.seed(1);
+  for (int i = 0; i < kBits; ++i) {
+    std::vector<uint32_t> cells = cells_at(random);
+    uint32_t kind = static_cast<uint32_t>(random() % 200);
+    ASSERT_THAT(reader.BitAt(false, kind, kind, cells), Eq(bit_of(cells)));
+  }
+}
+
 TEST(MixingCoderTest, WhatCanBeForeseenCostsLittle) {
   std::mt19937 random(1);
   MixingCoder coder;
@@ -156,10 +210,10 @@ TEST(MixingCoderTest, WritesTheSameBytesForGood) {
     Code(coder, choice.value, choice);
   }
   std::vector<uint8_t> bytes = coder.Finish();
-  EXPECT_THAT(bytes, SizeIs(62'997U));
+  EXPECT_THAT(bytes, SizeIs(63'010U));
   bytes.erase(bytes.begin(), bytes.end() - 32);
   EXPECT_EQ(absl::BytesToHexString(std::string(bytes.begin(), bytes.end())),
-            "62d3e769cc913c9fad003e26bb82430b7582ffa0c9afd3606e3fe04679494b7c");
+            "79844760756e2e1b98734bc95433d61094a416a9785ebfd5594e1e9bc46e6198");
 }
 
 // The same for the limits that it comes to only after a long time: those of the
@@ -174,10 +228,10 @@ TEST(MixingCoderTest, WritesTheSameBytesForGoodAfterALongTime) {
     coder.Bit(random() % 4 == 0, 1, 0, context);
   }
   std::vector<uint8_t> bytes = coder.Finish();
-  EXPECT_THAT(bytes, SizeIs(5'839U));
+  EXPECT_THAT(bytes, SizeIs(148'142U));
   bytes.erase(bytes.begin(), bytes.end() - 32);
   EXPECT_EQ(absl::BytesToHexString(std::string(bytes.begin(), bytes.end())),
-            "595174000a3eb0c207e2d86f5b52b02bb0dc661d6b4e5af6c5a651693a7890e6");
+            "8884807474b7be5777ba30eedbc6442192b6341b8ecccb52e10eaee399f4988a");
 }
 
 }  // namespace

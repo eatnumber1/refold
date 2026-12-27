@@ -11,42 +11,30 @@
 #include "refold/bit_coder.h"
 #include "refold/choice_number.h"
 #include "refold/logits.h"
+#include "refold/mixing_step.h"
 
 namespace refold {
 namespace {
 
+// 16 MiB of counters. Half as many would cost 0.02% of a video.
 constexpr uint32_t kTableBits = 22;
-constexpr int32_t kFirstWeight = 5500;
-constexpr int32_t kMostWeight = 1 << 20;
-constexpr uint32_t kWeightBits = 16;
+constexpr uint32_t kRowBits = 4;
+static_assert(MixingCoder::kRow == 1U << kRowBits);
+constexpr int16_t kFirstWeight = 1375;
 constexpr uint32_t kWeightsOfContextsBits = 12;
-// The opinion that never changes.
-constexpr int32_t kConstant = 77;
-constexpr uint16_t kMostCount = 1000;
-// From then on a context says all that it has to say.
-constexpr uint16_t kSureCount = 8;
-// The least that a bit moves the fast one of a counter's chances.
-constexpr int32_t kLeastFastRate = 7000;
+// The opinion that never changes, and its place, which no context has.
+constexpr int16_t kConstant = 77;
+static_assert(MixingCoder::kMostContexts < kMixingLanes);
+// Two of each context, and the one that never changes.
+static_assert(2 * MixingCoder::kMostContexts + 1 == kMostOpinions);
+constexpr size_t kConstantAt = MixingCoder::kMostContexts;
 // How far a bit moves a correction: one part in so many.
 constexpr int32_t kCorrectionRate = 100;
 
-struct Rates {
-  // 65,536 / (n + 1.6) and 65,536 / (n + 2), by how often a context was seen.
-  std::array<int32_t, kMostCount + 1> slow = {};
-  std::array<int32_t, kMostCount + 1> fast = {};
-};
-
-constexpr Rates MakeRates() {
-  Rates rates;
-  for (int32_t i = 0; i <= kMostCount; ++i) {
-    auto place = static_cast<size_t>(i);
-    rates.slow[place] = 655'360 / (10 * i + 16);
-    rates.fast[place] = std::max(kLeastFastRate, 65'536 / (i + 2));
-  }
-  return rates;
+// Times 16, so that its product with a part of 4,096 is the logit's.
+int16_t LogitOf(uint16_t chance) {
+  return static_cast<int16_t>(kLogitTables.LogitOf(chance) * 16);
 }
-
-constexpr Rates kRates = MakeRates();
 
 uint32_t HashOf(uint32_t kind, uint32_t place, uint32_t context) {
   uint32_t hash =
@@ -54,12 +42,6 @@ uint32_t HashOf(uint32_t kind, uint32_t place, uint32_t context) {
   hash ^= hash >> 15;
   hash *= 0xC2B2'AE35U;
   return hash ^ hash >> 13;
-}
-
-// `chance` moved by `rate` of 65,536 towards the bit's.
-uint16_t Moved(uint16_t chance, int32_t target, int32_t rate) {
-  return static_cast<uint16_t>(chance +
-                               int64_t{target - chance} * rate / 65'536);
 }
 
 }  // namespace
@@ -70,9 +52,9 @@ MixingCoder::MixingCoder()
       weights_of_sets_(size_t{kKinds} * kSets),
       weights_of_contexts_(size_t{1} << kWeightsOfContextsBits),
       corrections_(kKinds) {
-  for (std::vector<Weights> *all :
+  for (std::vector<MixingWeights> *all :
        {&weights_of_kinds_, &weights_of_sets_, &weights_of_contexts_}) {
-    for (Weights &weights : *all) weights.fill(kFirstWeight);
+    for (MixingWeights &weights : *all) weights.at.fill(kFirstWeight);
   }
   for (Correction &correction : corrections_) {
     for (size_t i = 0; i < kSteps; ++i) {
@@ -86,42 +68,57 @@ MixingCoder::MixingCoder(std::span<const uint8_t> bytes) : MixingCoder() {
   coder_ = BitCoder(bytes);
 }
 
-MixingCoder::Guess MixingCoder::Foresee(uint32_t kind, uint32_t set,
-                                        std::span<const uint32_t> contexts) {
-  contexts = contexts.first(std::min(contexts.size(), kMostContexts));
-  kind %= kKinds;
-  Guess guess;
-  guess.contexts = contexts.size();
-  size_t count = 0;
-  for (size_t i = 0; i < contexts.size(); ++i) {
-    uint32_t hash = HashOf(kind, static_cast<uint32_t>(i), contexts[i]);
-    Counter *counter = &table_[hash >> (32 - kTableBits)];
-    guess.counters[i] = counter;
-    // Of 256: less is said by contexts that were seldom seen.
-    int32_t sure = std::min(counter->count, kSureCount) * 256 / kSureCount;
-    guess.opinions[count++] =
-        kLogitTables.LogitOf(counter->slow) * (64 + 3 * sure / 4) >> 8;
-    guess.opinions[count++] = kLogitTables.LogitOf(counter->fast) * sure >> 8;
-  }
-  guess.opinions[count++] = kConstant;
+uint32_t MixingCoder::Row(uint32_t kind, uint32_t place, uint32_t context) {
+  uint32_t row = HashOf(kind % kKinds, place, context) >>
+                 (32 - kTableBits + kRowBits) << kRowBits;
+  __builtin_prefetch(&table_[row], 1);
+  return row;
+}
 
-  uint32_t first =
-      HashOf(kind, kMostContexts, contexts.empty() ? 0 : contexts[0]);
+MixingCoder::Guess MixingCoder::Foresee(uint32_t kind, uint32_t set,
+                                        std::span<const uint32_t> cells) {
+  Guess guess;
+  guess.count = std::min(cells.size(), kMostContexts);
+  MixingLanes<int16_t> slow_logits;
+  MixingLanes<int16_t> fast_logits;
+  MixingLanes<int16_t> slow_parts;
+  MixingLanes<int16_t> fast_parts;
+  for (size_t i = 0; i < guess.count; ++i) {
+    MixingCounter &counter = table_[cells[i] % (1U << kTableBits)];
+    guess.cells[i] = &counter;
+    uint32_t count = counter.count();
+    guess.counters.slow.at[i] = counter.slow();
+    guess.counters.fast.at[i] = counter.fast();
+    guess.counters.slow_rate.at[i] = kMixingRates.slow[count];
+    guess.counters.fast_rate.at[i] = kMixingRates.fast[count];
+    slow_logits.at[i] = LogitOf(counter.slow());
+    fast_logits.at[i] = LogitOf(counter.fast());
+    slow_parts.at[i] = kMixingRates.slow_part[count];
+    fast_parts.at[i] = kMixingRates.fast_part[count];
+  }
+  for (size_t i = 0; i < kMixingLanes; ++i) {
+    guess.opinions.at[i] = Opinion(slow_logits.at[i], slow_parts.at[i]);
+  }
+  for (size_t i = 0; i < kMixingLanes; ++i) {
+    guess.opinions.at[kMixingLanes + i] =
+        Opinion(fast_logits.at[i], fast_parts.at[i]);
+  }
+  guess.opinions.at[kConstantAt] = kConstant;
+
+  kind %= kKinds;
+  uint32_t first = cells.empty() ? 0 : cells[0] * 0x9E37'79B1U;
   guess.weights = {
       &weights_of_kinds_[kind],
       &weights_of_sets_[size_t{kind} * kSets + set % kSets],
       &weights_of_contexts_[first >> (32 - kWeightsOfContextsBits)]};
   int64_t sum = 0;
   for (size_t i = 0; i < guess.weights.size(); ++i) {
-    int64_t logit = 0;
-    for (size_t j = 0; j < count; ++j) {
-      logit += int64_t{guess.opinions[j]} * (*guess.weights[i])[j];
-    }
-    guess.chances[i] = kLogitTables.ChanceOf(logit >> kWeightBits);
+    int32_t logit = Mixed(guess.opinions, *guess.weights[i]);
+    guess.chances[i] = kLogitTables.ChanceOf(logit >> MixingWeights::kBits);
     sum += logit;
   }
-  int64_t mixed = std::clamp<int64_t>(sum / (3 << kWeightBits), -kLogits / 2,
-                                      kLogits / 2 - 1);
+  int64_t mixed = std::clamp<int64_t>(sum / (3 << MixingWeights::kBits),
+                                      -kLogits / 2, kLogits / 2 - 1);
 
   auto place = static_cast<size_t>(mixed + kLogits / 2);
   Correction &correction = corrections_[kind];
@@ -135,7 +132,7 @@ MixingCoder::Guess MixingCoder::Foresee(uint32_t kind, uint32_t set,
   return guess;
 }
 
-void MixingCoder::Learn(const Guess &guess, bool bit) {
+void MixingCoder::Learn(Guess &guess, bool bit) {
   int32_t target = bit ? 65'535 : 0;
   std::array<int32_t, 2> shares = {128 - guess.rest, guess.rest};
   for (size_t i = 0; i < shares.size(); ++i) {
@@ -144,29 +141,36 @@ void MixingCoder::Learn(const Guess &guess, bool bit) {
                                             (128 * kCorrectionRate));
   }
   for (size_t i = 0; i < guess.weights.size(); ++i) {
-    int32_t error = target - guess.chances[i];
-    for (size_t j = 0; j < 2 * guess.contexts + 1; ++j) {
-      int32_t &weight = (*guess.weights[i])[j];
-      int64_t move = (int64_t{error} * guess.opinions[j] * 7 + (1 << 18)) >> 19;
-      weight = static_cast<int32_t>(
-          std::clamp<int64_t>(weight + move, -kMostWeight, kMostWeight));
-    }
+    LearnWeights(guess.opinions, target - guess.chances[i], *guess.weights[i]);
   }
-  for (size_t i = 0; i < guess.contexts; ++i) {
-    Counter &counter = *guess.counters[i];
-    counter.slow = Moved(counter.slow, target, kRates.slow[counter.count]);
-    counter.fast = Moved(counter.fast, target, kRates.fast[counter.count]);
-    if (counter.count < kMostCount) ++counter.count;
+  MixingCounters &counters = guess.counters;
+  LearnChances(bit, counters.slow_rate, counters.slow);
+  LearnChances(bit, counters.fast_rate, counters.fast);
+  for (size_t i = 0; i < guess.count; ++i) {
+    MixingCounter &counter = *guess.cells[i];
+    counter = MixingCounter(counters.slow.at[i], counters.fast.at[i],
+                            counter.count() + 1);
   }
 }
 
-bool MixingCoder::Bit(bool bit, uint32_t kind, uint32_t set,
-                      std::span<const uint32_t> contexts) {
-  Guess guess = Foresee(kind, set, contexts);
+bool MixingCoder::BitAt(bool bit, uint32_t kind, uint32_t set,
+                        std::span<const uint32_t> cells) {
+  Guess guess = Foresee(kind, set, cells);
   // From here on `bit` is what the reader has too.
   bit = coder_.Code(bit, guess.chance);
   Learn(guess, bit);
   return bit;
+}
+
+bool MixingCoder::Bit(bool bit, uint32_t kind, uint32_t set,
+                      std::span<const uint32_t> contexts) {
+  std::array<uint32_t, kMostContexts> cells;
+  size_t count = std::min(contexts.size(), kMostContexts);
+  for (size_t i = 0; i < count; ++i) {
+    cells[i] = HashOf(kind % kKinds, static_cast<uint32_t>(i), contexts[i]) >>
+               (32 - kTableBits);
+  }
+  return BitAt(bit, kind, set, std::span(cells).first(count));
 }
 
 uint32_t MixingCoder::Bits(uint32_t value, uint32_t count) {

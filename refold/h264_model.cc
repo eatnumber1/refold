@@ -224,34 +224,54 @@ bool H264Model::Bit(bool value, uint32_t kind, uint32_t set,
   return coder_.Bit(value, kind, set, std::span(all).first(count));
 }
 
+H264Model::Rows H264Model::RowsOf(uint32_t kind, uint32_t which,
+                                  Contexts contexts) {
+  Rows rows;
+  for (uint32_t context : contexts) {
+    rows.at[rows.count] =
+        RowOf(kind, static_cast<uint32_t>(rows.count), context * 256 + which);
+    ++rows.count;
+  }
+  return rows;
+}
+
+uint32_t H264Model::RowOf(uint32_t kind, uint32_t place, uint32_t context) {
+  return coder_.Row(kind, place, context * 4 + slice_type_);
+}
+
+bool H264Model::BitIn(const Rows &rows, uint32_t cell, bool value,
+                      uint32_t kind, uint32_t set) {
+  std::array<uint32_t, MixingCoder::kMostContexts> cells;
+  for (size_t i = 0; i < cells.size(); ++i) cells[i] = rows.at[i] + cell;
+  return coder_.BitAt(value, kind, set, std::span(cells).first(rows.count));
+}
+
 uint32_t H264Model::Unary(uint32_t value, uint32_t most, uint32_t kind,
                           uint32_t set, Contexts contexts) {
-  std::array<uint32_t, MixingCoder::kMostContexts> all;
+  Rows rows;
   for (uint32_t i = 0; i < most; ++i) {
-    size_t count = 0;
-    for (uint32_t context : contexts) {
-      all[count++] = (context * 256 + i) * 4 + slice_type_;
-    }
-    if (!coder_.Bit(value > i, kind, set, std::span(all).first(count))) {
-      return i;
-    }
+    uint32_t cell = i % MixingCoder::kRow;
+    if (cell == 0) rows = RowsOf(kind, i, contexts);
+    if (!BitIn(rows, cell, value > i, kind, set)) return i;
   }
   return most;
 }
 
 uint32_t H264Model::Tree(uint32_t value, uint32_t bits, uint32_t kind,
                          uint32_t set, Contexts contexts) {
-  std::array<uint32_t, MixingCoder::kMostContexts> all;
-  // The bits so far, behind a 1.
+  Rows rows;
+  // The bits so far, behind a 1; and only those of this row, which has all that
+  // may follow in 4 bits.
   uint32_t node = 1;
-  for (uint32_t i = bits; i > 0; --i) {
-    size_t count = 0;
-    for (uint32_t context : contexts) {
-      all[count++] = (context * 256 + node) * 4 + slice_type_;
+  uint32_t cell = 1;
+  for (uint32_t i = 0; i < bits; ++i) {
+    if (i % 4 == 0) {
+      rows = RowsOf(kind, node, contexts);
+      cell = 1;
     }
-    bool bit = coder_.Bit((value >> (i - 1) & 1) != 0, kind, set,
-                          std::span(all).first(count));
+    bool bit = BitIn(rows, cell, (value >> (bits - 1 - i) & 1) != 0, kind, set);
     node = node * 2 + (bit ? 1 : 0);
+    cell = cell * 2 + (bit ? 1 : 0);
   }
   return node - (1U << bits);
 }
@@ -724,6 +744,8 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
   // stand, how many, how many above 1, and their sum.
   std::array<std::array<int32_t, 10>, 10> levels = {};
   int32_t known = 0;
+  int32_t part_of_rows = -1;
+  std::array<uint32_t, 4> rows_of_part = {};
   int32_t large = 0;
   int32_t sum = 0;
   size_t skipped = kind == H264Block::kLumaAc || kind == H264Block::kChromaAc;
@@ -755,39 +777,57 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
     int32_t mean = known == 0 ? 0 : Rough(sum * 2 / known);
     auto set = static_cast<uint32_t>(std::min(next + (beyond + 1) / 2, 15));
     int32_t &value = values[i];
+    uint32_t in_row = static_cast<uint32_t>(at) % MixingCoder::kRow;
+    int32_t part = kinds * 4 + at / static_cast<int32_t>(MixingCoder::kRow);
     // The last is not 0.
-    bool is_coded =
-        i == last ||
-        Bit(value != 0, kNotZero + number, set,
-            {All(spot_kind), All(kinds, next, beyond, x + y),
-             All(spot_kind, level_left, level_above),
-             All(spot_kind, level_other, std::min(next, 3), 1),
-             All(spot_kind, quantizer, 2), All(spot_kind, last, 3),
-             All(spot_kind, large, some, 4),
-             All(spot_kind, std::min(both, 6), 5),
-             All(kinds, around, std::min(both, 6), 6), All(kinds, last - i, 7),
-             All(spot_kind, around_before, around, 8),
-             All(spot_kind, plane, type, 9)});
-    if (!is_coded) continue;
+    if (i != last) {
+      uint32_t bit_kind = kNotZero + number;
+      auto row_of = [&](uint32_t which, uint32_t context) {
+        return RowOf(bit_kind, which, context);
+      };
+      if (part != part_of_rows) {
+        // These stay for all that are in a row.
+        part_of_rows = part;
+        rows_of_part = {row_of(0, All(part)), row_of(4, All(part, quantizer)),
+                        row_of(5, All(part, last)),
+                        row_of(11, All(part, plane, type))};
+      }
+      int32_t few = std::min(both, 6);
+      auto to_last = static_cast<uint32_t>(last - i);
+      std::array<uint32_t, 12> cells = {
+          rows_of_part[0] + in_row,
+          row_of(1, All(kinds, next, beyond)) + static_cast<uint32_t>(x + y),
+          row_of(2, All(part, level_left, level_above)) + in_row,
+          row_of(3, All(part, level_other, std::min(next, 3))) + in_row,
+          rows_of_part[1] + in_row,
+          rows_of_part[2] + in_row,
+          row_of(6, All(part, large, some)) + in_row,
+          row_of(7, All(part, few)) + in_row,
+          row_of(8, All(kinds, around)) + static_cast<uint32_t>(few),
+          row_of(9, All(kinds, to_last / MixingCoder::kRow)) +
+              to_last % MixingCoder::kRow,
+          row_of(10, All(part, around_before, around)) + in_row,
+          rows_of_part[3] + in_row};
+      if (!coder_.BitAt(value != 0, bit_kind, set, cells)) continue;
+    }
 
     int32_t magnitude = static_cast<int32_t>(
         std::min<uint32_t>(Magnitude(value), kH264MostCoefficient));
     int32_t level = 1;
+    Rows of_levels = RowsOf(
+        kAboveOne + number, 0,
+        {All(spot_kind), All(kinds, next, beyond), All(kinds, mean, some, 1),
+         All(spot_kind, std::min(level_left + level_above, 8), 2),
+         All(kinds, around, next, 3), All(kinds, level_before, level_other, 4),
+         All(spot_kind, quantizer, 5), All(kinds, large, some, 6),
+         All(kinds, count_near, mean, 7), All(kinds, both, 8), All(kinds, 9),
+         All(spot_kind, around_before, 10)});
     while (level < kLongFrom) {
       uint32_t which = level == 1   ? kAboveOne
                        : level == 2 ? kAboveTwo
                                     : kAboveMore;
-      if (!Bit(magnitude > level, which + number, set,
-               {All(spot_kind, level), All(kinds, level, next, beyond),
-                All(kinds, level, mean, some, 1),
-                All(spot_kind, level, std::min(level_left + level_above, 8), 2),
-                All(kinds, level, around, next, 3),
-                All(kinds, level, level_before, level_other, 4),
-                All(spot_kind, level, quantizer, 5),
-                All(kinds, level, large, some, 6),
-                All(kinds, level, count_near, mean, 7),
-                All(kinds, level, both, 8), All(kinds, level, 9),
-                All(spot_kind, level, around_before, 10)})) {
+      if (!BitIn(of_levels, static_cast<uint32_t>(level), magnitude > level,
+                 which + number, set)) {
         break;
       }
       ++level;

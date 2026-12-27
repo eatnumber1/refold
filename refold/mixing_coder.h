@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "refold/bit_coder.h"
+#include "refold/mixing_step.h"
 
 namespace refold {
 
@@ -45,6 +46,19 @@ class MixingCoder {
   // first of them has weights of its own too.
   bool Bit(bool bit, uint32_t kind, uint32_t set,
            std::span<const uint32_t> contexts);
+
+  // Bits that are close to each other in the data, such as those of one number,
+  // are faster if what is known of them is close in memory. For that a context
+  // has a row of kRow cells, and whoever codes says which of them each bit
+  // uses. `place` is which of the bit's contexts it is.
+  //
+  // This is the first cell of the row; the others follow. It is a good time to
+  // ask before other work, since memory is slow.
+  static constexpr uint32_t kRow = 16;
+  uint32_t Row(uint32_t kind, uint32_t place, uint32_t context);
+  // Like Bit(), with the cell of each context.
+  bool BitAt(bool bit, uint32_t kind, uint32_t set,
+             std::span<const uint32_t> cells);
   // One of which nothing is foreseen.
   bool PlainBit(bool bit) { return coder_.Code(bit, 1U << 15); }
   // The lowest `count` such bits, of at most 32.
@@ -54,15 +68,6 @@ class MixingCoder {
   std::vector<uint8_t> Finish() { return coder_.Finish(); }
 
  private:
-  // How often a bit was 1: over all the time, and lately.
-  struct Counter {
-    uint16_t slow = 1U << 15;
-    uint16_t fast = 1U << 15;
-    uint16_t count = 0;
-  };
-  // Each context gives two opinions, and there is one that never changes.
-  static constexpr size_t kOpinions = 2 * kMostContexts + 1;
-  using Weights = std::array<int32_t, kOpinions>;
   // What the chance was where it was said to be one of these.
   static constexpr size_t kSteps = 33;
   using Correction = std::array<uint16_t, kSteps>;
@@ -73,11 +78,11 @@ class MixingCoder {
     // That it is 1, of 65,536; and what each of the weights says of that.
     uint16_t chance = 0;
     std::array<int32_t, 3> chances;
-    size_t contexts = 0;
-    std::array<Counter *, kMostContexts> counters;
-    // Two of each context, and the one that never changes.
-    std::array<int32_t, kOpinions> opinions;
-    std::array<Weights *, 3> weights;
+    size_t count = 0;
+    std::array<MixingCounter *, kMostContexts> cells;
+    MixingCounters counters;
+    MixingOpinions opinions;
+    std::array<MixingWeights *, 3> weights;
     // The two steps of the correction that the chance is between, and how far
     // it is from the first, of 128.
     std::array<uint16_t *, 2> around;
@@ -86,15 +91,14 @@ class MixingCoder {
 
   // These two are apart so that a bit cannot be foreseen from itself, which
   // the reader could not do.
-  Guess Foresee(uint32_t kind, uint32_t set,
-                std::span<const uint32_t> contexts);
-  void Learn(const Guess &guess, bool bit);
+  Guess Foresee(uint32_t kind, uint32_t set, std::span<const uint32_t> cells);
+  void Learn(Guess &guess, bool bit);
 
   BitCoder coder_;
-  std::vector<Counter> table_;
-  std::vector<Weights> weights_of_kinds_;
-  std::vector<Weights> weights_of_sets_;
-  std::vector<Weights> weights_of_contexts_;
+  std::vector<MixingCounter> table_;
+  std::vector<MixingWeights> weights_of_kinds_;
+  std::vector<MixingWeights> weights_of_sets_;
+  std::vector<MixingWeights> weights_of_contexts_;
   std::vector<Correction> corrections_;
 };
 

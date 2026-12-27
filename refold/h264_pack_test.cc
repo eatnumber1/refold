@@ -557,7 +557,7 @@ TEST(H264PackTest, TheRecordNeverChanges) {
   hash.Update(bedrock::BlobOf(all.record));
   EXPECT_THAT(
       hash.Hex(),
-      Eq("3eccda3a956acd2b9caa2396f393e417f57c315eb70b61ba66275c1de3318db7"));
+      Eq("3f9c09a6cadd508514209dfec5ce9d43733548b4fdc1b6e0db38e530a472ff0e"));
 }
 
 TEST(H264PackTest, NothingComesFromNothing) {

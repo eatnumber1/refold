@@ -2,7 +2,10 @@
 
 The C decoders (LZMA, LZMA2, PPMd, BCJ2, Delta and the branch filters) and the
 7z header parser that `//refold` uses, with the LZMA encoder, SHA-1 and
-SHA-256 for CHD, unmodified.
+SHA-256 for CHD. All that refold ships is unmodified.
+`ppmd7a_encoder.patch` changes `Ppmd7Enc.c` alone, which only tests build: the
+encoder of 7z's PPMd becomes that of RAR's, whose range coder differs, so that
+they can pack files as RAR 3 and 4 do.
 
 ## Pin
 
@@ -32,4 +35,5 @@ change: it decodes from every checkpoint with only the bytes that were found.
 2. Check that every listed file still says "Public domain":
    `head -2 C/FILE`.
 3. Compare the constants above with the new `C/LzmaDec.c`.
-4. Run `bazel test //...`.
+4. If `ppmd7a_encoder.patch` no longer applies, make it again.
+5. Run `bazel test //...`.

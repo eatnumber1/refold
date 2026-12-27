@@ -87,7 +87,7 @@ TEST_P(RarArchiveTest, ReadsWhatTheHeadersSay) {
   EXPECT_EQ(stored.packed_size, 9);
   EXPECT_EQ(stored.unpacked_size, 9);
   EXPECT_EQ(stored.crc32, 0xCBF43926);
-  EXPECT_EQ(stored.name_end, "./up");
+  EXPECT_EQ(stored.name, "../up");
   EXPECT_EQ(stored.method, 0);
   EXPECT_FALSE(stored.solid);
   EXPECT_FALSE(stored.encrypted);

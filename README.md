@@ -241,7 +241,7 @@ libraries that no program uses yet:
   be stored as it is.
 - `refold/chd_reader.h` reads a CD image out of a CHD, MAME's compressed format,
   at any offset. Tests compare it and `refold/chd_writer.h`, which writes one,
-  with MAME's own tool, chdman. It is how refold stores discs, for now.
+  with MAME's own tool, chdman. It is one of the two forms of a stored disc.
   Subchannel data, as in a CloneCD image's `.sub` file, is kept with its sectors.
   A GD-ROM (`.gdi`) is written as chdman writes one.
 - `refold/disc_set.h` puts the files of a cue sheet, a GDI or a CloneCD image
@@ -254,8 +254,8 @@ libraries that no program uses yet:
 - `refold/disc_functions.h` has librefold's functions that make a disc's files
   again from the CHD and from the stored subchannel data.
 
-A raw image that no sheet describes, in an archive or loose, is stored by what its
-sectors hold (`refold/cd_image_plan.h`):
+A raw image is stored by what its sectors hold (`refold/cd_image_plan.h`), in an
+archive or loose. One with a sheet is a CHD if that is smaller:
 
 - `refold/cd_image_split.h` takes such an image apart into the data, the sound, what
   else there is, and a small record of what the sectors are, and makes it again. The
@@ -307,8 +307,9 @@ there. `refold/planner.h` turns files into recipes, each as a list of pieces tha
 are made from stored objects or kept as they are, and has the store take them
 all or none.
 
-`refold/recompress.h` stores a disc: the sectors as a CHD, subchannel data in a
-form of its own, and the sheet as it is. It also stores a zip archive: what its
+`refold/recompress.h` stores a disc: the sectors as a CHD or by what they hold,
+whichever is smaller, subchannel data in a form of its own, and the sheet as it
+is. It also stores a zip archive: what its
 members unpack to, each in the best form for what it is, and a small record of
 what the zip's packer chose, from which the same archive is made again. A rar
 archive is stored in the same way, in one file or in volumes, if RAR 3 or 4 packed

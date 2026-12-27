@@ -3,9 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -34,8 +37,9 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::IsEmpty;
+using ::testing::Lt;
 
-// Images of CDs that have no sheet.
+// Images of CDs, without a sheet and with one.
 class RecompressCdTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -62,6 +66,24 @@ class RecompressCdTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
     ASSERT_OK_AND_ASSIGN(std::string text, ReadAll(*read));
     EXPECT_TRUE(text == bytes);
+  }
+
+  // Has an upgrade find a better form of what is stored whole, though a refold
+  // whose planner had the number `tried` found none. Returns what that takes.
+  absl::StatusOr<uint64_t> UpgradedBytes(const std::string &bytes,
+                                         uint32_t tried) {
+    ASSIGN_OR_RETURN(ObjectId id, store_->Put(*InMemory(bytes)));
+    RETURN_IF_ERROR(store_->AddRoot(id));
+    RETURN_IF_ERROR(store_->NoteTried(id, "contents", tried));
+    uint64_t saved = 0;
+    RETURN_IF_ERROR(
+        Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+                [&](const ObjectId &, const absl::StatusOr<Upgraded> &one) {
+                  if (one.ok()) saved += one->saved;
+                  return one.status();
+                }));
+    ExpectHas(id, bytes);
+    return bytes.size() - saved;
   }
 
   std::string root_;
@@ -162,6 +184,136 @@ TEST_F(RecompressCdTest, ADryRunSaysTheSameAndStoresNothing) {
   EXPECT_EQ(dry.stored_bytes, stored.stored_bytes);
 }
 
+constexpr std::string_view kSheet =
+    "FILE \"track.bin\" BINARY\n"
+    "  TRACK 01 MODE1/2352\n"
+    "    INDEX 01 00:00:00\n"
+    "  TRACK 02 MODE2/2352\n"
+    "    INDEX 01 00:04:00\n"
+    "  TRACK 03 AUDIO\n"
+    "    INDEX 01 00:06:10\n";
+
+std::array<ZippedFile, 2> DiscWithASheet() {
+  return {ZippedFile{.name = "track.cue", .contents = std::string(kSheet)},
+          ZippedFile{.name = "track.bin", .contents = MakeCdImage()}};
+}
+
+// Its data comes twice, which no hunk of a CHD sees.
+TEST_F(RecompressCdTest, ADiscWithASheetIsStoredInTheSmallerForm) {
+  StoredContainer alone;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(MakeCdImage(), alone));
+  std::string sheet = root_ + "/track.cue";
+  ASSERT_THAT(bedrock::WriteStringToFile(sheet, kSheet), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/track.bin", MakeCdImage()),
+              IsOk());
+  uint64_t most = alone.stored_bytes + 1000;
+  ASSERT_OK_AND_ASSIGN(
+      StoredDisc dry,
+      RecompressDisc(*store_, sheet, {.scratch = root_, .dry_run = true}));
+  EXPECT_LT(dry.stored_bytes, most);
+  ASSERT_OK_AND_ASSIGN(StoredDisc disc,
+                       RecompressDisc(*store_, sheet, {.scratch = root_}));
+  EXPECT_EQ(disc.stored_bytes, dry.stored_bytes);
+  EXPECT_EQ(disc.rebuilt_bytes, MakeCdImage().size());
+  EXPECT_EQ(dry.rebuilt_bytes, disc.rebuilt_bytes);
+  ASSERT_EQ(disc.files.size(), 2U);
+  ASSERT_NO_FATAL_FAILURE(ExpectHas(disc.files[0].id, kSheet));
+  ASSERT_NO_FATAL_FAILURE(ExpectHas(disc.files[1].id, MakeCdImage()));
+
+  StoredContainer zip;
+  ASSERT_NO_FATAL_FAILURE(
+      StoreAndRead(Zip(DiscWithASheet(), ZipProgram::kInfoZip, {"-X"}), zip));
+  EXPECT_LT(zip.stored_bytes, alone.stored_bytes * 21 / 20);
+}
+
+// A CHD has no form for sound that repeats, but in equal hunks.
+TEST_F(RecompressCdTest, ADiscOfRepeatingSoundIsStoredInTheSmallerForm) {
+  std::mt19937 random(1);
+  std::string loop(90'000, '\0');
+  // Quiet samples of 16 bits, which FLAC packs.
+  for (size_t i = 0; i < loop.size(); i += 2) {
+    loop[i] = static_cast<char>(random() % 128);
+  }
+  std::string sound;
+  while (sound.size() < 400 * kCdSectorBytes) sound += loop;
+  sound.resize(400 * kCdSectorBytes);
+  ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/a.bin", sound), IsOk());
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(root_ + "/a.cue",
+                                 "FILE \"a.bin\" BINARY\n"
+                                 "  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n"),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      StoredDisc disc,
+      RecompressDisc(*store_, root_ + "/a.cue", {.scratch = root_}));
+  EXPECT_LT(disc.stored_bytes, 2 * loop.size());
+  ASSERT_EQ(disc.files.size(), 2U);
+  ASSERT_NO_FATAL_FAILURE(ExpectHas(disc.files[1].id, sound));
+}
+
+// An image that begins with sound is known only by its sheet, and xz packs
+// sound badly.
+TEST_F(RecompressCdTest, ADiscThatBeginsWithSoundStaysAChd) {
+  std::mt19937 random(1);
+  std::string image =
+      MakeCdImage().substr(460 * kCdSectorBytes) +
+      MakeCdSectors(CdSectorKind::kMode1, 4, /*frame=*/380, random);
+  ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/a.bin", image), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(
+                  root_ + "/a.cue",
+                  "FILE \"a.bin\" BINARY\n"
+                  "  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n"
+                  "  TRACK 02 MODE1/2352\n    INDEX 01 00:03:05\n"),
+              IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      StoredDisc disc,
+      RecompressDisc(*store_, root_ + "/a.cue", {.scratch = root_}));
+  ASSERT_EQ(disc.files.size(), 2U);
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                       store_->FindRecipe(disc.files[1].id));
+  ASSERT_TRUE(recipe.has_value());
+  EXPECT_EQ(recipe->function, "chd-image");
+}
+
+// Its image is no file, and each file is a part of it.
+TEST_F(RecompressCdTest, ADiscInSeveralFilesIsStoredInTheSmallerForm) {
+  std::string image = MakeCdImage();
+  const std::array<std::pair<std::string, std::string>, 4> kFiles = {{
+      {"disc.cue",
+       "FILE \"1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+       "FILE \"2.bin\" BINARY\n  TRACK 02 MODE2/2352\n    INDEX 01 00:00:00\n"
+       "FILE \"3.bin\" BINARY\n  TRACK 03 AUDIO\n    INDEX 01 00:00:00\n"},
+      {"1.bin", image.substr(0, 300 * kCdSectorBytes)},
+      {"2.bin", image.substr(300 * kCdSectorBytes, 160 * kCdSectorBytes)},
+      {"3.bin", image.substr(460 * kCdSectorBytes)},
+  }};
+  std::vector<ZippedFile> zipped;
+  for (const auto &[name, contents] : kFiles) {
+    ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/" + name, contents),
+                IsOk());
+    zipped.push_back({.name = name, .contents = contents});
+  }
+  StoredContainer alone;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(image, alone));
+  for (bool dry_run : {true, false}) {
+    ASSERT_OK_AND_ASSIGN(
+        StoredDisc disc,
+        RecompressDisc(*store_, root_ + "/disc.cue",
+                       {.scratch = root_, .dry_run = dry_run}));
+    EXPECT_LT(disc.stored_bytes, alone.stored_bytes + 1000);
+    EXPECT_EQ(disc.rebuilt_bytes, image.size());
+    ASSERT_EQ(disc.files.size(), 4U);
+    for (size_t i = 0; i < 4 && !dry_run; ++i) {
+      EXPECT_EQ(disc.files[i].name, kFiles[i].first);
+      ASSERT_NO_FATAL_FAILURE(ExpectHas(disc.files[i].id, kFiles[i].second));
+    }
+  }
+  StoredContainer zip;
+  ASSERT_NO_FATAL_FAILURE(
+      StoreAndRead(Zip(zipped, ZipProgram::kInfoZip, {"-X"}), zip));
+  EXPECT_LT(zip.stored_bytes, alone.stored_bytes * 21 / 20);
+}
+
 // Its sectors are not where they are looked for. It is a CD all the same, and
 // is not refused.
 TEST_F(RecompressCdTest, AnImageWithSubchannelDataIsStoredAsItIs) {
@@ -178,22 +330,15 @@ TEST_F(RecompressCdTest, AnImageWithSubchannelDataIsStoredAsItIs) {
 }
 
 TEST_F(RecompressCdTest, AnUpgradeFindsAnImageThatIsStoredWhole) {
-  std::string image = MakeCdImage();
-  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(image)));
-  ASSERT_THAT(store_->AddRoot(id), IsOk());
-  // As by a refold that knew no such image.
-  ASSERT_THAT(store_->NoteTried(id, "contents", 3), IsOk());
-  uint64_t saved = 0;
-  ASSERT_THAT(
-      Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
-              [&](const ObjectId &, const absl::StatusOr<Upgraded> &one) {
-                if (one.ok()) saved += one->saved;
-                return one.status();
-              }),
-      IsOk());
   // Packed as any file it takes more.
-  EXPECT_LT(image.size() - saved, 550'000U);
-  ASSERT_NO_FATAL_FAILURE(ExpectHas(id, image));
+  EXPECT_THAT(UpgradedBytes(MakeCdImage(), /*tried=*/3),
+              IsOkAndHolds(Lt(550'000U)));
+}
+
+// Before, a disc with a sheet was a CHD, which takes more.
+TEST_F(RecompressCdTest, AnUpgradeFindsTheSmallerFormOfADiscInAZip) {
+  std::string zip = Zip(DiscWithASheet(), ZipProgram::kInfoZip, {"-X"});
+  EXPECT_THAT(UpgradedBytes(zip, /*tried=*/4), IsOkAndHolds(Lt(550'000U)));
 }
 
 }  // namespace

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,21 +50,25 @@ struct ChdTrack {
   bool pregap_in_image = false;
   uint64_t postgap = 0;
   Subchannel subchannel = Subchannel::kNone;
+  // Every track of a GD-ROM has this, and none of a CD: the sectors from its
+  // end to the next track, which no file has and which are zeros in the CHD.
+  std::optional<uint64_t> gd_padding = std::nullopt;
 
   uint64_t image_bytes() const { return sectors * sector_bytes; }
   uint64_t subchannel_bytes() const {
     return subchannel == Subchannel::kNone ? 0 : sectors * kChdSubchannelBytes;
   }
   uint64_t padded_frames() const {
-    return (sectors + kChdTrackPadding - 1) / kChdTrackPadding *
-           kChdTrackPadding;
+    return (sectors + gd_padding.value_or(0) + kChdTrackPadding - 1) /
+           kChdTrackPadding * kChdTrackPadding;
   }
 
   bool operator==(const ChdTrack &) const = default;
 };
 
-// The text for the track with the number `number`. kInvalidArgument for a
-// track that a CHD cannot describe.
+// The text for the track with the number `number`, which for one of a GD-ROM
+// goes under another tag. kInvalidArgument for a track that a CHD cannot
+// describe.
 absl::StatusOr<std::string> FormatChdTrack(uint32_t number,
                                            const ChdTrack &track);
 
@@ -72,10 +77,11 @@ absl::StatusOr<ChdTrack> ParseChdTrack(uint32_t number, std::string_view text);
 
 // The tracks of a sheet whose files have the lengths `file_bytes`. Their image
 // is the bytes of those files, one after the other: a gap at the end of the
-// file before its track is in the image too. kUnimplemented for files that are
-// not of little-endian sectors, tracks with subchannel data or of a mode that
-// the sheet does not give, bytes that belong to no track, and a track with one
-// gap in a file and another that is not.
+// file before its track is in the image too. The data tracks of a GDI, which
+// does not give their mode, are of mode 1, as for chdman. kUnimplemented for
+// files that are not of little-endian sectors, tracks with subchannel data or
+// of a mode that a CloneCD file does not give, bytes that belong to no track,
+// and a track with one gap in a file and another that is not.
 absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
     const CdSheet &sheet, std::span<const uint64_t> file_bytes);
 

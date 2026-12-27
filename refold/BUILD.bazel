@@ -551,6 +551,7 @@ cc_test(
         ":chd_reader",
         ":chd_track",
         ":chd_writer",
+        ":sdk",
         "//refold/testonly:fake_disc",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",

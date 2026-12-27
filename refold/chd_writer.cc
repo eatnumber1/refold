@@ -50,6 +50,7 @@ constexpr size_t kMetadataHeaderBytes = 16;
 // The file's SHA-1 covers this metadata.
 constexpr uint8_t kMetadataChecked = 1;
 constexpr std::string_view kTrackTag = "CHT2";
+constexpr std::string_view kGdTrackTag = "CHGD";
 // The codecs of the file, in the order of their numbers in the map.
 constexpr std::string_view kCodecs[] = {"cdlz", "cdzl", "cdfl"};
 constexpr size_t kCodecSlots = 4;
@@ -297,9 +298,15 @@ class Writer {
   explicit Writer(const bedrock::FileDescriptor &out) : out_(out) {}
 
   absl::Status AddTracks(std::span<const ChdTrack> tracks) {
+    if (tracks[0].gd_padding.has_value()) tag_ = kGdTrackTag;
     Bytes metadata;
     std::vector<Sha1Digest> digests;
     for (size_t i = 0; i < tracks.size(); ++i) {
+      if (tracks[i].gd_padding.has_value() !=
+          tracks[0].gd_padding.has_value()) {
+        return absl::InvalidArgumentError(
+            "the tracks are partly those of a GD-ROM");
+      }
       ASSIGN_OR_RETURN(std::string text,
                        FormatChdTrack(static_cast<uint32_t>(i + 1), tracks[i]));
       // With the zero that ends it.
@@ -308,7 +315,7 @@ class Writer {
           i + 1 == tracks.size()
               ? 0
               : end_ + metadata.size() + kMetadataHeaderBytes + text.size();
-      AppendText(metadata, kTrackTag);
+      AppendText(metadata, tag_);
       AppendNumber(metadata, kMetadataChecked, 1);
       AppendNumber(metadata, text.size(), 3);
       AppendNumber(metadata, next, 8);
@@ -361,7 +368,7 @@ class Writer {
     Sha1 whole;
     whole.Update(raw);
     for (const Sha1Digest &digest : metadata_digests_) {
-      whole.Update(bedrock::BlobOf(kTrackTag));
+      whole.Update(bedrock::BlobOf(tag_));
       whole.Update(digest);
     }
     Bytes header;
@@ -450,6 +457,8 @@ class Writer {
 
   const bedrock::FileDescriptor &out_;
   uint64_t end_ = kHeaderBytes;
+  // Of each track.
+  std::string_view tag_ = kTrackTag;
   std::vector<Sha1Digest> metadata_digests_;
   std::vector<MapEntry> map_;
   // The first hunk with each content. Not by SHA-1, as MAME does: hunks that

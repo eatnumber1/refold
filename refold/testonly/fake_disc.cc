@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
@@ -32,13 +33,13 @@ absl::StatusOr<uint64_t> AppendFile(std::string_view name,
   return bytes.size();
 }
 
-}  // namespace
-
-absl::StatusOr<FakeDisc> LoadDisc(std::string_view name) {
+absl::StatusOr<FakeDisc> Load(
+    std::string_view sheet_name,
+    absl::StatusOr<CdSheet> (*absl_nonnull parse)(std::string_view)) {
   FakeDisc disc;
-  disc.sheet_path = absl::StrCat(kDirectory, name, ".cue");
+  disc.sheet_path = absl::StrCat(kDirectory, sheet_name);
   ASSIGN_OR_RETURN(disc.sheet, bedrock::ReadFileToString(disc.sheet_path));
-  ASSIGN_OR_RETURN(CdSheet sheet, ParseCue(disc.sheet));
+  ASSIGN_OR_RETURN(CdSheet sheet, parse(disc.sheet));
   std::vector<uint64_t> sizes;
   for (const CdSheet::File &file : sheet.files) {
     ASSIGN_OR_RETURN(uint64_t size, AppendFile(file.name, disc.image));
@@ -47,6 +48,14 @@ absl::StatusOr<FakeDisc> LoadDisc(std::string_view name) {
   ASSIGN_OR_RETURN(disc.tracks, ChdTracksOf(sheet, sizes));
   return disc;
 }
+
+}  // namespace
+
+absl::StatusOr<FakeDisc> LoadDisc(std::string_view name) {
+  return Load(absl::StrCat(name, ".cue"), ParseCue);
+}
+
+absl::StatusOr<FakeDisc> LoadGdDisc() { return Load("gd.gdi", ParseGdi); }
 
 absl::StatusOr<FakeDisc> LoadCloneCdDisc() {
   FakeDisc disc;

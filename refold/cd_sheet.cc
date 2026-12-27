@@ -266,7 +266,7 @@ class CueParser {
 absl::Status AddGdiTrack(const Line &line, CdSheet &sheet) {
   std::string_view text = line.text;
   uint32_t number = 0;
-  uint64_t address = 0;
+  uint32_t address = 0;
   uint32_t control = 0;
   uint32_t sector_bytes = 0;
   if (!absl::SimpleAtoi(TakeWord(text), &number) ||

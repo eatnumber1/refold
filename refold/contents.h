@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "absl/functional/function_ref.h"
 #include "absl/status/statusor.h"
@@ -16,6 +17,9 @@
 #include "refold/object_plan.h"
 
 namespace refold {
+
+// Whether a file of this name describes a disc: .cue, .gdi or .ccd.
+bool IsSheet(std::string_view name);
 
 struct Content {
   // With its directories, as the container has it. It says which files are

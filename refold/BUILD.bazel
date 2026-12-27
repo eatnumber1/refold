@@ -112,6 +112,43 @@ cc_library(
 )
 
 cc_library(
+    name = "zip_members",
+    srcs = ["zip_members.cc"],
+    hdrs = ["zip_members.h"],
+    deps = [
+        ":fields",
+        ":zip_archive",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "zip_plan",
+    srcs = ["zip_plan.cc"],
+    hdrs = ["zip_plan.h"],
+    deps = [
+        ":archive_functions",
+        ":contents",
+        ":deflate_pack",
+        ":deflate_run",
+        ":file_bytes",
+        ":object_plan",
+        ":planner",
+        ":zip_members",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "deflate_source",
     srcs = ["deflate_source.cc"],
     hdrs = ["deflate_source.h"],
@@ -193,6 +230,18 @@ cc_library(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "container_plan",
+    srcs = ["container_plan.cc"],
+    hdrs = ["container_plan.h"],
+    deps = [
+        ":contents",
+        ":object_plan",
+        ":zip_plan",
+        "@absl//absl/status:statusor",
     ],
 )
 
@@ -1068,9 +1117,13 @@ cc_library(
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
     deps = [
+        ":container_plan",
+        ":contents",
         ":directory",
         ":disc_forms",
         ":file_bytes",
+        ":object_plan",
+        ":zip_plan",
         ":planner",
         ":store",
         "//refold/core:bytes",
@@ -1500,6 +1553,79 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "chunk_table_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["chunk_table_test.cc"],
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "recompress_zip_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["recompress_zip_test.cc"],
+    data = ["//refold/testonly:discs"],
+    deps = [
+        ":functions",
+        ":recompress",
+        ":store",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "deflate_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["deflate_pack_test.cc"],
+    deps = [
+        ":chunk_table",
+        ":deflate_pack",
+        ":deflate_run",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

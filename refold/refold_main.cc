@@ -163,7 +163,7 @@ absl::Status Materialize(Store &store, std::string_view text,
           : "The tree is made, but not everything is as it was recorded");
 }
 
-absl::Status Recompress(Store &store, std::string_view path) {
+absl::Status RecompressSheet(Store &store, std::string_view path) {
   absl::StatusOr<StoredDisc> disc =
       RecompressDisc(store, std::string(path),
                      {.scratch = absl::GetFlag(FLAGS_store),
@@ -193,6 +193,41 @@ absl::Status Recompress(Store &store, std::string_view path) {
     line["missing"].push_back(bedrock::EscapeBytes(name));
   }
   return WriteLine(line);
+}
+
+absl::Status RecompressArchive(Store &store, std::string_view path) {
+  absl::StatusOr<StoredZip> zip =
+      RecompressZip(store, std::string(path),
+                    {.scratch = absl::GetFlag(FLAGS_store),
+                     .dry_run = absl::GetFlag(FLAGS_dry_run)});
+  Json line = {{"zip", bedrock::EscapeBytes(path)}, {"ok", zip.ok()}};
+  if (!zip.ok()) {
+    line["error"] = bedrock::EscapeBytes(zip.status().ToString());
+    RETURN_IF_ERROR(WriteLine(line));
+    return zip.status();
+  }
+  const ZipFacts &facts = zip->facts;
+  line["object"] = zip->id.Hex();
+  line["size"] = zip->size;
+  line["stored_size"] = zip->stored_bytes;
+  line["archives"] = facts.archives;
+  line["archives_without_directory"] = facts.without_directory;
+  line["members"] = facts.members;
+  line["stored_members"] = facts.stored_members;
+  line["rebuilt_members"] = facts.rebuilt_members;
+  line["cut_members"] = facts.cut_members;
+  line["unpredictable_members"] = facts.unpredictable_members;
+  line["damaged_members"] = facts.damaged_members;
+  line["other_members"] = facts.other_members;
+  line["rebuilt_size"] = facts.rebuilt_bytes;
+  line["record_size"] = facts.record_bytes;
+  return WriteLine(line);
+}
+
+// A disc is named by its sheet. Anything else has to be a zip archive.
+absl::Status Recompress(Store &store, std::string_view path) {
+  return NamesDisc(path) ? RecompressSheet(store, path)
+                       : RecompressArchive(store, path);
 }
 
 absl::Status Cat(Store &store, std::string_view text) {
@@ -375,7 +410,7 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR locate FILE...\n"
       "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
-      "       refold --store=DIR recompress SHEET...\n"
+      "       refold --store=DIR recompress SHEET|ZIP...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
       "       refold --store=DIR explain OBJECT...\n"
       "       refold --store=DIR verify [OBJECT...]\n"

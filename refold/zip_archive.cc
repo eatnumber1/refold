@@ -356,6 +356,9 @@ absl::StatusOr<ZipLocalHeader> ReadLocalHeader(const Bytes &file,
   }
   ZipLocalHeader header;
   header.packed_begin = member.begin + kLocalBytes + name_size + extra_size;
+  ASSIGN_OR_RETURN(std::vector<uint8_t> name,
+                   ReadAt(file, member.begin + kLocalBytes, name_size));
+  header.name = std::string(name.begin(), name.end());
   ASSIGN_OR_RETURN(std::vector<uint8_t> extra,
                    ReadAt(file, header.packed_begin - extra_size, extra_size));
   ForEachExtraField(extra, [&](uint16_t id, std::span<const uint8_t>) {

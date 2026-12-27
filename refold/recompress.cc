@@ -23,14 +23,18 @@
 #include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "refold/container_plan.h"
+#include "refold/contents.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/directory.h"
 #include "refold/disc_forms.h"
 #include "refold/file_bytes.h"
+#include "refold/object_plan.h"
 #include "refold/planner.h"
 #include "refold/store.h"
+#include "refold/zip_plan.h"
 
 namespace refold {
 namespace {
@@ -190,6 +194,30 @@ absl::StatusOr<StoredDisc> RecompressDisc(Store &store,
                                           const std::string &sheet_path,
                                           const RecompressOptions &options) {
   return DiscRecompressor(store, options).Run(sheet_path);
+}
+
+bool NamesDisc(std::string_view path) { return IsSheet(path); }
+
+absl::StatusOr<StoredZip> RecompressZip(Store &store, const std::string &path,
+                                        const RecompressOptions &options) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> zip,
+                   OpenFile(bedrock::DirFd::kCwd, path));
+  StoredZip stored;
+  stored.size = zip->size();
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
+                   PlanContainer({.name = path, .bytes = zip}, options.scratch,
+                                 stored.facts));
+  if (!plan.has_value() && stored.facts.archives == 0) {
+    return absl::InvalidArgumentError("not a zip archive");
+  }
+  if (!plan.has_value() || plan->stored_bytes() >= stored.size) {
+    plan.emplace(options.scratch);
+    RETURN_IF_ERROR(plan->Keep(zip).status());
+  }
+  stored.stored_bytes = plan->stored_bytes();
+  RETURN_IF_ERROR(options.dry_run ? plan->Try() : plan->Commit(store));
+  ASSIGN_OR_RETURN(stored.id, IdOf(*zip));
+  return stored;
 }
 
 }  // namespace refold

@@ -54,12 +54,6 @@ std::string LowerExtension(std::string_view name) {
   return absl::AsciiStrToLower(base.substr(dot + 1));
 }
 
-bool IsSheet(std::string_view name) {
-  return absl::EndsWithIgnoreCase(name, ".cue") ||
-         absl::EndsWithIgnoreCase(name, ".gdi") ||
-         absl::EndsWithIgnoreCase(name, ".ccd");
-}
-
 class ContentsPlanner {
  public:
   ContentsPlanner(ObjectPlan &plan, std::span<const Content> contents)
@@ -255,6 +249,12 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
 }
 
 }  // namespace
+
+bool IsSheet(std::string_view name) {
+  return absl::EndsWithIgnoreCase(name, ".cue") ||
+         absl::EndsWithIgnoreCase(name, ".gdi") ||
+         absl::EndsWithIgnoreCase(name, ".ccd");
+}
 
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,

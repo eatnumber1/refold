@@ -143,6 +143,17 @@ cc_library(
 )
 
 cc_test(
+    name = "encoding_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["encoding_test.cc"],
+    deps = [
+        ":encoding",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "reach_test",
     size = "small",
     timeout = "short",

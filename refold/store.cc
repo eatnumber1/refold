@@ -9,12 +9,14 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/gate.h"
 #include "refold/core/pieces.h"
+#include "refold/core/place.h"
 #include "refold/core/reach.h"
 #include "refold/core/recipe.h"
 #include "refold/directory.h"
@@ -48,6 +51,7 @@ namespace {
 
 constexpr std::string_view kObjects = "objects";
 constexpr std::string_view kRecipes = "recipes";
+constexpr std::string_view kPlaces = "places";
 constexpr std::string_view kNew = "new";
 constexpr std::string_view kMarker = "refold-store";
 // The number is that of the form of the whole store.
@@ -63,6 +67,46 @@ constexpr mode_t kMarkerMode = 0644;
 std::string DirectoryOf(std::string_view kind, const ObjectId &id) {
   return absl::StrCat(kind, "/", id.Hex().substr(0, 2));
 }
+// Without the object.
+Place PlaceOf(const struct stat &stat, const std::string &path) {
+  return {.object = {},
+          .size = static_cast<uint64_t>(stat.st_size),
+          .modified_seconds = stat.st_mtim.tv_sec,
+          .modified_nanoseconds = static_cast<uint32_t>(stat.st_mtim.tv_nsec),
+          .path = path};
+}
+
+// OK also where nothing can be synced: on a file system that is only read or
+// does not know how, or in a directory that may be passed but not opened.
+absl::Status OkIfNoSync(const absl::Status &status) {
+  for (int error : {EINVAL, EOPNOTSUPP, EROFS, EACCES}) {
+    if (bedrock::OkIfErrno(status, error).ok()) return absl::OkStatus();
+  }
+  return status;
+}
+
+// kNotFound if the file is gone, cannot be reached or is not as it was.
+absl::Status CheckPlace(const Place &place) {
+  auto gone = [&](std::string_view how) {
+    return absl::NotFoundError(absl::StrCat("Object ", place.object.Hex(),
+                                            " was the file ", place.path,
+                                            ", which ", how));
+  };
+  absl::StatusOr<struct stat> stat =
+      bedrock::syscalls::fstatat(bedrock::DirFd::kCwd, place.path);
+  if (std::optional<int> error = bedrock::CarriedErrno(stat.status());
+      error == ENOENT || error == ENOTDIR) {
+    return gone("is not there any more");
+  }
+  if (!stat.ok()) {
+    return gone(absl::StrCat("cannot be reached: ", stat.status().ToString()));
+  }
+  Place now = PlaceOf(*stat, place.path);
+  now.object = place.object;
+  if (now != place) return gone("has changed since");
+  return absl::OkStatus();
+}
+
 std::string PathOf(std::string_view kind, const ObjectId &id) {
   return absl::StrCat(DirectoryOf(kind, id), "/", id.Hex().substr(2));
 }
@@ -219,6 +263,7 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
   }
   RETURN_IF_ERROR(MakeDirectory(directory, kObjects, "."));
   RETURN_IF_ERROR(MakeDirectory(directory, kRecipes, "."));
+  RETURN_IF_ERROR(MakeDirectory(directory, kPlaces, "."));
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor of_files,
                    bedrock::syscalls::dup(directory));
@@ -267,9 +312,45 @@ absl::StatusOr<ObjectId> Store::Put(const Bytes &bytes) {
   return id;
 }
 
+absl::StatusOr<ObjectId> Store::Locate(const std::string &path) {
+  absl::Cleanup clear = [&] { kept_.Clear(); };
+  std::error_code error;
+  std::string whole_path = std::filesystem::canonical(path, error).string();
+  if (error) return absl::ErrnoToStatus(error.value(), path);
+  auto place = [&]() -> absl::StatusOr<Place> {
+    ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstatat(
+                                           bedrock::DirFd::kCwd, whole_path));
+    return PlaceOf(stat, whole_path);
+  };
+  ASSIGN_OR_RETURN(Place before, place());
+  // Whoever wrote it may not have waited until it was on the disk.
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor opened,
+      bedrock::syscalls::openat(bedrock::DirFd::kCwd, whole_path,
+                                O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+  RETURN_IF_ERROR(OkIfNoSync(bedrock::syscalls::fsync(opened)));
+  RETURN_IF_ERROR(OkIfNoSync(
+      SyncDirectory(bedrock::DirFd::kCwd,
+                    std::filesystem::path(whole_path).parent_path().string())));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+                   OpenFile(bedrock::DirFd::kCwd, whole_path, ReadFrom::kDisk));
+  ASSIGN_OR_RETURN(ObjectId id, refold::IdOf(*file));
+  ASSIGN_OR_RETURN(Place after, place());
+  if (after != before || file->size() != before.size) {
+    return absl::AbortedError(absl::StrCat(path, " changed while it was read"));
+  }
+  before.object = id;
+  RETURN_IF_ERROR(WriteNew(TextBytes(EncodePlace(before))).status());
+  RETURN_IF_ERROR(NameNew(kPlaces, id));
+  ASSIGN_OR_RETURN(std::optional<Place> written, FindPlace(id, Care::kProve));
+  if (written == before) return id;
+  return absl::DataLossError(absl::StrCat("The place of object ", id.Hex(),
+                                          " did not come back as written"));
+}
+
 absl::StatusOr<std::vector<ObjectId>> Store::List() const {
   std::vector<ObjectId> ids;
-  for (std::string_view kind : {kObjects, kRecipes}) {
+  for (std::string_view kind : {kObjects, kRecipes, kPlaces}) {
     ASSIGN_OR_RETURN(std::vector<std::string> starts,
                      NamesIn(directory_, kind));
     for (const std::string &start : starts) {
@@ -315,6 +396,87 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenNamed(
   return file;
 }
 
+absl::StatusOr<std::optional<std::string>> Store::ReadNamed(
+    std::string_view kind, const ObjectId &id, Care care) const {
+  absl::StatusOr<std::shared_ptr<const Bytes>> file = OpenNamed(kind, id, care);
+  if (bedrock::CarriedErrno(file.status()) == ENOENT) return std::nullopt;
+  RETURN_IF_ERROR(file.status());
+  std::string text;
+  RETURN_IF_ERROR(ForEachBlock(
+      **file, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
+        text.append(data.begin(), data.end());
+        return absl::OkStatus();
+      }));
+  return text;
+}
+
+absl::StatusOr<std::optional<Place>> Store::FindPlace(
+    const ObjectId &id) const {
+  return FindPlace(id, Care::kServe);
+}
+
+absl::StatusOr<std::optional<Place>> Store::FindPlace(const ObjectId &id,
+                                                      Care care) const {
+  ASSIGN_OR_RETURN(std::optional<std::string> text,
+                   ReadNamed(kPlaces, id, care));
+  if (!text.has_value()) return std::nullopt;
+  ASSIGN_OR_RETURN(Place place, DecodePlace(*text));
+  if (place.object != id) {
+    return absl::DataLossError(absl::StrCat(
+        "The place of object ", id.Hex(), " is that of ", place.object.Hex()));
+  }
+  return place;
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenLocated(
+    const ObjectId &id, Care care) const {
+  ASSIGN_OR_RETURN(std::optional<Place> place, FindPlace(id, care));
+  if (!place.has_value()) {
+    return absl::NotFoundError(
+        absl::StrCat("The store does not have object ", id.Hex()));
+  }
+  RETURN_IF_ERROR(CheckPlace(*place));
+  // A path from the root on is opened from there. The check comes after each
+  // time that it is, so what was opened is what was checked.
+  return files_->Open(
+      place->path, care == Care::kProve ? ReadFrom::kDisk : ReadFrom::kAnywhere,
+      [expected = *place] { return CheckPlace(expected); });
+}
+
+absl::StatusOr<std::optional<Place>> Store::FindGoodPlace(
+    const ObjectId &id) const {
+  ASSIGN_OR_RETURN(std::optional<Place> place, FindPlace(id));
+  if (place.has_value() && !CheckPlace(*place).ok()) return std::nullopt;
+  return place;
+}
+
+absl::StatusOr<absl::flat_hash_set<ObjectId>> Store::ProveWhole(
+    const absl::flat_hash_set<ObjectId> &ids) const {
+  // With what they are made of, so that what many share is read once.
+  absl::flat_hash_set<ObjectId> all = ids;
+  std::vector<ObjectId> order(ids.begin(), ids.end());
+  for (size_t i = 0; i < order.size(); ++i) {
+    absl::StatusOr<bool> is_stored = IsStored(order[i]);
+    if (!is_stored.ok() || *is_stored) continue;
+    absl::StatusOr<std::optional<Recipe>> recipe = FindRecipe(order[i]);
+    // One that cannot be read makes nothing.
+    if (!recipe.ok() || !recipe->has_value()) continue;
+    for (const ObjectId &input : (*recipe)->inputs) {
+      if (all.insert(input).second) order.push_back(input);
+    }
+  }
+  absl::flat_hash_set<ObjectId> whole;
+  RETURN_IF_ERROR(
+      VerifyEach(order, /*with_places=*/false,
+                 [&](const ObjectId &id, const absl::Status &status) {
+                   if (status.ok() && ids.contains(id)) {
+                     whole.insert(id);
+                   }
+                   return absl::OkStatus();
+                 }));
+  return whole;
+}
+
 absl::StatusOr<std::optional<Recipe>> Store::FindRecipe(
     const ObjectId &id) const {
   return FindRecipe(id, Care::kServe, {});
@@ -324,17 +486,10 @@ absl::StatusOr<std::optional<Recipe>> Store::FindRecipe(
     const ObjectId &id, Care care, const Recipes &before) const {
   auto planned = before.find(id);
   if (planned != before.end()) return planned->second;
-  absl::StatusOr<std::shared_ptr<const Bytes>> file =
-      OpenNamed(kRecipes, id, care);
-  if (bedrock::CarriedErrno(file.status()) == ENOENT) return std::nullopt;
-  RETURN_IF_ERROR(file.status());
-  std::string text;
-  RETURN_IF_ERROR(ForEachBlock(
-      **file, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
-        text.append(data.begin(), data.end());
-        return absl::OkStatus();
-      }));
-  ASSIGN_OR_RETURN(Recipe recipe, DecodeRecipe(text));
+  ASSIGN_OR_RETURN(std::optional<std::string> text,
+                   ReadNamed(kRecipes, id, care));
+  if (!text.has_value()) return std::nullopt;
+  ASSIGN_OR_RETURN(Recipe recipe, DecodeRecipe(*text));
   if (recipe.object != id) {
     return absl::DataLossError(absl::StrCat("The recipe of object ", id.Hex(),
                                             " makes ", recipe.object.Hex()));
@@ -396,15 +551,16 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
   absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
       OpenNamed(kObjects, id, care);
   if (bedrock::CarriedErrno(bytes.status()) == ENOENT) {
-    ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
-                     FindRecipe(id, care, before));
-    if (!recipe.has_value()) {
-      return absl::NotFoundError(
-          absl::StrCat("The store does not have object ", id.Hex()));
+    if (opened.with_places) bytes = OpenLocated(id, care);
+    // Whatever is wrong with the file, a recipe does without it.
+    if (!bytes.ok()) {
+      ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
+                       FindRecipe(id, care, before));
+      if (!recipe.has_value()) return bytes.status();
+      ASSIGN_OR_RETURN(const Function *function, FunctionOf(*recipe));
+      keeps_work = function->keeps_work();
+      bytes = Make(*recipe, care, before, opened);
     }
-    ASSIGN_OR_RETURN(const Function *function, FunctionOf(*recipe));
-    keeps_work = function->keeps_work();
-    bytes = Make(*recipe, care, before, opened);
   }
   RETURN_IF_ERROR(bytes.status());
   if (care == Care::kProve && !opened.proved.contains(id)) {
@@ -547,14 +703,26 @@ absl::Status Store::VerifyEach(
     absl::FunctionRef<absl::Status(const ObjectId &id,
                                    const absl::Status &status)>
         report) const {
+  return VerifyEach(ids, /*with_places=*/true, report);
+}
+
+absl::Status Store::VerifyEach(
+    std::span<const ObjectId> ids, bool with_places,
+    absl::FunctionRef<absl::Status(const ObjectId &id,
+                                   const absl::Status &status)>
+        report) const {
   // Those that are read by way of a recipe, by its first input.
   absl::flat_hash_map<ObjectId, std::vector<ObjectId>> made_from;
   std::vector<ObjectId> next;
   absl::flat_hash_set<ObjectId> named(ids.begin(), ids.end());
   for (const ObjectId &id : ids) {
     absl::StatusOr<bool> is_stored = IsStored(id);
+    absl::StatusOr<std::optional<Place>> place = std::nullopt;
+    if (with_places) place = FindPlace(id);
     absl::StatusOr<std::optional<Recipe>> recipe = std::nullopt;
-    if (is_stored.ok() && !*is_stored) recipe = FindRecipe(id);
+    if (is_stored.ok() && !*is_stored && place.ok() && !place->has_value()) {
+      recipe = FindRecipe(id);
+    }
     // An error is found once more below.
     if (recipe.ok() && recipe->has_value() && !(*recipe)->inputs.empty() &&
         named.contains((*recipe)->inputs[0])) {
@@ -568,7 +736,8 @@ absl::Status Store::VerifyEach(
   absl::flat_hash_set<ObjectId> proved;
   absl::flat_hash_set<ObjectId> done;
   auto verify = [&](const ObjectId &id) -> absl::StatusOr<bool> {
-    Opened opened = {.objects = {}, .proved = proved};
+    Opened opened = {
+        .objects = {}, .proved = proved, .with_places = with_places};
     absl::Status status = Get(id, Care::kProve, {}, opened).status();
     RETURN_IF_ERROR(report(id, status));
     return status.ok();

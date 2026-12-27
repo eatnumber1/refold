@@ -96,6 +96,19 @@ TEST_F(FilePoolTest, FindsAFileThatChangedItsSize) {
   EXPECT_THAT(ReadAll(*files_[0]), StatusIs(absl::StatusCode::kDataLoss));
 }
 
+TEST_F(FilePoolTest, ChecksAFileEachTimeThatItIsOpened) {
+  absl::Status status;
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> file,
+      pool_->Open("0", ReadFrom::kAnywhere, [&] { return status; }));
+  EXPECT_THAT(ReadAll(*file), IsOk());
+  status = absl::NotFoundError("Another file");
+  EXPECT_THAT(pool_->Open("0", ReadFrom::kAnywhere, [&] { return status; }),
+              StatusIs(absl::StatusCode::kNotFound));
+  ASSERT_NO_FATAL_FAILURE(OpenAll());
+  EXPECT_THAT(ReadAll(*file), StatusIs(absl::StatusCode::kNotFound));
+}
+
 TEST_F(FilePoolTest, IsUsedByManyThreads) {
   ASSERT_NO_FATAL_FAILURE(OpenAll());
   std::vector<std::thread> threads;

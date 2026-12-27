@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The one check that decides whether a pull request may be submitted: every
+# target builds and every test passes (README.md, "Submitting a change"). It
+# also runs on the draft pull requests in which Mergify's queue tests others.
+#
+# It tests what GitHub makes of the pull request and master together, not the
+# branch alone.
+#
+# It runs on BuildBuddy when the repository's secret BUILDBUDDY_API_KEY is there,
+# and else on the runner. GitHub gives no secret to a pull request from a fork,
+# so that one gets the same tests on the runner. Never `pull_request_target`,
+# which would hand the key to a stranger's code.
+name: Presubmit
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push ends the run of the one before.
+concurrency:
+  group: presubmit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  presubmit:
+    name: //:presubmit  # .mergify.yml names it
+    runs-on: ubuntu-24.04
+    # Only to end a hang. Without BuildBuddy it builds and proves everything.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Into ~/.bazelrc, as README.md says, and nowhere else.
+      - name: Use BuildBuddy if there is a key
+        env:
+          KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            (umask 077; printf '%s\n' "common:remote --remote_header=x-buildbuddy-api-key=$KEY" "common:remote --bes_header=x-buildbuddy-api-key=$KEY" "common --config=remote" >"$HOME/.bazelrc")
+          else
+            echo "::notice::The repository has no secret BUILDBUDDY_API_KEY, or this is a fork's pull request: everything runs on this runner."
+          fi
+      - name: Build everything and run every test
+        run: bazel test --noshow_progress --keep_going //...

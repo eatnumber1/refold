@@ -254,6 +254,18 @@ libraries that no program uses yet:
 - `refold/disc_functions.h` has librefold's functions that make a disc's files
   again from the CHD and from the stored subchannel data.
 
+## GameCube discs
+
+Libraries that no program uses yet:
+
+- `refold/gamecube_padding.h` makes the padding between a disc's files again. It
+  looks random, but a known generator made it.
+- `refold/gamecube_disc.h` takes the image of a disc apart into its data and a
+  small map of the padding and of stretches of one byte, and makes it again. The
+  images of one disc have the same data whether the padding is there or was wiped.
+- `refold/gcz.h` reads a GCZ, the compressed image of the Dolphin emulator, and
+  makes the same file again from its image and a record of 8 bytes for each block.
+
 ## The core library
 
 librefold ([the design](DESIGN.md), section 4.4) begins in `refold/core`:

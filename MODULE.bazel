@@ -84,6 +84,21 @@ http_archive(
     urls = ["https://github.com/0-wiz-0/trrntzip/archive/refs/tags/v1.3.tar.gz"],
 )
 
+# nod's own program, which makes the GCZ files that the tests read
+# (third_party/nodtool/README.md). Nothing links it.
+http_file = use_repo_rule(
+    "@bazel_tools//tools/build_defs/repo:http.bzl",
+    "http_file",
+)
+
+http_file(
+    name = "nodtool",
+    downloaded_file_path = "nodtool",
+    executable = True,
+    sha256 = "78bbdf9f7d535b1dca584b43c973797855439613c4789dd7752a73f77865ccab",
+    urls = ["https://github.com/encounter/nod/releases/download/v2.0.0-alpha.9/nodtool-linux-x86_64"],
+)
+
 # Rar archives from libarchive's tests (third_party/libarchive_samples/README.md).
 # Nothing but tests reads them.
 http_archive(

@@ -45,7 +45,9 @@
 #include "refold/measure.h"
 #include "refold/member_name.h"
 #include "refold/member_scanner.h"
+#include "refold/rar4_reader.h"
 #include "refold/rar_archive.h"
+#include "refold/stream_reader.h"
 #include "refold/unpacking_source.h"
 #include "refold/zip_archive.h"
 #include "refold/zlib_matcher.h"
@@ -852,15 +854,13 @@ Json RarCodersJson(const RarArchive &archive) {
   return coders;
 }
 
-// Why libarchive cannot unpack the archive, by its headers; empty if they name
-// no reason.
+// Why no reader can unpack the archive, by its headers; empty if they name no
+// reason.
 std::string_view ReasonNotToUnpack(const RarArchive &archive) {
   constexpr uint64_t kLargestDictionary = uint64_t{64} << 20;
-  constexpr int kFormat4 = 4;
   constexpr int kVersion7 = 70;
   for (const RarMember &member : archive.members) {
     if (member.directory) continue;
-    if (archive.format == kFormat4 && member.solid) return "solid RAR 4";
     if (member.version == kVersion7) return "RAR 7";
     if (member.dictionary > kLargestDictionary) {
       return "RAR dictionary over 64 MiB";
@@ -871,7 +871,7 @@ std::string_view ReasonNotToUnpack(const RarArchive &archive) {
   return "";
 }
 
-// Whether libarchive would take the packed bytes for those of a later version.
+// Whether it was packed by a version that no reader here can unpack.
 bool IsOldMethod(const RarMember &member) {
   constexpr int kVersion3 = 29;
   return member.method != 0 && member.version < kVersion3;
@@ -1052,7 +1052,7 @@ class StreamSurvey {
     absl::Status end;
     std::optional<std::vector<std::string>> hashes = std::vector<std::string>();
     std::vector<RarArchive::Run> runs = {RarArchive::Run()};
-    if (rar_ != nullptr) runs = rar_->runs;
+    if (rar_ != nullptr && !IsRar4()) runs = rar_->runs;
     for (size_t i = 0; i < runs.size(); ++i) {
       bool is_last = i + 1 == runs.size();
       size_t next = is_last ? volumes_.size() : runs[i + 1].volume;
@@ -1101,6 +1101,10 @@ class StreamSurvey {
     // What the one before it took stays counted.
     if (reader_ != nullptr) other_clocks_ += reader_->hash_clocks();
     reader_.reset();
+    if (IsRar4()) {
+      reader_ = std::make_unique<Rar4Reader>(volumes, *rar_, *options_.stop);
+      return absl::OkStatus();
+    }
     if (compression_.empty()) {
       ASSIGN_OR_RETURN(reader_, LibarchiveReader::Create(
                                     volumes,
@@ -1118,6 +1122,21 @@ class StreamSurvey {
         reader_, LibarchiveReader::Create(*unpacked_tar_, StreamFormat::kTar,
                                           *options_.stop));
     return absl::OkStatus();
+  }
+
+  // It has a reader of its own, which needs no runs.
+  bool IsRar4() const { return rar_ != nullptr && rar_->format == 4; }
+
+  // Why this member, or all if it is null, could not be read. Only what is
+  // stored shows by itself that it is damaged. For the rest that is the word of
+  // a decoder, which can be wrong: libarchive's was, of good archives.
+  std::string_view ReasonFor(const RarMember *absl_nullable member,
+                             const absl::Status &status) const {
+    bool is_stored = member != nullptr && member->method == 0 && IsRar4();
+    if (rar_ != nullptr && absl::IsDataLoss(status) && !is_stored) {
+      return "could not decode";
+    }
+    return ReasonOf(status);
   }
 
   // Reads these volumes, whose members end before `members_end`, and adds their
@@ -1196,7 +1215,7 @@ class StreamSurvey {
         // It might give the same error for ever.
         if (!reader_->can_go_on() || header_failed) return entry.status();
         header_failed = true;
-        ++failed_[ReasonOf(entry.status())];
+        ++failed_[ReasonFor(nullptr, entry.status())];
         ++index_;
         continue;
       }
@@ -1218,7 +1237,7 @@ class StreamSurvey {
       if (absl::IsCancelled(status)) return status;
       if (status.ok()) continue;
       bool encrypted = found != nullptr && found->encrypted;
-      ++failed_[encrypted ? "encrypted" : ReasonOf(status)];
+      ++failed_[encrypted ? "encrypted" : ReasonFor(found, status)];
       if (!reader_->can_go_on()) return status;
     }
   }
@@ -1313,8 +1332,8 @@ class StreamSurvey {
     if (!end.ok()) {
       bool is_too_large =
           unpacked_tar_ != nullptr && unpacked_tar_->is_too_large();
-      json_.update(
-          Failure(is_too_large ? "unpacks to too much" : ReasonOf(end), end));
+      json_.update(Failure(
+          is_too_large ? "unpacks to too much" : ReasonFor(nullptr, end), end));
     }
     for (const auto &[reason, count] : failed_) {
       json_["failed_members"][reason] = count;
@@ -1333,7 +1352,7 @@ class StreamSurvey {
   std::unique_ptr<UnpackedTar> unpacked_tar_;
   // What earlier readers took for their hashes.
   Clocks other_clocks_;
-  std::unique_ptr<LibarchiveReader> reader_;
+  std::unique_ptr<StreamReader> reader_;
   HeldVolumes held_;
   Json json_;
   // Of the members seen, those that failed too.

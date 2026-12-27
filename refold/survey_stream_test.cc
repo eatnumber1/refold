@@ -28,6 +28,8 @@
 #include "refold/testonly/fake_rar.h"
 #include "refold/testonly/fake_tar.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/rar3_encoder.h"
+#include "refold/testonly/rar3_files.h"
 #include "refold/testonly/test_archives.h"
 #include "zlib.h"
 
@@ -244,21 +246,112 @@ TEST(SurveyStreamTest, DoesNotTakeLibarchivesWordForTheEnd) {
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
   ASSERT_THAT(surveyed.blocks, SizeIs(1));
   const Json &block = surveyed.blocks[0];
-  EXPECT_EQ(block["reason"], "damaged") << block;
+  EXPECT_EQ(block["reason"], "could not decode") << block;
   EXPECT_THAT(block["detail"].get<std::string>(),
               ::testing::HasSubstr("too early"));
   EXPECT_EQ(block["member_count"], 1);
   EXPECT_EQ(block["failed_members"],
-            Json({{"damaged", 1}, {"not reached", 1}}));
+            Json({{"could not decode", 1}, {"not reached", 1}}));
 }
 
-TEST_P(SurveyRarTest, AMemberThatEndsEarlyIsDamaged) {
+TEST_P(SurveyRarTest, OnlyWhatIsStoredShowsThatItIsDamaged) {
   FakeRar rar = {.format = GetParam(),
                  .members = {{.name = "a", .contents = "aaa", .size = 5}}};
   ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey({rar.Bytes()}));
   ASSERT_THAT(surveyed.blocks, SizeIs(1));
   EXPECT_EQ(surveyed.blocks[0]["member_count"], 0) << surveyed.blocks[0];
-  EXPECT_EQ(surveyed.blocks[0]["failed_members"], Json({{"damaged", 1}}));
+  // libarchive reads RAR 5, and what it says may be a fault of its own.
+  EXPECT_EQ(surveyed.blocks[0]["failed_members"],
+            Json({{GetParam() == 4 ? "damaged" : "could not decode", 1}}));
+}
+
+// Members as RAR 4 packs them.
+std::vector<FakeRarMember> PackedMembers(uint32_t seed) {
+  std::vector<FakeRarMember> members;
+  for (Rar3File &file : RandomRar3Files(seed)) {
+    members.push_back({.name = absl::StrCat(members.size()),
+                       .contents = std::move(file.contents),
+                       .packed = std::move(file.packed),
+                       .method = 5,
+                       .solid = file.solid});
+  }
+  return members;
+}
+
+TEST(SurveyStreamTest, UnpacksEveryMemberOfRar4) {
+  for (uint32_t seed = 0; seed < 8; ++seed) {
+    FakeRar rar = {.format = 4, .members = PackedMembers(seed), .solid = true};
+    for (const std::vector<std::string> &files :
+         {std::vector<std::string>{rar.Bytes()}, rar.Volumes(20'000)}) {
+      ASSERT_OK_AND_ASSIGN(Surveyed surveyed, Survey(files));
+      ASSERT_THAT(surveyed.blocks, SizeIs(Ge(1)));
+      const Json &block = surveyed.blocks[0];
+      EXPECT_FALSE(block.contains("reason")) << block["detail"];
+      EXPECT_FALSE(block.contains("failed_members"))
+          << seed << block["failed_members"];
+      ASSERT_THAT(block["members"], SizeIs(rar.members.size()));
+      for (size_t i = 0; i < rar.members.size(); ++i) {
+        EXPECT_EQ(block["members"][i]["blake3"],
+                  Blake3Of(rar.members[i].contents));
+      }
+      ASSERT_THAT(block["packed_blake3"], SizeIs(files.size()));
+      for (size_t i = 0; i < files.size(); ++i) {
+        EXPECT_EQ(block["packed_blake3"][i], Blake3Of(files[i]));
+      }
+    }
+  }
+}
+
+// Two solid files behind one that is not.
+std::vector<FakeRarMember> SolidMembers() {
+  Rar3Encoder encoder(1);
+  std::vector<FakeRarMember> members;
+  for (std::string_view name : {"a", "b", "c"}) {
+    std::string contents =
+        absl::StrCat("a text that is long enough to come again", name);
+    encoder.Begin(/*solid=*/!members.empty());
+    encoder.Add({.contents = contents});
+    members.push_back({.name = std::string(name),
+                       .contents = contents,
+                       .packed = encoder.End(),
+                       .method = 3,
+                       .solid = !members.empty()});
+  }
+  return members;
+}
+
+TEST(SurveyStreamTest, ASolidMemberOfRar4NeedsThoseBeforeIt) {
+  FakeRar rar = {.format = 4, .members = SolidMembers(), .solid = true};
+  // One that is stored is not in their way.
+  rar.members.insert(rar.members.begin() + 1,
+                     {.name = "stored", .contents = "stored", .solid = true});
+  ASSERT_OK_AND_ASSIGN(Surveyed good, Survey({rar.Bytes()}));
+  EXPECT_EQ(good.blocks[0]["member_count"], 4) << good.blocks[0];
+
+  rar.members[2].encrypted = true;
+  ASSERT_OK_AND_ASSIGN(Surveyed encrypted, Survey({rar.Bytes()}));
+  EXPECT_EQ(encrypted.blocks[0]["member_count"], 2) << encrypted.blocks[0];
+  EXPECT_EQ(encrypted.blocks[0]["failed_members"],
+            Json({{"could not decode", 1}, {"encrypted", 1}}));
+
+  // The next that is not solid begins anew.
+  std::vector<FakeRarMember> more = SolidMembers();
+  rar.members.insert(rar.members.end(), more.begin(), more.end());
+  ASSERT_OK_AND_ASSIGN(Surveyed again, Survey({rar.Bytes()}));
+  EXPECT_EQ(again.blocks[0]["member_count"], 5) << again.blocks[0];
+}
+
+TEST(SurveyStreamTest, AWrongDecoderIsNotTakenForDamage) {
+  std::vector<FakeRarMember> members = SolidMembers();
+  members.resize(1);
+  members[0].crc32 = 1;
+  FakeRar rar = {.format = 4, .members = members};
+  ASSERT_OK_AND_ASSIGN(Surveyed packed, Survey({rar.Bytes()}));
+  EXPECT_EQ(packed.blocks[0]["failed_members"],
+            Json({{"could not decode", 1}}));
+  rar.members = {{.name = "a", .contents = "a", .crc32 = 1}};
+  ASSERT_OK_AND_ASSIGN(Surveyed stored, Survey({rar.Bytes()}));
+  EXPECT_EQ(stored.blocks[0]["failed_members"], Json({{"damaged", 1}}));
 }
 
 TEST(SurveyStreamTest, UnpacksWhatWinRarCompressed) {
@@ -292,14 +385,12 @@ TEST(SurveyStreamTest, UnpacksWhatWinRarCompressed) {
   EXPECT_EQ(solid.blocks[0]["checked"], solid.blocks[0]["unpacked"]);
 }
 
-TEST(SurveyStreamTest, ReadsNothingOfWhatLibarchiveCannotUnpack) {
+TEST(SurveyStreamTest, ReadsNothingOfWhatItCannotUnpack) {
   struct Case {
     FakeRar rar;
     std::string_view reason;
   };
   FakeRarMember first = {.name = "a", .contents = "aaa"};
-  FakeRarMember solid = {
-      .name = "b", .contents = "bbb", .method = 3, .solid = true};
   FakeRarMember version7 = {
       .name = "b", .contents = "bbb", .method = 3, .version = 70};
   FakeRarMember large = {
@@ -307,9 +398,7 @@ TEST(SurveyStreamTest, ReadsNothingOfWhatLibarchiveCannotUnpack) {
   FakeRarMember unknown = {
       .name = "b", .contents = "bbb", .unknown_size = true};
   for (const Case &one :
-       {Case{{.format = 4, .members = {first, solid}, .solid = true},
-             "solid RAR 4"},
-        Case{{.members = {first, first}, .metadata = true},
+       {Case{{.members = {first, first}, .metadata = true},
              "RAR archive metadata"},
         Case{{.members = {first, unknown}}, "RAR member of unknown size"},
         Case{{.members = {first, version7}}, "RAR 7"},
@@ -375,7 +464,10 @@ TEST_P(SurveyRarTest, CountsWhatIsBehindTheDamage) {
     failed += count.get<uint64_t>();
   }
   EXPECT_EQ(block["member_count"].get<uint64_t>() + failed, 4) << block;
-  EXPECT_GE(NumberIn(block["failed_members"], "damaged"), 1) << block;
+  EXPECT_GE(NumberIn(block["failed_members"], "could not decode"), 1) << block;
+  // The one that is stored.
+  EXPECT_EQ(NumberIn(block["failed_members"], "damaged"),
+            GetParam() == 4 ? 1 : 0);
   // The files are read to their ends all the same.
   EXPECT_EQ(block["packed_blake3"], Json({Blake3Of(bytes)}));
 }

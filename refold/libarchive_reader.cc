@@ -68,7 +68,6 @@ absl::Status LibarchiveReader::Open(StreamFormat format) {
     return absl::ResourceExhaustedError("No memory for libarchive");
   }
   if (format == StreamFormat::kRar) {
-    archive_read_support_format_rar(archive);
     archive_read_support_format_rar5(archive);
   } else {
     archive_read_support_format_tar(archive);

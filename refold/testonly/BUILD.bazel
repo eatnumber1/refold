@@ -423,6 +423,30 @@ cc_library(
 )
 
 cc_library(
+    name = "rar3_encoder",
+    srcs = ["rar3_encoder.cc"],
+    hdrs = ["rar3_encoder.h"],
+    deps = [
+        "//refold:sdk",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/log:absl_check",
+        "@bedrock//bedrock:span_of",
+        "@lzma_sdk",
+        "@lzma_sdk//:ppmd7a_encoder",
+    ],
+)
+
+cc_library(
+    name = "rar3_files",
+    srcs = ["rar3_files.cc"],
+    hdrs = ["rar3_files.h"],
+    deps = [
+        ":rar3_encoder",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "fake_tar",
     srcs = ["fake_tar.cc"],
     hdrs = ["fake_tar.h"],

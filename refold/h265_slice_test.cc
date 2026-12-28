@@ -640,6 +640,66 @@ TEST(H265SliceTest, TheBeginningOfASliceMayGoOn) {
   EXPECT_FALSE(checker.Check(test.slice, test.payload).has_value());
 }
 
+// H265PackWriter only reads a slice, and takes it if is_exact() says so; the
+// checker writes it too, and compares. Each finds the same to be slices. That
+// CABAC comes back is proven (core/proof/cabac_step_proof.cc), but not yet that
+// each element is read in only one way.
+TEST(H265SliceTest, ToReadASliceTellsAsMuchAsToWriteItToo) {
+  std::mt19937 random(1);
+  size_t taken = 0;
+  size_t inexact = 0;
+  size_t refused = 0;
+  for (int slices = 0; slices < 300; ++slices) {
+    H265ParameterSets::Slice slice = H265AnySlice(random);
+    State state;
+    state.Begin(slice);
+    H265RandomElements elements(slice, state.picture.trees(), /*are_wild=*/true,
+                                random);
+    std::vector<uint8_t> whole;
+    H264BitsOut bits_out(whole);
+    H265Syntax out(bits_out, state.kept, slice.header);
+    ASSERT_TRUE(H265Walk(slice, state.picture, elements, out).Run());
+    for (int round = 0; round < 40; ++round) {
+      std::vector<uint8_t> payload = whole;
+      // The first bits, the last ones, any others, those where a part begins or
+      // ends, or none.
+      size_t bit = random() % 8;
+      size_t at = random() % payload.size();
+      if (round % 5 == 1) at = random() % std::min<size_t>(payload.size(), 2);
+      if (round % 5 == 2) at = payload.size() - 1;
+      if (round % 5 == 3 && !out.parts().empty()) {
+        at = out.parts()[random() % out.parts().size()] - random() % 2;
+        at = std::min(at, payload.size() - 1);
+      }
+      if (round % 5 != 0) payload[at] ^= static_cast<uint8_t>(1U << bit);
+      if (round % 10 == 1) payload[0] = 0xFF;
+      if (round % 10 == 5) payload.resize(at);
+
+      H265SliceChecker checker;
+      std::optional<H265SliceChecker::Found> found =
+          checker.Check(slice, payload);
+
+      State other;
+      other.Begin(slice);
+      H264BitsIn bits_in(payload);
+      H265Syntax in(bits_in, other.kept, slice.header);
+      ElementsOut list;
+      bool is_slice = H265Walk(slice, other.picture, in, list).Run();
+      ASSERT_EQ(is_slice && bits_in.is_exact(), found.has_value())
+          << "slice " << slices << ", round " << round;
+      if (!is_slice) ++refused;
+      if (is_slice && !bits_in.is_exact()) ++inexact;
+      if (!found.has_value()) continue;
+      ++taken;
+      EXPECT_EQ((bits_in.position() + 7) / 8, found->end);
+      EXPECT_EQ(other.picture.TakeWork(), found->work);
+    }
+  }
+  EXPECT_THAT(taken, Gt(1000U));
+  EXPECT_THAT(inexact, Gt(100U));
+  EXPECT_THAT(refused, Gt(1000U));
+}
+
 TEST(H265SliceTest, OtherBytesAreFoundOutEarly) {
   ASSERT_OK_AND_ASSIGN(std::vector<H265TestSlice> slices, SlicesOf("usual"));
   H265TestSlice &test = slices.front();

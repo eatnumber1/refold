@@ -1034,6 +1034,11 @@ void FillPartSizes(const H265SliceHeader &header, std::span<const size_t> parts,
                    std::span<uint8_t> payload);
 // Writes zeros in their place.
 void ClearPartSizes(const H265SliceHeader &header, std::span<uint8_t> payload);
+// Whether the payload of a slice has the sizes that FillPartSizes() gives.
+// `parts` are where the parts begin in its data (H265Syntax::parts()).
+bool HasRightPartSizes(const H265SliceHeader &header,
+                       std::span<const uint8_t> payload,
+                       std::vector<size_t> parts);
 
 // Tries slices one after the other, as their stream has them.
 class H265SliceChecker {
@@ -1041,7 +1046,7 @@ class H265SliceChecker {
   struct Found {
     // Where in the payload the slice ends.
     size_t end = 0;
-    // Whether the header has the sizes of the parts that FillPartSizes() gives.
+    // HasRightPartSizes()
     bool has_right_sizes = false;
     // H265Picture::TakeWork() of the walk.
     uint64_t work = 0;
@@ -1053,6 +1058,12 @@ class H265SliceChecker {
                              std::span<const uint8_t> payload);
   // What was tried so far is of another stream.
   void Forget() { picture_.Break(); }
+  // Slices were found right elsewhere, and left this.
+  void GoOnFrom(const H265Picture &picture, const H265KeptContexts &kept) {
+    picture_ = picture;
+    kept_in_ = kept;
+    kept_out_ = kept;
+  }
 
  private:
   H265Picture picture_;

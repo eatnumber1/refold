@@ -68,14 +68,30 @@ class H265ChunkCoder : public SliceItems {
   // have. The header has zeros in their place then.
   bool HasRightSizes(bool value) { return Bit(value, kHasRightSizes, {0}); }
 
-  // The slice's elements, from one that writes or to one that reads. False if
+  // The last slice's picture, and the contexts that it left.
+  virtual const H265Picture &picture() = 0;
+  const H265KeptContexts &kept() const { return kept_; }
+
+  // What a walk that wrote a slice has seen of its data.
+  struct Seen {
+    // How many bytes it has.
+    size_t bytes = 0;
+    // Whether the elements lead back to the same bytes (H264BitsIn::is_exact).
+    bool is_exact = false;
+    std::vector<size_t> parts;
+  };
+  // The slice's elements, from one that writes or to one that reads. Nothing if
   // they are no slice.
-  bool Write(const H265UnitHeader &unit, const H265ParameterSets::Slice &slice,
-             std::span<const uint8_t> data) {
+  std::optional<Seen> Write(const H265UnitHeader &unit,
+                            const H265ParameterSets::Slice &slice,
+                            std::span<const uint8_t> data) {
     H264BitsIn bits(data);
     H265Syntax in(bits, kept_, slice.header);
     before_.Show(unit, slice);
-    return Count(Walk(slice, in));
+    if (!Count(Walk(slice, in))) return std::nullopt;
+    return Seen{.bytes = (bits.position() + 7) / 8,
+                .is_exact = bits.is_exact(),
+                .parts = in.parts()};
   }
   // Appends the data to `payload`, and says where its parts begin.
   std::optional<std::vector<size_t>> Read(const H265UnitHeader &unit,
@@ -135,6 +151,7 @@ class SmallChunkCoder final : public H265ChunkCoder {
       : coder_(record), model_(coder_) {}
 
   std::vector<uint8_t> Finish() override { return coder_.Finish(); }
+  const H265Picture &picture() override { return model_.picture(); }
 
  private:
   static_assert(H265Model::kKinds + kEndOfKinds <= MixingCoder::kKinds);
@@ -171,6 +188,7 @@ class FastChunkCoder final : public H265ChunkCoder {
     if constexpr (kReads) return {};
     if constexpr (!kReads) return coder_.Finish();
   }
+  const H265Picture &picture() override { return model_.picture(); }
 
  private:
   static constexpr uint32_t kModelKinds = H265FastModel<kReads>::kKinds;
@@ -323,7 +341,57 @@ std::optional<ParameterSet> ReadSet(std::span<const uint8_t> unit) {
       .unit_type = header->type, .id = *id, .payload = *std::move(payload)};
 }
 
+// Whether nothing but zeros comes after a slice, and not too many.
+bool IsSliceEnd(std::span<const uint8_t> after) {
+  return after.size() <= kMostSliceZeros &&
+         std::ranges::all_of(after, [](uint8_t byte) { return byte == 0; });
+}
+
+// The most slices of a chunk that are kept to be written again.
+constexpr size_t kMostKeptSlices = 1000;
+
+// What a chunk's record says of a slice.
+struct SliceItem {
+  H265UnitHeader header;
+  H265ParameterSets::Slice slice;
+  uint32_t sequence = 0;
+  uint32_t picture = 0;
+  uint32_t length_bytes = 0;
+  bool has_right_sizes = false;
+};
+
+// Writes that to `coder`, but not how many zeros are behind the slice.
+std::optional<H265ChunkCoder::Seen> WriteItem(const SliceItem &item,
+                                              std::span<const uint8_t> unit,
+                                              std::span<const uint8_t> payload,
+                                              H265ChunkCoder &coder) {
+  coder.SequenceNumber(item.sequence);
+  coder.PictureNumber(item.picture);
+  coder.LengthBytes(item.length_bytes);
+  size_t data = item.slice.header.data;
+  std::vector<uint8_t> beginning(
+      payload.begin(), payload.begin() + static_cast<ptrdiff_t>(data));
+  if (item.has_right_sizes) ClearPartSizes(item.slice.header, beginning);
+  beginning.insert(beginning.begin(), unit.begin(), unit.begin() + kUnitHeader);
+  coder.Header(beginning, kMostHeader);
+  coder.HasRightSizes(item.has_right_sizes);
+  return coder.Write(item.header, item.slice, payload.subspan(data));
+}
+
+absl::Status ReadInTwoWays() {
+  return absl::InternalError("A slice was read in two ways");
+}
+
 }  // namespace
+
+struct H265PackWriter::Kept {
+  SliceItem item;
+  // Where it is in the chunk, with the bytes that say how long it is.
+  size_t begin = 0;
+  size_t end = 0;
+  uint32_t gap = 0;
+  uint32_t zeros = 0;
+};
 
 bool H265Stream::Show(std::span<const uint8_t> unit) {
   std::optional<ParameterSet> set = ReadSet(unit);
@@ -382,6 +450,94 @@ H265SliceBeginning H265PackWriter::Look(const H265Stream &stream,
   return LookAtH265Slice(*slice, payload, picture_);
 }
 
+std::unique_ptr<H265ChunkCoder> H265PackWriter::NewCoder() const {
+  return WriterOf(options_.level);
+}
+
+void H265PackWriter::SeeChunk() {
+  if (kept_of_ == chunks_.number()) return;
+  kept_of_ = chunks_.number();
+  kept_.clear();
+  looks_first_ = false;
+}
+
+void H265PackWriter::Take(H265Stream &stream, const Next &next, Kept kept) {
+  stream.before_.Show(next.header, next.slice);
+  stream.last_order_ = next.slice.header.order;
+  chunks_.coder()->Zeros(kept.zeros);
+  kept.begin = chunks_.size();
+  kept.gap = chunks_.gap();
+  chunks_.EndSlice(next.unit.first(kUnitHeader), next.payload,
+                   next.length_bytes);
+  kept.end = chunks_.size();
+  if (kept_.size() == kMostKeptSlices) looks_first_ = true;
+  if (!looks_first_) kept_.push_back(std::move(kept));
+}
+
+absl::Status H265PackWriter::Undo() {
+  std::unique_ptr<H265ChunkCoder> coder;
+  if (!kept_.empty()) coder = NewCoder();
+  for (const Kept &kept : kept_) {
+    std::span<const uint8_t> unit = chunks_.packed().subspan(
+        kept.begin + kept.item.length_bytes,
+        kept.end - kept.begin - kept.item.length_bytes);
+    std::optional<std::vector<uint8_t>> payload =
+        UnescapeNal(unit.subspan(kUnitHeader));
+    if (!payload.has_value()) return ReadInTwoWays();
+    coder->IsSlice(true);
+    coder->Gap(kept.gap);
+    auto seen = WriteItem(kept.item, unit, *payload, *coder);
+    if (!seen.has_value()) return ReadInTwoWays();
+    coder->Zeros(kept.zeros);
+  }
+  chunks_.Undo(std::move(coder));
+  kept_.clear();
+  looks_first_ = true;
+  return absl::OkStatus();
+}
+
+absl::StatusOr<bool> H265PackWriter::SliceAtOnce(H265Stream &stream,
+                                                 const Next &next) {
+  // One that depends on another waits for what the checker says of that.
+  if (looks_first_ || next.slice.header.is_dependent ||
+      next.slice.header.data > next.payload.size()) {
+    return false;
+  }
+  // A set that no slice needs is not to have a number.
+  std::optional<uint32_t> sequence = chunks_.files().Find(
+      kH265SequenceSet,
+      stream.payloads_[{kH265SequenceSet, next.slice.parameters.sequence}]);
+  std::optional<uint32_t> picture = chunks_.files().Find(
+      kH265PictureSet,
+      stream.payloads_[{kH265PictureSet, next.slice.header.picture_set}]);
+  if (!sequence.has_value() || !picture.has_value()) return false;
+
+  uint64_t cells = chunks_.coder() == nullptr ? 0 : chunks_.coder()->cells();
+  H265ChunkCoder &coder = chunks_.BeginSlice([this] { return NewCoder(); });
+  Kept kept = {
+      .item = {.header = next.header,
+               .slice = next.slice,
+               .sequence = *sequence,
+               .picture = *picture,
+               .length_bytes = static_cast<uint32_t>(next.length_bytes),
+               .has_right_sizes = true}};
+  std::optional<H265ChunkCoder::Seen> seen =
+      WriteItem(kept.item, next.unit, next.payload, coder);
+  size_t end = next.slice.header.data + (seen.has_value() ? seen->bytes : 0);
+  if (!seen.has_value() || !seen->is_exact ||
+      !IsSliceEnd(next.payload.subspan(end)) ||
+      (cells > 0 && coder.cells() > 2 * options_.usual_cells) ||
+      !HasRightPartSizes(next.slice.header, next.payload,
+                         std::move(seen->parts))) {
+    RETURN_IF_ERROR(Undo());
+    return false;
+  }
+  kept.zeros = static_cast<uint32_t>(next.payload.size() - end);
+  Take(stream, next, std::move(kept));
+  is_behind_ = true;
+  return true;
+}
+
 absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
                                            std::span<const uint8_t> unit,
                                            size_t length_bytes) {
@@ -414,9 +570,7 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
     RETURN_IF_ERROR(chunks_.End());
     cells = 0;
     slice = read();
-    if (!slice.has_value()) {
-      return absl::InternalError("A slice was read in two ways");
-    }
+    if (!slice.has_value()) return ReadInTwoWays();
     return absl::OkStatus();
   };
   // To check a slice takes long. So whatever can end a chunk before that does,
@@ -428,6 +582,20 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
     RETURN_IF_ERROR(end_chunk());
     is_large = false;
   }
+  SeeChunk();
+  Next next = {.header = *header,
+               .slice = *slice,
+               .unit = unit,
+               .payload = *payload,
+               .length_bytes = length_bytes};
+  if (!is_large) {
+    ASSIGN_OR_RETURN(bool is_stored, SliceAtOnce(stream, next));
+    if (is_stored) return true;
+  }
+  if (is_behind_ && chunks_.coder() != nullptr && !slice->header.is_first) {
+    checker_.GoOnFrom(chunks_.coder()->picture(), chunks_.coder()->kept());
+  }
+  is_behind_ = false;
   // A slice cannot depend on one of another chunk.
   if (chunks_.coder() == nullptr) checker_.Forget();
   std::optional<H265SliceChecker::Found> found =
@@ -435,8 +603,7 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
   if (!found.has_value()) return false;
   // If more than zeros follows, this was not all of it, or no slice.
   std::span<const uint8_t> after = std::span(*payload).subspan(found->end);
-  if (after.size() > kMostSliceZeros ||
-      std::ranges::any_of(after, [](uint8_t byte) { return byte != 0; })) {
+  if (!IsSliceEnd(after)) {
     checker_.Forget();
     return false;
   }
@@ -447,9 +614,8 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
     checker_.Forget();
     if (slice->header.is_dependent) return false;
     RETURN_IF_ERROR(end_chunk());
-    if (!checker_.Check(*slice, *payload).has_value()) {
-      return absl::InternalError("A slice was read in two ways");
-    }
+    SeeChunk();
+    if (!checker_.Check(*slice, *payload).has_value()) return ReadInTwoWays();
   }
   uint32_t sequence_id = slice->parameters.sequence;
   std::optional<uint32_t> sequence = chunks_.files().NumberOf(
@@ -462,24 +628,17 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
     return false;
   }
 
-  stream.before_.Show(*header, *slice);
-  stream.last_order_ = slice->header.order;
-  H265ChunkCoder &chunk =
-      chunks_.BeginSlice([this] { return WriterOf(options_.level); });
-  chunk.SequenceNumber(*sequence);
-  chunk.PictureNumber(*picture);
-  chunk.LengthBytes(static_cast<uint32_t>(length_bytes));
-  std::vector<uint8_t> beginning(
-      payload->begin(), payload->begin() + static_cast<ptrdiff_t>(data));
-  if (found->has_right_sizes) ClearPartSizes(slice->header, beginning);
-  beginning.insert(beginning.begin(), unit.begin(), unit.begin() + kUnitHeader);
-  chunk.Header(beginning, kMostHeader);
-  chunk.HasRightSizes(found->has_right_sizes);
-  if (!chunk.Write(*header, *slice, std::span(*payload).subspan(data))) {
-    return absl::InternalError("A slice was read in two ways");
-  }
-  chunk.Zeros(static_cast<uint32_t>(after.size()));
-  chunks_.EndSlice(unit.first(kUnitHeader), *payload, length_bytes);
+  H265ChunkCoder &coder = chunks_.BeginSlice([this] { return NewCoder(); });
+  Kept kept = {.item = {.header = *header,
+                        .slice = *slice,
+                        .sequence = *sequence,
+                        .picture = *picture,
+                        .length_bytes = static_cast<uint32_t>(length_bytes),
+                        .has_right_sizes = found->has_right_sizes},
+               .zeros = static_cast<uint32_t>(after.size())};
+  auto seen = WriteItem(kept.item, unit, *payload, coder);
+  if (!seen.has_value()) return ReadInTwoWays();
+  Take(stream, next, std::move(kept));
   return true;
 }
 

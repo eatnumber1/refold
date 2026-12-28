@@ -27,7 +27,8 @@
 // decision compute the same from the context, which they have in common.
 //
 // Taken for granted: the offset is less than the range at the start. The
-// standard has no other stream, and h264_cabac_test.cc reads one.
+// standard has no other stream, CabacReader::ends_right() says no of one, and
+// h264_cabac_test.cc reads some.
 #include <cstdint>
 
 #include "refold/core/proof/cabac_invariant.h"

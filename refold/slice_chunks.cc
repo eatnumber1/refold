@@ -50,6 +50,14 @@ std::optional<uint32_t> SliceChunkFiles::NumberOf(
   return number;
 }
 
+std::optional<uint32_t> SliceChunkFiles::Find(
+    uint32_t unit_type, const std::vector<uint8_t> &payload) const {
+  auto place = set_numbers_.find(
+      {unit_type, std::string(payload.begin(), payload.end())});
+  if (place == set_numbers_.end()) return std::nullopt;
+  return place->second;
+}
+
 absl::Status SliceChunkFiles::Add(std::span<const uint8_t> packed,
                                   std::span<const uint8_t> rest,
                                   std::string_view record) {

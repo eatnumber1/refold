@@ -37,6 +37,14 @@ class CabacReader {
   // Terminate that gave true these are the codeword, and the last of them is
   // the stop bit. More than `data` has if it ended too early.
   size_t position() const { return at_ * 8 - state_.ahead; }
+  // After a Terminate that gave true: whether CabacWriter makes the same bits
+  // again of what was read. That needs a first offset within the range, and a
+  // stop bit at the end; the rest is proven (core/proof/cabac_step_proof.cc).
+  bool ends_right() const {
+    size_t last = position() - 1;
+    return starts_right_ && last / 8 < data_.size() &&
+           (data_[last / 8] >> (7 - last % 8) & 1) != 0;
+  }
 
  private:
   void Fill() {
@@ -51,6 +59,7 @@ class CabacReader {
   size_t at_ = 0;
   CabacReaderState state_{.value = 0, .range = 510, .ahead = 0};
   bool started_ = false;
+  bool starts_right_ = false;
 };
 
 // Appends to `out`, which must outlive the writer.

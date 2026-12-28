@@ -34,7 +34,8 @@ Functions AllFunctions(const std::string &scratch) {
        Rar4PackFunction(), SubchannelFunction(), GameCubeDiscFunction(),
        GczFunction(), CdImageFunction(), H264PackFunction(),
        H264DeepPackFunction(), SensorPictureFunction(), LosslessTilesFunction(),
-       LensPictureFunction(), TransportStreamFunction(), SoundFunction()},
+       LensPictureFunction(), TransportStreamFunction(), SoundFunction(),
+       DeepSoundFunction()},
       kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {

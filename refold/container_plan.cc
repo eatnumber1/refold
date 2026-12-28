@@ -20,6 +20,7 @@
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
 #include "refold/scratch.h"
+#include "refold/sound_plan.h"
 #include "refold/transport_plan.h"
 #include "refold/video_plan.h"
 #include "refold/wave_plan.h"
@@ -39,6 +40,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
 absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
     int depth, const Content &content, Mode mode,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+  if (content.sound_channels != 0) {
+    return PlanSound(content.bytes, content.sound_channels, mode, scratch);
+  }
   if (depth > kMostDepth) return std::nullopt;
   auto plan_inner = [&](std::span<const Content> inner) {
     return PlanAnyAtDepth(depth + 1, inner, mode, scratch, facts);
@@ -67,7 +71,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
   if (transport.has_value()) return transport;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> wave,
-                   PlanWave(content.bytes, scratch, facts.waves));
+                   PlanWave(content.bytes, scratch, plan_inner, facts.waves));
   if (wave.has_value()) return wave;
   return PlanVideo(content.bytes, mode, scratch, facts.videos);
 }

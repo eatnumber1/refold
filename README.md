@@ -323,7 +323,8 @@ stores the samples of the sensor in about a third of their size
 DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own
 file inside takes little more than that file, which is stored once, also if it lies
 beside the DNG. Of a WAVE file with samples of 16 bits, `refold/wave_plan.h` stores
-the sound as a record (`refold/sound_pack.h`), as is done with the sound of discs. A
+the sound as a record (`refold/sound_pack.h`), as is done with the sound of discs, and
+for the deep archive as a smaller one (`refold/sound_deep_model.h`). A
 disc, a photo, a WAVE file, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
 volumes of a rar inside an archive are stored together if none between them is missing. The

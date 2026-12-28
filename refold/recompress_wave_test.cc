@@ -18,6 +18,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -84,6 +85,27 @@ TEST_F(RecompressWaveTest, AWaveIsStoredAsWhatItsSoundIsMadeFrom) {
     EXPECT_THAT(stored.facts.waves.sample_bytes, Eq(kFrames * 4));
     EXPECT_THAT(stored.stored_bytes, Lt(kMostStored));
     ExpectHas(stored.id, wave);
+  }
+}
+
+TEST_F(RecompressWaveTest, TheDeepArchiveTakesTheSmallerForm) {
+  const std::string wave =
+      WaveOf(2, 16, SoundBytes(MakeSound({.frames = 15'000})));
+  const std::string rar =
+      Rar(std::array{RarredFile{.name = "a.wav", .contents = wave}},
+          /*format=*/4, {"-m0"});
+  for (const std::string &file : {wave, rar}) {
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("file", file));
+    auto stored_bytes = [&](Mode mode) -> absl::StatusOr<uint64_t> {
+      ASSIGN_OR_RETURN(StoredContainer stored,
+                       RecompressContainer(
+                           *store_, path,
+                           {.scratch = root_, .dry_run = true, .mode = mode}));
+      return stored.stored_bytes;
+    };
+    ASSERT_OK_AND_ASSIGN(uint64_t normal, stored_bytes(Mode::kNormal));
+    ASSERT_OK_AND_ASSIGN(uint64_t deep, stored_bytes(Mode::kDeep));
+    EXPECT_THAT(deep, Lt(normal - 100));
   }
 }
 

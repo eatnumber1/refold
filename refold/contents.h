@@ -77,10 +77,9 @@ absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
 
 // Plans the object that has all the contents, one after another, and returns
 // its id. The CD images whose sheets are among them become CHDs, or what
-// PlanDiscImage makes of them. Sound becomes a record (refold/sound_pack.h)
-// unless it is smaller when packed. Containers are planned by `plan_container`
-// where that makes them smaller, and the rest is packed together, like beside
-// like.
+// PlanDiscImage makes of them. Sound is planned by `plan_container`, and so are
+// containers where that makes them smaller. The rest is packed together, like
+// beside like.
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container);

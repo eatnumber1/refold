@@ -769,6 +769,101 @@ absl::StatusOr<std::vector<Use>> UsesOfSound() {
   return std::vector<Use>{{.parameters = "", .inputs = {record}}};
 }
 
+// The same samples, in chunks of 1,000 and 1,300 of each channel.
+absl::StatusOr<std::vector<Use>> UsesOfDeepSound() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "f12aa1bf2429db5ea7c5f9a7f3e0ad776955a22947906c3447570c8e54eeed99e4bf"
+          "f83752844585b7509c6e2b6d5f8a9747801f976eb833b2abac6281fe160ae1b3d68a"
+          "dd4533faa2253553c3e2112bd34e225df372849924fd420e50d6e5e01d0ce01bbb9c"
+          "08b82881b9eecb36be9e9171e9da39b2b56c018c16f37ddef1631ec688ffb5555dc2"
+          "ba6836de626ec7c335f43ecf2c1f6d9bf2c14290fdd5370768ae24ee8d00b3b7b658"
+          "e4ad053b28e222dad2f2c6b91b15e5fe77dbbfd62ccd970d2cd11a1dc4074b32ecb9"
+          "0fb22faa1bc5aa3f7d56d9a483de1cd9041d76ccb131aec6d89b6fd1b6a40b39d467"
+          "557dbfa6a37c504d8408d1f8607f66d8651ba091672f5cce971666c8b87c325be8ca"
+          "e286c67033f843fd82a528e1abbf2fc9958657923e9983de60452f8bf846dc952d66"
+          "449f0f79e27947e7e0157f471b0936e0f0b1f381cbdc7ce2ea8560b1d3fff73c4a16"
+          "fd7930c7b1016b4ad97dd5c63e587cb846a185eaf26b4b4bbd436c760a7fe1aebe4a"
+          "2e1eb5f395528a17f0a6b647e14828195b35a84f3b319c735be1482bef6ac371153e"
+          "e83a7b0cca1e34def8d77d52215a2e3aca7b6527a3324af58469c536ebb4821235ad"
+          "d7647244727bac0cf7d57c6d2030274b72dc9e38461e44fb94b01afd1dd2b830f9df"
+          "3da50f38d93bfe53faa5e4a08f724f38450e3c9d98f4bfce0dac519aa246ffd1ff5b"
+          "f0f6a2354579491ed847f783015149f5ed0e5d5be97e22197eb29e92aed5af49b661"
+          "b4a45c671bad3341205120a2f67ccb171c393ce2ce745b7dce86f70dc3ec7f0399ba"
+          "7a44996b04a06c7ec7b87491323a090f629b1c695aac03aaa88d39fc55dfb0f92752"
+          "318b4278ec560f00605df46c7029fc7b3123205ac4b319f32264a5cd6e68d84e608d"
+          "8104836d980dc9379c11c094ece97bbe461309f852c4426053fea1721561c5cb3247"
+          "e906d7d73a5365709ea682848b6e85ac72c14f1ba9df6878db860ff5478f042695b1"
+          "0341f1c3b27dcf2bbee0bbc74aa84ea6d0fb65f45f20a3633fb33481dc69aeb21d78"
+          "4e6d3b1adc8f8857b40ba400db185d101b386374877a5a37ecb821f66329b178b67a"
+          "eb5e05a2c5767bfe0ca021f8a0989c62c53b441482716025a751f1771f81f4714401"
+          "c5aa464cf2c856130af27b7305ef4b92e306d61ba7a35197ab6dbcc54c6679e2504b"
+          "c8c9173487a4fa887fc88bc915e9479851f94377e735a1c1cc4cf720033e793bc2d1"
+          "06f5c451a6b742a4a56ba790efe70c621cd4a70c271c13124de55d4348eff1972d50"
+          "b978a2dc107b98fa6d599861c2bc0817cd766f660a1eef3623de98119816cb813dcd"
+          "89ab504628d53984797affa85b5cdb9bed3f2519c75081a90f9825c574f53129e175"
+          "82b077ca5e1ace4f6e685e0daf149a91d547913e9284e57fc091fe73946664e3b699"
+          "1c527e92520bf9021f185eeb886a1e2ab47040426d4ca28824b161c99a93da849aac"
+          "ce2bc4380d829b1c9c5900cd98efd0f78881c291f1c71dba3b5df202e8540d27f314"
+          "f5c771509ffce06f217f64915d43caa2029bc0340cf7284450e74100e40686e0d6e2"
+          "6ffe556540c5b16473463ca8e380628b06d3eac6f2d31e4ad9e3eabb18240127ca56"
+          "4bfbe562dde8a92fac871424bd67edd954f7432fb12b26edb6cda31561475858c806"
+          "49423b15c39c9b34b1aa7cf7217231f40b39a88829732e8c4242a45afd4817a7bf5b"
+          "b5c1a8cb1c29350e1bea51718d9297f43f96d71d1f06eb44d1592b3f3d874c1a100a"
+          "ceed3933363ae45fafe78d113acbc8534db6b5f2ddb5a61e6ebaa99291ca6c473f9d"
+          "473ee58f39c3b14034d7182b94bd11add79e40ed164dde66ace836ca21f439d345ec"
+          "bd89a4fa61eeee9133b6df46c1ef8fcb8a95871be26b143a46fec25936c492ecba7c"
+          "2954b6a97c77812ef46350a5e463a1b84ca8c4c1f45be52b4a675523e74c7895a4a6"
+          "166200422596299963b0c292343433791229beb769205d9da5ec012e6711465e5913"
+          "b883fa57de4b39dfdcf73767a542cf2874ce8a75f864d3681d8f213e3b1afc01260b"
+          "f7f06888d5e8952a40b463bda28c27c2804f2e07611a97222c8450ea0850269bb229"
+          "5450d416ad64c65b946e559c6960add4aa5c2ff765bb09643164004c3b35df5d24c0"
+          "db540fc509f28b86370c07eb23b319a19723628b1c2fbdfa1bea8dbf7bc2fa5be6b9"
+          "0dbb37c6fcbdf96df7573d773f1e5b9d75e823fc40b8755f0ae8baf3e597d38d0754"
+          "cdf12c07387fedbfbe194a522da420d6b1b3bc3848cc7163e5249122793281cba7a6"
+          "e54f44883b01e4c4af35fd7d895fb2f925a96a04cb35be06c976e95d90d81a8a7756"
+          "89053b4164791b07e5232bc0bd72d9209c033ecdbfbfc08e89e3263b245c919ff01b"
+          "c4f0e14029e3122302621f704b6a83661c82117c3890cc9d5fbd38e35383c4fe6c3b"
+          "b006d97b12a81ffeb9dce57db896bd9859fc9cc5929fc97d1b1e540a0ba411e6ef94"
+          "296544176ed8338653e3f2c502007eddad1fa4955b90870973310e52accdaa004dc5"
+          "6406cfd31af45785eaf9b8bc15bfc7e172a0ecc74457232a08d9f5b84012bcc5cf46"
+          "7613ac35b9f687cf56b3702028669f9354e7c6666ff7016c6b55d59a8a0ed01d7d9d"
+          "888246b6d68532d62854569db66b5ca1cf4eccd63ae3371e17e5a1ccb5af548cea0b"
+          "8b61417362c18084373534cc46482de16c439fc54f69133946dfba7b62171bc6a6f5"
+          "2ac31e02d0d81a295c6b18b9e569ce0630e2ace3df1b7066e1ec2a0515f0dcd73dc6"
+          "c0de6973f04a880f60d94f743100c4009cb4448560b6bf1e6c0603c6de012a353d09"
+          "bec5bf43d1c341bb8e98869e0bfebd4d1b3a586b267fd32ad76153b43e880325a9f4"
+          "52a059beffce55438ee05a87469007e3e736d7b66d436c6ca9e2828f27f5960d091f"
+          "95f843cda65e67ccbeeed4f96cf15a5d559577c1e9e37fb6e9ae961dfec445d98643"
+          "5bd30eefc35fa39ddb3716aa88feb8ab0890dbc5e0192025c55ad5049adcb2be0667"
+          "9151949744065f923c882c5a3ba7d569a1abde7eff6879fbe66dd3ef17d22b7aedd3"
+          "fffffffbf902537dd9472e77871de8b7d491fa67a3e7b36e6e5764d56eba280bf883"
+          "ff3932e62b0e8691f2bcf604b79d4c9d7481463431a171bd8bd9c22dd8b0da003c8f"
+          "35a18bab2ff77bcdccae9f8a1f9deb008baf40323fde6e8342ee6aa099dd92dd53ee"
+          "9320280200fa8d1fd4943076eb7522b5d8fed00bd55a397712df87a7963decf7c4d9"
+          "9dee47120841f4e6ee8511d7717c2ec08b850bace7a046d4bd758e61672629a918a5"
+          "e67468ec0536a475ce6ac8c7dc64eeeee4259448b154c20ea8aac8c3a88338fa03b5"
+          "492ebb89acdce258670604ebc1f64aa8afc640b86475037afc32dd5963f136bf35f9"
+          "747a7bf0f6747c35416aee350ffb2bb3aa9be2769d581371a19a98bcd2d18a1577d2"
+          "bb4ff0dce377bd0c6d484731af82e441b28364f1b0904fbdea5a8191c5d8eae89463"
+          "d6b0b40b4201000000000000023901000000000000fffeea1ac93b01182026f1912f"
+          "44e3ed954f45ada36e2fe2275e6d82a958cc487dfe45dd11d2629a478471106734b1"
+          "07bb6146c998669712a23c3fceb8fae6af7dc0015906b6f83860a22600203984636f"
+          "45366e5950bc95e4ed4a2f1e9aa826cb37760dff0bc6900b5e2a5cbc54a2984fa041"
+          "d920c24b274d0ae426e3917b2a82b015961175515395bd6bef59df98b252704c203c"
+          "5067dfbac15ea96c579bc86543288a8569fb3d6949bd6ac1fe470dd7327d1695f8d0"
+          "08d89e677f487c1469cd3516cfd0c09e45916ec2936d909ec04db3d44506afcc469f"
+          "80571dc8f3e202102f72a88852920be7bf0a5d4b0dd656ee3d6a242fe8b43eaa0e14"
+          "884aa78c8aded9ed3482b65c17a1347b3dd7d2f09da2aea0a3ee042badf639a81914"
+          "c4e309b17ffd20906e60b921a1cd8c26095ff0dc716748c908be864e0000a01fe108"
+          "d4b19f83090000d028d50aa8ab808e03600100000000000092907f86a69e6e0e86ff"
+          "63a6df80f616c62944a00d703c7adbd6976776b595c7",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {record}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -791,6 +886,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
   ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
   ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
+  ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -863,6 +959,9 @@ constexpr Pin kPins[] = {
     {"sound 1",
      "337c79172d0e7fd3b50bd6d654b6b4a65c785673813f8936d1a5f956a616a47c",
      "3e171f9850da18795a8995eef89d2222158371b0258b101d1c3156595428a44f"},
+    {"sound-deep 1",
+     "faa6b32a839c3760941ec0b751620f841d841ac023e9c49b32edb98eacdbfbaa",
+     "3e171f9850da18795a8995eef89d2222158371b0258b101d1c3156595428a44f"},
     {"subchannel 1",
      "05f7d95ed545a784b2fdb28ac1ee7b68b97f21128e10043bf330d3dc3709d073",
      "d22db05974346b80e0f1524ae85195a692490763dfb7e3267e5bed49c7814816"},
@@ -892,7 +991,8 @@ TEST(FunctionOutputsTest, NeverChange) {
     SCOPED_TRACE(name);
     found.insert(name);
     // The store has to know those that are slow to read.
-    EXPECT_EQ(function->is_deep(), function->name() == "h264-deep-pack");
+    EXPECT_EQ(function->is_deep(), function->name() == "h264-deep-pack" ||
+                                       function->name() == "sound-deep");
     Blake3 inputs;
     Blake3 outputs;
     for (const Use &use : uses[name]) {

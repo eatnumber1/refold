@@ -42,7 +42,9 @@ bool Code(DeepCoder<Float> &coder, bool bit, const Choice &choice) {
 }
 
 // Some kinds and sets are beyond those that there are.
-std::vector<Choice> RandomChoices(std::mt19937 &random, size_t count) {
+std::vector<Choice> RandomChoices(std::mt19937 &random, size_t count,
+                                  size_t most_opinions = Coder::kMostOpinions +
+                                                         2) {
   static constexpr auto kOdd = std::to_array<float>(
       {0, 1e30F, -1e30F, std::numeric_limits<float>::infinity(),
        std::numeric_limits<float>::quiet_NaN()});
@@ -57,7 +59,7 @@ std::vector<Choice> RandomChoices(std::mt19937 &random, size_t count) {
     // It hangs on a context, but not always.
     choice.bit = random() % 20 == 0 ||
                  (choice.contexts.size() > 1 && choice.contexts[1] % 2 != 0);
-    choice.opinions.resize(random() % (Coder::kMostOpinions + 3));
+    choice.opinions.resize(random() % (most_opinions + 1));
     for (float &opinion : choice.opinions) {
       opinion = random() % 9 == 0
                     ? kOdd[random() % kOdd.size()]
@@ -165,6 +167,21 @@ TEST(DeepCoderTest, WritesTheSameBytesForGood) {
   // The end shows what came before.
   std::vector<uint8_t> bytes =
       Written<ExactFloat>(RandomChoices(random, 100'000));
+  EXPECT_THAT(bytes, SizeIs(12'565U));
+  EXPECT_THAT(
+      End(bytes),
+      Eq("2ee84b0fe4da34b4675641f70ddf0467377bcad9e9e6a3c2f840b9e851003f65"));
+}
+
+// It was written so when there were 4 opinions at most.
+TEST(DeepCoderTest, WritesTheSameBytesForGoodOfFewOpinions) {
+  std::mt19937 random(7);
+  std::vector<Choice> choices =
+      RandomChoices(random, 100'000, /*most_opinions=*/6);
+  for (Choice &choice : choices) {
+    if (choice.opinions.size() > 4) choice.opinions.resize(4);
+  }
+  std::vector<uint8_t> bytes = Written<ExactFloat>(choices);
   EXPECT_THAT(bytes, SizeIs(12'313U));
   EXPECT_THAT(
       End(bytes),

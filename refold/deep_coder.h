@@ -31,7 +31,7 @@ template <class Float>
 class DeepCoder {
  public:
   static constexpr size_t kMostContexts = 28;
-  static constexpr size_t kMostOpinions = 4;
+  static constexpr size_t kMostOpinions = 11;
   static constexpr uint32_t kKinds = 256;
   static constexpr uint32_t kSets = 16;
 

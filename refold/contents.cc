@@ -32,7 +32,6 @@
 #include "refold/object_plan.h"
 #include "refold/planner.h"
 #include "refold/rar_archive.h"
-#include "refold/sound_pack.h"
 #include "refold/store.h"
 #include "refold/wave_file.h"
 #include "refold/xz_blocks.h"
@@ -81,8 +80,7 @@ class ContentsPlanner {
 
   // Finds the CD images, and makes them CHDs.
   absl::Status PlanDiscs(ContainerPlanner plan_container);
-  // Makes sound a record, or packs it if that is smaller.
-  absl::Status PlanSound();
+  absl::Status PlanSound(ContainerPlanner plan_container);
   // Plans the volumes of each rar archive together.
   absl::Status PlanVolumes(ContainerPlanner plan_container);
   absl::Status PlanContainers(ContainerPlanner plan_container);
@@ -223,39 +221,16 @@ absl::Status ContentsPlanner::AddPieces(size_t index,
   return absl::OkStatus();
 }
 
-absl::Status ContentsPlanner::PlanSound() {
+absl::Status ContentsPlanner::PlanSound(ContainerPlanner plan_container) {
   for (size_t i = 0; i < contents_.size(); ++i) {
-    const Content &content = contents_[i];
-    uint64_t size = content.bytes->size();
-    if (content.sound_channels == 0 || size == 0) continue;
-    // The music of old games repeats itself more often than a record can say.
-    ObjectPlan packed(plan_.scratch());
-    ASSIGN_OR_RETURN(ObjectId id,
-                     packed.Pack(content.bytes, std::span(&size, 1)));
-    ObjectPlan recorded(plan_.scratch());
-    bool is_written = false;
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const Bytes> record,
-        plan_.scratch()->MakeFile(
-            [&](const bedrock::FileDescriptor &out) -> absl::Status {
-              ASSIGN_OR_RETURN(
-                  is_written,
-                  WriteSound({}, *content.bytes, content.sound_channels, out));
-              return absl::OkStatus();
-            }));
-    if (is_written) {
-      ASSIGN_OR_RETURN(ObjectId record_id, recorded.Keep(std::move(record)));
-      RETURN_IF_ERROR(recorded
-                          .Make({.function = SoundFunction(),
-                                 .parameters = "",
-                                 .inputs = {record_id}},
-                                content.bytes)
-                          .status());
+    if (contents_[i].sound_channels == 0 || contents_[i].bytes->size() == 0) {
+      continue;
     }
-    bool is_better =
-        is_written && recorded.stored_bytes() < packed.stored_bytes();
-    plan_.Add(std::move(is_better ? recorded : packed));
-    stretches_[i].push_back({.offset = 0, .size = size, .object = id});
+    ASSIGN_OR_RETURN(std::optional<ObjectPlan> sound,
+                     plan_container(contents_.subspan(i, 1)));
+    if (!sound.has_value()) continue;
+    plan_.Add(*std::move(sound));
+    RETURN_IF_ERROR(SetWhole(i));
   }
   return absl::OkStatus();
 }
@@ -558,7 +533,7 @@ absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       ContainerPlanner plan_container) {
   ContentsPlanner planner(plan, contents);
   RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
-  RETURN_IF_ERROR(planner.PlanSound());
+  RETURN_IF_ERROR(planner.PlanSound(plan_container));
   RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
   return planner.Finish();

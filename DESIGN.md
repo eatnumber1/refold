@@ -794,6 +794,19 @@ of them that the others were tried on too, it was 85.4%, Monkey's Audio at its
 "insane" level took 94.8%, and Sac at its normal one 83.7%, which takes 6 times as
 long to read and may compute something else on another machine.
 
+For the deep archive (section 6.7) `sound-deep` stores the same samples with another
+model (`refold/sound_deep_model.h`). Four models foresee each sample, which differ in
+how far they look back and how fast they forget; three of them copy what was left of
+the stretches that are alike. What they say is weighed, and each of them has a say in
+how likely every choice is that the sample is written as. A chunk is three minutes of
+a CD, which is all of most songs, since a chunk that begins anew has all to learn.
+On four public recordings of 30 seconds the records took 1.3% (piano) to 4.8%
+(drums) less than the normal ones. To read them takes about 8 times as long as they
+play, and to pack them as long again (2026-12-28). To pack a whole chunk may take
+longer for its length, since every stretch is looked for in all before it.
+How a sample is split into choices is proven
+(`refold/core/proof/sound_split_proof.cc`), and integers compute the same bytes.
+
 Not known yet are samples of 8 or 24 bits, more than two channels, and sound that is
 already compressed, such as FLAC or Monkey's Audio, which stays as it is.
 

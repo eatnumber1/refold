@@ -62,7 +62,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
         PlanContents(plan, std::span(&content, 1),
                      [&](std::span<const Content> inner)
                          -> absl::StatusOr<std::optional<ObjectPlan>> {
-                       if (stream != CdStream::kData) return std::nullopt;
+                       if (stream != CdStream::kData &&
+                           stream != CdStream::kAudio) {
+                         return std::nullopt;
+                       }
                        return plan_inner(inner);
                      }));
   }

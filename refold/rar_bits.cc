@@ -75,7 +75,8 @@ void RarInput::Fill() {
   absl::StatusOr<size_t> count = source_.Read(buffer_);
   status_ = count.status();
   next_ = 0;
-  end_ = count.value_or(0);
+  // End() gives the error to whoever takes a bit that is not there.
+  end_ = count.ok() ? *count : 0;
 }
 
 absl::Status RarPrefixCode::Init(std::span<const uint8_t> lengths) {

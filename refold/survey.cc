@@ -525,14 +525,16 @@ absl::StatusOr<Json> SurveyZipMember(const bedrock::FileDescriptor &file,
                                      HeldVolumes &held,
                                      absl::StatusOr<Blake3> &hash) {
   auto add_range = [&](uint64_t begin, uint64_t end) {
-    if (!hash.ok()) return;
-    Blake3 range;
-    if (absl::Status status = HashRange(file, begin, end, *options.stop, range);
-        !status.ok()) {
-      hash = status;
-      return;
+    // It keeps the first error.
+    if (hash.ok()) {
+      Blake3 range;
+      absl::Status status = HashRange(file, begin, end, *options.stop, range);
+      if (status.ok()) {
+        UpdateWithText(*hash, range.Hex());
+      } else {
+        hash = status;
+      }
     }
-    UpdateWithText(*hash, range.Hex());
   };
   absl::StatusOr<ZipLocalHeader> header = ReadLocalHeader(file, member);
   Json zip = {{"method", member.method},
@@ -1164,7 +1166,7 @@ class StreamSurvey {
     }
     if (!opened.ok()) {
       hashes.reset();
-      return end;
+      return opened;
     }
     // For a compressed archive, that unpacks what is behind the last member.
     absl::StatusOr<std::vector<std::string>> more =
@@ -1186,10 +1188,13 @@ class StreamSurvey {
         more = packed.status();
       }
     }
-    if (!more.ok()) {
+    if (more.ok()) {
+      if (hashes.has_value()) {
+        absl::c_move(*more, std::back_inserter(*hashes));
+      }
+    } else {
+      // `end` has the error.
       hashes.reset();
-    } else if (hashes.has_value()) {
-      absl::c_move(*more, std::back_inserter(*hashes));
     }
     if (rar_ == nullptr && end.ok() && reader_->bytes_after_end() > 0) {
       json_["bytes_after_end"] = reader_->bytes_after_end();

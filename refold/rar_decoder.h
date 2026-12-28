@@ -133,6 +133,8 @@ class RarDecoder {
   absl::Status failed_;
   // Why nothing more is.
   absl::Status status_;
+  // The same of what is behind its last byte, which only a solid file needs.
+  absl::Status rest_;
   // What Next() returned and Read() has not yet.
   std::span<const uint8_t> ready_;
   std::vector<uint8_t> filtered_;

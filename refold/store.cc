@@ -1270,12 +1270,19 @@ absl::StatusOr<absl::flat_hash_set<ObjectId>> Store::OutsideFilesOf(
 absl::Status Store::NoteNeedless(const ObjectId &id) {
   ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
   if (is_stored) return absl::OkStatus();
+  // The object is about to be stored, and an error here must not keep it from
+  // that: its bytes take room for good then, and nothing is lost.
   absl::StatusOr<std::optional<Recipe>> recipe = FindRecipe(id);
+  bedrock::LogIfFailed(recipe, "Stored bytes stay beside a recipe");
   if (!recipe.ok() || !recipe->has_value()) return absl::OkStatus();
   absl::StatusOr<absl::flat_hash_set<ObjectId>> outside =
       OutsideFilesOf((*recipe)->inputs);
+  bedrock::LogIfFailed(outside, "Stored bytes stay beside a recipe");
   absl::StatusOr<std::optional<Former>> former = FindFormer(id);
-  if (!former.ok()) return absl::OkStatus();
+  if (!former.ok()) {
+    bedrock::LogIfFailed(former, "Stored bytes stay beside a recipe");
+    return absl::OkStatus();
+  }
   // An older note may say of other bytes that they are needless.
   return WriteFormer(
       {.object = id,
@@ -1407,13 +1414,11 @@ absl::StatusOr<std::vector<Store::Spare>> Store::FindSpare(
     Spare spare = {.id = id, .is_needed = needed.contains(id)};
     absl::StatusOr<struct stat> stat =
         bedrock::syscalls::fstatat(directory_, PathOf(kObjects, id), 0);
-    if (stat.ok()) {
-      spare.size = static_cast<uint64_t>(stat->st_size);
-    } else {
-      RETURN_IF_ERROR(bedrock::OkIfErrno(stat.status(), ENOENT));
-    }
+    RETURN_IF_ERROR(bedrock::OkIfErrno(stat.status(), ENOENT));
+    bool has_bytes = stat.ok();
+    if (has_bytes) spare.size = static_cast<uint64_t>(stat->st_size);
     if (spare.is_needed) {
-      if (!stat.ok()) continue;
+      if (!has_bytes) continue;
       ASSIGN_OR_RETURN(std::optional<Former> former, FindFormer(id));
       ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
       if (!former.has_value() || !former->has_bytes || !recipe.has_value()) {

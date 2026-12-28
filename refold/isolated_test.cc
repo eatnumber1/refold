@@ -237,6 +237,22 @@ TEST(IsolatedTest, ACrashIsAnError) {
   }
 }
 
+// There is no proof, as crux-llvm does not follow a second process.
+TEST(IsolatedTest, OneThatEndsSaysWhatFailed) {
+  constexpr std::string_view kWhy = "the other process ended";
+  EXPECT_THAT(
+      OpenIsolated([](std::string_view, Inputs) -> Opened { ::_exit(0); }),
+      StatusIs(absl::StatusCode::kInternal, HasSubstr(kWhy)));
+  auto ends = [](uint64_t, std::span<uint8_t>) -> absl::Status { ::_exit(0); };
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       OpenIsolated([&](std::string_view, Inputs) -> Opened {
+                         return std::make_unique<ReadDoes>(1, ends);
+                       }));
+  std::array<uint8_t, 1> one = {};
+  EXPECT_THAT(bytes->ReadAt(0, one),
+              StatusIs(absl::StatusCode::kInternal, HasSubstr(kWhy)));
+}
+
 TEST(IsolatedTest, WritesToNoMemoryOfThisProcess) {
   static int decides = 1;
   int *shared = &decides;

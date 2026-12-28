@@ -131,9 +131,12 @@ class ChunkedBytes : public Bytes {
                                    first.packed_offset + first.packed_size};
     while (++index < table_->count() && parts.size() <= most) {
       absl::StatusOr<Chunk> next = table_->ChunkAt(index);
-      // The error is for whoever reads there.
-      if (!next.ok()) break;
-      parts.push_back(next->packed_offset + next->packed_size);
+      if (next.ok()) {
+        parts.push_back(next->packed_offset + next->packed_size);
+      } else {
+        // Whoever reads there gets the error. The parts before it are right.
+        break;
+      }
     }
     return parts;
   }

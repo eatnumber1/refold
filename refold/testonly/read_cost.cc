@@ -55,7 +55,7 @@ void TakeLarger(Cost &cost, const Cost &other) {
 
 absl::StatusOr<ReadCost> MeasureRead(const Function &function,
                                      std::string_view parameters, Inputs inputs,
-                                     double place) {
+                                     double place, size_t bytes) {
   uint64_t input_bytes = 0;
   std::vector<std::unique_ptr<const Bytes>> counted;
   std::vector<const Bytes *absl_nonnull> borrowed;
@@ -75,7 +75,9 @@ absl::StatusOr<ReadCost> MeasureRead(const Function &function,
   cost.object_bytes = object->size();
   auto offset =
       static_cast<uint64_t>(static_cast<double>(cost.object_bytes) * place);
-  std::array<uint8_t, 1> out{};
+  offset -= offset % bytes;
+  std::vector<uint8_t> out(static_cast<size_t>(
+      std::min<uint64_t>(bytes, cost.object_bytes - offset)));
   input_bytes = 0;
   StartWork();
   RETURN_IF_ERROR(object->ReadAt(offset, out));

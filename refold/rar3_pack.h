@@ -19,6 +19,7 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/rar3_chunk_head.h"
 #include "refold/rar3_chunks.h"
 
 namespace refold {
@@ -68,13 +69,14 @@ class Rar3PackWriter {
     // What it was packed from.
     std::vector<uint8_t> raw;
     size_t raw_begin = 0;
+    Rar3ChunkHead head = {};
   };
 
   // Puts the chunk of the last files into the table.
   absl::Status Flush();
   absl::Status AddChunk(uint64_t offset, uint64_t size,
-                        std::span<const uint8_t> packed, uint64_t filters,
-                        uint64_t symbols, std::string_view record);
+                        std::span<const uint8_t> packed, Rar3ChunkHead &head,
+                        bool goes_on, bool has_symbols, std::string_view coded);
 
   const Rar3ChunkLimits limits_;
   const bedrock::FileDescriptor &contents_;
@@ -82,12 +84,9 @@ class Rar3PackWriter {
   ChunkTableWriter table_;
   // Small files share a chunk, so the last one waits for more of them.
   std::optional<Waiting> last_;
-  // What the record says of all files, but for how many there are.
-  uint64_t files_ = 0;
-  std::string file_records_;
-  std::string chunk_records_;
-  std::string patches_;
-  uint64_t patches_end_ = 0;
+  // How many are in the table, and the index of the last with symbols of PPMd.
+  uint64_t chunks_ = 0;
+  std::optional<uint64_t> last_symbols_;
 };
 
 // "rar4-pack": the packed files, from their contents and the record. It has no

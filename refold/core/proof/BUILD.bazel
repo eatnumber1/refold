@@ -526,6 +526,39 @@ core_proof(
 )
 
 core_proof(
+    name = "stretches",
+    src = "//refold:stretches.cc",
+    lib = "//refold:stretches",
+    plants = [
+        (
+            "one_over_another",
+            "overlap",
+            "(has_one_ && begin < place_)",
+            "false",
+        ),
+        (
+            "one_behind_the_part",
+            "inside",
+            "std::max(begin, begin_) >= end_",
+            "begin_ >= end_",
+        ),
+        (
+            "one_before_the_part",
+            "inside",
+            "*end <= begin_ ||",
+            "",
+        ),
+        (
+            "a_place_that_stays",
+            "step",
+            "place_ = *end;",
+            "place_ = begin;",
+        ),
+    ],
+    source = "stretches_proof.cc",
+)
+
+core_proof(
     name = "join",
     src = "//refold/core:join.cc",
     lib = "//refold/core:join",

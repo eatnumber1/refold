@@ -38,8 +38,6 @@ void Rar3FilterGroups::Begin(uint64_t begin, uint64_t size, bool solid) {
 
 absl::Status Rar3FilterGroups::Add(std::span<const uint8_t> call,
                                    uint64_t place) {
-  // As the decoder has it.
-  constexpr size_t kMostTogether = 32;
   ASSIGN_OR_RETURN(Rar3FilterUse use, calls_.Read(call, place));
   if (use.length == 0 || use.begin < begin_ || use.begin > end_ ||
       use.length > end_ - use.begin) {
@@ -48,7 +46,7 @@ absl::Status Rar3FilterGroups::Add(std::span<const uint8_t> call,
   if (!groups_.empty()) {
     Rar3FilterGroup &last = groups_.back();
     if (use.begin == last.begin && use.length == last.length &&
-        last.uses.size() < kMostTogether) {
+        last.uses.size() < kRar3MostFiltersTogether) {
       last.uses.push_back(use);
       return absl::OkStatus();
     }

@@ -30,6 +30,7 @@
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
 #include "refold/rar3_chunk_coder.h"
+#include "refold/rar3_chunk_head.h"
 #include "refold/rar3_chunks.h"
 #include "refold/rar3_decoder.h"
 #include "refold/rar3_format.h"
@@ -43,26 +44,12 @@ namespace {
 
 using Built = Rar3ChunkBuilder::Built;
 
-// The record of all chunks is
-//   for each chunk how many filters' calls and symbols of PPMd it has,
-//   how many files there are, and of each its size, whether it is solid, how
-//     many calls it has, and of each how far it is behind the one before it or
-//     the file's beginning, its size and its bytes,
-//   and the patches, each with its place, its size and its bytes.
-// All numbers are short ones.
+// The record of a chunk is its head (rar3_chunk_head.h) and what
+// EncodeRar3Chunk makes. There is none of all chunks together, as it would grow
+// with them.
 
 absl::Status Damaged() {
   return absl::DataLossError("A damaged record of what RAR 3 or 4 packed");
-}
-
-void AppendBytes(std::string &out, std::span<const uint8_t> bytes) {
-  AppendShortNumber(out, bytes.size());
-  out.append(bytes.begin(), bytes.end());
-}
-
-std::vector<uint8_t> TakeBytes(Decoder &decoder) {
-  std::string_view bytes = decoder.Bytes(decoder.ShortNumber());
-  return {bytes.begin(), bytes.end()};
 }
 
 // How many bytes before a chunk it is stored with: as many as a match may
@@ -178,16 +165,17 @@ class Rar3PackWriter::Run {
     uint64_t size = 0;
     uint64_t packed_offset = 0;
     size_t packed_size = 0;
-    uint64_t filters = 0;
-    uint64_t symbols = 0;
-    std::string record;
+    Rar3ChunkHead head = {};
+    bool goes_on = false;
+    bool has_symbols = false;
+    std::string coded;
   };
   std::vector<Stored> &stored() { return stored_; }
   // The last chunk, which is not in stored().
   Waiting &last() { return *last_; }
   uint64_t end() const { return contents_.end(); }
-  const std::string &file_records() const { return file_records_; }
-  const std::vector<Rar3Patch> &patches() const { return patches_; }
+  // Puts what filters and patches there are for a chunk into its head.
+  void Complete(uint64_t offset, uint64_t size, Rar3ChunkHead &head) const;
 
  private:
   // Takes what the builder has done.
@@ -215,7 +203,6 @@ class Rar3PackWriter::Run {
   std::optional<Waiting> last_;
   uint64_t last_packed_ = 0;
   std::vector<Stored> stored_;
-  std::string file_records_;
 
   Recorder recorder_;
   Rar3Decoder decoder_;
@@ -344,15 +331,17 @@ absl::Status Rar3PackWriter::Run::TakeChunks() {
     }
 
     if (last_.has_value()) {
-      const Built &last = last_->built;
+      Built &last = last_->built;
       stored_.push_back(
           {.offset = last_->offset,
            .size = last.size,
            .packed_offset = last_packed_,
            .packed_size = last.packed.size(),
-           .filters = last.filters.size(),
-           .symbols = last.symbols,
-           .record = Encode(last.chunk, last_->raw, last_->raw_begin)});
+           .head = {.window = last_->raw_begin,
+                    .calls = std::move(last.filters)},
+           .goes_on = last.chunk.start.order != 0,
+           .has_symbols = last.symbols != 0,
+           .coded = Encode(last.chunk, last_->raw, last_->raw_begin)});
     }
     last_packed_ = packed_place_;
     packed_place_ += built.packed.size();
@@ -377,7 +366,6 @@ absl::Status Rar3PackWriter::Run::Add(
     absl::FunctionRef<bool(uint64_t)> take_unpacked) {
   good_ = packed_.size();
   uint64_t begin = contents_.end();
-  size_t calls = recorder_.calls().size();
   groups_.Begin(begin, file.size, file.solid);
   packed_.push_back(file.packed);
   BytesSource source(*file.packed);
@@ -407,20 +395,7 @@ absl::Status Rar3PackWriter::Run::Add(
       std::min<uint64_t>(file.packed->size() - written, kRar3MostTail + 2)));
   RETURN_IF_ERROR(file.packed->ReadAt(written, rest));
   recorder_.builder().End(rest);
-  RETURN_IF_ERROR(TakeChunks());
-
-  std::span<const Recorder::Call> own =
-      std::span(recorder_.calls()).subspan(calls);
-  AppendShortNumber(file_records_, file.size);
-  AppendShortNumber(file_records_, file.solid ? 1 : 0);
-  AppendShortNumber(file_records_, own.size());
-  uint64_t place = begin;
-  for (const Recorder::Call &call : own) {
-    AppendShortNumber(file_records_, call.place - place);
-    AppendBytes(file_records_, call.bytes);
-    place = call.place;
-  }
-  return absl::OkStatus();
+  return TakeChunks();
 }
 
 absl::Status Rar3PackWriter::Run::Finish() {
@@ -433,21 +408,45 @@ absl::Status Rar3PackWriter::Run::Finish() {
                                       : OtherFrom(packed_place_);
 }
 
+void Rar3PackWriter::Run::Complete(uint64_t offset, uint64_t size,
+                                   Rar3ChunkHead &head) const {
+  // Both lists ascend, and no two of one overlap.
+  auto copy = [&](const auto &from, auto &to, auto end_of) {
+    auto one = std::ranges::partition_point(from, [&](const auto &it) {
+      return end_of(it) <= offset - head.window;
+    });
+    for (; one != from.end() && one->begin < offset + size; ++one) {
+      to.push_back(*one);
+    }
+  };
+  copy(groups_.groups(), head.groups,
+       [](const Rar3FilterGroup &group) { return group.begin + group.length; });
+  copy(patches_, head.patches,
+       [](const Rar3Patch &patch) { return patch.begin + patch.bytes.size(); });
+}
+
 absl::Status Rar3PackWriter::AddChunk(uint64_t offset, uint64_t size,
                                       std::span<const uint8_t> packed,
-                                      uint64_t filters, uint64_t symbols,
-                                      std::string_view record) {
-  RETURN_IF_ERROR(table_.Add(offset, size, packed, record));
-  AppendShortNumber(chunk_records_, filters);
-  AppendShortNumber(chunk_records_, symbols);
-  return absl::OkStatus();
+                                      Rar3ChunkHead &head, bool goes_on,
+                                      bool has_symbols,
+                                      std::string_view coded) {
+  if (goes_on && last_symbols_.has_value()) {
+    head.back = chunks_ - *last_symbols_;
+  }
+  if (has_symbols) last_symbols_ = chunks_;
+  ++chunks_;
+  std::string record;
+  AppendRar3ChunkHead(record, head, offset);
+  record += coded;
+  return table_.Add(offset, size, packed, record);
 }
 
 absl::Status Rar3PackWriter::Flush() {
   if (!last_.has_value()) return absl::OkStatus();
-  const Built &built = last_->built;
-  RETURN_IF_ERROR(AddChunk(last_->offset, built.size, built.packed,
-                           built.filters.size(), built.symbols,
+  Built &built = last_->built;
+  last_->head.calls = std::move(built.filters);
+  RETURN_IF_ERROR(AddChunk(last_->offset, built.size, built.packed, last_->head,
+                           built.chunk.start.order != 0, built.symbols != 0,
                            Encode(built.chunk, last_->raw, last_->raw_begin)));
   last_.reset();
   return absl::OkStatus();
@@ -491,25 +490,26 @@ absl::StatusOr<Rar3PackWriter::Added> Rar3PackWriter::Add(
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
                      Join(std::move(packed)));
     Waiting &last = run.last();
+    last.head.window = last.raw_begin;
+    run.Complete(last.offset, last.built.size, last.head);
     if (last_.has_value() && run.stored().empty() &&
         JoinChunks(last_->built, last.built, limits_)) {
       last_->raw.insert(last_->raw.end(), last.raw.begin(), last.raw.end());
+      std::ranges::move(last.head.groups,
+                        std::back_inserter(last_->head.groups));
+      std::ranges::move(last.head.patches,
+                        std::back_inserter(last_->head.patches));
     } else {
       RETURN_IF_ERROR(Flush());
-      for (const Run::Stored &chunk : run.stored()) {
+      for (Run::Stored &chunk : run.stored()) {
         std::vector<uint8_t> bytes(chunk.packed_size);
         RETURN_IF_ERROR(joined->ReadAt(chunk.packed_offset, bytes));
-        RETURN_IF_ERROR(AddChunk(chunk.offset, chunk.size, bytes, chunk.filters,
-                                 chunk.symbols, chunk.record));
+        run.Complete(chunk.offset, chunk.size, chunk.head);
+        RETURN_IF_ERROR(AddChunk(chunk.offset, chunk.size, bytes, chunk.head,
+                                 chunk.goes_on, chunk.has_symbols,
+                                 chunk.coded));
       }
       last_ = std::move(last);
-    }
-    files_ += files.size();
-    file_records_ += run.file_records();
-    for (const Rar3Patch &patch : run.patches()) {
-      AppendShortNumber(patches_, patch.begin - patches_end_);
-      AppendBytes(patches_, patch.bytes);
-      patches_end_ = patch.begin + patch.bytes.size();
     }
     contents_size_ = run.end();
     added.files = files.size();
@@ -523,139 +523,53 @@ absl::StatusOr<uint64_t> Rar3PackWriter::Finish() {
   // What a refused file left there.
   RETURN_IF_ERROR(bedrock::syscalls::ftruncate(
       contents_, static_cast<off_t>(contents_size_)));
-  AppendShortNumber(chunk_records_, files_);
-  return table_.Finish(absl::StrCat(chunk_records_, file_records_, patches_));
+  return table_.Finish("");
 }
 
 namespace {
 
-// All that the record says of the files together.
-class Files {
- public:
-  static absl::StatusOr<std::shared_ptr<const Files>> Read(
-      std::shared_ptr<const ChunkTable> table);
-
-  struct ReadChunk {
-    std::string record;
-    // It keeps the bytes that raw is of.
-    std::vector<uint8_t> bytes;
-    Rar3Raw raw;
-    std::span<const Rar3FilterCallBytes> filters;
-  };
-  absl::StatusOr<ReadChunk> Get(size_t index) const;
-  // How many symbols of PPMd a chunk has.
-  uint64_t SymbolsOf(size_t index) const { return chunks_[index].symbols; }
-  const ChunkTable &table() const { return *table_; }
-
- private:
-  // The bytes that the window has of the contents before `offset`.
-  size_t WindowBefore(uint64_t offset) const {
-    // The first one begins at 0.
-    auto next = std::ranges::upper_bound(solid_begins_, offset);
-    return next == solid_begins_.begin() ? 0
-                                         : WindowOf(offset, *std::prev(next));
-  }
-
-  std::shared_ptr<const ChunkTable> table_;
-  // Where the files are that are not solid.
-  std::vector<uint64_t> solid_begins_;
-  struct OfChunk {
-    size_t first_filter = 0;
-    size_t filters = 0;
-    uint64_t symbols = 0;
-  };
-  std::vector<OfChunk> chunks_;
-  std::vector<Rar3FilterCallBytes> calls_;
-  std::vector<Rar3FilterGroup> groups_;
-  std::vector<Rar3Patch> patches_;
+struct ReadChunk {
+  Rar3ChunkHead head;
+  // What EncodeRar3Chunk made.
+  std::string coded;
+  // It keeps the bytes that raw is of.
+  std::vector<uint8_t> bytes;
+  Rar3Raw raw;
 };
 
-absl::StatusOr<std::shared_ptr<const Files>> Files::Read(
-    std::shared_ptr<const ChunkTable> table) {
-  auto files = std::make_shared<Files>();
-  Decoder decoder = {.left = table->file_record()};
-  size_t filters = 0;
-  for (uint64_t i = 0; i < table->count(); ++i) {
-    if (!decoder.ok) return Damaged();
-    OfChunk &one = files->chunks_.emplace_back();
-    one.first_filter = filters;
-    one.filters = decoder.ShortNumber();
-    one.symbols = decoder.ShortNumber();
-    // Each takes some of the record.
-    if (one.filters >
-        decoder.left.size() - std::min(filters, decoder.left.size())) {
-      return Damaged();
-    }
-    filters += one.filters;
-  }
-  uint64_t left = table->contents().size();
-  uint64_t begin = 0;
-  Rar3FilterGroups groups;
-  uint64_t count = decoder.ShortNumber();
-  for (uint64_t i = 0; i < count && decoder.ok; ++i) {
-    uint64_t size = decoder.ShortNumber();
-    bool solid = decoder.ShortNumber() != 0;
-    uint64_t calls = decoder.ShortNumber();
-    if (size > left) return Damaged();
-    if (!solid) files->solid_begins_.push_back(begin);
-    groups.Begin(begin, size, solid);
-    uint64_t place = 0;
-    for (; calls > 0 && decoder.ok; --calls) {
-      uint64_t more = decoder.ShortNumber();
-      if (more > size - place) return Damaged();
-      place += more;
-      Rar3FilterCallBytes call = TakeBytes(decoder);
-      if (!decoder.ok || !groups.Add(call, begin + place).ok()) {
-        return Damaged();
-      }
-      files->calls_.push_back(std::move(call));
-    }
-    begin += size;
-    left -= size;
-  }
-  if (files->calls_.size() != filters) return Damaged();
-  files->groups_ = groups.groups();
-  uint64_t end = 0;
-  while (!decoder.left.empty()) {
-    uint64_t more = decoder.ShortNumber();
-    Rar3Patch patch = {.begin = end + more, .bytes = TakeBytes(decoder)};
-    if (more > begin - end || patch.bytes.size() > begin - patch.begin) {
-      return Damaged();
-    }
-    end = patch.begin + patch.bytes.size();
-    files->patches_.push_back(std::move(patch));
-  }
-  if (!decoder.ok) return Damaged();
-  files->table_ = std::move(table);
-  return files;
-}
-
-absl::StatusOr<Files::ReadChunk> Files::Get(size_t index) const {
-  ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+absl::StatusOr<ReadChunk> ChunkOf(const ChunkTable &table, uint64_t index) {
+  ASSIGN_OR_RETURN(Chunk chunk, table.ChunkAt(index));
   if (chunk.contents_size > kRar3MostChunk) return Damaged();
-  const OfChunk &own = chunks_[index];
+  ASSIGN_OR_RETURN(std::string record, table.RecordOf(chunk));
+  Decoder decoder = {.left = record};
   ReadChunk read;
-  ASSIGN_OR_RETURN(read.record, table_->RecordOf(chunk));
-  size_t window = WindowBefore(chunk.contents_offset);
+  ASSIGN_OR_RETURN(
+      read.head,
+      TakeRar3ChunkHead(decoder, {.index = index,
+                                  .offset = chunk.contents_offset,
+                                  .size = chunk.contents_size,
+                                  .contents_size = table.contents().size()}));
+  read.coded = std::string(decoder.left);
+  size_t window = read.head.window;
   read.bytes.resize(window + chunk.contents_size);
-  RETURN_IF_ERROR(ReadRar3Raw(table_->contents(), groups_, patches_,
-                              chunk.contents_offset - window, read.bytes));
+  RETURN_IF_ERROR(ReadRar3Raw(table.contents(), read.head.groups,
+                              read.head.patches, chunk.contents_offset - window,
+                              read.bytes));
   read.raw = {.bytes = read.bytes, .begin = window};
-  read.filters = std::span(calls_).subspan(own.first_filter, own.filters);
   return read;
 }
 
 class Rar3Rebuilder : public ChunkRebuilder {
  public:
-  explicit Rar3Rebuilder(std::shared_ptr<const Files> files)
-      : files_(std::move(files)) {}
+  explicit Rar3Rebuilder(std::shared_ptr<const ChunkTable> table)
+      : table_(std::move(table)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     // After an error, nobody knows where it is.
     std::unique_ptr<Rar3Writer> writer = std::move(writer_);
-    ASSIGN_OR_RETURN(Files::ReadChunk read, files_->Get(index));
+    ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(*table_, index));
     ASSIGN_OR_RETURN(Rar3Chunk chunk,
-                     DecodeRar3Chunk(bedrock::BlobOf(read.record), read.raw));
+                     DecodeRar3Chunk(bedrock::BlobOf(read.coded), read.raw));
     // The next chunk may go on with the model of this one.
     bool goes_on = writer != nullptr && index == next_ &&
                    chunk.start.order != 0 &&
@@ -664,11 +578,11 @@ class Rar3Rebuilder : public ChunkRebuilder {
       RETURN_IF_ERROR(writer->Resume(chunk.start.writer));
     } else {
       ASSIGN_OR_RETURN(std::vector<uint8_t> symbols,
-                       SymbolsBefore(index, chunk.start));
+                       SymbolsBefore(index, read.head.back, chunk.start));
       writer = std::make_unique<Rar3Writer>();
       RETURN_IF_ERROR(StartRar3Writer(chunk.start, symbols, *writer));
     }
-    RETURN_IF_ERROR(WriteRar3Chunk(chunk, read.raw, read.filters, *writer));
+    RETURN_IF_ERROR(WriteRar3Chunk(chunk, read.raw, read.head.calls, *writer));
     writer_ = std::move(writer);
     next_ = index + 1;
     return std::exchange(writer_->out(), {});
@@ -677,21 +591,29 @@ class Rar3Rebuilder : public ChunkRebuilder {
  private:
   // What the model of a chunk's start has learned from.
   absl::StatusOr<std::vector<uint8_t>> SymbolsBefore(
-      size_t index, const Rar3Chunk::Start &start) const {
+      uint64_t index, uint64_t back, const Rar3Chunk::Start &start) const {
     if (start.order == 0) return std::vector<uint8_t>();
-    if (start.learned > Rar3ChunkLimits().most_learned) return Damaged();
+    constexpr Rar3ChunkLimits kLimits;
+    if (start.learned > kLimits.most_learned) return Damaged();
     // The last ones first.
     std::vector<std::vector<uint8_t>> parts;
     uint64_t count = 0;
-    while (count < start.learned && index > 0) {
-      --index;
-      if (files_->SymbolsOf(index) == 0) continue;
-      ASSIGN_OR_RETURN(Files::ReadChunk read, files_->Get(index));
+    uint64_t replayed = 0;
+    while (count < start.learned && back != 0) {
+      index -= back;
+      ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(*table_, index));
+      back = read.head.back;
+      // The first of them may have small files before the model.
+      replayed += read.raw.bytes.size() - read.raw.begin;
+      if (replayed > kLimits.most_replayed + 2 * kRar3MostChunk) {
+        return Damaged();
+      }
       ASSIGN_OR_RETURN(
           Rar3Chunk outline,
-          DecodeRar3Outline(bedrock::BlobOf(read.record), read.raw));
+          DecodeRar3Outline(bedrock::BlobOf(read.coded), read.raw));
       std::vector<uint8_t> &part = parts.emplace_back();
-      RETURN_IF_ERROR(AppendPpmdSymbols(outline, read.raw, read.filters, part));
+      RETURN_IF_ERROR(
+          AppendPpmdSymbols(outline, read.raw, read.head.calls, part));
       count += part.size();
     }
     std::vector<uint8_t> symbols;
@@ -702,7 +624,7 @@ class Rar3Rebuilder : public ChunkRebuilder {
     return symbols;
   }
 
-  std::shared_ptr<const Files> files_;
+  std::shared_ptr<const ChunkTable> table_;
   // Where the last chunk ended, and the one after it.
   std::unique_ptr<Rar3Writer> writer_;
   size_t next_ = 0;
@@ -711,7 +633,7 @@ class Rar3Rebuilder : public ChunkRebuilder {
 class Rar4Packer : public Function {
  public:
   std::string_view name() const override { return "rar4-pack"; }
-  uint32_t version() const override { return 2; }
+  uint32_t version() const override { return 3; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -721,9 +643,8 @@ class Rar4Packer : public Function {
     ASSIGN_OR_RETURN(
         std::shared_ptr<const ChunkTable> table,
         ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
-    ASSIGN_OR_RETURN(std::shared_ptr<const Files> files, Files::Read(table));
-    return RebuiltChunks(
-        table, std::make_unique<Rar3Rebuilder>(std::move(files)), kept_);
+    if (!table->file_record().empty()) return Damaged();
+    return RebuiltChunks(table, std::make_unique<Rar3Rebuilder>(table), kept_);
   }
 
  private:
@@ -742,21 +663,19 @@ absl::Status CheckRar3Pack(std::shared_ptr<const Bytes> contents,
                            const Bytes &packed) {
   ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
                    ChunkTable::Open(std::move(contents), std::move(record)));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Files> files,
-                   Files::Read(std::move(table)));
   uint64_t place = 0;
-  for (uint64_t i = 0; i < files->table().count(); ++i) {
-    ASSIGN_OR_RETURN(Chunk chunk, files->table().ChunkAt(i));
+  for (uint64_t i = 0; i < table->count(); ++i) {
+    ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(i));
     std::vector<uint8_t> original(chunk.packed_size);
     uint64_t begin = place;
     place += original.size();
-    ASSIGN_OR_RETURN(Files::ReadChunk read, files->Get(i));
+    ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(*table, i));
     ASSIGN_OR_RETURN(Rar3Chunk outline,
-                     DecodeRar3Outline(bedrock::BlobOf(read.record), read.raw));
+                     DecodeRar3Outline(bedrock::BlobOf(read.coded), read.raw));
     if (outline.start.order == 0) continue;
     RETURN_IF_ERROR(packed.ReadAt(begin, original));
     ASSIGN_OR_RETURN(std::vector<uint8_t> made,
-                     Rar3Rebuilder(files).Rebuild(i));
+                     Rar3Rebuilder(table).Rebuild(i));
     if (made != original) {
       return absl::DataLossError("A chunk does not come back by itself");
     }

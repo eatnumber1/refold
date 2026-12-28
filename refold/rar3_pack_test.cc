@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// The steps that these stand on are proven alone (DESIGN.md, "What is proven").
+// That packed bytes come back is not, and nobody has a proof of it yet: a chunk
+// goes through a decoder, a model with megabytes of memory and files, and
+// crux-llvm runs no system call and follows each byte on paths of its own.
 #include "refold/rar3_pack.h"
 
 #include <algorithm>
@@ -15,6 +19,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -37,6 +42,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
+using ::testing::Each;
 using ::testing::ElementsAre;
 
 constexpr uint64_t kNoLimit = std::numeric_limits<uint64_t>::max();
@@ -173,6 +179,18 @@ size_t ChunksOf(const Packed &packed) {
       ChunkTable::Open(InMemory(packed.contents), InMemory(packed.record));
   EXPECT_THAT(table, IsOk());
   return table.ok() ? (*table)->count() : 0;
+}
+
+// The record of one chunk with nothing in it, that says to pack `size` bytes.
+absl::StatusOr<std::string> RecordOf(uint64_t size,
+                                     std::string_view file_record) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  ChunkTableWriter writer(file);
+  RETURN_IF_ERROR(writer.Add(0, size, bedrock::BlobOf("a"), ""));
+  RETURN_IF_ERROR(writer.Finish(file_record).status());
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
 }
 
 TEST(Rar3PackTest, SmallFilesShareAChunk) {
@@ -330,23 +348,55 @@ TEST(Rar3PackTest, NothingPacksToNothing) {
 
 // Of no channels it makes zeros of anything, so what was packed cannot be told
 // from them.
+Rar3FilterCall DeltaOfNoChannels(uint32_t number) {
+  Rar3FilterCall call = {
+      .number = number, .lead = 1000, .length = 1000, .registers = {0}};
+  if (number == 0) call.program = Rar3Program(Rar3Filter::kDelta);
+  return call;
+}
+
 TEST(Rar3PackTest, WhatAFilterCannotUndoIsPatched) {
-  std::string raw;
+  std::vector<Rar3File> files;
   std::mt19937 random(1);
-  for (int i = 0; i < 3000; ++i) raw += static_cast<char>(random() | 1);
+  Rar3Encoder encoder(1);
+  for (int i = 0; i < 5; ++i) {
+    std::string raw;
+    for (int j = 0; j < 3000; ++j) raw += static_cast<char>(random() | 1);
+    encoder.Begin(/*solid=*/false);
+    encoder.Add({.contents = raw, .calls = {DeltaOfNoChannels(0)}});
+    files.push_back({.contents = raw, .packed = encoder.End()});
+    files.back().contents.replace(1000, 1000, std::string(1000, '\0'));
+  }
+  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(files));
+  EXPECT_THAT(packed.files, Each(1));
+  // Each brings its patch into the one chunk.
+  EXPECT_EQ(ChunksOf(packed), 1);
+  ExpectPacked(packed, files);
+}
+
+TEST(Rar3PackTest, AMatchReachesIntoWhatIsPatched) {
+  std::string block;
+  std::mt19937 random(1);
+  for (int i = 0; i < 3000; ++i) block += static_cast<char>(random() | 1);
+  Rar3File file;
   Rar3Encoder encoder(1);
   encoder.Begin(/*solid=*/false);
-  encoder.Add({.contents = raw,
-               .calls = {{.number = 0,
-                          .lead = 1000,
-                          .length = 1000,
-                          .registers = {0},
-                          .program = Rar3Program(Rar3Filter::kDelta)}}});
-  Rar3File file = {.contents = raw, .packed = encoder.End()};
-  file.contents.replace(1000, 1000, std::string(1000, '\0'));
-  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(std::span(&file, 1)));
-  EXPECT_THAT(packed.files, ElementsAre(1));
-  ExpectPacked(packed, std::span(&file, 1));
+  for (uint32_t i = 0; i < 20; ++i) {
+    block[i * 100] = static_cast<char>(block[i * 100] ^ 2);
+    encoder.Add(
+        {.contents = block, .calls = {DeltaOfNoChannels(i == 0 ? 0 : 1)}});
+    file.contents += block;
+    file.contents.replace(file.contents.size() - 2000, 1000,
+                          std::string(1000, '\0'));
+  }
+  file.packed = encoder.End();
+  for (size_t size : {900U, 7'000U, 30'000U}) {
+    ASSERT_OK_AND_ASSIGN(Packed packed,
+                         Pack(std::span(&file, 1), {.usual_size = size}));
+    EXPECT_THAT(packed.files, ElementsAre(1));
+    EXPECT_GT(ChunksOf(packed), 1);
+    ExpectPacked(packed, std::span(&file, 1));
+  }
 }
 
 TEST(Rar3PackTest, DamageIsAnErrorOrDoesNoHarm) {
@@ -388,6 +438,8 @@ TEST(Rar3PackTest, OpensOnlyWhatItWrote) {
               StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(Rar4PackFunction()->Open("a", {InMemory(""), InMemory("")}),
               StatusIs(absl::StatusCode::kDataLoss));
+  ASSERT_OK_AND_ASSIGN(std::string of_all_files, RecordOf(1, "a"));
+  EXPECT_THAT(Open("a", of_all_files), StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(Rar3PackTest, TheCheckFindsAnyOtherByte) {
@@ -414,6 +466,58 @@ TEST(Rar3PackTest, TheCheckFindsAnyOtherByte) {
   other.back() ^= 1;
   EXPECT_THAT(CheckRar3Pack(InMemory(packed.contents), InMemory(packed.record),
                             *InMemory(other)),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// The chunks between have no symbols, so a reader goes past them.
+TEST(Rar3PackTest, AModelGoesOnBehindChunksWithoutPpmd) {
+  Rar3File file;
+  Rar3Encoder encoder(1);
+  std::mt19937 random(1);
+  encoder.Begin(/*solid=*/false);
+  for (int i = 0; i < 12; ++i) {
+    std::string part;
+    while (part.size() < 60'000) part += std::to_string(random() % 1000);
+    encoder.Add(
+        {.contents = part, .ppmd = i % 5 == 0, .keep_model = i % 5 == 0});
+    file.contents += part;
+  }
+  file.packed = encoder.End();
+  ASSERT_OK_AND_ASSIGN(Packed packed,
+                       Pack(std::span(&file, 1), {.usual_size = 50'000}));
+  EXPECT_GE(ChunksOf(packed), 12);
+  ExpectPacked(packed, std::span(&file, 1));
+}
+
+TEST(Rar3PackTest, AChunkOfTooManyBytesIsDamage) {
+  std::string contents(kRar3MostChunk + 1, 'a');
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(contents.size(), ""));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                       Open(contents, record));
+  EXPECT_THAT(ReadAll(*packed), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// The writer refuses this file, unless it is told not to.
+TEST(Rar3PackTest, AModelThatNeedsTooManyChunksIsDamage) {
+  Rar3File file;
+  Rar3Encoder encoder(1);
+  encoder.Begin(/*solid=*/false);
+  for (int i = 0; i < 32; ++i) {
+    std::string symbols = "some text";
+    std::string other(size_t{5} << 20, 'a');
+    encoder.Add({.contents = symbols, .ppmd = true, .keep_model = true});
+    encoder.Add({.contents = other});
+    file.contents += symbols + other;
+  }
+  file.packed = encoder.End();
+  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(std::span(&file, 1), {}));
+  EXPECT_THAT(packed.files, ElementsAre(0));
+  ASSERT_OK_AND_ASSIGN(packed,
+                       Pack(std::span(&file, 1), {.most_replayed = kNoLimit}));
+  ASSERT_THAT(packed.files, ElementsAre(1));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       Open(packed.contents, packed.record));
+  EXPECT_THAT(ReadText(*bytes, bytes->size() - 1, 1),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

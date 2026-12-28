@@ -388,14 +388,21 @@ class Upgrader {
     // is, or does better when its own turn comes.
     uint64_t least = kBefore;
     bool takes_bytes = false;
+    // What is stored whatever becomes of this object, as others need it.
+    std::vector<ObjectId> stored_anyway;
     if (!too_deep.empty()) {
       ASSIGN_OR_RETURN(least, BytesAfter(usage_.TakeBytes(too_deep)));
-      ASSIGN_OR_RETURN(takes_bytes, TakesOwnBytes(id, too_deep));
+      ASSIGN_OR_RETURN(Weighed weighed, WeighTogether(id, too_deep));
+      takes_bytes = weighed.takes_own_bytes;
       if (takes_bytes) {
         ASSIGN_OR_RETURN(least,
                          BytesAfter(usage_.TakeBytes(std::span(&id, 1))));
+      } else if (weighed.is_shared) {
+        stored_anyway = too_deep;
       }
     }
+    const uint64_t kWithoutPlan = least;
+    const bool kMustChange = !too_deep.empty() && stored_anyway.empty();
     std::vector<const Candidate *> tried;
     const Candidate *best_candidate = nullptr;
     for (const Candidate &candidate : candidates_) {
@@ -412,10 +419,15 @@ class Upgrader {
       }
       // Whether it is best stored as it is was weighed above.
       if (!too_deep.empty() && !plan->Makes(id)) continue;
-      ASSIGN_OR_RETURN(uint64_t after, BytesWith(*plan, id));
-      bool is_smaller = after < least &&
-                        (!too_deep.empty() ||
-                         kBefore >= after + kLeastSaved * plan->Parts().size());
+      ASSIGN_OR_RETURN(Usage::Before before, usage_.TakeBytes(stored_anyway));
+      absl::StatusOr<uint64_t> with_plan = BytesWith(*plan, id);
+      // Whatever came of it: the other objects still have their turns.
+      RETURN_IF_ERROR(usage_.Undo(std::move(before)));
+      ASSIGN_OR_RETURN(uint64_t after, std::move(with_plan));
+      bool is_smaller =
+          after < least &&
+          (kMustChange ||
+           kWithoutPlan >= after + kLeastSaved * plan->Parts().size());
       bool is_for_others = kIsWhole && !best.has_value() &&
                            plan->HasSharableBesides(id) &&
                            after <= kBefore + bytes->size() / 1000;
@@ -440,11 +452,10 @@ class Upgrader {
       }
       RETURN_IF_ERROR(usage_.TakeBytes(std::span(&id, 1)).status());
       RETURN_IF_ERROR(normal_.TakeBytes(std::span(&id, 1)).status());
-    } else {
-      least = kBefore;
     }
-    if (least < kBefore) result.saved = kBefore - least;
-    if (least > kBefore) result.added = least - kBefore;
+    const uint64_t kAfter = usage_.bytes();
+    if (kAfter < kBefore) result.saved = kBefore - kAfter;
+    if (kAfter > kBefore) result.added = kAfter - kBefore;
     // Only now: if it is stopped before, it is tried again.
     for (const Candidate *candidate : tried) Note(id, *candidate, result);
     if (best.has_value()) {
@@ -460,13 +471,22 @@ class Upgrader {
   }
 
  private:
-  // Of an object that is too deep by these: whether to store its own bytes, and
-  // not theirs. Then they need not leave the deep archive, but all that normal
-  // roots need of them has to be stored so. That is why it is weighed together.
-  absl::StatusOr<bool> TakesOwnBytes(const ObjectId &id,
-                                     const std::vector<ObjectId> &too_deep) {
-    if (absl::c_linear_search(too_deep, id)) return true;
-    auto [known, is_new] = takes_own_bytes_.try_emplace(too_deep, false);
+  // Of an object that is too deep by these.
+  struct Weighed {
+    // Whether to store its own bytes, and not theirs.
+    bool takes_own_bytes = false;
+    // Whether normal roots need more that is made from them.
+    bool is_shared = false;
+  };
+  // If its own bytes are stored, they need not leave the deep archive, but all
+  // that normal roots need of them has to be stored so. That is why it is
+  // weighed together.
+  absl::StatusOr<Weighed> WeighTogether(const ObjectId &id,
+                                        const std::vector<ObjectId> &too_deep) {
+    if (absl::c_linear_search(too_deep, id)) {
+      return Weighed{.takes_own_bytes = true, .is_shared = false};
+    }
+    auto [known, is_new] = weighed_.try_emplace(too_deep);
     if (!is_new) return known->second;
     const absl::flat_hash_set<ObjectId> kTooDeep(too_deep.begin(),
                                                  too_deep.end());
@@ -483,7 +503,8 @@ class Upgrader {
     ASSIGN_OR_RETURN(uint64_t with_own, BytesAfter(usage_.TakeBytes(all)));
     ASSIGN_OR_RETURN(uint64_t with_theirs,
                      BytesAfter(usage_.TakeBytes(too_deep)));
-    known->second = with_own <= with_theirs;
+    known->second = {.takes_own_bytes = with_own <= with_theirs,
+                     .is_shared = all.size() > 1};
     return known->second;
   }
   bool IsFor(const Candidate &candidate, const ObjectId &id) const {
@@ -613,9 +634,9 @@ class Upgrader {
   Usage normal_;
   // The normal roots, and the files of their manifests.
   std::vector<ObjectId> asked_for_normal_;
-  // Of TakesOwnBytes, by what is too deep. It holds for the whole run, or the
-  // first objects would be stored, and what they are made from too.
-  absl::flat_hash_map<std::vector<ObjectId>, bool> takes_own_bytes_;
+  // By what is too deep. It holds for the whole run, or the first objects would
+  // be stored, and what they are made from too.
+  absl::flat_hash_map<std::vector<ObjectId>, Weighed> weighed_;
   // As in the store, and with what was tried since.
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };

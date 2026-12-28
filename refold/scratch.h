@@ -57,6 +57,8 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   const std::shared_ptr<const Function> &general() const { return general_; }
 
   Mode mode() const { return mode_; }
+  // Before anything is packed, if the mode was not known when this was made.
+  void set_mode(Mode mode) { mode_ = mode; }
 
   // What was packed before, or nullptr.
   PackedObjects *packed() const { return packed_; }
@@ -73,7 +75,7 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   const std::string directory_;
   uint64_t unpacked_left_;
   PackedObjects *packed_;
-  const Mode mode_;
+  Mode mode_;
   std::shared_ptr<const Function> unxz_ = UnxzFunction();
   std::shared_ptr<const Function> general_ = GeneralDeepPackFunction();
   bedrock::FileDescriptor file_;

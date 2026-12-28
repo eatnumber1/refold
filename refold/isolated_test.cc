@@ -70,8 +70,9 @@ class Does : public Function {
 
 Opened OpenIsolated(std::function<Opened(std::string_view, Inputs)> open,
                     Inputs inputs = {}, std::string_view parameters = "") {
-  return Isolated({std::make_shared<Does>(std::move(open))}, 1)[0]->Open(
-      parameters, std::move(inputs));
+  return Isolated({std::make_shared<Does>(std::move(open))},
+                  {.processes = 1})[0]
+      ->Open(parameters, std::move(inputs));
 }
 
 // Bytes that do something at each read.
@@ -95,7 +96,7 @@ TEST(IsolatedTest, GivesWhatTheFunctionGives) {
       Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
                  return Join(std::move(inputs));
                })},
-               1)[0];
+               {.processes = 1})[0];
   EXPECT_EQ(function->name(), "does");
   EXPECT_EQ(function->version(), 7);
   EXPECT_TRUE(function->keeps_work());
@@ -150,7 +151,7 @@ TEST(IsolatedTest, OneMayReadAnother) {
       Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
                  return Join(std::move(inputs));
                })},
-               1)[0];
+               {.processes = 1})[0];
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> inner,
                        join->Open("", {InMemory("a"), InMemory("b")}));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> outer,
@@ -361,7 +362,7 @@ TEST(IsolatedTest, FewProcessesWait) {
                      ASSIGN_OR_RETURN(std::string text, ReadAll(*inputs[0]));
                      return InMemory(absl::StrCat(name, text));
                    })},
-               2)[0];
+               {.processes = 2})[0];
   Inputs all;
   for (std::string_view name : {"a", "b", "c"}) {
     ASSERT_OK_AND_ASSIGN(all.emplace_back(), function->Open(name, {counts}));
@@ -380,6 +381,63 @@ TEST(IsolatedTest, FewProcessesWait) {
   EXPECT_EQ(opened, 5);
 }
 
+TEST(IsolatedTest, TheyWaitWithoutMuchMemory) {
+  int opened = 0;
+  auto counts =
+      std::make_shared<ReadDoes>(1, [&](uint64_t, std::span<uint8_t> out) {
+        ++opened;
+        out[0] = 'x';
+        return absl::OkStatus();
+      });
+  // Of a long one no more than 6 bytes are counted.
+  auto function =
+      Isolated({std::make_shared<Does>(
+                   [](std::string_view text, Inputs inputs) -> Opened {
+                     RETURN_IF_ERROR(ReadAll(*inputs[0]).status());
+                     return InMemory(std::string(text));
+                   })},
+               {.processes = 9, .bytes = 10, .bytes_of_each = 6})[0];
+  Inputs all;
+  auto expect_opened = [&](size_t which, int times) {
+    opened = 0;
+    EXPECT_THAT(ReadAll(*all[which]), IsOk());
+    EXPECT_EQ(opened, times) << which;
+  };
+  // 2, 2 and 6 bytes.
+  for (std::string_view text : {"ab", "cd", "a longer one"}) {
+    ASSERT_OK_AND_ASSIGN(all.emplace_back(), function->Open(text, {counts}));
+  }
+  for (size_t i : {0U, 1U, 2U}) expect_opened(i, 0);
+  // With 6 more, all of those have to go but the empty one.
+  ASSERT_OK_AND_ASSIGN(all.emplace_back(), function->Open("", {counts}));
+  ASSERT_OK_AND_ASSIGN(all.emplace_back(), function->Open("sixsix", {counts}));
+  for (size_t i : {3U, 4U}) expect_opened(i, 0);
+  // Two more have room. The long one has none beside another of 6.
+  expect_opened(0, 1);
+  expect_opened(4, 0);
+  expect_opened(2, 1);
+  expect_opened(4, 1);
+}
+
+TEST(IsolatedTest, TheLastOneWaitsHoweverMuchItHas) {
+  int opened = 0;
+  auto counts =
+      std::make_shared<ReadDoes>(1, [&](uint64_t, std::span<uint8_t> out) {
+        ++opened;
+        out[0] = 'x';
+        return absl::OkStatus();
+      });
+  auto function = Isolated(
+      {std::make_shared<Does>([](std::string_view, Inputs inputs) -> Opened {
+        return InMemory(*ReadAll(*inputs[0]) + "abc");
+      })},
+      {.processes = 9, .bytes = 2})[0];
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       function->Open("", {counts}));
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("xabc"));
+  EXPECT_EQ(opened, 1);
+}
+
 TEST(IsolatedTest, OneThatIsOpenedAgainMustBeAsLong) {
   int opened = 0;
   auto counts =
@@ -395,7 +453,7 @@ TEST(IsolatedTest, OneThatIsOpenedAgainMustBeAsLong) {
                      RETURN_IF_ERROR(inputs[0]->ReadAt(0, count));
                      return InMemory(std::string(count[0], 'a'));
                    })},
-               0)[0]
+               {.processes = 0})[0]
           ->Open("", {counts}));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kInternal,
                                         "does gave 1 bytes, and then 2"));

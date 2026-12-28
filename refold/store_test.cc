@@ -1579,6 +1579,23 @@ TEST_F(ModeTest, FreeAndRemoveStoredKeepTheOnlyFastForm) {
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
 }
 
+// A note says with what a better form was looked for.
+TEST_F(ModeTest, WhatLeavesTheDeepArchiveIsTriedAgain) {
+  const Tried kNothing = {.object = IdOf("abcd"), .candidates = {}};
+  ASSERT_THAT(Put("a"), IsOk());
+  // It is made of something deep by a function that is not.
+  ASSERT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  ASSERT_THAT(MakeFrom("abc", "abcd"), IsOk());
+  ASSERT_THAT(store_->NoteTried(IdOf("abcd"), "one", 1), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abcd"), IsOk());
+  EXPECT_THAT(store_->FindTried(IdOf("abcd")), IsOkAndHolds(kNothing));
+  // From one normal form to another it stays.
+  ASSERT_THAT(store_->NoteTried(IdOf("abcd"), "one", 1), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abcd"), IsOk());
+  EXPECT_THAT(store_->FindTried(IdOf("abcd")),
+              IsOkAndHolds(testing::Ne(kNothing)));
+}
+
 TEST_F(ModeTest, UndoDoesNotGoBackToADeepForm) {
   ASSERT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
   ASSERT_THAT(store_->AddRoot(IdOf("abc"), /*is_manifest=*/false, Mode::kDeep),

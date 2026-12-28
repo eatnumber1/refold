@@ -384,6 +384,10 @@ class Store {
   absl::Status NoteNeedless(const ObjectId &id);
   // Before `recipe` is written: what the store has of its object now.
   absl::Status NoteFormer(const Recipe &recipe);
+  // For a new recipe. If the object was deep by its former one, and is not by
+  // this, it is tried again once it is back in the deep archive.
+  absl::Status ForgetTriedIfLeaving(const Recipe &recipe);
+  absl::Status Commit(std::span<const Conversion> plan, bool tries_again);
   // Whether its object would then need a file outside the store, and needs none
   // now.
   absl::StatusOr<bool> WouldNeedFiles(const Recipe &recipe) const;

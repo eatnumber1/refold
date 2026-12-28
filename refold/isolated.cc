@@ -367,33 +367,54 @@ class Worker {
 // The processes that wait for a read, each by what it was started for.
 class Waiting {
  public:
-  explicit Waiting(size_t most) : most_(most) {}
+  explicit Waiting(const WaitingLimits &limits) : limits_(limits) {}
 
   // Null if there is none.
   std::unique_ptr<Worker> Take(const Bytes *owner) {
     absl::MutexLock lock(mutex_);
     auto place = absl::c_find_if(
-        workers_, [&](const auto &worker) { return worker.first == owner; });
-    if (place == workers_.end()) return nullptr;
-    std::unique_ptr<Worker> worker = std::move(place->second);
-    workers_.erase(place);
-    return worker;
+        workers_, [&](const One &one) { return one.owner == owner; });
+    return place == workers_.end() ? nullptr : Remove(place);
   }
-  void Add(const Bytes *owner, std::unique_ptr<Worker> worker) {
-    std::unique_ptr<Worker> ends;
+  // `size` is of what it opened.
+  void Add(const Bytes *owner, uint64_t size, std::unique_ptr<Worker> worker) {
+    std::vector<std::unique_ptr<Worker>> end;
     absl::MutexLock lock(mutex_);
-    workers_.emplace_back(owner, std::move(worker));
-    if (workers_.size() <= most_) return;
-    ends = std::move(workers_.front().second);
-    workers_.erase(workers_.begin());
+    uint64_t bytes = std::min(size, limits_.bytes_of_each);
+    // Before it is added, as the sum of any two sizes may be too large.
+    while (!workers_.empty() && (workers_.size() >= limits_.processes ||
+                                 bytes > limits_.bytes - bytes_)) {
+      end.push_back(Remove(workers_.begin()));
+    }
+    if (limits_.processes == 0) return;
+    bytes = std::min(bytes, limits_.bytes);
+    workers_.push_back(
+        {.owner = owner, .bytes = bytes, .worker = std::move(worker)});
+    bytes_ += bytes;
   }
 
  private:
-  const size_t most_;
+  struct One {
+    const Bytes *owner;
+    // Of those that are counted.
+    uint64_t bytes;
+    std::unique_ptr<Worker> worker;
+  };
+
+  std::unique_ptr<Worker> Remove(std::vector<One>::iterator place)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
+    std::unique_ptr<Worker> worker = std::move(place->worker);
+    bytes_ -= place->bytes;
+    workers_.erase(place);
+    return worker;
+  }
+
+  const WaitingLimits limits_;
   absl::Mutex mutex_;
   // The one that was used last is the last.
-  std::vector<std::pair<const Bytes *, std::unique_ptr<Worker>>> workers_
-      ABSL_GUARDED_BY(mutex_);
+  std::vector<One> workers_ ABSL_GUARDED_BY(mutex_);
+  // Of all of them. Never more than the limit.
+  uint64_t bytes_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
 class IsolatedBytes : public Bytes {
@@ -413,7 +434,7 @@ class IsolatedBytes : public Bytes {
   // Before all else.
   absl::Status Open() {
     ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size_));
-    waiting_->Add(this, std::move(worker));
+    waiting_->Add(this, size_, std::move(worker));
     return absl::OkStatus();
   }
 
@@ -423,7 +444,7 @@ class IsolatedBytes : public Bytes {
     if (std::unique_ptr<Worker> worker = waiting_->Take(this)) {
       absl::Status status = Read(*worker, offset, out);
       if (!worker->has_ended()) {
-        waiting_->Add(this, std::move(worker));
+        waiting_->Add(this, size_, std::move(worker));
         return status;
       }
       // It may have ended while it waited, as when memory is short.
@@ -437,7 +458,7 @@ class IsolatedBytes : public Bytes {
     absl::Status status = Read(*worker, offset, out);
     // One that does not answer is of no more use.
     if (worker->has_ended()) return status;
-    waiting_->Add(this, std::move(worker));
+    waiting_->Add(this, size_, std::move(worker));
     return status;
   }
 
@@ -546,7 +567,7 @@ class IsolatedFunction : public Function {
 
 std::vector<std::shared_ptr<const Function>> Isolated(
     std::vector<std::shared_ptr<const Function>> functions,
-    size_t most_waiting) {
+    const WaitingLimits &limits) {
   // This may be inherited. The number of a child that ended would be another's
   // at once, and Worker::End would stop that one.
   absl::StatusOr<bedrock::syscalls::SignalHandler> handler =
@@ -554,7 +575,7 @@ std::vector<std::shared_ptr<const Function>> Isolated(
   if (handler.ok() && *handler == SIG_IGN) {
     bedrock::syscalls::sigaction(SIGCHLD, SIG_DFL).IgnoreError();
   }
-  auto waiting = std::make_shared<Waiting>(most_waiting);
+  auto waiting = std::make_shared<Waiting>(limits);
   for (std::shared_ptr<const Function> &function : functions) {
     function = std::make_shared<IsolatedFunction>(std::move(function), waiting);
   }

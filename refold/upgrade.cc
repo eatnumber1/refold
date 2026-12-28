@@ -462,7 +462,9 @@ class Upgrader {
       // A plan that was not taken may have had better forms of its parts, so
       // only of this one they need not be tried.
       for (const ObjectPlan::Part &part : best->Parts()) {
-        if (part.id != id && usage_.IsNeeded(part.id)) {
+        // One that something normal needs did not get its deep form.
+        if (part.id != id && usage_.IsNeeded(part.id) &&
+            IsFor(*best_candidate, part.id)) {
           Note(part.id, *best_candidate, result);
         }
       }
@@ -622,7 +624,8 @@ class Upgrader {
       const Candidate &candidate, const std::shared_ptr<const Bytes> &bytes) {
     ASSIGN_OR_RETURN(
         std::shared_ptr<Scratch> scratch,
-        Scratch::Make(options_.scratch, MostUnpacked(bytes->size())));
+        Scratch::Make(options_.scratch, MostUnpacked(bytes->size()),
+                      /*packed=*/nullptr, candidate.mode));
     return candidate.plan(bytes, scratch);
   }
 
@@ -641,19 +644,25 @@ class Upgrader {
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
-    const std::shared_ptr<const Bytes> &bytes,
-    const std::shared_ptr<Scratch> &scratch) {
-  ObjectPlan plan(scratch);
-  Content content = {.name = "", .bytes = bytes};
-  ContainerFacts facts;
-  RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
-                               [&](std::span<const Content> inner) {
-                                 return PlanContainer(inner[0], Mode::kNormal,
-                                                      scratch, facts);
-                               })
-                      .status());
-  return plan;
+Candidate AsContents(std::string_view name, uint32_t number, Mode mode) {
+  auto plan_contents = [mode](const std::shared_ptr<const Bytes> &bytes,
+                              const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ObjectPlan plan(scratch);
+    Content content = {.name = "", .bytes = bytes};
+    ContainerFacts facts;
+    RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
+                                 [&](std::span<const Content> inner) {
+                                   return PlanContainer(inner[0], mode, scratch,
+                                                        facts);
+                                 })
+                        .status());
+    return plan;
+  };
+  return {.name = std::string(name),
+          .number = number,
+          .plan = plan_contents,
+          .mode = mode};
 }
 
 struct Needs {
@@ -689,7 +698,8 @@ absl::StatusOr<Needs> NeedsOf(const Store &store,
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 16, .plan = PlanAsContents}};
+  return {AsContents("contents", 16, Mode::kNormal),
+          AsContents("deep contents", 1, Mode::kDeep)};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

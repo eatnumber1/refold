@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -33,6 +35,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::Eq;
@@ -109,6 +112,97 @@ TEST_F(RecompressWaveTest, TheDeepArchiveTakesTheSmallerForm) {
     ASSERT_OK_AND_ASSIGN(uint64_t deep, stored_bytes(Mode::kDeep));
     EXPECT_THAT(deep, Lt(normal - 100));
   }
+}
+
+TEST_F(RecompressWaveTest, AnUpgradeGivesSoundItsDeepForm) {
+  // Of this the deep archive saves more than an upgrade asks for.
+  const std::string wave = WaveOf(
+      2, 16,
+      SoundBytes(
+          MakeSound({.frames = 15'000, .loudness = 30'000, .noise = 2})));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(wave));
+  ASSERT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(false));
+  ASSERT_THAT(store_->SetMode(stored.id, Mode::kDeep), IsOk());
+  ASSERT_THAT(
+      Upgrade(
+          *store_, AllCandidates(), {.scratch = root_, .apply = true},
+          [](const ObjectId & /*id*/, const absl::StatusOr<Upgraded> &result) {
+            return result.status();
+          }),
+      IsOk());
+  EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+  ExpectHas(stored.id, wave);
+}
+
+// Lines with numbers that count, which every kind of packing makes smaller.
+std::string Lines() {
+  std::string lines;
+  for (int i = 0; i < 1'000; ++i) {
+    absl::StrAppend(&lines, "Line ", i, " has ", i * i % 1000, " of them.\n");
+  }
+  return lines;
+}
+
+TEST_F(RecompressWaveTest, AnyFileIsStoredInTheDeepArchive) {
+  const std::string zip =
+      Zip(std::array{ZippedFile{.name = "a", .contents = Lines()}},
+          ZipProgram::kInfoZip, {"-X"});
+  for (const std::string &file : {Lines(), zip}) {
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("file", file));
+    ASSERT_OK_AND_ASSIGN(
+        StoredContainer tried,
+        RecompressContainer(
+            *store_, path,
+            {.scratch = root_, .dry_run = true, .mode = Mode::kDeep}));
+    // A second time without a mode, which leaves it as it is.
+    for (std::optional<Mode> mode : {std::optional(Mode::kDeep), {}}) {
+      ASSERT_OK_AND_ASSIGN(
+          StoredContainer stored,
+          RecompressContainer(*store_, path, {.scratch = root_, .mode = mode}));
+      EXPECT_THAT(stored.stored_bytes, Eq(tried.stored_bytes));
+      EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+      ExpectHas(stored.id, file);
+    }
+  }
+}
+
+TEST_F(RecompressWaveTest, WhatIsThereAsNormalIsPackedInANormalWay) {
+  const std::string zip =
+      Zip(std::array{ZippedFile{.name = "a", .contents = "b" + Lines()}},
+          ZipProgram::kInfoZip, {"-X"});
+  for (const std::string &file : {Lines(), zip}) {
+    ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(file)));
+    ASSERT_THAT(store_->AddRoot(id), IsOk());
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("file", file));
+    ASSERT_OK_AND_ASSIGN(
+        StoredContainer deep,
+        RecompressContainer(
+            *store_, path,
+            {.scratch = root_, .dry_run = true, .mode = Mode::kDeep}));
+    ASSERT_OK_AND_ASSIGN(
+        StoredContainer stored,
+        RecompressContainer(*store_, path,
+                            {.scratch = root_, .mode = Mode::kDeep}));
+    EXPECT_THAT(stored.stored_bytes, Gt(deep.stored_bytes));
+    EXPECT_THAT(stored.stored_bytes, Lt(file.size()));
+    EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(false));
+    ExpectHas(stored.id, file);
+  }
+}
+
+TEST_F(RecompressWaveTest, AnUpgradePacksAnyFileForTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(Lines())));
+  ASSERT_THAT(store_->AddRoot(id, /*is_manifest=*/false, Mode::kDeep), IsOk());
+  ASSERT_THAT(
+      Upgrade(
+          *store_, AllCandidates(), {.scratch = root_, .apply = true},
+          [](const ObjectId & /*id*/, const absl::StatusOr<Upgraded> &result) {
+            return result.status();
+          }),
+      IsOk());
+  // Its own bytes stay until gc.
+  EXPECT_THAT(store_->IsMadeDeep(id), IsOkAndHolds(true));
+  ExpectHas(id, Lines());
 }
 
 // Of a file that was cut, or whose length is wrong.

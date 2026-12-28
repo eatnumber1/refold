@@ -31,6 +31,7 @@
 #include "refold/archive_7z.h"
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -45,6 +46,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::EndsWith;
@@ -271,6 +273,89 @@ TEST_F(IngestTest, RepairsWhatIsDamagedInTheStore) {
   bedrock::RemoveAll(root_ + "/tree");
   bedrock::RemoveAll(root_ + "/archives");
   EXPECT_EQ(IsStored(Text("text.txt")), false);
+}
+
+TEST_F(IngestTest, RepairsAFileWhoseRecipeIsDamaged) {
+  Write("tree/noise", Text("noise.bin"));
+  Write("archives/copy.7z", Text("copy.7z"));
+  ASSERT_THAT(Ingest(), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(Text("noise.bin"))));
+  std::string hex = id.Hex();
+  Write(absl::StrCat("store/recipes/", hex.substr(0, 2), "/", hex.substr(2)),
+        "damaged");
+  ASSERT_THAT(store_->FindRecipe(id), StatusIs(absl::StatusCode::kDataLoss));
+  for (bool dry_run : {true, false}) ASSERT_THAT(Ingest(dry_run), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(Text("noise.bin")));
+}
+
+// The recipe of the block that the file is a slice of.
+TEST_F(IngestTest, StoresAFileWhoseBlockHasADamagedRecipe) {
+  Write("tree/noise", Text("noise.bin"));
+  Write("archives/lzma.7z", Text("lzma.7z"));
+  ASSERT_THAT(Ingest(), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(Text("noise.bin"))));
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe, store_->FindRecipe(id));
+  ASSERT_TRUE(recipe.has_value());
+  ASSERT_THAT(recipe->inputs, SizeIs(1));
+  std::string hex = recipe->inputs[0].Hex();
+  Write(absl::StrCat("store/recipes/", hex.substr(0, 2), "/", hex.substr(2)),
+        "damaged");
+  // One that the store has, and a new one from the same block.
+  Write("tree/text", Text("text.txt"));
+  for (bool dry_run : {true, false}) ASSERT_THAT(Ingest(dry_run), IsOk());
+  for (std::string_view name : {"noise.bin", "text.txt"}) {
+    ASSERT_OK_AND_ASSIGN(id, IdOf(*InMemory(Text(name))));
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+    EXPECT_THAT(ReadAll(*read), IsOkAndHolds(Text(name)));
+  }
+}
+
+// The store makes the file from another archive, but the one that is given now
+// has it in a block whose recipe is damaged. In the deep archive as well.
+TEST_F(IngestTest, StoresAFileThatIsInABlockWithADamagedRecipe) {
+  for (std::string_view name : {"noise", "text"}) {
+    ASSERT_THAT(bedrock::MakeDirectory(absl::StrCat(root_, "/", name)), IsOk());
+  }
+  for (Mode mode : {Mode::kNormal, Mode::kDeep}) {
+    std::string store_path = absl::StrCat(root_, "/store", mode == Mode::kDeep);
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
+                         Store::Open(store_path, AllFunctions(root_)));
+    auto ingest = [&](std::string_view tree, std::string_view archive,
+                      bool dry_run = false) {
+      return IngestTree(*store, absl::StrCat(root_, "/", tree),
+                        {.store_path = store_path,
+                         .archives = {absl::StrCat(root_, "/", archive)},
+                         .dry_run = dry_run,
+                         .mode = mode});
+    };
+    Write("noise/noise", Text("noise.bin"));
+    Write("text/text", Text("text.txt"));
+    Write("copy.7z", Text("copy.7z"));
+    Write("lzma.7z", Text("lzma.7z"));
+    ASSERT_THAT(ingest("noise", "copy.7z"), IsOk());
+    ASSERT_THAT(ingest("text", "lzma.7z"), IsOk());
+    ASSERT_OK_AND_ASSIGN(ObjectId text, IdOf(*InMemory(Text("text.txt"))));
+    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe, store->FindRecipe(text));
+    ASSERT_TRUE(recipe.has_value());
+    ASSERT_THAT(recipe->inputs, SizeIs(1));
+    std::string hex = recipe->inputs[0].Hex();
+    ASSERT_THAT(bedrock::WriteStringToFile(
+                    absl::StrCat(store_path, "/recipes/", hex.substr(0, 2), "/",
+                                 hex.substr(2)),
+                    "damaged"),
+                IsOk());
+    for (std::string_view tree : {"noise", "text"}) {
+      for (bool dry_run : {true, false}) {
+        EXPECT_THAT(ingest(tree, "lzma.7z", dry_run), IsOk());
+      }
+    }
+    for (std::string_view name : {"noise.bin", "text.txt"}) {
+      ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(Text(name))));
+      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store->Get(id));
+      EXPECT_THAT(ReadAll(*read), IsOkAndHolds(Text(name)));
+    }
+  }
 }
 
 TEST_F(IngestTest, LocatesAnotherArchiveForADamagedOne) {

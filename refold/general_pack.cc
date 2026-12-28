@@ -280,11 +280,8 @@ class GeneralDeepPack : public Function {
   }
 
  private:
-  // Room for several chunks of the usual size: a file may be made from some
-  // objects in turn, and each chunk takes hours to make.
-  static constexpr uint64_t kMostKept = uint64_t{1} << 30;
   std::shared_ptr<SharedBlocks> blocks_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+      std::make_shared<SharedBlocks>(kMostGeneralKept);
 };
 
 }  // namespace

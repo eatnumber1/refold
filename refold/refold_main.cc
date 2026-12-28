@@ -62,13 +62,12 @@ ABSL_FLAG(double, checkpoint_seconds,
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize, restore, forget, gc, "
           "upgrade and undo: say what would be done, and do nothing");
-ABSL_FLAG(
-    std::string, mode, "",
-    "for put, locate, ingest and upgrade: normal, or deep for the deep "
-    "archive, where only the size counts and reading may take any time. "
-    "Without it a file or tree keeps its mode, and a new one is normal. "
-    "One that is there as normal gets deep by upgrade alone. For recompress, "
-    "deep only with --dry_run yet");
+ABSL_FLAG(std::string, mode, "",
+          "for put, locate, ingest, recompress and upgrade: normal, or deep "
+          "for the deep "
+          "archive, where only the size counts and reading may take any time. "
+          "Without it a file or tree keeps its mode, and a new one is normal. "
+          "One that is there as normal gets deep by upgrade alone");
 ABSL_FLAG(bool, apply, false,
           "for upgrade: take each smaller form that is found; the former one "
           "stays until gc --delete");
@@ -113,20 +112,23 @@ absl::StatusOr<std::optional<Mode>> ModeAskedFor() {
   return absl::InvalidArgumentError("--mode is neither normal nor deep");
 }
 
-// Main refused what is no mode.
-Mode ModeToPlanFor() {
-  return ModeAskedFor().value_or(std::nullopt).value_or(Mode::kNormal);
-}
-
-// Asks for the object, and says which mode it has if one was asked for: it may
-// have been there in another.
-absl::Status Keep(Store &store, const ObjectId &id, Json &line) {
+// Says which mode the object has, if one was asked for: it may have been there
+// in another.
+absl::Status AddMode(const Store &store, const ObjectId &id, Json &line) {
   ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
-  RETURN_IF_ERROR(store.AddRoot(id, /*is_manifest=*/false, mode));
-  if (!mode.has_value()) return absl::OkStatus();
+  if (!mode.has_value() || absl::GetFlag(FLAGS_dry_run)) {
+    return absl::OkStatus();
+  }
   ASSIGN_OR_RETURN(Mode present, store.ModeOf(id));
   line["mode"] = NameOf(present);
   return absl::OkStatus();
+}
+
+// Asks for the object.
+absl::Status Keep(Store &store, const ObjectId &id, Json &line) {
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
+  RETURN_IF_ERROR(store.AddRoot(id, /*is_manifest=*/false, mode));
+  return AddMode(store, id, line);
 }
 
 absl::Status Put(Store &store, std::string_view path) {
@@ -201,10 +203,7 @@ absl::Status Ingest(Store &store, std::string_view path) {
     line["checkpoint_size"] = tree.checkpoint_bytes;
     line["size_from_archives"] = tree.from_archives;
   }
-  if (mode.has_value() && !absl::GetFlag(FLAGS_dry_run)) {
-    ASSIGN_OR_RETURN(Mode present, store.ModeOf(tree.manifest));
-    line["mode"] = NameOf(present);
-  }
+  RETURN_IF_ERROR(AddMode(store, tree.manifest, line));
   return WriteLine(line);
 }
 
@@ -233,11 +232,12 @@ absl::Status Materialize(Store &store, std::string_view text,
 }
 
 absl::Status RecompressSheet(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
   absl::StatusOr<StoredDisc> disc =
       RecompressDisc(store, std::string(path),
                      {.scratch = absl::GetFlag(FLAGS_store),
                       .dry_run = absl::GetFlag(FLAGS_dry_run),
-                      .mode = ModeToPlanFor()});
+                      .mode = mode});
   Json line = {{"disc", bedrock::EscapeBytes(path)}, {"ok", disc.ok()}};
   if (!disc.ok()) {
     line["error"] = bedrock::EscapeBytes(disc.status().ToString());
@@ -253,6 +253,7 @@ absl::Status RecompressSheet(Store &store, std::string_view path) {
     if (!file.named_as.empty()) {
       object["named_as"] = bedrock::EscapeBytes(file.named_as);
     }
+    RETURN_IF_ERROR(AddMode(store, file.id, object));
     RETURN_IF_ERROR(WriteLine(object));
   }
   line["size"] = size;
@@ -381,18 +382,20 @@ uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
   return shared;
 }
 
-RecompressOptions OptionsForFile() {
+absl::StatusOr<RecompressOptions> OptionsForFile() {
   bool dry_run = absl::GetFlag(FLAGS_dry_run);
   static const absl::NoDestructor packed(NewPackedObjects());
-  return {.scratch = absl::GetFlag(FLAGS_store),
-          .dry_run = dry_run,
-          .mode = ModeToPlanFor(),
-          .packed = dry_run ? *packed : nullptr};
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
+  return RecompressOptions{.scratch = absl::GetFlag(FLAGS_store),
+                           .dry_run = dry_run,
+                           .mode = mode,
+                           .packed = dry_run ? *packed : nullptr};
 }
 
 absl::Status RecompressFile(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
   absl::StatusOr<StoredContainer> stored =
-      RecompressContainer(store, std::string(path), OptionsForFile());
+      RecompressContainer(store, std::string(path), options);
   if (!stored.ok()) {
     RETURN_IF_ERROR(WriteLine(
         {{"file", bedrock::EscapeBytes(path)},
@@ -417,6 +420,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
                {"object", stored->id.Hex()},
                {"size", stored->size},
                {"stored_size", stored->stored_bytes}};
+  RETURN_IF_ERROR(AddMode(store, stored->id, line));
   line["shared_size"] = SharedBytes(stored->kept);
   if (is_zip) AddZipFacts(facts.zips, line);
   if (facts.rars.archives != 0) AddRarFacts(facts.rars, line["rars"]);
@@ -434,8 +438,9 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
 }
 
 absl::Status RecompressRarFile(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
   absl::StatusOr<StoredRar> rar =
-      RecompressRar(store, std::string(path), OptionsForFile());
+      RecompressRar(store, std::string(path), options);
   Json line = {{"rar", bedrock::EscapeBytes(path)}, {"ok", rar.ok()}};
   if (!rar.ok()) {
     line["error"] = bedrock::EscapeBytes(rar.status().ToString());
@@ -443,9 +448,11 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
     return rar.status();
   }
   for (const StoredFile &volume : rar->volumes) {
-    RETURN_IF_ERROR(WriteLine({{"object", volume.id.Hex()},
-                               {"name", bedrock::EscapeBytes(volume.name)},
-                               {"size", volume.size}}));
+    Json object = {{"object", volume.id.Hex()},
+                   {"name", bedrock::EscapeBytes(volume.name)},
+                   {"size", volume.size}};
+    RETURN_IF_ERROR(AddMode(store, volume.id, object));
+    RETURN_IF_ERROR(WriteLine(object));
   }
   line["volumes"] = rar->volumes.size();
   line["size"] = rar->size;

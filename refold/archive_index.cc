@@ -648,28 +648,29 @@ absl::Status ArchiveIndex::ReadMembers(const Place &place,
   return status;
 }
 
+absl::flat_hash_set<ObjectId> ArchiveIndex::Closure(
+    const absl::flat_hash_set<ObjectId> &wanted,
+    const absl::flat_hash_set<ObjectId> &whole) const {
+  absl::flat_hash_set<ObjectId> all;
+  std::vector<ObjectId> next(wanted.begin(), wanted.end());
+  while (!next.empty()) {
+    ObjectId id = next.back();
+    next.pop_back();
+    if (whole.contains(id) || !all.insert(id).second) continue;
+    absl::c_copy(objects_.at(id).way.inputs, std::back_inserter(next));
+  }
+  return all;
+}
+
 absl::StatusOr<ArchiveIndex::Plan> ArchiveIndex::PlanOf(
     const IdSet &wanted,
     absl::FunctionRef<absl::StatusOr<IdSet>(const IdSet &ids)> prove_whole) {
-  // Those that are to be made, with what they are made from, but for what is in
-  // `whole`.
-  auto closure = [&](const IdSet &whole) {
-    IdSet all;
-    std::vector<ObjectId> next(wanted.begin(), wanted.end());
-    while (!next.empty()) {
-      ObjectId id = next.back();
-      next.pop_back();
-      if (whole.contains(id) || !all.insert(id).second) continue;
-      absl::c_copy(objects_.at(id).way.inputs, std::back_inserter(next));
-    }
-    return all;
-  };
-  IdSet made = closure({});
+  IdSet made = Closure(wanted, /*whole=*/{});
   absl::erase_if(made, [&](const ObjectId &id) {
     return objects_.at(id).way.function == nullptr;
   });
   ASSIGN_OR_RETURN(IdSet whole, prove_whole(made));
-  IdSet needed = closure(whole);
+  IdSet needed = Closure(wanted, whole);
   Planning planning;
   for (const ObjectId &id : order_) {
     if (!needed.contains(id)) continue;

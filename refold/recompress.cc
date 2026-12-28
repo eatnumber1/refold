@@ -72,19 +72,34 @@ std::shared_ptr<PackedObjects> PackedOf(const RecompressOptions &options) {
   return options.packed == nullptr ? NewPackedObjects() : options.packed;
 }
 
+// The mode to plan these files for, which are stored together.
+absl::StatusOr<Mode> ModeFor(const Store &store,
+                             const RecompressOptions &options,
+                             std::span<const ObjectId> files) {
+  if (options.mode == Mode::kNormal) return Mode::kNormal;
+  if (options.dry_run && options.mode.has_value()) return *options.mode;
+  for (const ObjectId &id : files) {
+    absl::StatusOr<Mode> known = store.ModeOf(id);
+    if (absl::IsNotFound(known.status())) known = options.mode.value_or({});
+    RETURN_IF_ERROR(known.status());
+    if (*known == Mode::kNormal) return Mode::kNormal;
+  }
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> normal,
+                   store.NeededByNormal());
+  bool is_needed = absl::c_any_of(
+      files, [&](const ObjectId &id) { return normal.contains(id); });
+  return is_needed ? Mode::kNormal : Mode::kDeep;
+}
+
 // For one file.
 absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
     const Store &store, const RecompressOptions &options, uint64_t size,
-    PackedObjects &packed) {
-  if (options.mode == Mode::kDeep && !options.dry_run) {
-    return absl::InvalidArgumentError(
-        "The deep archive can only be tried with a dry run yet");
-  }
+    Mode mode, PackedObjects &packed) {
   ASSIGN_OR_RETURN(
       std::shared_ptr<Scratch> scratch,
       Scratch::Make(options.scratch,
                     options.most_unpacked.value_or(MostUnpacked(size)), &packed,
-                    options.mode));
+                    mode));
   // Only plans that have the scratch ask it.
   packed.BeginFile(
       [&store](std::string_view function, const ObjectId &id) {
@@ -107,9 +122,11 @@ class DiscRecompressor {
   static absl::StatusOr<StoredDisc> Run(Store &store, std::string_view path,
                                         const RecompressOptions &options) {
     std::shared_ptr<PackedObjects> packed = PackedOf(options);
-    // Only archives unpack to more than what they are given.
-    ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
-                     MakeScratch(store, options, /*size=*/0, *packed));
+    // Only archives unpack to more than what they are given. The mode is known
+    // once all files are open.
+    ASSIGN_OR_RETURN(
+        std::shared_ptr<Scratch> scratch,
+        MakeScratch(store, options, /*size=*/0, Mode::kNormal, *packed));
     return DiscRecompressor(store, options, scratch).RunOn(path);
   }
 
@@ -155,11 +172,15 @@ absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
                [&](const NamedFile &file) { return file.name == names[place]; })
         ->bytes;
   };
+  std::vector<ObjectId> ids;
+  for (const NamedFile &file : files_) ids.push_back(file.id);
+  ASSIGN_OR_RETURN(Mode mode, ModeFor(store_, options_, ids));
+  plan_.scratch()->set_mode(mode);
   ContainerFacts facts;
   ASSIGN_OR_RETURN(std::optional<DiscImage> image,
                    PlanDiscImage(forms, bytes_of, plan_.scratch(),
                                  [&](std::span<const Content> inner) {
-                                   return PlanContainer(inner[0], options_.mode,
+                                   return PlanContainer(inner[0], mode,
                                                         plan_.scratch(), facts);
                                  }));
   DiscObjects objects;
@@ -243,7 +264,8 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
   } else {
     RETURN_IF_ERROR(plan_.Commit(store_));
     for (const StoredFile &file : stored_.files) {
-      RETURN_IF_ERROR(store_.AddRoot(file.id));
+      RETURN_IF_ERROR(
+          store_.AddRoot(file.id, /*is_manifest=*/false, options_.mode));
     }
   }
   return std::move(stored_);
@@ -298,7 +320,8 @@ absl::StatusOr<StoredObjects> StoreByPlan(
   } else {
     RETURN_IF_ERROR(plan->Commit(store));
     for (const Archive &file : files) {
-      RETURN_IF_ERROR(store.AddRoot(file.id));
+      RETURN_IF_ERROR(
+          store.AddRoot(file.id, /*is_manifest=*/false, options.mode));
     }
   }
   StoredObjects stored = {.bytes = plan->stored_bytes(), .kept = {}};
@@ -346,15 +369,18 @@ absl::StatusOr<StoredContainer> RecompressContainer(
                             .is_of_no_kind = false,
                             .facts = {}};
   std::shared_ptr<PackedObjects> packed = PackedOf(options);
+  ASSIGN_OR_RETURN(Mode mode, ModeFor(store, options, std::span(&file.id, 1)));
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
-                   MakeScratch(store, options, stored.size, *packed));
+                   MakeScratch(store, options, stored.size, mode, *packed));
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
-                   PlanContainer({.name = path, .bytes = file.bytes},
-                                 options.mode, scratch, stored.facts));
+                   PlanContainer({.name = path, .bytes = file.bytes}, mode,
+                                 scratch, stored.facts));
   stored.is_of_no_kind = !plan.has_value() && stored.facts.zips.archives == 0 &&
                          stored.facts.gamecube.unplanned == 0 &&
                          stored.facts.cds.unplanned == 0;
-  if (!plan.has_value() && options.mode == Mode::kDeep) {
+  // One that is there as normal is packed in a normal way.
+  if (!plan.has_value() &&
+      (mode == Mode::kDeep || options.mode == Mode::kDeep)) {
     plan.emplace(scratch);
     RETURN_IF_ERROR(
         plan->Pack(file.bytes, std::span(&stored.size, 1)).status());
@@ -420,7 +446,9 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
 
   StoredRar stored;
   std::vector<std::shared_ptr<const Bytes>> bytes;
+  std::vector<ObjectId> ids;
   for (size_t i = 0; i < volumes.size(); ++i) {
+    ids.push_back(volumes[i].id);
     uint64_t size = volumes[i].bytes->size();
     stored.size += size;
     stored.volumes.push_back({.name = paths[i].substr(paths[i].rfind('/') + 1),
@@ -430,12 +458,12 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
     bytes.push_back(volumes[i].bytes);
   }
   std::shared_ptr<PackedObjects> packed = PackedOf(options);
+  ASSIGN_OR_RETURN(Mode mode, ModeFor(store, options, ids));
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
-                   MakeScratch(store, options, stored.size, *packed));
+                   MakeScratch(store, options, stored.size, mode, *packed));
   std::optional<ObjectPlan> plan;
   if (can_read) {
-    ASSIGN_OR_RETURN(
-        plan, PlanRarVolumes(bytes, options.mode, scratch, stored.facts));
+    ASSIGN_OR_RETURN(plan, PlanRarVolumes(bytes, mode, scratch, stored.facts));
   } else {
     ++stored.facts.rars.archives;
     ++stored.facts.rars.unreadable_archives;

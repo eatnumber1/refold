@@ -28,7 +28,7 @@ namespace refold {
 namespace {
 
 // Streams are put into one chunk up to so many bytes, of contents or packed.
-constexpr size_t kChunkBytes = size_t{1} << 20;
+constexpr size_t kChunkBytes = size_t{1} << 18;
 
 // A chunk's record is this many bytes of a hash, then the size of the window,
 // and then of each run how much it unpacks to and its record. The hash is of
@@ -113,7 +113,7 @@ class DeflatePacker : public Function {
   }
 
  private:
-  mutable SharedBlocks kept_{32 * kChunkBytes};
+  mutable SharedBlocks kept_{size_t{1} << 25};
 };
 
 }  // namespace

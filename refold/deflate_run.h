@@ -42,9 +42,9 @@ struct SplitStream {
 };
 
 // `run` gets the runs in their order, each with the bytes that it unpacks to.
-// Each was made again and compared before that. A run has about 1 MiB of them,
-// or more if the blocks of the stream are longer. What is damaged is no error,
-// only bytes that cannot be read are, and what `run` returns.
+// Each was made again and compared before that. A run has about 256 KiB of
+// them, or more if the blocks of the stream are longer. What is damaged is no
+// error, only bytes that cannot be read are, and what `run` returns.
 using RunVisitor = absl::FunctionRef<absl::Status(
     DeflateRun run, std::span<const uint8_t> unpacked)>;
 absl::StatusOr<SplitStream> SplitDeflate(const Bytes &packed, RunVisitor run);

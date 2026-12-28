@@ -34,7 +34,7 @@ namespace refold {
 namespace {
 
 // A run ends at the first end of a block after so many bytes of either kind.
-constexpr uint64_t kRunBytes = uint64_t{1} << 20;
+constexpr uint64_t kRunBytes = uint64_t{1} << 18;
 // A block that goes on for longer than this is not taken: all of it would have
 // to be made for a read of one byte.
 constexpr uint64_t kMostBlockBytes = uint64_t{1} << 26;

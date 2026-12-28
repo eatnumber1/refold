@@ -80,7 +80,7 @@ std::vector<uint8_t> SequencePayload(const H264Sequence &sequence,
   out.Unsigned(sequence.chroma);
   if (sequence.chroma == 3) out.Bit(sequence.separate_planes);
   out.Unsigned(sequence.luma_bits - 8).Unsigned(sequence.chroma_bits - 8);
-  out.Bits(0, 1).Bit(sequence.scaling.has_value());
+  out.Bit(sequence.may_skip_transform).Bit(sequence.scaling.has_value());
   if (sequence.scaling.has_value()) {
     AddScaling(sequence.scaling->small, H264DefaultScaling().small, out);
     AddScaling(sequence.scaling->large, H264DefaultScaling().large, out);

@@ -32,6 +32,15 @@ struct H264PackOptions {
   // chunks are stored. A read makes a whole chunk, and each chunk begins to
   // learn anew.
   size_t usual_chunk = 500'000;
+  // For H264DeepPackFunction() and not H264PackFunction(). It stores all that
+  // H264DeepModel knows, in less, and is some twenty times slower both ways.
+  bool is_deep = false;
+  // For the deep archive, how many bytes of contexts each chunk's coder
+  // remembers: 2^(4 + table_bits), of kFewestTableBits to kMostTableBits. Who
+  // reads the chunk needs as many. A chunk says it itself.
+  static constexpr uint32_t kFewestTableBits = 16;
+  static constexpr uint32_t kMostTableBits = 26;
+  uint32_t table_bits = 20;
 };
 
 // The parameter sets that a stream has shown, and where it is. A file may have
@@ -123,6 +132,8 @@ class H264PackWriter {
 
 // "h264-pack": the file, from the rest and the record. It has no parameters.
 std::shared_ptr<const Function> H264PackFunction();
+// "h264-deep-pack": the same for the deep archive.
+std::shared_ptr<const Function> H264DeepPackFunction();
 
 }  // namespace refold
 

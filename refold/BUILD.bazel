@@ -681,6 +681,9 @@ cc_library(
     hdrs = ["h264_pack.h"],
     deps = [
         ":chunk_table",
+        ":deep_coder",
+        ":exact_float",
+        ":h264_deep_model",
         ":h264_headers",
         ":h264_model",
         ":h264_nal",
@@ -3212,11 +3215,12 @@ cc_test(
 
 cc_test(
     name = "h264_pack_test",
-    size = "small",
-    timeout = "short",
+    size = "medium",
     srcs = ["h264_pack_test.cc"],
+    shard_count = 8,
     deps = [
         ":chunk_table",
+        ":exact_float",
         ":file_bytes",
         ":h264_headers",
         ":h264_nal",
@@ -3225,6 +3229,7 @@ cc_test(
         ":h264_syntax",
         ":hash",
         "//refold/core:bytes",
+        "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_zip",
         "//refold/testonly:h264_payloads",

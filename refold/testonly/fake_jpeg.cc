@@ -89,6 +89,7 @@ std::string MakeJpeg(const FakeJpeg &picture) {
     jpeg_write_scanlines(&compress, rows.data(), 1);
   }
   jpeg_finish_compress(&compress);
+  // The library writes unsigned bytes, and a string is made of char.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   std::string file(reinterpret_cast<const char *>(bytes), size);
   jpeg_destroy_compress(&compress);

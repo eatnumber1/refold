@@ -2,6 +2,7 @@
 # Makes the root a package: a module extension that `bazel mod deps` runs
 # (rules_rust's) looks for //:MODULE.bazel.
 load("@bedrock//groundrules:defs.bzl", "agents_page")
+load("@bedrock//tools:style_checks_test.bzl", "style_checks_test")
 
 # AGENTS.md, and the tests that keep it right (docs/rules/README.md).
 agents_page(
@@ -14,3 +15,21 @@ agents_page(
 
 # What the checks of the shared rules let pass (.bazelrc).
 exports_files(["source_checks.txt"])
+
+# The lint. A package that ends with style_findings_here() is named here.
+style_checks_test(
+    name = "style_checks_test",
+    allowed = "lint/style_checks_allow.txt",
+    approved_macros = "lint/approved_macros.txt",
+    findings = [
+        "//refold:style_findings",
+        "//refold/core:style_findings",
+        "//refold/core/proof:style_findings",
+        "//refold/core/testonly:style_findings",
+        "//refold/testonly:style_findings",
+        "//refold/testonly/rar:style_findings",
+        "//third_party:style_findings",
+        "//tools:style_findings",
+    ],
+    unordered_walk_sites = "lint/unordered_walk_sites.txt",
+)

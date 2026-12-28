@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs of the core by crux-llvm (DESIGN.md, "What is proven"). Each source
 # says what it proves and what it leaves to Lean (lean/).
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load(":proofs.bzl", "core_proof")
 
@@ -1530,3 +1531,6 @@ core_proof(
     run_to_the_end = ["a_three_of_the_payload_taken_out"],
     source = "nal_proof.cc",
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

@@ -12,9 +12,9 @@
 //
 // and a line in kSamples.
 //
-// The stored files are in it in hexadecimal, so russ has to approve it
-// (docs/rules/data/no-binary-files.md). What the functions make, and that they
-// read what was packed before, is pinned by function_outputs_test.
+// The stored files are in it in hexadecimal, so russ has to approve it (the
+// shared rule "No binary blobs"). What the functions make, and that they read
+// what was packed before, is pinned by function_outputs_test.
 #include "refold/store_sample.h"
 
 #include <cstddef>

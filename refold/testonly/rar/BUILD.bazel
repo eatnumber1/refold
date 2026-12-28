@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load(":rar.bzl", "rar_archive")
 
@@ -273,3 +275,6 @@ rar_archive(
         "-vn",
     ],
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

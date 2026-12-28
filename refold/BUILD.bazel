@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//tools:exported_headers.bzl", "exported_headers")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
@@ -8056,3 +8057,6 @@ counted_test(
         "@googletest//:gtest_main",
     ],
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

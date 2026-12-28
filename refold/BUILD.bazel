@@ -1561,6 +1561,7 @@ _FUNCTION_LIBRARIES = [
     ":lossless_tiles",
     ":rar3_pack",
     ":sensor_pack",
+    ":sound_pack",
     ":transport_pack",
     ":xz_blocks",
     "//refold/core:pieces",
@@ -2215,6 +2216,7 @@ exports_files(
         "mixing_step.h",
         "lossless_jpeg_step.h",
         "sensor_step.h",
+        "sound_step.h",
         "ten_bits.h",
         "rar3_filter_steps.h",
     ],
@@ -2350,6 +2352,132 @@ cc_library(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "sound_step",
+    hdrs = ["sound_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "sound_values",
+    srcs = ["sound_values.cc"],
+    hdrs = ["sound_values.h"],
+    deps = [
+        ":choice_coder",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "sound_model",
+    srcs = ["sound_model.cc"],
+    hdrs = ["sound_model.h"],
+    deps = [
+        ":exact_float",
+        ":mixing_coder",
+        ":sound_step",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "sound_matches",
+    srcs = ["sound_matches.cc"],
+    hdrs = ["sound_matches.h"],
+    deps = [
+        ":sound_model",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "sound_pack",
+    srcs = ["sound_pack.cc"],
+    hdrs = ["sound_pack.h"],
+    deps = [
+        ":chunk_table",
+        ":shared_blocks",
+        ":sound_matches",
+        ":sound_model",
+        ":sound_values",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_test(
+    name = "sound_step_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sound_step_test.cc"],
+    deps = [
+        ":sound_step",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sound_values_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sound_values_test.cc"],
+    deps = [
+        ":sound_values",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sound_model_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["sound_model_test.cc"],
+    deps = [
+        ":hash",
+        "@bedrock//bedrock:span_of",
+        ":sound_matches",
+        ":sound_model",
+        "//refold/testonly:fake_sound",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sound_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sound_pack_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":sound_pack",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_sound",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
     ],
 )
 

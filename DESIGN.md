@@ -488,9 +488,13 @@ recipe and to check its hash is not in this.
 
 An archive with more parts is planned in sections, which `join` puts
 together (`ObjectPlan::Gather`). If a solid block of a rar has more files,
-those behind the largest number are not found in it, and stay stored. The
-inputs of a recipe are all opened with it, and each may be made from others:
-that still grows with the archive.
+those behind the largest number are not found in it, and stay stored.
+
+**An input of a recipe is opened when it is first read.** Each may be made
+from others, so to open all of them would grow with the archive. A recipe has
+the size of each input, which is all that `join` and `gather` need to know
+of those that a read does not touch. To prove an object, its inputs are
+all opened: they are all read then.
 
 **The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
 constant big-oh isn't reasonable. I want to be able to use this as a

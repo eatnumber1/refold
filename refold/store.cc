@@ -23,10 +23,12 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
+#include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -172,6 +174,28 @@ absl::StatusOr<std::string> HashesOf(const Bytes &bytes, const ObjectId &id,
 absl::Status NoRoot(const ObjectId &id) {
   return absl::NotFoundError(absl::StrCat(
       "The store was not asked to keep object ", id.Hex(), " for itself"));
+}
+
+// Commit refuses it, so the store was changed by something else.
+absl::Status IsCircle(const ObjectId &id) {
+  return absl::DataLossError(
+      absl::StrCat("The recipe of object ", id.Hex(), " needs that object"));
+}
+
+// The error of an input that lost some of its bytes. The size of one with
+// hashes was checked when it was opened.
+absl::Status ReadToItsEnd(const Bytes &input) {
+  if (HasTree(input.size())) return absl::OkStatus();
+  return ForEachBlock(input, [](uint64_t, std::span<const uint8_t>) {
+    return absl::OkStatus();
+  });
+}
+
+// Whether both make the object in the same way, whatever else they say of it.
+bool IsSameWay(const Recipe &one, Recipe other) {
+  other.proved_by = one.proved_by;
+  other.input_sizes = one.input_sizes;
+  return one == other;
 }
 
 absl::Status CheckSame(const Bytes &original, const Bytes &rebuilt) {
@@ -608,27 +632,195 @@ absl::StatusOr<std::optional<Recipe>> Store::FindRecipe(
   return recipe;
 }
 
-absl::StatusOr<std::unique_ptr<const Bytes>> Store::Get(
-    const ObjectId &id) const {
-  absl::flat_hash_set<ObjectId> proved;
-  Opened opened = {.objects = {}, .proved = proved};
-  RETURN_IF_ERROR(Get(id, Care::kServe, {}, opened).status());
-  // It was added last.
-  return OpenedObjects::Last(std::move(opened.owned));
+absl::StatusOr<Store::Source> Store::FindSource(const ObjectId &id, Care care,
+                                                const Recipes &before,
+                                                Places places) const {
+  absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
+      OpenNamed(kObjects, id, care);
+  if (bytes.ok()) {
+    return Source{.bytes = *std::move(bytes),
+                  .name = "its stored bytes are damaged"};
+  }
+  if (bedrock::CarriedErrno(bytes.status()) != ENOENT) return bytes.status();
+  if (places == Places::kFirst) bytes = OpenLocated(id, care);
+  // Whatever is wrong with the file, a recipe does without it.
+  if (!bytes.ok()) {
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
+                     FindRecipe(id, care, before));
+    if (recipe.has_value()) {
+      std::string name = SourceOf(*recipe);
+      return Source{.recipe = std::move(recipe), .name = std::move(name)};
+    }
+    if (places == Places::kLast) bytes = OpenLocated(id, care);
+  }
+  RETURN_IF_ERROR(bytes.status());
+  return Source{.bytes = *std::move(bytes),
+                .name = "the file that was located is damaged"};
 }
 
-absl::StatusOr<const Bytes *absl_nonnull> Store::Get(const ObjectId &id,
-                                                     Care care,
-                                                     const Recipes &before,
-                                                     Opened &opened) const {
+// For whom an object is opened.
+struct Store::Reader {
+  // The objects that it is opened for, each made from the next.
+  std::vector<ObjectId> path;
+  // Of the last of them.
+  ReadOrder::Place &place;
+};
+
+// An input of an object that is given out. It is opened when it is first read,
+// so that a read opens only what it needs, however many objects the whole one
+// is made from. Any number of threads may read it at once.
+class Store::LateInput : public Bytes {
+ public:
+  // It is opened at once if its `size` is 0, which may say that it is not
+  // known.
+  static absl::StatusOr<std::unique_ptr<const LateInput>> Create(
+      const Store &store, const Reader &reader, const ObjectId &id,
+      uint64_t size) {
+    auto input = absl::WrapUnique(new LateInput(store, reader, id, size));
+    if (size == 0) {
+      ASSIGN_OR_RETURN(const Bytes *bytes, input->Opened());
+      input->size_ = bytes->size();
+    }
+    return input;
+  }
+
+  uint64_t size() const override { return size_; }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override;
+
+ private:
+  LateInput(const Store &store, const Reader &reader, const ObjectId &id,
+            uint64_t size)
+      : store_(store), reader_(reader), id_(id), size_(size) {}
+
+  // Who waits here for another thread reads this object. ReadOrder knows of
+  // that, so no two threads wait for each other.
+  absl::StatusOr<const Bytes *absl_nonnull> Opened() const {
+    absl::MutexLock lock(mutex_);
+    if (bytes_ != nullptr) return bytes_.get();
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
+                     store_.Serve(id_, &reader_));
+    if (size_ != 0 && bytes->size() != size_) {
+      // It may have lost some of its bytes.
+      RETURN_IF_ERROR(ReadToItsEnd(*bytes));
+      return absl::DataLossError(absl::StrCat("Object ", id_.Hex(), " has ",
+                                              bytes->size(), " bytes, not ",
+                                              size_, " as a recipe says"));
+    }
+    bytes_ = std::move(bytes);
+    return bytes_.get();
+  }
+
+  const Store &store_;
+  const Reader &reader_;
+  const ObjectId id_;
+  uint64_t size_;
+  mutable absl::Mutex mutex_;
+  mutable std::unique_ptr<const Bytes> bytes_ ABSL_GUARDED_BY(mutex_);
+};
+
+absl::Status Store::LateInput::ReadAt(uint64_t offset,
+                                      std::span<uint8_t> out) const {
+  ASSIGN_OR_RETURN(const Bytes *bytes, Opened());
+  return bytes->ReadAt(offset, out);
+}
+
+// An object that is made by a recipe, and what it reads.
+class Store::Served : public Bytes {
+ public:
+  // `place`, which must outlive it, is its own.
+  static absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      const Store &store, const Recipe &recipe,
+      const Reader *absl_nullable reader, ReadOrder::Place &place) {
+    std::unique_ptr<Served> served(new Served(reader, recipe.object, place));
+    std::vector<const Bytes *absl_nonnull> inputs;
+    for (size_t i = 0; i < recipe.inputs.size(); ++i) {
+      uint64_t size = i < recipe.input_sizes.size() ? recipe.input_sizes[i] : 0;
+      ASSIGN_OR_RETURN(
+          served->inputs_.emplace_back(),
+          LateInput::Create(store, served->self_, recipe.inputs[i], size));
+      inputs.push_back(served->inputs_.back().get());
+    }
+    ASSIGN_OR_RETURN(served->object_, store.MakeFrom(recipe, inputs));
+    return served;
+  }
+
+  uint64_t size() const override { return object_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override;
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    return object_->PartsFrom(offset, most);
+  }
+
+ private:
+  // The path is copied, as an object that is kept (KeptObjects) may stay longer
+  // than what it was opened for.
+  Served(const Reader *absl_nullable reader, const ObjectId &id,
+         ReadOrder::Place &place)
+      : self_{
+            .path = reader == nullptr ? std::vector<ObjectId>() : reader->path,
+            .place = place} {
+    self_.path.push_back(id);
+  }
+
+  // As its inputs see it.
+  Reader self_;
+  std::vector<std::unique_ptr<const LateInput>> inputs_;
+  std::unique_ptr<const Bytes> object_;
+};
+
+absl::Status Store::Served::ReadAt(uint64_t offset,
+                                   std::span<uint8_t> out) const {
+  return object_->ReadAt(offset, out);
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Get(
+    const ObjectId &id) const {
+  return Serve(id, nullptr);
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Serve(
+    const ObjectId &id, const Reader *absl_nullable reader) const {
+  // One on the path may not be kept yet.
+  if (reader != nullptr && absl::c_linear_search(reader->path, id)) {
+    return IsCircle(id);
+  }
+  if (std::unique_ptr<KeptObjects::Lent> kept =
+          kept_.Find(id, /*is_checked=*/true)) {
+    if (reader == nullptr) return kept;
+    // It was opened on another path.
+    ReadOrder::Edge edge = order_.Add(reader->place, *kept->place());
+    if (!edge) return IsCircle(id);
+    kept->Hold(std::move(edge));
+    return kept;
+  }
+  ASSIGN_OR_RETURN(Source source,
+                   FindSource(id, Care::kServe, {}, Places::kFirst));
+  if (!source.recipe.has_value()) {
+    return Checked(id, std::move(source.bytes), std::move(source.name));
+  }
+  ASSIGN_OR_RETURN(const Function *function, FunctionOf(*source.recipe));
+  // They go in the opposite order.
+  auto place = std::make_unique<ReadOrder::Place>();
+  std::unique_ptr<const Bytes> bytes;
+  ReadOrder::Edge edge;
+  if (reader != nullptr) edge = order_.Add(reader->place, *place);
+  ASSIGN_OR_RETURN(bytes, Served::Open(*this, *source.recipe, reader, *place));
+  ASSIGN_OR_RETURN(bytes,
+                   Checked(id, std::move(bytes), std::move(source.name)));
+  std::unique_ptr<KeptObjects::Lent> kept =
+      kept_.Keep(id, /*is_checked=*/true, function->keeps_work(),
+                 std::move(bytes), std::move(place));
+  kept->Hold(std::move(edge));
+  return kept;
+}
+
+absl::StatusOr<const Bytes *absl_nonnull> Store::Prove(const ObjectId &id,
+                                                       const Recipes &before,
+                                                       Opened &opened) const {
   for (const Opened *at = &opened; at != nullptr; at = at->above) {
     auto known = at->objects.find(id);
     if (known == at->objects.end()) continue;
-    if (known->second == nullptr) {
-      // Commit refuses it, so the store was changed by something else.
-      return absl::DataLossError(absl::StrCat("The recipe of object ", id.Hex(),
-                                              " needs that object"));
-    }
+    if (known->second == nullptr) return IsCircle(id);
     if (at == &opened) return known->second;
   }
   opened.objects[id] = nullptr;
@@ -637,14 +829,14 @@ absl::StatusOr<const Bytes *absl_nonnull> Store::Get(const ObjectId &id,
     opened.objects[id] = owned;
     return owned;
   };
-  // For kProve, only one that is made of what this call has proved: the id was
-  // found right in one.
-  const bool kIsChecked = care == Care::kServe;
-  if (kIsChecked || opened.proved.contains(id)) {
-    if (std::unique_ptr<const Bytes> kept = kept_.Find(id, kIsChecked)) {
-      return own(std::move(kept));
-    }
+  // Only one that is made of what this call has proved: the id was found right
+  // in one.
+  if (opened.proved.contains(id)) {
+    std::unique_ptr<const Bytes> kept = kept_.Find(id, /*is_checked=*/false);
+    if (kept != nullptr) return own(std::move(kept));
   }
+  ASSIGN_OR_RETURN(Source source,
+                   FindSource(id, Care::kProve, before, opened.places));
   // What an object that is kept is made from.
   Opened of_kept = {.objects = {},
                     .above = &opened,
@@ -652,46 +844,28 @@ absl::StatusOr<const Bytes *absl_nonnull> Store::Get(const ObjectId &id,
                     .lost_hashes = opened.lost_hashes,
                     .places = opened.places};
   bool keeps_work = false;
-  std::string source = "its stored bytes are damaged";
-  absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
-      OpenNamed(kObjects, id, care);
-  if (bedrock::CarriedErrno(bytes.status()) == ENOENT) {
-    source = "the file that was located is damaged";
-    if (opened.places == Places::kFirst) bytes = OpenLocated(id, care);
-    // Whatever is wrong with the file, a recipe does without it.
-    std::optional<Recipe> recipe;
-    if (!bytes.ok()) {
-      ASSIGN_OR_RETURN(recipe, FindRecipe(id, care, before));
-      if (!recipe.has_value() && opened.places == Places::kLast) {
-        bytes = OpenLocated(id, care);
-      }
-      if (!recipe.has_value() && !bytes.ok()) return bytes.status();
-    }
-    if (recipe.has_value()) {
-      ASSIGN_OR_RETURN(const Function *function, FunctionOf(*recipe));
-      keeps_work = function->keeps_work();
-      source = SourceOf(*recipe);
-      bytes = Make(*recipe, care, before, keeps_work ? of_kept : opened);
-    }
+  std::unique_ptr<const Bytes> bytes = std::move(source.bytes);
+  if (source.recipe.has_value()) {
+    ASSIGN_OR_RETURN(const Function *function, FunctionOf(*source.recipe));
+    keeps_work = function->keeps_work();
+    ASSIGN_OR_RETURN(
+        bytes, Make(*source.recipe, before, keeps_work ? of_kept : opened));
   }
-  RETURN_IF_ERROR(bytes.status());
-  if (care == Care::kServe) {
-    ASSIGN_OR_RETURN(bytes, Checked(id, *std::move(bytes), std::move(source)));
-  } else if (!opened.proved.contains(id)) {
-    ASSIGN_OR_RETURN(std::string hashes, HashesOf(**bytes, id, source));
+  if (!opened.proved.contains(id)) {
+    ASSIGN_OR_RETURN(std::string hashes, HashesOf(*bytes, id, source.name));
     if (opened.lost_hashes != nullptr) {
       absl::StatusOr<std::optional<std::string>> kept =
-          ReadNamed(kHashes, id, care);
+          ReadNamed(kHashes, id, Care::kProve);
       if (!kept.ok() || kept->value_or("") != hashes) {
         (*opened.lost_hashes)[id] = std::move(hashes);
       }
     }
     opened.proved.insert(id);
   }
-  if (!keeps_work) return own(*std::move(bytes));
+  if (!keeps_work) return own(std::move(bytes));
   return own(kept_.Keep(
-      id, kIsChecked,
-      OpenedObjects::Join(*std::move(bytes), std::move(of_kept.owned))));
+      id, /*is_checked=*/false, /*stays=*/true,
+      OpenedObjects::Join(std::move(bytes), std::move(of_kept.owned))));
 }
 
 absl::StatusOr<std::unique_ptr<const Bytes>> Store::Checked(
@@ -737,28 +911,16 @@ absl::StatusOr<const Function *absl_nonnull> Store::FunctionOf(
       recipe.function, ". Refold ", recipe.proved_by, " has it"));
 }
 
-absl::StatusOr<std::unique_ptr<const Bytes>> Store::Make(const Recipe &recipe,
-                                                         Care care,
-                                                         const Recipes &before,
-                                                         Opened &opened) const {
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::MakeFrom(
+    const Recipe &recipe, Inputs inputs) const {
   ASSIGN_OR_RETURN(const Function *function, FunctionOf(recipe));
-  std::vector<const Bytes *absl_nonnull> inputs;
-  for (const ObjectId &input : recipe.inputs) {
-    ASSIGN_OR_RETURN(inputs.emplace_back(), Get(input, care, before, opened));
-  }
-  absl::StatusOr<std::unique_ptr<const Bytes>> opened_object =
+  absl::StatusOr<std::unique_ptr<const Bytes>> opened =
       function->Open(recipe.parameters, inputs);
-  if (!opened_object.ok() || (*opened_object)->size() != recipe.size) {
-    // An input that lost some of its bytes may be why. The size of one with
-    // hashes was checked when it was opened.
-    for (size_t i = 0; i < inputs.size(); ++i) {
-      if (HasTree(inputs[i]->size())) continue;
-      RETURN_IF_ERROR(ForEachBlock(
-          *inputs[i],
-          [](uint64_t, std::span<const uint8_t>) { return absl::OkStatus(); }));
-    }
+  if (!opened.ok() || (*opened)->size() != recipe.size) {
+    // An input that lost some of its bytes may be why.
+    for (const Bytes *input : inputs) RETURN_IF_ERROR(ReadToItsEnd(*input));
   }
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made, std::move(opened_object));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made, std::move(opened));
   if (made->size() != recipe.size) {
     return absl::DataLossError(absl::StrCat(
         "Object ", recipe.object.Hex(), " was made with ", made->size(),
@@ -767,22 +929,32 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Store::Make(const Recipe &recipe,
   return made;
 }
 
-absl::StatusOr<std::unique_ptr<const Bytes>> Store::MakeAgain(
-    const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
-    Places places) const {
-  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id, care, {}));
-  if (!recipe.has_value()) {
-    return absl::FailedPreconditionError(
-        absl::StrCat("Object ", id.Hex(), " has no recipe"));
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Make(const Recipe &recipe,
+                                                         const Recipes &before,
+                                                         Opened &opened) const {
+  std::vector<const Bytes *absl_nonnull> inputs;
+  for (const ObjectId &input : recipe.inputs) {
+    ASSIGN_OR_RETURN(inputs.emplace_back(), Prove(input, before, opened));
   }
+  return MakeFrom(recipe, inputs);
+}
+
+absl::StatusOr<Recipe> Store::NeedRecipe(const ObjectId &id, Care care) const {
+  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id, care, {}));
+  if (recipe.has_value()) return *std::move(recipe);
+  return absl::FailedPreconditionError(
+      absl::StrCat("Object ", id.Hex(), " has no recipe"));
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::ProveRecipe(
+    const ObjectId &id, absl::flat_hash_set<ObjectId> &proved,
+    Places places) const {
+  ASSIGN_OR_RETURN(Recipe recipe, NeedRecipe(id, Care::kProve));
   // Marked as being opened, so that nothing on the way is read from its bytes.
   Opened opened = {
       .objects = {{id, nullptr}}, .proved = proved, .places = places};
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made,
-                   Make(*recipe, care, {}, opened));
-  if (care == Care::kProve) {
-    RETURN_IF_ERROR(HashesOf(*made, id, SourceOf(*recipe)).status());
-  }
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made, Make(recipe, {}, opened));
+  RETURN_IF_ERROR(HashesOf(*made, id, SourceOf(recipe)).status());
   return OpenedObjects::Join(std::move(made), std::move(opened.owned));
 }
 
@@ -806,7 +978,11 @@ absl::StatusOr<Store::Proof> Store::Check(
 
   Opened opened = {.objects = {}, .proved = proved};
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
-                   Make(recipe, Care::kProve, before, opened));
+                   Make(recipe, before, opened));
+  std::vector<uint64_t> input_sizes;
+  for (const ObjectId &input : recipe.inputs) {
+    input_sizes.push_back(opened.objects.at(input)->size());
+  }
   ASSIGN_OR_RETURN(std::string hashes,
                    HashesOf(*rebuilt, recipe.object, SourceOf(recipe)));
   // Without an original it is compared with itself: a function that says that
@@ -818,7 +994,7 @@ absl::StatusOr<Store::Proof> Store::Check(
   // of the plan reads if it is stored, so it is proved as well.
   Opened old = {.objects = {}, .proved = proved};
   absl::StatusOr<const Bytes *absl_nonnull> known =
-      Get(recipe.object, Care::kProve, {}, old);
+      Prove(recipe.object, {}, old);
   if (!absl::IsNotFound(known.status())) {
     RETURN_IF_ERROR(known.status());
     RETURN_IF_ERROR(CheckSame(**known, *rebuilt));
@@ -826,11 +1002,13 @@ absl::StatusOr<Store::Proof> Store::Check(
   ASSIGN_OR_RETURN(const Function *function, FunctionOf(recipe));
   if (function->keeps_work()) {
     kept_.Keep(
-        recipe.object, /*is_checked=*/false,
+        recipe.object, /*is_checked=*/false, /*stays=*/true,
         OpenedObjects::Join(std::move(rebuilt), std::move(opened.owned)));
   }
   proved.insert(recipe.object);
-  return Proof{.hashes = std::move(hashes), .was_lost = !known.ok()};
+  return Proof{.hashes = std::move(hashes),
+               .input_sizes = std::move(input_sizes),
+               .was_lost = !known.ok()};
 }
 
 absl::Status Store::WriteRecipe(const Recipe &recipe) {
@@ -862,6 +1040,7 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
           "A plan has two recipes of object ", conversion.recipe.object.Hex()));
     }
     ASSIGN_OR_RETURN(proofs.emplace_back(), Check(conversion, checked, proved));
+    conversion.recipe.input_sizes = proofs.back().input_sizes;
     checked.emplace(conversion.recipe.object, conversion.recipe);
   }
   for (size_t i = 0; i < plan.size(); ++i) {
@@ -940,7 +1119,7 @@ absl::Status Store::VerifyEach(
                      .proved = proved,
                      .lost_hashes = lost_hashes,
                      .places = places};
-    absl::Status status = Get(id, Care::kProve, {}, opened).status();
+    absl::Status status = Prove(id, {}, opened).status();
     RETURN_IF_ERROR(report(id, status));
     return status.ok();
   };
@@ -976,9 +1155,11 @@ absl::Status Store::VerifyEach(
 absl::Status Store::Restore(const ObjectId &id) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
-  absl::flat_hash_set<ObjectId> proved;
+  ASSIGN_OR_RETURN(Recipe recipe, NeedRecipe(id, Care::kServe));
+  // It counts as being opened, so nothing on the way is read from its bytes.
+  ReadOrder::Place place;
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
-                   MakeAgain(id, Care::kServe, proved, Places::kFirst));
+                   Served::Open(*this, recipe, nullptr, place));
   ASSIGN_OR_RETURN(TreeHasher::Tree written, WriteNew(*bytes));
   if (written.id == id) {
     RETURN_IF_ERROR(StoreNew(written));
@@ -988,9 +1169,7 @@ absl::Status Store::Restore(const ObjectId &id) {
     former->has_bytes = false;
     return WriteFormer(*former);
   }
-  ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
-  return WrongId(id, written.id,
-                 recipe.has_value() ? SourceOf(*recipe) : "restored");
+  return WrongId(id, written.id, SourceOf(recipe));
 }
 
 absl::Status Store::RemoveStored(const ObjectId &id) {
@@ -1012,7 +1191,7 @@ absl::Status Store::CompareStored(const ObjectId &id,
                                   absl::flat_hash_set<ObjectId> &proved,
                                   Places places) const {
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
-                   MakeAgain(id, Care::kProve, proved, places));
+                   ProveRecipe(id, proved, places));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stored,
                    files_.Open(PathOf(kObjects, id), ReadFrom::kDisk));
   return CheckSame(*stored, *rebuilt);
@@ -1127,8 +1306,10 @@ absl::Status Store::Undo(const ObjectId &id) {
   Conversion conversion = {.recipe = *former->recipe, .original = nullptr};
   RETURN_IF_ERROR(Commit(std::span(&conversion, 1)));
   ASSIGN_OR_RETURN(std::optional<Recipe> now, FindRecipe(id));
-  conversion.recipe.proved_by = version_;
-  if (now == conversion.recipe) return absl::OkStatus();
+  if (now.has_value() && now->proved_by == version_ &&
+      IsSameWay(conversion.recipe, *now)) {
+    return absl::OkStatus();
+  }
   return absl::FailedPreconditionError(absl::StrCat(
       "The former form of object ", id.Hex(),
       " needs a file outside the store or is of the deep archive, and the "
@@ -1368,11 +1549,7 @@ absl::Status Store::NoteFormer(const Recipe &recipe) {
     return absl::OkStatus();
   }
   RETURN_IF_ERROR(old.status());
-  if (old->has_value()) {
-    Recipe same = recipe;
-    same.proved_by = (*old)->proved_by;
-    if (*old == same) return absl::OkStatus();
-  }
+  if (old->has_value() && IsSameWay(recipe, **old)) return absl::OkStatus();
   ASSIGN_OR_RETURN(bool is_stored, IsStored(id));
   absl::StatusOr<std::optional<Former>> before = FindFormer(id);
   // The new one takes the place of a damaged one.
@@ -1449,7 +1626,7 @@ absl::Status Store::ProveWithoutFormer(
                      OpenNamed(kObjects, id, Care::kProve));
     return HashesOf(*stored, id, "its stored bytes are damaged").status();
   }
-  return MakeAgain(id, Care::kProve, proved, Places::kLast).status();
+  return ProveRecipe(id, proved, Places::kLast).status();
 }
 
 absl::Status Store::Free(absl::FunctionRef<absl::Status(

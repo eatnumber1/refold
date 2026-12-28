@@ -56,6 +56,7 @@
 #include "refold/file_pool.h"
 #include "refold/function_set.h"
 #include "refold/opened_objects.h"
+#include "refold/read_order.h"
 
 namespace refold {
 
@@ -119,6 +120,9 @@ class Store {
   // kDataLoss says where it comes from, and by which version of refold a recipe
   // was proved that makes other bytes now. kFailedPrecondition if the hashes
   // that prove it are damaged: Verify makes them again.
+  //
+  // What the object is made from is opened when it is first read, so its errors
+  // may come only then.
   absl::StatusOr<std::unique_ptr<const Bytes>> Get(const ObjectId &id) const;
   // Those of `ids` that need no located file: they were read from their stored
   // bytes, or made by their recipes of such objects, and are what their ids
@@ -280,7 +284,7 @@ class Store {
     kLast,
     kNever,
   };
-  // The objects that are opened for one other.
+  // The objects that kProve opened for one other.
   struct Opened {
     // Null while it is being opened.
     absl::flat_hash_map<ObjectId, const Bytes *absl_nullable> objects;
@@ -334,10 +338,27 @@ class Store {
   absl::StatusOr<std::unique_ptr<const Bytes>> OpenNamed(std::string_view kind,
                                                          const ObjectId &id,
                                                          Care care) const;
-  // `opened` owns the object, and what is opened for it.
-  absl::StatusOr<const Bytes *absl_nonnull> Get(const ObjectId &id, Care care,
-                                                const Recipes &before,
-                                                Opened &opened) const;
+  // What an object is read from: its bytes, or else a recipe.
+  struct Source {
+    std::unique_ptr<const Bytes> bytes{};
+    std::optional<Recipe> recipe{};
+    // For an error.
+    std::string name;
+  };
+  absl::StatusOr<Source> FindSource(const ObjectId &id, Care care,
+                                    const Recipes &before, Places places) const;
+  struct Reader;
+  class LateInput;
+  class Served;
+  // The object for kServe, and for `reader`, if it is not null, to read. It
+  // must not need that object, or it would be a circle.
+  absl::StatusOr<std::unique_ptr<const Bytes>> Serve(
+      const ObjectId &id, const Reader *absl_nullable reader) const;
+  // The object for kProve, found to be what its id says. `opened` owns it, and
+  // what is opened for it.
+  absl::StatusOr<const Bytes *absl_nonnull> Prove(const ObjectId &id,
+                                                  const Recipes &before,
+                                                  Opened &opened) const;
   // `bytes` as what is given out: each read is checked. `source` says where
   // they come from.
   absl::StatusOr<std::unique_ptr<const Bytes>> Checked(
@@ -348,18 +369,25 @@ class Store {
   // The function that the recipe names.
   absl::StatusOr<const Function *absl_nonnull> FunctionOf(
       const Recipe &recipe) const;
-  // `opened` owns what is opened for the object, and has to outlive it.
+  // The object, which reads `inputs`.
+  absl::StatusOr<std::unique_ptr<const Bytes>> MakeFrom(const Recipe &recipe,
+                                                        Inputs inputs) const;
+  // The object for kProve, but not compared with its id. `opened` owns what is
+  // opened for it, and has to outlive it.
   absl::StatusOr<std::unique_ptr<const Bytes>> Make(const Recipe &recipe,
-                                                    Care care,
                                                     const Recipes &before,
                                                     Opened &opened) const;
-  // By its recipe, whether or not it is stored.
-  absl::StatusOr<std::unique_ptr<const Bytes>> MakeAgain(
-      const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
+  // kFailedPrecondition if there is none.
+  absl::StatusOr<Recipe> NeedRecipe(const ObjectId &id, Care care) const;
+  // The object for kProve by its recipe, whether or not it is stored.
+  absl::StatusOr<std::unique_ptr<const Bytes>> ProveRecipe(
+      const ObjectId &id, absl::flat_hash_set<ObjectId> &proved,
       Places places) const;
   struct Proof {
     // Of the object, as TreeHasher::Tree has them.
     std::string hashes;
+    // Of the recipe.
+    std::vector<uint64_t> input_sizes;
     // Whether the store could not give the object until now.
     bool was_lost = false;
   };
@@ -437,13 +465,17 @@ class Store {
   std::string version_;
   mutable PartCache parts_{kParts};
 
+  // Of what is opened for kServe.
+  mutable ReadOrder order_;
   // Objects that were made by a function that keeps its work, so that ten
   // thousand files of one solid archive are not ten thousand times the work of
   // the last. Each may have a decoder's memory and a file as large as it is.
   // Empty at the beginning and the end of each call that changes the store:
   // what was made of removed bytes, or by a recipe that was not taken, is not
   // used again. Those of kProve are not checked on each read, so kServe never
-  // finds them. It goes first, as they read the rest of the store.
+  // finds them. Any other object that is made by a recipe is here for as long
+  // as somebody has it, so that many slices of one are not each made from their
+  // own. It goes first, as they read the rest of the store.
   mutable KeptObjects kept_{4};
 };
 

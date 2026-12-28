@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -19,6 +18,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/recipe.h"
+#include "refold/read_order.h"
 
 namespace refold {
 namespace {
@@ -77,90 +77,66 @@ std::unique_ptr<const Bytes> OpenedObjects::Last(OpenedObjects objects) {
   return Join(std::move(last), std::move(objects));
 }
 
-class KeptObjects::Lent : public Bytes {
- public:
-  Lent(KeptObjects &owner, Object &object) : owner_(owner), object_(object) {}
-  ~Lent() override;
+KeptObjects::Lent::~Lent() {
+  // The object may go, and its place with it.
+  edge_ = ReadOrder::Edge();
+  owner_.GiveBack(object_);
+}
 
-  uint64_t size() const override { return object_.bytes->size(); }
-  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
-    return object_.bytes->ReadAt(offset, out);
-  }
-  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
-                                                  size_t most) const override {
-    return object_.bytes->PartsFrom(offset, most);
-  }
-
- private:
-  KeptObjects &owner_;
-  Object &object_;
-};
-
-KeptObjects::Lent::~Lent() { owner_.GiveBack(object_); }
-
-std::unique_ptr<const Bytes> KeptObjects::Lend(Object &object) {
+std::unique_ptr<KeptObjects::Lent> KeptObjects::Lend(Object &object) {
+  if (object.borrowers == 0) lent_.splice(lent_.end(), idle_, object.self);
   ++object.borrowers;
   return std::make_unique<Lent>(*this, object);
 }
 
-std::unique_ptr<const Bytes> KeptObjects::Find(const ObjectId &id,
-                                               bool is_checked) {
+std::unique_ptr<KeptObjects::Lent> KeptObjects::Find(const ObjectId &id,
+                                                     bool is_checked) {
   absl::MutexLock lock(mutex_);
-  auto found = absl::c_find_if(objects_, [&](const Object &object) {
-    return object.is_found && object.id == id &&
-           object.is_checked == is_checked;
-  });
-  if (found == objects_.end()) return nullptr;
-  objects_.splice(objects_.end(), objects_, found);
-  return Lend(*found);
+  auto found = found_.find(std::pair(id, is_checked));
+  return found == found_.end() ? nullptr : Lend(*found->second);
 }
 
-std::unique_ptr<const Bytes> KeptObjects::Keep(
-    const ObjectId &id, bool is_checked, std::unique_ptr<const Bytes> bytes) {
+std::unique_ptr<KeptObjects::Lent> KeptObjects::Keep(
+    const ObjectId &id, bool is_checked, bool stays,
+    std::unique_ptr<const Bytes> bytes,
+    std::unique_ptr<ReadOrder::Place> place) {
   std::list<Object> spare;
   absl::MutexLock lock(mutex_);
-  for (Object &object : objects_) {
-    if (object.id == id && object.is_checked == is_checked) {
-      object.is_found = false;
-    }
+  Object &object = idle_.emplace_back(Object{.name = {id, is_checked},
+                                             .stays = stays,
+                                             .place = std::move(place),
+                                             .bytes = std::move(bytes)});
+  object.self = std::prev(idle_.end());
+  auto [found, is_new] = found_.try_emplace(object.name, &object);
+  if (!is_new) {
+    Object &former = *std::exchange(found->second, &object);
+    if (former.borrowers == 0) spare.splice(spare.end(), idle_, former.self);
   }
-  objects_.push_back(
-      {.id = id, .is_checked = is_checked, .bytes = std::move(bytes)});
-  std::unique_ptr<const Bytes> lent = Lend(objects_.back());
-  spare = TakeSpare(most_);
-  return lent;
+  return Lend(object);
 }
 
 void KeptObjects::Clear() {
   std::list<Object> spare;
   absl::MutexLock lock(mutex_);
-  for (Object &object : objects_) object.is_found = false;
-  spare = TakeSpare(0);
+  found_.clear();
+  spare.splice(spare.end(), idle_);
 }
 
 void KeptObjects::GiveBack(Object &object) {
   std::list<Object> spare;
   absl::MutexLock lock(mutex_);
-  --object.borrowers;
-  spare = TakeSpare(most_);
-}
-
-std::list<KeptObjects::Object> KeptObjects::TakeSpare(size_t most) {
-  auto is_idle = [](const Object &object) {
-    return object.borrowers == 0 && object.is_found;
-  };
-  auto idle = static_cast<size_t>(absl::c_count_if(objects_, is_idle));
-  std::list<Object> spare;
-  for (auto next = objects_.begin(); next != objects_.end();) {
-    auto object = next++;
-    if (object->borrowers != 0) continue;
-    if (object->is_found) {
-      if (idle <= most) continue;
-      --idle;
-    }
-    spare.splice(spare.end(), objects_, object);
+  if (--object.borrowers > 0) return;
+  auto found = found_.find(object.name);
+  bool is_found = found != found_.end() && found->second == &object;
+  if (is_found && object.stays) {
+    idle_.splice(idle_.end(), lent_, object.self);
+    if (idle_.size() <= most_) return;
+    found_.erase(idle_.front().name);
+    spare.splice(spare.end(), idle_, idle_.begin());
+    return;
   }
-  return spare;
+  if (is_found) found_.erase(found);
+  spare.splice(spare.end(), lent_, object.self);
 }
 
 }  // namespace refold

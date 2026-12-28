@@ -1137,7 +1137,8 @@ of theirs, or with one of a later version, stays as it is. Tiles, wavefronts and
 dependent slices are known too. The sizes of the parts of a slice are not
 stored, if they are those that its parts have. Slices of other layers stay in
 the rest. The parameter sets may also be among the units, as in a transport
-stream.
+stream. Some hardware encoders fill up the sets in the header of a file with
+zeros, for H.264 too: those are not taken for a part of the set.
 
 **Transport streams** (`.ts`, and `.m2ts` as on a Blu-ray disc) cut everything
 into packets of 188 bytes, each with a header, so no slice lies in one piece.

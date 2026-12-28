@@ -888,6 +888,12 @@ cc_library(
 )
 
 cc_library(
+    name = "nal_padding",
+    hdrs = ["nal_padding.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "video_pack",
     srcs = ["video_pack.cc"],
     hdrs = ["video_pack.h"],
@@ -895,6 +901,7 @@ cc_library(
         ":h264_pack",
         ":h265_headers",
         ":h265_pack",
+        ":nal_padding",
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
@@ -2795,6 +2802,7 @@ exports_files(
         "h264_transform_step.h",
         "mixing_step.h",
         "lossless_jpeg_step.h",
+        "nal_padding.h",
         "sensor_step.h",
         "sound_split.h",
         "sound_step.h",

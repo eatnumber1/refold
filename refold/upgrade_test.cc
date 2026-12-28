@@ -77,9 +77,10 @@ Candidate Halves(uint32_t number, bool is_wrong = false) {
 }
 
 // Makes an object from so many pieces of it.
-Candidate Pieces(std::string_view name, size_t count) {
-  auto plan = [count](const std::shared_ptr<const Bytes> &bytes,
-                      const std::shared_ptr<Scratch> &scratch)
+Candidate Pieces(std::string_view name, size_t count,
+                 bool is_sharable = false) {
+  auto plan = [count, is_sharable](const std::shared_ptr<const Bytes> &bytes,
+                                   const std::shared_ptr<Scratch> &scratch)
       -> absl::StatusOr<std::optional<ObjectPlan>> {
     ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
     ObjectPlan made(scratch);
@@ -94,6 +95,7 @@ Candidate Pieces(std::string_view name, size_t count) {
                                .inputs = inputs},
                               bytes)
                         .status());
+    if (is_sharable) made.NoteSharable(inputs[0]);
     return made;
   };
   return {.name = std::string(name), .number = 1, .plan = plan};
@@ -227,6 +229,63 @@ TEST_F(UpgradeTest, TriesNothingTwiceButWithABetterCandidate) {
     EXPECT_EQ(one.result->saved, 0);
   }
   EXPECT_THAT(FindUntried(*store_, {Halves(2)}), IsOkAndHolds(IsEmpty()));
+}
+
+TEST_F(UpgradeTest, TakesApartWhatIsStoredWholeForWhatCanBeShared) {
+  std::string text;
+  for (int i = 0; text.size() < 1'000'000; ++i) absl::StrAppend(&text, i, " ");
+  ObjectId large = Ask(text);
+  ObjectId small = Ask(Half("b"));
+  EXPECT_THAT(Run(Pieces("other", 2)), SizeIs(2));
+  EXPECT_THAT(store_->FindRecipe(large), IsOkAndHolds(std::nullopt));
+  uint64_t before = Size();
+  for (bool apply : {false, true}) {
+    for (const Report &one : Run(Pieces("pieces", 2, true), apply)) {
+      ASSERT_THAT(one.result, IsOk());
+      EXPECT_EQ(one.result->saved, 0);
+      // For the small one the recipe is more than a thousandth.
+      EXPECT_EQ(one.result->candidate, one.id == large ? "pieces" : "");
+      if (one.id == large) {
+        EXPECT_GT(one.result->added, 0);
+        EXPECT_LE(one.result->added, 1000);
+        if (apply) before += one.result->added;
+      } else {
+        EXPECT_EQ(one.result->added, 0);
+      }
+    }
+  }
+  Free();
+  EXPECT_EQ(Size(), before);
+  EXPECT_THAT(store_->FindRecipe(small), IsOkAndHolds(std::nullopt));
+  EXPECT_EQ(Read(large), text);
+  // It is not taken apart in one more way.
+  for (const Report &one : Run(Pieces("more pieces", 3, true))) {
+    ASSERT_THAT(one.result, IsOk());
+    if (one.id == large) EXPECT_EQ(one.result->candidate, "");
+  }
+}
+
+TEST_F(UpgradeTest, PrefersToSaveOverWhatCanBeShared) {
+  std::string half = std::string(1'000'000, 'a') + "b";
+  ObjectId id = Ask(half + half);
+  const Candidate kPieces = Pieces("pieces", 3, true);
+  for (const std::vector<Candidate> &candidates :
+       {std::vector{kPieces, Halves(1)}, std::vector{Halves(1), kPieces}}) {
+    std::vector<Upgraded> results;
+    ASSERT_THAT(Upgrade(*store_, candidates, {.scratch = root_},
+                        [&](const ObjectId &one,
+                            const absl::StatusOr<Upgraded> &result) {
+                          if (one == id && result.ok()) {
+                            results.push_back(*result);
+                          }
+                          return result.status();
+                        }),
+                IsOk());
+    ASSERT_THAT(results, SizeIs(1));
+    EXPECT_EQ(results[0].candidate, "halves");
+    EXPECT_GT(results[0].saved, 990'000);
+    EXPECT_EQ(results[0].added, 0);
+  }
 }
 
 TEST_F(UpgradeTest, CountsWhatIsSharedOnce) {

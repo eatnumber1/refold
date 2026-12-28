@@ -498,6 +498,7 @@ absl::Status UpgradeAll(Store &store) {
   }
   uint64_t failed = 0;
   uint64_t saved = 0;
+  uint64_t added = 0;
   absl::Status not_noted;
   RETURN_IF_ERROR(Upgrade(
       store, kCandidates,
@@ -507,7 +508,9 @@ absl::Status UpgradeAll(Store &store) {
         if (result.ok()) {
           saved += result->saved;
           line["saved"] = result->saved;
-          if (result->saved != 0) line["candidate"] = result->candidate;
+          added += result->added;
+          if (result->added != 0) line["added"] = result->added;
+          if (!result->candidate.empty()) line["candidate"] = result->candidate;
           if (!result->noted.ok()) {
             line["not_noted"] = bedrock::EscapeBytes(result->noted.ToString());
             if (not_noted.ok()) not_noted = result->noted;
@@ -518,7 +521,8 @@ absl::Status UpgradeAll(Store &store) {
         }
         return WriteLine(line);
       }));
-  RETURN_IF_ERROR(WriteLine({{"applied", applies}, {"saved", saved}}));
+  RETURN_IF_ERROR(
+      WriteLine({{"applied", applies}, {"saved", saved}, {"added", added}}));
   // What that tried is tried again, but no form is lost.
   if (failed == 0) return not_noted;
   return absl::DataLossError(

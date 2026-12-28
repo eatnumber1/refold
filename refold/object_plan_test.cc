@@ -77,15 +77,19 @@ TEST_F(ObjectPlanTest, SaysWhatItHas) {
 
 TEST_F(ObjectPlanTest, MayTakeAThousandthMoreForWhatCanBeShared) {
   ObjectPlan plan(scratch_);
-  ASSERT_THAT(plan.Keep(InMemory(std::string(1'001'000, 'a'))), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id,
+                       plan.Keep(InMemory(std::string(1'001'000, 'a'))));
   EXPECT_TRUE(plan.IsBetterThan(1'001'001));
   EXPECT_FALSE(plan.IsBetterThan(1'001'000));
   ObjectPlan sharable(scratch_);
-  sharable.NoteSharable();
+  sharable.NoteSharable(id);
   plan.Add(std::move(sharable));
   EXPECT_TRUE(plan.IsBetterThan(1'001'000));
   EXPECT_TRUE(plan.IsBetterThan(1'000'000));
   EXPECT_FALSE(plan.IsBetterThan(999'999));
+  EXPECT_FALSE(plan.HasSharableBesides(id));
+  ASSERT_OK_AND_ASSIGN(ObjectId other, IdOf(*InMemory("b")));
+  EXPECT_TRUE(plan.HasSharableBesides(other));
 }
 
 TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {

@@ -52,9 +52,12 @@ class ObjectPlan {
   // How many bytes the plan adds to an empty store: of objects that are kept,
   // and of recipes.
   uint64_t stored_bytes() const { return stored_bytes_; }
-  // Notes that a whole file is an object of its own in this plan, which another
-  // archive may have too.
-  void NoteSharable() { has_sharable_ = true; }
+  // Notes that this object of the plan is a whole file, which another archive
+  // may have too.
+  void NoteSharable(const ObjectId &id) { sharable_.insert(id); }
+  bool HasSharableBesides(const ObjectId &id) const {
+    return sharable_.size() > (sharable_.contains(id) ? 1 : 0);
+  }
   // Whether to take the plan, and not to store in `bytes` what it makes. One
   // with a sharable object is better even if it takes up to a thousandth more.
   bool IsBetterThan(uint64_t bytes) const;
@@ -100,7 +103,7 @@ class ObjectPlan {
   // The objects of made_.
   absl::flat_hash_set<ObjectId> made_ids_;
   uint64_t stored_bytes_ = 0;
-  bool has_sharable_ = false;
+  absl::flat_hash_set<ObjectId> sharable_;
 };
 
 }  // namespace refold

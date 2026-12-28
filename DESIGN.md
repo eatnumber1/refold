@@ -499,6 +499,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `h264-pack` | 0.5 | 220 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
+| `jpeg-scans` over `jpeg-pack`: a photo of 18 megapixels | 5 to 13 | 520 |
 | `deflate-pack` over `sound`: a WAVE file in a zip | 3.8 to 6.3 | 3,040 |
 | `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 7.2 to 13.3 | 7,100 |
@@ -510,13 +511,15 @@ A 7z of PPMD at its strongest setting that hardly shrinks takes 12 s
 (section 6.3), as shorter reads would need checkpoints larger than it. A
 whole photo of 12 megapixels takes 8 to 15 s to open, as its chunks are
 made one after another; russ chose so (2026-12-28).
-An archive over sound or video can
-take more than 5 s: one chunk of the zip lies on some chunks of what it holds,
-and one of the RAR needs up to 8 MB of it. Archives in archives multiply
-this once more for each layer, up to 8 deep, and are not measured. All
-this stays so until the chunks that one read needs are made on several
-processors at once, and a plan is refused that takes a read over the limit
-(section 6.5).
+A progressive photo is over the 5 s where its scans are coarse, as the
+store reads 256 KiB at once and that is much of the picture; the steps
+are those for one byte. An archive over sound or video can be over it
+too: one chunk of the zip lies on some chunks of what it holds, and one
+of the RAR needs up to 8 MB of it. Archives in archives multiply this
+once more for each layer, up to 8 deep, and are not measured. All this
+stays so until the chunks that one read needs are made on several
+processors at once, and a plan is refused that takes a read over the
+limit (section 6.5).
 
 ### 6.1 Layers
 
@@ -1225,9 +1228,18 @@ The file is made from the **rest**, with all headers, which is planned as any
 other file, so a film behind a phone's photo is found; and the **record**,
 with the scans (`jpeg-pack`, `refold/jpeg_pack.h`). A scan is taken as far as
 its coefficients, written with its own tables, give the same bytes. Known are
-8 bits and Huffman codes with all components in one scan. Progressive
-pictures, arithmetic codes and components in scans of their own stay in the
-rest.
+8 bits and Huffman codes. Pictures with arithmetic codes stay in the rest.
+
+**Progressive** pictures, common on the web, have some ten scans, each with a
+part of all the coefficients. Such a file is made from another
+(`jpeg-scans`, `refold/jpeg_scans.h`) in which the picture has one plain scan,
+and that is stored like any photo. A small record has the headers of the
+scans, and where the encoder ended a run of empty blocks elsewhere than the
+library of the Independent JPEG Group does. Pictures with a scan for each
+component are stored so too. Of 79 progressive files that were found in public
+repositories, most of them test pictures of decoders, 26 were damaged or too
+small to gain. The other 53 took 68% of their size, and half of them less than
+71% (2026-12-28).
 
 The model (`refold/jpeg_model.h`) foresees each coefficient of a block from
 those of its neighbours, the other components and what is known of the block,
@@ -1244,6 +1256,13 @@ takes 2 to 3 s on one core. Chunks of 250 kB would take 0.4% more, and one for
 the whole photo 0.2% less. The reader refuses chunks of more than 4 MiB or
 2^18 blocks. A file of which less than a thousandth would be saved is left, as
 a film with a picture of its cover: each read would go through one layer more.
+
+The chunks of a progressive picture's scans are cut at the same rows as those
+of its plain scan, so each takes one of them. But the store reads 256 KiB at
+once, and coarse scans have only some kB of each chunk, so a read near them
+makes most of the plain scan. For a picture of 18 megapixels that takes 13 s,
+and all of it 14 s, as the plain scan is kept in memory. There is a limit:
+pictures with more than 2^21 blocks, some 90 megapixels, stay as they are.
 
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
@@ -1778,6 +1797,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    bit (`cabac_step_proof.cc`, `cabac_ahead_proof.cc` and
    `cabac_byte_proof.cc`), and the bytes that keep a payload from looking like
    the start of a unit are taken out and put back (`nal_proof.cc`).
+   So do the numbers that a progressive JPEG sends bit by bit
+   (`jpeg_part_step_proof.cc`), and where a run of its empty blocks ends is
+   found as its library counts it (`jpeg_run_ends_proof.cc`, for 3 blocks).
    The model that stores the elements of a slice in less (`h264_model.cc`) is
    not proven to undo itself, as it learns from all that came before and has
    megabytes of memory. What speaks for it is how it is built: the same lines

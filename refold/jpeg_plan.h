@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Plans a file with JPEG pictures as the rest of it and a record of their scans
-// (refold/jpeg_pack.h).
+// (refold/jpeg_pack.h), and of how some had several (refold/jpeg_scans.h).
 #ifndef REFOLD_JPEG_PLAN_H_
 #define REFOLD_JPEG_PLAN_H_
 
@@ -18,7 +18,7 @@ namespace refold {
 
 struct JpegFacts {
   uint64_t files = 0;
-  // As in JpegPackFacts.
+  // As in JpegPackFacts. The records of those with several scans count too.
   uint64_t pictures = 0;
   uint64_t scan_bytes = 0;
   uint64_t record_bytes = 0;

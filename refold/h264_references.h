@@ -10,7 +10,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 #include "refold/h264_frame.h"
@@ -20,10 +19,12 @@ namespace refold {
 
 struct H264Reference {
   // Nothing if there is no such picture.
-  std::shared_ptr<const H264Frame> frame;
+  const H264Frame *frame = nullptr;
   bool is_long_term = false;
 };
 
+// Borrows the pictures: whoever decodes owns them, and each has to stay as long
+// as frames() names it.
 class H264References {
  public:
   // max_num_ref_frames is at most this.
@@ -35,15 +36,14 @@ class H264References {
   std::array<std::vector<H264Reference>, 2> Lists(
       const H264ParameterSets::Slice &slice, int32_t order) const;
   // Those that are kept, as they came.
-  std::vector<std::shared_ptr<const H264Frame>> frames() const;
+  std::vector<const H264Frame *> frames() const;
   // After the picture that `slice` is the first one of.
-  void End(const H264ParameterSets::Slice &slice,
-           const std::shared_ptr<H264Frame> &frame);
+  void End(const H264ParameterSets::Slice &slice, H264Frame &frame);
 
  private:
   struct Kept {
     // Nothing for one that the stream left out.
-    std::shared_ptr<H264Frame> frame;
+    const H264Frame *frame = nullptr;
     bool is_long_term = false;
     // FrameNum, or LongTermFrameIdx.
     uint32_t number = 0;

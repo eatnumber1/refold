@@ -52,8 +52,8 @@ class H264Decoder {
   // Ends the picture, if there is one. Nothing more may come of it.
   void End();
   // The picture that was begun last, or nullptr. It is as others are predicted
-  // from it only after End().
-  std::shared_ptr<const H264Frame> frame() const { return frame_; }
+  // from it only after End(). It is there until another picture begins.
+  const H264Frame *frame() const { return frame_; }
 
   // For a model, before the coefficients of a block are given: from then until
   // the next call, frame() has the samples that the block is predicted as, and
@@ -78,14 +78,13 @@ class H264Decoder {
   // And of the mode of a block.
   int8_t ForeseeMode(const H264Place &place) const;
 
-  // The pictures that this slice may use, by list. None is nullptr.
+  // The pictures that this slice may use, by list. None is nullptr. There are
+  // none once the picture has ended.
   const std::vector<H264Reference> &references(size_t list) const {
     return lists_[list];
   }
-  // All that are kept.
-  std::vector<std::shared_ptr<const H264Frame>> kept() const {
-    return references_.frames();
-  }
+  // All that are kept. They are there until the picture ends.
+  std::vector<const H264Frame *> Kept() const { return references_.frames(); }
   // Of luma, without what more bits add to it.
   int32_t quantizer() const { return quantizer_; }
 
@@ -191,6 +190,8 @@ class H264Decoder {
   void PredictLuma(uint32_t block);
   void AddLuma(uint32_t block);
   void PredictChroma();
+  // Forgets the pictures that nothing needs any more.
+  void DropPictures();
   // Adds the coefficients of the blocks before `end` that have none yet.
   void AddChroma(size_t plane, size_t end);
   void MakeSamples();
@@ -212,9 +213,11 @@ class H264Decoder {
   // The first slice of the picture, and this one.
   H264ParameterSets::Slice first_;
   H264ParameterSets::Slice slice_;
-  std::shared_ptr<H264Frame> frame_;
+  // frame_, and those that references_ keeps.
+  std::vector<std::unique_ptr<H264Frame>> pictures_;
+  H264Frame *frame_ = nullptr;
   // Stands for pictures that are not there.
-  std::shared_ptr<const H264Frame> blank_;
+  std::unique_ptr<const H264Frame> blank_;
   uint64_t frames_ = 0;
   uint32_t slices_ = 0;
   H264Scales scales_;

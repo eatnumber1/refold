@@ -512,7 +512,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `unrar4` with checkpoints: PPMd that does not shrink | 4.1 to 5.5 | 2,190 |
 | `sound` | 3.8 | 1,810 |
 | `unxz`, a block of 64 MiB | 1.0 to 1.2 | 390 |
-| `deflate-pack` | 0.6 to 0.8 | 420 |
+| `deflate-pack` | 0.3 to 0.4 | 120 |
 | `lossless-tiles` | 0.7 | 380 |
 | `unpack` with checkpoints: LZMA that hardly shrinks | 2.7 | 830 |
 | `unrar` with checkpoints: RAR 5 that does not shrink | 1.4 to 1.6 | 1,090 |
@@ -521,7 +521,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `h264-pack` | 0.5 | 220 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
-| `deflate-pack` over `sound`: a WAVE file in a zip | 3.8 to 6.3 | 3,040 |
+| `deflate-pack` over `sound`: a WAVE file in a zip | 3.2 to 3.5 | 1,820 |
 | `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 7.2 to 13.3 | 7,100 |
 | `rar4-pack` over `h264-pack`: a video in one | 12 to 23 | 5,500 |
@@ -1291,7 +1291,7 @@ Safety rules for exact re-encoding recipes, on top of section 7:
 Serving a re-encoded stream is slower than decoding one, as strong
 deflate settings encode at a small fraction of decode speed, and a
 torrent client asks for random pieces. It has to be constant all the same
-(section 6.0). So a deflate stream is made in **runs** of about 1 MiB,
+(section 6.0). So a deflate stream is made in **runs** of about 256 KiB,
 each a whole number of its blocks, and each has a record that needs no
 other: a run is made from its own contents and the 32 KiB before them. An
 encoder that cannot be stopped and resumed in some such way is not used

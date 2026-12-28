@@ -92,7 +92,7 @@ TEST(DeflatePackTest, SmallStreamsShareAChunkAndALongOneHasSeveral) {
   std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
                        ChunkTable::Open(contents_bytes.get(), *record_bytes));
-  uint64_t many = all.contents.size() >> 20;
+  uint64_t many = all.contents.size() >> 18;
   EXPECT_GE(table->count(), many / 2);
   EXPECT_LE(table->count(), many + 2);
 }
@@ -110,7 +110,7 @@ TEST(DeflatePackTest, AChunkHasNoMorePackedBytesThanItsShare) {
                        ChunkTable::Open(contents_bytes.get(), *record_bytes));
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
   for (const Chunk &chunk : chunks) {
-    EXPECT_LE(chunk.packed_size, 2 << 20);
+    EXPECT_LE(chunk.packed_size, 2 << 18);
   }
   EXPECT_THAT(Rebuild(all.contents, all.record), IsOkAndHolds(all.packed));
 }

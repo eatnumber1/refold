@@ -312,8 +312,8 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
                        {.bytes = place.bytes, .begin = block.inputs[0].offset},
                        block.members, where, waiting);
   }
-  absl::StatusOr<std::shared_ptr<const Bytes>> bytes = unpack_->Open(
-      UnpackParameters(block, block.unpacked_size()), {place.bytes});
+  absl::StatusOr<std::shared_ptr<const Bytes>> bytes = OpenKeeping(
+      unpack_, UnpackParameters(block, block.unpacked_size()), {place.bytes});
   // Not the archive's fault, such as no room for the file.
   RETURN_IF_ERROR(bytes.status());
   return ReadMembers(
@@ -466,7 +466,7 @@ absl::Status ArchiveIndex::ReadRarMember(const std::vector<Place> &volumes,
   }
   std::string parameters = GatherParameters(parts);
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                   gather_->Open(parameters, std::move(inputs)));
+                   OpenKeeping(gather_, parameters, std::move(inputs)));
   const std::array kMembers = {MemberOf(member)};
   return ReadMembers(volumes[0],
                      {.bytes = std::move(bytes),
@@ -556,7 +556,7 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
   }
   const std::shared_ptr<const Function> &function = is_new ? unrar5_ : unrar4_;
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                   function->Open(parameters(size), std::move(inputs)));
+                   OpenKeeping(function, parameters(size), std::move(inputs)));
   return ReadMembers(
       volumes[0],
       {.bytes = std::move(bytes),
@@ -704,9 +704,9 @@ absl::StatusOr<std::shared_ptr<const Bytes>> ArchiveIndex::Open(
   if (absl::c_none_of(opened, is_it)) {
     ASSIGN_OR_RETURN(std::vector<std::shared_ptr<const Bytes>> inputs,
                      OpenInputs(object.way, planning));
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const Bytes> bytes,
-        object.way.function->Open(object.way.parameters, std::move(inputs)));
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                     OpenKeeping(object.way.function, object.way.parameters,
+                                 std::move(inputs)));
     // Each may be an open file, and all that it unpacks to on the disk. What
     // is in one archive follows each other, so few are needed again.
     constexpr size_t kMostOpened = 32;
@@ -752,9 +752,9 @@ absl::Status ArchiveIndex::AddConversions(const ObjectId &id,
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, directory_,
                                 O_RDWR | O_TMPFILE | O_CLOEXEC, kOwnerOnly));
-  ASSIGN_OR_RETURN(
-      std::vector<uint64_t> parts,
-      way.checkpointer->write(way.parameters, inputs, spacing_, file));
+  ASSIGN_OR_RETURN(std::vector<uint64_t> parts,
+                   way.checkpointer->write(way.parameters, Borrowed(inputs),
+                                           spacing_, file));
   // The last part is their table. It may have turned out that none is needed.
   if (parts.size() == 1) {
     add(std::move(recipe));

@@ -64,8 +64,8 @@ absl::StatusOr<Packed> Pack(std::string_view file,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Packed &packed) {
-  return JpegPackFunction()->Open(
-      "", {InMemory(packed.rest), InMemory(packed.record)});
+  return OpenKeeping(JpegPackFunction(), "",
+                     {InMemory(packed.rest), InMemory(packed.record)});
 }
 
 absl::StatusOr<std::string> Rebuild(const Packed &packed) {
@@ -260,10 +260,11 @@ TEST(JpegPackTest, DamageShows) {
     part[random() % part.size()] ^= static_cast<char>(1 + random() % 255);
     EXPECT_THAT(Rebuild(other), damaged) << i;
   }
-  EXPECT_THAT(JpegPackFunction()->Open(
-                  "p", {InMemory(packed.rest), InMemory(packed.record)}),
+  EXPECT_THAT(OpenKeeping(JpegPackFunction(), "p",
+                          {InMemory(packed.rest), InMemory(packed.record)}),
               damaged);
-  EXPECT_THAT(JpegPackFunction()->Open("", {InMemory(packed.rest)}), damaged);
+  EXPECT_THAT(OpenKeeping(JpegPackFunction(), "", {InMemory(packed.rest)}),
+              damaged);
 }
 
 // A record of one chunk whose table is right, and that says anything.

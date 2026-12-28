@@ -66,9 +66,9 @@ absl::StatusOr<Packed> Pack(std::span<const std::string> streams) {
 
 absl::StatusOr<std::string> Rebuild(std::string_view contents,
                                     std::string_view record) {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> packed,
-      DeflatePackFunction()->Open("", {InMemory(contents), InMemory(record)}));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
+                   OpenKeeping(DeflatePackFunction(), "",
+                               {InMemory(contents), InMemory(record)}));
   return ReadAll(*packed);
 }
 
@@ -88,9 +88,10 @@ TEST(DeflatePackTest, SmallStreamsShareAChunkAndALongOneHasSeveral) {
   streams.push_back(ZlibDeflate("the last", 9));
   ASSERT_OK_AND_ASSIGN(Packed all, Pack(streams));
   EXPECT_THAT(Rebuild(all.contents, all.record), IsOkAndHolds(all.packed));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const ChunkTable> table,
-      ChunkTable::Open(InMemory(all.contents), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.contents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   uint64_t many = all.contents.size() >> 20;
   EXPECT_GE(table->count(), many / 2);
   EXPECT_LE(table->count(), many + 2);
@@ -103,9 +104,10 @@ TEST(DeflatePackTest, AChunkHasNoMorePackedBytesThanItsShare) {
   empty += ZlibDeflate("a", 6);
   std::vector<std::string> streams(60, empty);
   ASSERT_OK_AND_ASSIGN(Packed all, Pack(streams));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const ChunkTable> table,
-      ChunkTable::Open(InMemory(all.contents), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.contents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
   for (const Chunk &chunk : chunks) {
     EXPECT_LE(chunk.packed_size, 2 << 20);

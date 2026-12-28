@@ -30,7 +30,7 @@ using SourceOpener =
 // So the first read may take as long as all before it: this is the baseline of
 // DESIGN.md, "Constant cost". refold/checkpoints.h makes a long stream of
 // stretches that are each such an object.
-absl::StatusOr<std::shared_ptr<const Bytes>> Spool(const std::string &directory,
+absl::StatusOr<std::unique_ptr<const Bytes>> Spool(const std::string &directory,
                                                    uint64_t size,
                                                    SourceOpener open);
 

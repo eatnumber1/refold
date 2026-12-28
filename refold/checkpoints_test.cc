@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -120,9 +121,11 @@ absl::StatusOr<Written> Write(const TestBlock &block, uint64_t spacing) {
 
 absl::StatusOr<std::shared_ptr<const Bytes>> OpenStream(
     const TestBlock &block, std::shared_ptr<const Bytes> checkpoints) {
-  return OpenWithCheckpoints(
-      testing::TempDir(), [&block] { return block.Open(); },
-      std::move(checkpoints), block.size());
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stream,
+                   OpenWithCheckpoints(
+                       testing::TempDir(), [&block] { return block.Open(); },
+                       *checkpoints, block.size()));
+  return Keeping(std::move(stream), {std::move(checkpoints)});
 }
 
 class BlockCheckpointsTest : public testing::TestWithParam<std::string_view> {};
@@ -241,6 +244,30 @@ void ExpectRight(const TestBlock &block, const Written &written) {
     ASSERT_OK_AND_ASSIGN(std::string text, ReadText(*stream, offset, size));
     ASSERT_TRUE(text == block.truth.substr(offset, size)) << offset;
     if (offset == 0) break;
+  }
+}
+
+// Fewer stretches are kept than are read at the same time. One must not go
+// while somebody reads it.
+TEST(CheckpointsTest, ManyMayReadAtOnce) {
+  constexpr uint64_t kSpacing = 10'000;
+  constexpr uint32_t kReaders = 8;
+  ASSERT_OK_AND_ASSIGN(TestBlock block, ReadTestBlock("lzma"));
+  ASSERT_OK_AND_ASSIGN(Written written, Write(block, kSpacing));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+                       OpenStream(block, written.bytes));
+  const uint64_t kStretches = block.size() / kSpacing;
+  ASSERT_GT(kStretches, kReaders);
+  std::vector<std::jthread> readers;
+  for (uint32_t reader = 0; reader < kReaders; ++reader) {
+    readers.emplace_back([&, reader] {
+      for (uint64_t i = 0; i < 100; ++i) {
+        uint64_t offset = (i / 3 * 7 + reader * 5) % kStretches * kSpacing;
+        ASSERT_OK_AND_ASSIGN(std::string text,
+                             ReadText(*stream, offset, kSpacing));
+        ASSERT_TRUE(text == block.truth.substr(offset, kSpacing)) << offset;
+      }
+    });
   }
 }
 

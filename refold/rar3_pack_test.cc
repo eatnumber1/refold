@@ -27,9 +27,11 @@
 #include "gtest/gtest.h"
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/rar3_chunk_coder.h"
+#include "refold/rar3_chunk_head.h"
 #include "refold/rar3_chunks.h"
 #include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
@@ -100,7 +102,73 @@ absl::StatusOr<Packed> Pack(std::span<const Rar3File> files,
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(const std::string &contents,
                                                   const std::string &record) {
-  return Rar4PackFunction()->Open("", {InMemory(contents), InMemory(record)});
+  return OpenKeeping(Rar4PackFunction(), "",
+                     {InMemory(contents), InMemory(record)});
+}
+
+// Nine chunks or so of one file. All but the first go on with its model.
+Rar3File OneModel() {
+  std::vector<std::string> parts(8);
+  std::mt19937 random(1);
+  for (std::string &part : parts) {
+    while (part.size() < 60'000) part += std::to_string(random() % 1000);
+  }
+  Rar3File file;
+  Rar3Encoder encoder(1);
+  encoder.Begin(/*solid=*/false);
+  for (const std::string &part : parts) {
+    encoder.Add({.contents = part, .ppmd = true, .keep_model = true});
+    file.contents += part;
+  }
+  file.packed = encoder.End();
+  return file;
+}
+
+// The record of a file without filters, but the chunk that is `changed` tells a
+// wrong thing of the model that it goes on with.
+absl::StatusOr<std::string> WithAnotherOrder(const Packed &packed,
+                                             size_t changed) {
+  std::unique_ptr<const Bytes> contents = InMemory(packed.contents);
+  std::unique_ptr<const Bytes> record = InMemory(packed.record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents.get(), *record));
+  ASSIGN_OR_RETURN(std::vector<Chunk> chunks, AllChunks(*table));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                   Open(packed.contents, packed.record));
+  ChunkTableWriter writer(file);
+  for (size_t i = 0; i < chunks.size(); ++i) {
+    const Chunk &chunk = chunks[i];
+    ASSIGN_OR_RETURN(std::string one, table->RecordOf(chunk));
+    if (i == changed) {
+      Decoder decoder = {.left = one};
+      RETURN_IF_ERROR(
+          TakeRar3ChunkHead(decoder, {.index = i,
+                                      .offset = chunk.contents_offset,
+                                      .size = chunk.contents_size,
+                                      .contents_size = contents->size()})
+              .status());
+      std::string head = one.substr(0, one.size() - decoder.left.size());
+      Rar3Raw raw = {
+          .bytes = bedrock::BlobOf(packed.contents)
+                       .first(chunk.contents_offset + chunk.contents_size),
+          .begin = chunk.contents_offset};
+      ASSIGN_OR_RETURN(Rar3Chunk decoded,
+                       DecodeRar3Chunk(bedrock::BlobOf(decoder.left), raw));
+      EXPECT_GT(decoded.start.order, 2);
+      decoded.start.order = 2;
+      std::vector<uint8_t> encoded = EncodeRar3Chunk(decoded, raw);
+      one = head + std::string(encoded.begin(), encoded.end());
+    }
+    ASSIGN_OR_RETURN(std::string original,
+                     ReadText(*bytes, chunk.packed_offset, chunk.packed_size));
+    RETURN_IF_ERROR(writer.Add(chunk.contents_offset, chunk.contents_size,
+                               bedrock::BlobOf(original), one));
+  }
+  RETURN_IF_ERROR(writer.Finish(table->file_record()).status());
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made, BorrowFile(file));
+  return ReadAll(*made);
 }
 
 // What was packed is `files`, and comes back in order, from any place, and each
@@ -118,8 +186,8 @@ void ExpectPacked(const Packed &packed, std::span<const Rar3File> files) {
                        Open(packed.contents, packed.record));
   ASSERT_OK_AND_ASSIGN(std::string whole, ReadAll(*bytes));
   ASSERT_TRUE(whole == all);
-  EXPECT_THAT(CheckRar3Pack(InMemory(packed.contents), InMemory(packed.record),
-                            *InMemory(all)),
+  EXPECT_THAT(CheckRar3Pack(*InMemory(packed.contents),
+                            *InMemory(packed.record), *InMemory(all)),
               IsOk());
   if (all.empty()) return;
   std::mt19937 random(1);
@@ -175,8 +243,9 @@ std::vector<Rar3File> SmallFiles(size_t count, size_t size,
 }
 
 size_t ChunksOf(const Packed &packed) {
-  auto table =
-      ChunkTable::Open(InMemory(packed.contents), InMemory(packed.record));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(packed.contents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(packed.record);
+  auto table = ChunkTable::Open(contents_bytes.get(), *record_bytes);
   EXPECT_THAT(table, IsOk());
   return table.ok() ? (*table)->count() : 0;
 }
@@ -434,38 +503,26 @@ TEST(Rar3PackTest, DamageIsAnErrorOrDoesNoHarm) {
 }
 
 TEST(Rar3PackTest, OpensOnlyWhatItWrote) {
-  EXPECT_THAT(Rar4PackFunction()->Open("", {InMemory("")}),
-              StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(Rar4PackFunction()->Open("a", {InMemory(""), InMemory("")}),
+  EXPECT_THAT(OpenKeeping(Rar4PackFunction(), "", {InMemory("")}),
               StatusIs(absl::StatusCode::kDataLoss));
   ASSERT_OK_AND_ASSIGN(std::string of_all_files, RecordOf(1, "a"));
   EXPECT_THAT(Open("a", of_all_files), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(
+      OpenKeeping(Rar4PackFunction(), "a", {InMemory(""), InMemory("")}),
+      StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(Rar3PackTest, TheCheckFindsAnyOtherByte) {
   // Each goes on with the first one's model in chunks of its own.
-  std::vector<Rar3File> files;
-  Rar3Encoder encoder(1);
-  std::mt19937 random(1);
-  std::vector<std::string> parts(8);
-  for (std::string &part : parts) {
-    while (part.size() < 60'000) part += std::to_string(random() % 1000);
-  }
-  Rar3File file;
-  encoder.Begin(/*solid=*/false);
-  for (const std::string &part : parts) {
-    encoder.Add({.contents = part, .ppmd = true, .keep_model = true});
-    file.contents += part;
-  }
-  file.packed = encoder.End();
+  Rar3File file = OneModel();
   ASSERT_OK_AND_ASSIGN(Packed packed,
                        Pack(std::span(&file, 1), {.usual_size = 50'000}));
   EXPECT_GT(ChunksOf(packed), 5);
   ASSERT_NO_FATAL_FAILURE(ExpectPacked(packed, std::span(&file, 1)));
   std::string other = file.packed;
   other.back() ^= 1;
-  EXPECT_THAT(CheckRar3Pack(InMemory(packed.contents), InMemory(packed.record),
-                            *InMemory(other)),
+  EXPECT_THAT(CheckRar3Pack(*InMemory(packed.contents),
+                            *InMemory(packed.record), *InMemory(other)),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -521,6 +578,22 @@ TEST(Rar3PackTest, AModelThatNeedsTooManyChunksIsDamage) {
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
+// A read from front to back goes on with the model that it has, and does not
+// look at what a chunk says of it. A read that begins there does.
+TEST(Rar3PackTest, TheCheckMakesEachChunkWithoutTheOneBeforeIt) {
+  Rar3File file = OneModel();
+  ASSERT_OK_AND_ASSIGN(Packed packed,
+                       Pack(std::span(&file, 1), {.usual_size = 50'000}));
+  ASSERT_OK_AND_ASSIGN(std::string record, WithAnotherOrder(packed, 4));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       Open(packed.contents, record));
+  ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*bytes));
+  ASSERT_TRUE(all == file.packed);
+  EXPECT_THAT(CheckRar3Pack(*InMemory(packed.contents), *InMemory(record),
+                            *InMemory(file.packed)),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
 // Two files whose chunks go on with models that have learned equally much.
 TEST(Rar3PackTest, AChunkDoesNotGoOnWithTheModelOfAnotherFile) {
   std::mt19937 random(1);
@@ -539,9 +612,10 @@ TEST(Rar3PackTest, AChunkDoesNotGoOnWithTheModelOfAnotherFile) {
     file.packed = encoder.End();
   }
   ASSERT_OK_AND_ASSIGN(Packed packed, Pack(files, {.usual_size = 60'000}));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const ChunkTable> table,
-      ChunkTable::Open(InMemory(packed.contents), InMemory(packed.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(packed.contents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(packed.record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   std::vector<uint64_t> begins;
   uint64_t end = 0;
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));

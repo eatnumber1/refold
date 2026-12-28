@@ -754,8 +754,8 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
                      Get(input, care, before, opened));
     inputs.push_back(std::move(bytes));
   }
-  absl::StatusOr<std::shared_ptr<const Bytes>> opened_object =
-      function->Open(recipe.parameters, inputs);
+  absl::StatusOr<std::unique_ptr<const Bytes>> opened_object =
+      function->Open(recipe.parameters, Borrowed(inputs));
   if (!opened_object.ok() || (*opened_object)->size() != recipe.size) {
     // An input that lost some of its bytes may be why. The size of one with
     // hashes was checked when it was opened.
@@ -766,13 +766,13 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
           [](uint64_t, std::span<const uint8_t>) { return absl::OkStatus(); }));
     }
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> made, std::move(opened_object));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made, std::move(opened_object));
   if (made->size() != recipe.size) {
     return absl::DataLossError(absl::StrCat(
         "Object ", recipe.object.Hex(), " was made with ", made->size(),
         " bytes, not ", recipe.size, ": ", SourceOf(recipe)));
   }
-  return made;
+  return Keeping(std::move(made), std::move(inputs));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::MakeAgain(

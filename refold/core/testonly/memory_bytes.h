@@ -33,7 +33,7 @@ class MemoryBytes : public Bytes {
   std::optional<size_t> bad_;
 };
 
-std::shared_ptr<const Bytes> InMemory(std::string_view content);
+std::unique_ptr<const Bytes> InMemory(std::string_view content);
 
 // `count` bytes from `offset`, and all of them, as text.
 absl::StatusOr<std::string> ReadText(const Bytes &bytes, uint64_t offset,

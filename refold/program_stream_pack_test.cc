@@ -71,8 +71,8 @@ absl::StatusOr<Parts> TakeApart(std::string_view file,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Parts &parts) {
-  return ProgramStreamFunction()->Open(
-      "",
+  return OpenKeeping(
+      ProgramStreamFunction(), "",
       {InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)});
 }
 
@@ -206,9 +206,9 @@ TEST(ProgramStreamPackTest, AReadAsksForLittleOfTheVideo) {
   uint64_t read = 0;
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> opened,
-      ProgramStreamFunction()->Open(
-          "", {std::make_shared<CountedBytes>(parts.video, read),
-               InMemory(parts.rest), InMemory(parts.record)}));
+      OpenKeeping(ProgramStreamFunction(), "",
+                  {std::make_shared<CountedBytes>(parts.video, read),
+                   InMemory(parts.rest), InMemory(parts.record)}));
   EXPECT_THAT(ReadText(*opened, file.size() / 2, 100),
               IsOkAndHolds(file.substr(file.size() / 2, 100)));
   EXPECT_THAT(read, Lt(300'000U));
@@ -416,12 +416,13 @@ TEST(ProgramStreamPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 TEST(ProgramStreamPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(Begin()));
   std::shared_ptr<const Function> function = ProgramStreamFunction();
-  EXPECT_THAT(function->Open("x", {InMemory(parts.video), InMemory(parts.rest),
-                                   InMemory(parts.record)}),
+  EXPECT_THAT(OpenKeeping(function, "x",
+                          {InMemory(parts.video), InMemory(parts.rest),
+                           InMemory(parts.record)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {InMemory(parts.video)}),
+  EXPECT_THAT(OpenKeeping(function, "", {InMemory(parts.video)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {}), Not(absl_testing::IsOk()));
+  EXPECT_THAT(OpenKeeping(function, "", {}), Not(absl_testing::IsOk()));
 }
 
 }  // namespace

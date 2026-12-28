@@ -78,7 +78,7 @@ TEST(ChdImageFunctionTest, GivesAStretchOfTheImage) {
   std::shared_ptr<const Function> function = ChdImageFunction();
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> piece,
-      function->Open(ChdImageParameters(1000, 60'000), {InMemory(chd)}));
+      OpenKeeping(function, ChdImageParameters(1000, 60'000), {InMemory(chd)}));
   EXPECT_EQ(piece->size(), 60'000);
   EXPECT_THAT(ReadAll(*piece), IsOkAndHolds(image.substr(1000, 60'000)));
   EXPECT_THAT(ReadText(*piece, 59'990, 10),
@@ -122,8 +122,8 @@ TEST(ChdImageFunctionTest, SeveralThreadsMayRead) {
   ASSERT_OK_AND_ASSIGN(std::string chd, ChdOf(image));
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> piece,
-      ChdImageFunction()->Open(ChdImageParameters(0, image.size()),
-                               {InMemory(chd)}));
+      OpenKeeping(ChdImageFunction(), ChdImageParameters(0, image.size()),
+                  {InMemory(chd)}));
   ExpectThreadsRead(*piece, image);
 }
 
@@ -131,8 +131,9 @@ TEST(SubchannelFunctionTest, SeveralThreadsMayRead) {
   // Two blocks, of which the reader keeps one.
   std::string original = Noise(16'384 * 96 + 100'000);
   ASSERT_OK_AND_ASSIGN(std::string packed, SubchannelOf(original));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       SubchannelFunction()->Open("", {InMemory(packed)}));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> bytes,
+      OpenKeeping(SubchannelFunction(), "", {InMemory(packed)}));
   ExpectThreadsRead(*bytes, original);
 }
 
@@ -143,14 +144,15 @@ TEST(DiscFunctionsTest, DamageOfTheInputIsAnError) {
   size_t bad = chd.size() / 2;
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> piece,
-      ChdImageFunction()->Open(ChdImageParameters(0, image.size()),
-                               {std::make_shared<MemoryBytes>(chd, bad)}));
+      OpenKeeping(ChdImageFunction(), ChdImageParameters(0, image.size()),
+                  {std::make_shared<MemoryBytes>(chd, bad)}));
   EXPECT_THAT(ReadAll(*piece), StatusIs(absl::StatusCode::kUnavailable));
 
   ASSERT_OK_AND_ASSIGN(std::string packed, SubchannelOf(Noise(1000)));
   packed.back() ^= 1;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       SubchannelFunction()->Open("", {InMemory(packed)}));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> bytes,
+      OpenKeeping(SubchannelFunction(), "", {InMemory(packed)}));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -158,19 +160,20 @@ TEST(ChdImageFunctionTest, ABadRecipeIsAnError) {
   std::shared_ptr<const Function> function = ChdImageFunction();
   ASSERT_OK_AND_ASSIGN(std::string chd, ChdOf(Noise(kSectors * 2352)));
   std::string all = ChdImageParameters(0, kSectors * 2352);
-  EXPECT_THAT(function->Open(all, {}), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open(all, {InMemory(chd), InMemory(chd)}),
+  EXPECT_THAT(OpenKeeping(function, all, {}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open(all.substr(1), {InMemory(chd)}),
+  EXPECT_THAT(OpenKeeping(function, all, {InMemory(chd), InMemory(chd)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open(all, {InMemory("not a CHD")}),
+  EXPECT_THAT(OpenKeeping(function, all.substr(1), {InMemory(chd)}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(OpenKeeping(function, all, {InMemory("not a CHD")}),
               StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(
-      function->Open(ChdImageParameters(1, kSectors * 2352), {InMemory(chd)}),
-      StatusIs(absl::StatusCode::kOutOfRange));
-  EXPECT_THAT(
-      function->Open(ChdImageParameters(~uint64_t{0}, 2), {InMemory(chd)}),
-      StatusIs(absl::StatusCode::kOutOfRange));
+  EXPECT_THAT(OpenKeeping(function, ChdImageParameters(1, kSectors * 2352),
+                          {InMemory(chd)}),
+              StatusIs(absl::StatusCode::kOutOfRange));
+  EXPECT_THAT(OpenKeeping(function, ChdImageParameters(~uint64_t{0}, 2),
+                          {InMemory(chd)}),
+              StatusIs(absl::StatusCode::kOutOfRange));
 }
 
 TEST(SubchannelFunctionTest, GivesTheOriginal) {
@@ -178,15 +181,16 @@ TEST(SubchannelFunctionTest, GivesTheOriginal) {
   ASSERT_OK_AND_ASSIGN(std::string packed, SubchannelOf(original));
   std::shared_ptr<const Function> function = SubchannelFunction();
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       function->Open("", {InMemory(packed)}));
+                       OpenKeeping(function, "", {InMemory(packed)}));
   EXPECT_EQ(bytes->size(), original.size());
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(original));
   EXPECT_THAT(ReadText(*bytes, 1000, 1),
               StatusIs(absl::StatusCode::kOutOfRange));
 
-  EXPECT_THAT(function->Open("a", {InMemory(packed)}),
+  EXPECT_THAT(OpenKeeping(function, "a", {InMemory(packed)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {}), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(OpenKeeping(function, "", {}),
+              StatusIs(absl::StatusCode::kDataLoss));
 }
 
 }  // namespace

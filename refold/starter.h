@@ -23,7 +23,7 @@ class Starter {
   // connection, and /dev/null as standard output and error.
   using Body = std::function<void(bedrock::FileDescriptor socket)>;
   // Not while another thread runs.
-  static absl::StatusOr<std::shared_ptr<Starter>> Start(const Body &body);
+  static absl::StatusOr<std::unique_ptr<Starter>> Start(const Body &body);
   // The process ends, and all that it started. They also end if this process
   // does so in any other way.
   ~Starter();

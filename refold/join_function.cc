@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -20,13 +18,12 @@ class Joiner : public Function {
  public:
   std::string_view name() const override { return "join"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty()) {
       return absl::InvalidArgumentError("join has no parameters");
     }
-    return Join(std::move(inputs));
+    return Join(inputs);
   }
 };
 

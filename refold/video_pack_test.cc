@@ -88,7 +88,7 @@ absl::StatusOr<Found> Find(std::string_view file,
       std::is_same_v<Writer, H264PackWriter> ? H264PackFunction()
                                              : H265PackFunction();
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   function->Open("", inputs));
+                   OpenKeeping(function, "", inputs));
   ASSIGN_OR_RETURN(std::string rebuilt, ReadAll(*packed));
   EXPECT_TRUE(rebuilt == file);
   found.slices = written.slices;

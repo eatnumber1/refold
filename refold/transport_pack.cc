@@ -377,27 +377,26 @@ size_t OthersIn(const Shape &shape, std::span<const uint8_t> left) {
 
 class TransportRebuilder : public ChunkRebuilder {
  public:
-  TransportRebuilder(const Shape &shape,
-                     std::shared_ptr<const ChunkTable> table,
-                     std::shared_ptr<const Bytes> video)
-      : shape_(shape), table_(std::move(table)), video_(std::move(video)) {}
+  TransportRebuilder(const Shape &shape, const ChunkTable &table,
+                     const Bytes &video)
+      : shape_(shape), table_(table), video_(video) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     Decoder decoder = {.left = record};
     uint64_t video_offset = decoder.ShortNumber();
     uint64_t video_size = decoder.ShortNumber();
     if (!decoder.ok || chunk.packed_size > kMostChunk ||
-        !InRange(video_->size(), video_offset, video_size) ||
+        !InRange(video_.size(), video_offset, video_size) ||
         video_size > chunk.packed_size ||
         chunk.contents_size > chunk.packed_size) {
       return Damaged();
     }
     ASSIGN_OR_RETURN(std::vector<uint8_t> video_bytes,
-                     ReadPart(*video_, video_offset, video_size));
+                     ReadPart(video_, video_offset, video_size));
     ASSIGN_OR_RETURN(std::vector<uint8_t> rest_bytes,
-                     ReadPart(table_->contents(), chunk.contents_offset,
+                     ReadPart(table_.contents(), chunk.contents_offset,
                               chunk.contents_size));
     std::span<const uint8_t> video = video_bytes;
     std::span<const uint8_t> rest = rest_bytes;
@@ -435,8 +434,8 @@ class TransportRebuilder : public ChunkRebuilder {
 
  private:
   const Shape shape_;
-  std::shared_ptr<const ChunkTable> table_;
-  std::shared_ptr<const Bytes> video_;
+  const ChunkTable &table_;
+  const Bytes &video_;
 };
 
 class TransportStreamMaker : public Function {
@@ -445,13 +444,11 @@ class TransportStreamMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty() || inputs.size() != 3) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[1]), std::move(inputs[2])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[1], *inputs[2]));
     Decoder decoder = {.left = table->file_record()};
     uint64_t time_bytes = decoder.ShortNumber();
     uint64_t video_stream = decoder.ShortNumber();
@@ -462,15 +459,13 @@ class TransportStreamMaker : public Function {
     }
     Shape shape = {.time_bytes = time_bytes,
                    .video_stream = static_cast<uint32_t>(video_stream)};
-    return RebuiltChunks(table,
-                         std::make_unique<TransportRebuilder>(
-                             shape, table, std::move(inputs[0])),
-                         kept_);
+    auto rebuilder =
+        std::make_unique<TransportRebuilder>(shape, *table, *inputs[0]);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 }  // namespace

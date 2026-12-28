@@ -769,6 +769,60 @@ absl::StatusOr<std::vector<Use>> UsesOfJpegScans() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// The same file at the fast level (2026-12-28).
+absl::StatusOr<std::vector<Use>> UsesOfH264FastPack() {
+  ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfH264Pack());
+  std::string &record = uses[0].inputs[1];
+  if (!absl::HexStringToBytes(
+          "4aa71398c99fdb1f1990197189b39ffcac0148c4bbfb3b2ffde9fc4c6c365e9c"
+          "59a8a5e2a2f3bac333c61975d7bea5a85f98a3d14e3ef8921c85a255c13e5db3"
+          "6df7a1b4d3788714b4a483e559b9d5a4ed13000784992c2d73185e849db586f2"
+          "b382928e45c510fc4b0b53840790084d69df988e44c3002eb93a7321a3c9ffd9"
+          "8f690332b33c428fad62ece96a918b0a004c59f17c34258fb679db87bea5070a"
+          "f6fef8b45a2897cd092f5750f895392db97cfba2a59d90a90514c527f4adfcde"
+          "0b17344817a9a82d6369579b40ce8c71ac66796bf9bb2c29d38665cbadd08052"
+          "dc25a515aded3f502aaae90af0ca4f3a63c193e8fe7addc92c47bd8f53b70110"
+          "d07f3cbb023f8e40c88251a15a5d1f3a93422991f28df9e03cb00e9aff71175f"
+          "d2f06ca710edf8f087737510cee28d54c8c010882e2724f588186f22e14f4d30"
+          "3e354be5a57fe2d04b1594d162945b744f8b58d35d5db59e4a5f8cbfd9915f9e"
+          "9041caf707c73543171d7018f70fbc1b76275c43bf56d5f69ffdcd2cee6c0072"
+          "0c06481b8c943cfe7d88187aacc4fc1b3cdb5f25e281a1b3f05bfd3b9117be6c"
+          "587fa483f46c5119cd2cb2c195a088f2133a704778fe502edea6c48c596df210"
+          "7bcb215e6f68b0f2f3f3e875e2bc19a2e4e14a8e0f7db11492780bc729dbdef2"
+          "404f1303cf80e6934c2b3a8f13718023a516e5318f4fac53ccbb21e2dc2338a8"
+          "bf1189f935378dbae25c0f51969c699c2683894206f1bdfb2d4bd16865f90f30"
+          "74ba6f9361da247652c318f2f29ad08e2d3e32500066df09af92360bef6ff15f"
+          "5a7bb80c6d7b65c113f2eb102579eaf5bf855c5f9c582ed38d3bee95c7109f3b"
+          "b2971972b25ac55a909c10b817af0e77cadc03acc7cce482856b6f7535eb2510"
+          "688c6ec272a1a404c41d37249740b2e1405b55627380c446606e3581aa958683"
+          "ad6489fb1b3e05fb12487231b0349710526545c94d6458b98674885ee38bffa9"
+          "f90d5fdd8464fcf3043dc55486ba56fbf76ee2b059943696e4b7be51451e095e"
+          "7bb7256c46dc32a9e1607338046b9a7b4badf24cd937ba8dabf4238740f93aba"
+          "85e6efce60c3a12b9791d1740684e605949c6d70a1be11b512e769292d6d70dd"
+          "a572a5dd757be6769b74adc1da9fd6aad48fe29e7c3504d16008dea5e57d2a2f"
+          "30561db85919404b4ddde0771e5d02d35c5e7bc9fde40bee1f2cdf72cb586ea8"
+          "5d6a531229faccf837fb5c7bb4043087af7e3ba116a91ad43b0d2e4f94e6bd19"
+          "e6b229d7d2b0219ba14c0761ffa76c04e2731ea4f283cc89869c5a8001c59f7a"
+          "2cd98f0afc67decf99385e735a0e9292e7da68cf0ce0c8c1f3d04dac9cbca6e5"
+          "cb3e7328226c6649e9b95fbf491054517845ef2da9393dbfb62d66a178e7464e"
+          "0072380ed4cef8cf333b47203596614bcc4b3047abbb94369fb4b5f7546dd885"
+          "837aae66b3dc045b05bf71a3cd36ba6d080f276055f5f030ea7dd393008062e9"
+          "549856a7923c9a708ee229bd5828628aec463c298878e8765a8e340fa0921670"
+          "a308c022c003be73f84e58d2cfd602a6f9476e59de8803481122990e9845dc88"
+          "2451342d34013cf5233a2d309a1cb224d1aa10f86ae102cd91e8172a30b615b5"
+          "631442c0e1bd3879e4dd05ae5d8e193a80023dec6f8218a1161560da4b6f9b8a"
+          "0817d38d8fb8a7918f6f2d3ba46a5b5b6af0d62f761ece41171e193e61c8e819"
+          "79405304a09cbb253c9839044d090224c27872cd480a0552253090551401a50f"
+          "fdabfea8dc47d791c3cc00c09abafe6ece4343d200000029a50cf409c9bcf1ae"
+          "05f877a7fb1d00000000000000070800000000000000640028ac1b94d6400803"
+          "00000000000000ee38b001a50cf4092a000000000000003ea474995548a08df5"
+          "3f1547b2bf938579b53bf9b75bb2e4fda16e8a4c041270",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return uses;
+}
+
 // The same file for the deep archive (2026-12-28).
 absl::StatusOr<std::vector<Use>> UsesOfH264DeepPack() {
   ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfH264Pack());
@@ -1431,6 +1485,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["deflate-pack 2"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["rar4-pack 3"], UsesOfRar4Pack());
+  ASSIGN_OR_RETURN(uses["h264-fast-pack 1"], UsesOfH264FastPack());
   ASSIGN_OR_RETURN(uses["h264-pack 3"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 2"], UsesOfH264DeepPack());
@@ -1507,6 +1562,9 @@ constexpr Pin kPins[] = {
      "6a95f9fa8eb6b6615fca9af0d4f696820eb3600e8b13edf903f449bf422f78a3"},
     {"h264-deep-pack 2",
      "1900a1870e613e870aaac8f160fe43d0613ccc632341cc9df652128f7c42006d",
+     "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
+    {"h264-fast-pack 1",
+     "aa72d52cbdeef58bf1c731dba939189f10b4a1c5eb7196b652bac1027668fcf9",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
     {"h264-pack 3",
      "c0323957fb0e4582202431715cd696feec6051ee6d8066032aea7c8dfc4ad2f2",

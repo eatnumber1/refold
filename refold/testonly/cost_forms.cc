@@ -677,13 +677,19 @@ absl::StatusOr<Made> H265PackOf(size_t times, const H265PackOptions &options) {
 }
 
 // Each picture that can begin a chunk does.
-absl::StatusOr<Made> MakeH264Pack(size_t times) {
+absl::StatusOr<Made> MakeH264FastPack(size_t times) {
   return H264PackOf(times, {.usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeH264Pack(size_t times) {
+  return H264PackOf(times, {.usual_chunk = 1, .level = H264Level::kSmall});
 }
 absl::StatusOr<Made> MakeH265Pack(size_t times) {
   return H265PackOf(times, {.usual_chunk = 1});
 }
-absl::StatusOr<Made> MakeWholeH264Pack() { return H264PackOf(40, {}); }
+absl::StatusOr<Made> MakeWholeH264FastPack() { return H264PackOf(40, {}); }
+absl::StatusOr<Made> MakeWholeH264Pack() {
+  return H264PackOf(40, {.level = H264Level::kSmall});
+}
 absl::StatusOr<Made> MakeWholeH265Pack() { return H265PackOf(200, {}); }
 
 absl::StatusOr<Made> JpegPackOf(const FakeJpeg &picture, size_t times,
@@ -1122,6 +1128,12 @@ constexpr Form kForms[] = {
      .known = Known::kOpenGrows,
      .index = {.entries = 40, .most = kMostCdImageRuns},
      .most_million_steps = 1},
+    {.name = "H264FastPack",
+     .function = "h264-fast-pack 1",
+     .make = MakeH264FastPack,
+     .make_whole = MakeWholeH264FastPack,
+     .search = kChunkSearch,
+     .most_million_steps = 53},
     {.name = "H264Pack",
      .function = "h264-pack 3",
      .make = MakeH264Pack,
@@ -1206,7 +1218,10 @@ constexpr Form kForms[] = {
 absl::StatusOr<Made> MakeMuchSound() {
   return SoundOf(1, size_t{11} << 18, SoundPackOptions().chunk_frames);
 }
-absl::StatusOr<Made> MakeMuchVideo() { return H264PackOf(500, {}); }
+absl::StatusOr<Made> MakeMuchFastVideo() { return H264PackOf(500, {}); }
+absl::StatusOr<Made> MakeMuchVideo() {
+  return H264PackOf(500, {.level = H264Level::kSmall});
+}
 
 absl::StatusOr<Made> InDeflate(std::string_view contents) {
   return DeflatePackOf(contents, ZlibDeflate(contents, 6), 1);
@@ -1250,6 +1265,18 @@ constexpr FormOnForm kFormsOnForms[] = {
      .function = "rar4-pack 3",
      .make = InRar4,
      .most_million_steps = 6700},
+    {.name = "FastVideoInDeflate",
+     .below = "h264-fast-pack 1",
+     .make_below = MakeMuchFastVideo,
+     .function = "deflate-pack 2",
+     .make = InDeflate,
+     .most_million_steps = 550},
+    {.name = "FastVideoInRar4",
+     .below = "h264-fast-pack 1",
+     .make_below = MakeMuchFastVideo,
+     .function = "rar4-pack 3",
+     .make = InRar4,
+     .most_million_steps = 2750},
     {.name = "VideoInDeflate",
      .below = "h264-pack 3",
      .make_below = MakeMuchVideo,

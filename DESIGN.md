@@ -1149,7 +1149,11 @@ a read makes only the chunks that it touches. Each slice says which parameter
 sets it needs, so a chunk needs no other. Longer ones save more: 1 MB takes
 0.24 points less than 500 kB, and 250 kB 0.26 more, on six streams
 (2026-12-27). A chunk begins with a picture, so it is longer where a picture
-is, up to four times that.
+is, up to four times that. It ends also after 5 million macroblocks, of the
+smaller level below after 2.5 million, and the reader of `h264-fast-pack`
+refuses more: a picture of 1080p in which nothing moves has 40 bytes, so 500 kB
+could be 12,000 of them. A macroblock without a bit of its own takes 200 ns to
+read, or 370 ns.
 
 The model has two levels, each a function of its own (`H264Level` in
 `refold/h264_pack.h`). `h264-fast-pack` is the one that is used, as a film has

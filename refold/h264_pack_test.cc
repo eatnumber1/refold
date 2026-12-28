@@ -455,6 +455,35 @@ TEST(H264PackTest, AChunkEndsAlsoWithoutAPicture) {
   EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
 }
 
+// A picture may be a few bytes long and takes time all the same.
+TEST(H264PackTest, AChunkHasOnlySoManyMacroblocks) {
+  constexpr uint64_t kMost = 1'000;
+  for (H264Level level : {H264Level::kFast, H264Level::kSmall}) {
+    ASSERT_OK_AND_ASSIGN(
+        Packed all,
+        PackStream("main", {.level = level, .most_macroblocks = kMost}));
+    std::unique_ptr<const Bytes> contents = InMemory(all.rest);
+    std::unique_ptr<const Bytes> record = InMemory(all.record);
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                         ChunkTable::Open(contents.get(), *record));
+    EXPECT_THAT(table->count(), Ge(3U));
+    EXPECT_THAT(Rebuild(all.rest, all.record, level), IsOkAndHolds(all.file));
+
+    // One reads just what the other writes, and no more.
+    auto rebuild = [&](const Packed &packed) -> absl::StatusOr<std::string> {
+      ASSIGN_OR_RETURN(
+          std::shared_ptr<const Bytes> file,
+          OpenKeeping(H264PackWithLimit(level, kMost), "",
+                      {InMemory(packed.rest), InMemory(packed.record)}));
+      return ReadAll(*file);
+    };
+    EXPECT_THAT(rebuild(all), IsOkAndHolds(all.file));
+    ASSERT_OK_AND_ASSIGN(Packed longer, PackStream("main", {.level = level}));
+    EXPECT_THAT(rebuild(longer), StatusIs(absl::StatusCode::kDataLoss,
+                                          HasSubstr("damaged record")));
+  }
+}
+
 TEST(H264PackTest, DamageIsAnErrorAndNeverOtherBytes) {
   std::mt19937 random(1);
   // It takes long, so only a few of the deep archive.

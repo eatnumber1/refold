@@ -354,7 +354,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
     return absl::InvalidArgumentError(
         "neither a zip archive, nor a CD image, nor a GameCube disc, nor a raw "
         "photo, nor a transport stream with video, nor another video with "
-        "H.264 that is known");
+        "H.264, nor a WAVE file that is known");
   }
   ASSIGN_OR_RETURN(StoredObjects objects,
                    StoreByPlan(store, std::span(&file, 1), std::move(plan),

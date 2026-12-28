@@ -259,7 +259,7 @@ archive or loose. One with a sheet is a CHD if that is smaller:
 
 - `refold/cd_image_split.h` takes such an image apart into the data, the sound, what
   else there is, and a small record of what the sectors are, and makes it again. The
-  data is packed in blocks of up to 64 MiB, and the sound is a CHD of one track. A
+  data is packed in blocks of up to 64 MiB, and the sound is a record of its own. A
   sector in which something is wrong is kept whole.
 
 It has to begin with a data sector, and subchannel data between the sectors is not
@@ -320,8 +320,11 @@ disc) is taken apart first by `refold/transport_pack.h`, so that its video lies 
 piece; its headers, about 4% of it, take almost nothing. Of a camera's raw file, `refold/raw_photo_plan.h`
 stores the samples of the sensor in about a third of their size
 (`refold/sensor_pack.h`), if it is an uncompressed TIFF, as Sony's ARW is, or a
-DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own file inside takes little more than that file,
-which is stored once, also if it lies beside the DNG. A disc, a photo, a video or an archive inside an archive is stored
+DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own
+file inside takes little more than that file, which is stored once, also if it lies
+beside the DNG. Of a WAVE file with samples of 16 bits, `refold/wave_plan.h` stores
+the sound as a record (`refold/sound_pack.h`), as is done with the sound of discs. A
+disc, a photo, a WAVE file, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
 volumes of a rar inside an archive are stored together if none between them is missing. The
 files themselves stay where they are.

@@ -283,6 +283,7 @@ cc_library(
     srcs = ["container_plan.cc"],
     hdrs = ["container_plan.h"],
     deps = [
+        ":wave_plan",
         "//refold/core:mode",
         ":cd_image_plan",
         ":contents",
@@ -306,6 +307,8 @@ cc_library(
     srcs = ["contents.cc"],
     hdrs = ["contents.h"],
     deps = [
+        ":wave_file",
+        ":sound_pack",
         ":archive_functions",
         ":disc_forms",
         ":object_plan",
@@ -316,7 +319,6 @@ cc_library(
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:recipe",
-        ":text_bytes",
         "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/functional:function_ref",
@@ -1897,6 +1899,7 @@ cc_library(
     srcs = ["disc_forms.cc"],
     hdrs = ["disc_forms.h"],
     deps = [
+        ":cd_sheet",
         ":archive_functions",
         ":byte_source",
         ":disc_functions",
@@ -2477,6 +2480,50 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "wave_plan",
+    srcs = ["wave_plan.cc"],
+    hdrs = ["wave_plan.h"],
+    deps = [
+        ":contents",
+        ":object_plan",
+        ":scratch",
+        ":sound_model",
+        ":sound_pack",
+        ":wave_file",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "recompress_wave_test",
+    size = "medium",
+    srcs = ["recompress_wave_test.cc"],
+    shard_count = 6,
+    deps = [
+        ":functions",
+        ":recompress",
+        ":store",
+        ":upgrade",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_sound",
+        "//refold/testonly:real_rar",
+        "//refold/testonly:real_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
 )

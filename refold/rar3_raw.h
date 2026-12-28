@@ -4,6 +4,7 @@
 #ifndef REFOLD_RAR3_RAW_H_
 #define REFOLD_RAR3_RAW_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -14,6 +15,9 @@
 #include "refold/rar3_filters.h"
 
 namespace refold {
+
+// As many as the decoder has at once.
+inline constexpr size_t kRar3MostFiltersTogether = 32;
 
 // Filters over the same bytes, in the order in which they are undone.
 struct Rar3FilterGroup {

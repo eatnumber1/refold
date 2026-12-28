@@ -3685,6 +3685,37 @@ cc_library(
     ],
 )
 
+exports_files(
+    ["stretches.cc"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "stretches",
+    srcs = ["stretches.cc"],
+    hdrs = ["stretches.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = ["//refold/core:join"],
+)
+
+cc_library(
+    name = "rar3_chunk_head",
+    srcs = ["rar3_chunk_head.cc"],
+    hdrs = ["rar3_chunk_head.h"],
+    deps = [
+        ":rar3_chunks",
+        ":rar3_filter_calls",
+        ":rar3_filters",
+        ":rar3_format",
+        ":rar3_raw",
+        ":stretches",
+        "//refold/core:encoding",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 cc_library(
     name = "rar3_pack",
     srcs = ["rar3_pack.cc"],
@@ -3694,6 +3725,7 @@ cc_library(
         ":byte_source",
         ":chunk_table",
         ":rar3_chunk_coder",
+        ":rar3_chunk_head",
         ":rar3_chunks",
         ":rar3_decoder",
         ":rar3_format",
@@ -5871,6 +5903,25 @@ cc_test(
 )
 
 cc_test(
+    name = "rar3_chunk_head_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["rar3_chunk_head_test.cc"],
+    deps = [
+        ":rar3_chunk_head",
+        ":rar3_filters",
+        ":rar3_format",
+        ":rar3_raw",
+        "//refold/core:encoding",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "rar3_pack_test",
     size = "medium",
     srcs = ["rar3_pack_test.cc"],
@@ -5891,6 +5942,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",

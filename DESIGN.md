@@ -465,7 +465,7 @@ the code, the bytes it copies and reads, and the memory. It compares an
 object with one of eight times its size, and fails for a function that
 it does not know. Its table says what still grows: the versions of
 `unpack`, `unrar` and `unrar4` without checkpoints, which are for what is
-short, decode all that is before a place, and `rar4-pack`, `unrar`, `unrar4`,
+short, decode all that is before a place, and `unrar`, `unrar4`,
 `unxz`, `join`, `gather` and the functions of discs read their whole
 index when they are opened. It tries some places of made-up objects, so
 it finds mistakes and proves nothing.

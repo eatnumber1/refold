@@ -326,59 +326,58 @@ absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
   // With LZ, of two files.
   std::string lz;
   if (!absl::HexStringToBytes(
-          "1500000000000000ffffffeffffffffee2d5298e7008001c75986760cc6db581"
-          "00010000000000007ffff807ff63b7ffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffff77ffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "fffffffffffbf9bffffd9b7822ffffdef63fffe00214ce877fa03bcc04ab0015"
-          "f2612138899052aff0000000000000007ffff807fec777ffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffff77ffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "fffffffffffffffffffffffffffbf9bffffe0bc6280b28bfc4a579e00071d781"
-          "f0000000000000007ffff807fe2b37ffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffff77ffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "fffffffffffbf9bffffb9ae82ddd98feee987fe00071d7d9fa00000000000000"
-          "7ffff807fd8ef7ffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffff77ffffffffffffffffffffffffffffffffffffffffffffffff"
-          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbf9bf"
-          "fff929c4fb76ffff5e0d7fe000f1ace877fa03bcc04ab0015f81000000c413b0"
-          "0720c1c3b3d40500c4138d0b8802cedfaa850800c413dd07f801db8cd2ef0b00"
-          "c413fe07f801b696ccca0d00f108b9038202c3c9e7e60b06ba4a314000000000"
-          "00000001921300c61300c41300c41300f30802b81700010026b61d0008200008"
-          "48e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271fbb800c9"
-          "3f010005d1259a084d000000000000008e8c530df010ac4b941b716cdc48283a"
-          "af2bf57395022d5b3af83ec91b2aa35b",
+          "00000126b61d000820000848e9780cd20c07613a41784bb36e9f520adaca2740bae7"
+          "0b648a6271fbb800010080100001030200001500000000000000ffffffeffffffffe"
+          "e2d5298e7008001c75986760cc6db581c41301000100801000010302000000010000"
+          "000000007ffff807ff63b7ffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffff77ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffffffffffffffffffffffffffffffbf9bffffd9b7822ffffdef63f"
+          "ffe00214ce877fa03bcc04ab0015f2612138899052af882701000100801000010302"
+          "0000f0000000000000007ffff807fec777ffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffff77ffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffffffffffffffffffffffffffffffffffffffffffbf9bffffe0bc6"
+          "280b28bfc4a579e00071d781cc3a010001008010000103020000f000000000000000"
+          "7ffff807fe2b37ffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff77"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffffffffffffffffffffffbf9bffffb9ae82ddd98feee987fe00071"
+          "d7d9904e010001008010000103020000fa000000000000007ffff807fd8ef7ffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffff77ffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          "fffffffffffffffbf9bffff929c4fb76ffff5e0d7fe000f1ace877fa03bcc04ab001"
+          "5f81000000c413b00754c1c3b3d40500c4138d0b9602cedfaa850800c413dd078602"
+          "db8cd2ef0b00c413fe078602b696ccca0d00f108b9039002c3c9e7e60b687405c300"
+          "0000000000000005d12586090d0000000000000049ed3ec1279fdc604849a1a873f4"
+          "bb77050b01a159d29a0d9cfea1922d1ddb18",
           &ppmd) ||
       !absl::HexStringToBytes(
-          "0f00000000000000ffffffeffffffffee2d800c46a75f1d0815bb8fc3e870855"
-          "f297934ff3072226f87c890eebf8f1970f00000000000000ffffffeffffffffe"
-          "e580040d69d7c1f466c7ff1f029d18f251bcf98b540575fd110ab00dc44c2dcf"
-          "c6ebc9d69d5be85708f575bde7e30a716637c069b2c8bd96f711a3025490ef4e"
-          "aeee9c8c69b5cc22f48f11618bc52073fd131d2d13c9a077a6d01d21aa48cd31"
-          "7de940fb612354b475044a1724f7ac02b875318639a063c0932a31dd04fba933"
-          "beb205405318bd51af51730cb9cfbd7621c4192968bc826ceb32e2e278d8a134"
-          "1a513d769f01e37761b00d447f000000b817940b30c3ac99f80d00c93f811dbd"
-          "01fe98dd970602ba8f2835000000000000000100000002b81700010026b61d00"
-          "0820000848e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271"
-          "fbb800c93f0000029528ed014200000000000000efdc67a85edbc19a522650e8"
-          "ce801baa586ff07f37f366d720bfa429aabe6fe9",
+          "00000126b61d000820000848e9780cd20c07613a41784bb36e9f520adaca2740bae7"
+          "0b648a6271fbb800010080100001030200000f00000000000000ffffffeffffffffe"
+          "e2d800c46a75f1d0815bb8fc3e870855f297934ff3072226f87c890eebf8f1970000"
+          "0000000f00000000000000ffffffeffffffffee580040d69d7c1f466c7ff1f029d18"
+          "f251bcf98b540575fd110ab00dc44c2dcfc6ebc9d69d5be85708f575bde7e30a7166"
+          "37c069b2c8bd96f711a3025490ef4eaeee9c8c69b5cc22f48f11618bc52073fd131d"
+          "2d13c9a077a6d01d21aa48cd317de940fb612354b475044a1724f7ac02b875318639"
+          "a063c0932a31dd04fba933beb205405318bd51af51730cb9cfbd7621c4192968bc82"
+          "6ceb32e2e278d8a1341a513d769f01e37761b00d447f000000b817940b64c3ac99f8"
+          "0d00c93f811dc201fe98dd9706bee129ad0000000000000000029528a6020d000000"
+          "0000000098a35d019796a50fb19b1274138cbfc33194b55d75e31a9270d4e13a97fa"
+          "6086",
           &lz)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -1251,7 +1250,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
                        .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["deflate-pack 2"], UsesOfDeflatePack());
-  ASSIGN_OR_RETURN(uses["rar4-pack 2"], UsesOfRar4Pack());
+  ASSIGN_OR_RETURN(uses["rar4-pack 3"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["h264-pack 3"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 2"], UsesOfH264DeepPack());
@@ -1348,8 +1347,8 @@ constexpr Pin kPins[] = {
     {"program-stream 2",
      "378a17ade4d0b792e7a826b968bbee91bea75a84753fcd027c3e78c0999fef8d",
      "54aab9a477833fd8f8ce7c02485605e24ecac2fda565c7dad5fbac0000701834"},
-    {"rar4-pack 2",
-     "646d29c152fa0c4a41d10cd23fa2faf9453c07891b693ce6c36a9121079f5695",
+    {"rar4-pack 3",
+     "6783aed78d857e958ec181ddf2c4f7e46f2512c4ef6702603c275df287cdcd2b",
      "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
     {"sensor-picture 2",
      "9129ce37710b2e29a37cc33406dbcaf5b4a7b885232e02fe93c5085aac5d5cd7",

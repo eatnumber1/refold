@@ -7841,3 +7841,57 @@ counted_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "read_time",
+    srcs = ["read_time.cc"],
+    hdrs = ["read_time.h"],
+    deps = [
+        ":chunk_table",
+        "//refold/core:bytes",
+        "//refold/core:hash_tree",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+counted_test(
+    name = "read_time_test",
+    # As read_work_test.
+    size = "large",
+    srcs = ["read_time_test.cc"],
+    shard_count = 40,
+    deps = [
+        ":archive_functions",
+        ":file_bytes",
+        ":read_time",
+        ":store",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:hash_tree",
+        "//refold/core:pieces",
+        "//refold/core:recipe",
+        "//refold/core/testonly:answers",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:cost_forms",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:own",
+        "//refold/testonly:read_cost",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)

@@ -38,7 +38,7 @@ struct ReadCost {
 // Of a new reader that reads one byte, at `place` times the size of the object.
 absl::StatusOr<ReadCost> MeasureRead(const Function &function,
                                      std::string_view parameters, Inputs inputs,
-                                     double place);
+                                     double place, size_t bytes = 1);
 
 // Of an object that is `times` the same thing, one after another. The places
 // are the same ones in the first, the last and some others of these, so that

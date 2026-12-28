@@ -44,13 +44,13 @@ archive_override(
     urls = ["https://github.com/eatnumber1/bedrock/archive/3f5d3fb24d90533fd0064ebddcaec1ee6c949c16.tar.gz"],
 )
 
-# The rules in AGENTS.md (docs/rules/README.md). BUILD.bazel has the commit too.
+# The rules in AGENTS.md (docs/rules/README.md).
 bazel_dep(name = "groundrules", version = "0.1.0")
 archive_override(
     module_name = "groundrules",
-    sha256 = "7879a5338d370066beb0ef624760f5b412bb3c8e8478981a0561cf325e85880c",
-    strip_prefix = "groundrules-740c7b9aaf15a14e7a5f2dfde89456fe7b9a57ef",
-    urls = ["https://github.com/eatnumber1/groundrules/archive/740c7b9aaf15a14e7a5f2dfde89456fe7b9a57ef.tar.gz"],
+    sha256 = "af94870024a2e29c36e49734209315c18e6977db87b45c17983ba9c3c3edbd50",
+    strip_prefix = "groundrules-fd37e6952e8f0a872f19f0b6e1f995a9b1c45c6c",
+    urls = ["https://github.com/eatnumber1/groundrules/archive/fd37e6952e8f0a872f19f0b6e1f995a9b1c45c6c.tar.gz"],
 )
 
 # The pinned clang and libc++ that bedrock is built with.

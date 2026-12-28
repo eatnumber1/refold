@@ -39,9 +39,19 @@ single_version_override(
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "6f9b0ef456a35a50bc59e5b4545a125fe5911abef221e4ae55990bbf373a9643",
-    strip_prefix = "bedrock-7ad5a877175d12d2f0bc3fc6ebf2bc79cbe7dda3",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/7ad5a877175d12d2f0bc3fc6ebf2bc79cbe7dda3.tar.gz"],
+    sha256 = "930e9e7df3209e3c9d15f397e96fcc423310426da57048b7e57499d3e86d86ce",
+    strip_prefix = "bedrock-c8f5e474f5a505fb9adec6f5da46207d6e8e7a1a",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/c8f5e474f5a505fb9adec6f5da46207d6e8e7a1a.tar.gz"],
+)
+
+# ringwork: coroutines, and the threads and the io_uring behind them. It is built
+# with the bedrock above.
+bazel_dep(name = "ringwork")
+archive_override(
+    module_name = "ringwork",
+    sha256 = "b8cbbb7e5b2daddb7927806d547fcf96d4b52e68339bf674ce3ba0b53e0e7a36",
+    strip_prefix = "ringwork-f2398c472aca1c5e5b2004a2b152a53e448b73b2",
+    urls = ["https://github.com/eatnumber1/ringwork/archive/f2398c472aca1c5e5b2004a2b152a53e448b73b2.tar.gz"],
 )
 
 # The pinned clang and libc++ that bedrock is built with.

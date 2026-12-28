@@ -752,6 +752,8 @@ license, add it to this repository, as `third_party/rules_kotlin/LICENSE`.
 do the shared rules in `AGENTS.md` and their checks. To move it, change the commit in the `archive_override` (its `urls` and
 `strip_prefix`) and the `sha256`, then run
 `bazel mod deps --lockfile_mode=update`.
+[ringwork](https://github.com/eatnumber1/ringwork) is pinned below it, and moves
+the same way.
 
 ## Tests
 

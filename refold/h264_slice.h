@@ -51,6 +51,14 @@ struct H264Macroblock {
   }
 };
 
+// The place of each 4x4 block in the order of coding, and the other way.
+inline constexpr std::array<uint8_t, 16> kH264Columns = {
+    0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3};
+inline constexpr std::array<uint8_t, 16> kH264Rows = {0, 0, 1, 1, 0, 0, 1, 1,
+                                                      2, 2, 3, 3, 2, 2, 3, 3};
+inline constexpr std::array<uint8_t, 16> kH264Blocks = {
+    0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15};
+
 // Where an element stands, for a side that foresees it.
 struct H264Place {
   // The number of the macroblock in the picture.
@@ -73,9 +81,11 @@ struct H264Place {
   uint32_t rows = 4;
 };
 
-// Whether H264Walk knows this kind of slice. It does not know CAVLC,
-// fields, or 4:4:4.
-bool CanWalkH264Slice(const H264ParameterSets::Slice &slice);
+// Whether H264Walk knows this kind of slice. It does not know fields or 4:4:4.
+inline bool CanWalkH264Slice(const H264ParameterSets::Slice &slice) {
+  return slice.sequence.chroma != 3 && !slice.header.is_field &&
+         !slice.sequence.has_field_pairs;
+}
 
 // Whether a side has the method Levels() of H264Syntax. Others have instead
 // Coefficients(), which gives or gets all of a block in scanning order, also
@@ -97,6 +107,8 @@ class H264Walk {
   // if it has no more. It may give any: `out` gets none that a stream may not
   // have.
   bool Run();
+  // How many macroblocks it went over.
+  size_t macroblocks() const { return macroblocks_.size(); }
 
  private:
   // How a macroblock or a quarter of one is divided for motion.
@@ -108,6 +120,8 @@ class H264Walk {
     std::array<Shape, 4> quarters = {};
     // None is smaller than 8x8 or may turn out to be.
     bool are_large = true;
+    // All refer to the first picture, and none says so.
+    bool only_first = false;
   };
 
   template <class Value, class Element>
@@ -357,6 +371,11 @@ auto H264Walk<In, Out>::ReadParts() -> Parts {
     parts.shape = Shape::kQuarters;
   }
   if (parts.shape != Shape::kQuarters) return parts;
+  if (!is_b && !slice_.parameters.has_cabac) {
+    parts.only_first = Pass<bool>([&](auto &side, bool value) {
+      return side.OnlyFirst(place_, value);
+    });
+  }
   for (uint32_t i = 0; i < 4; ++i) {
     place_.block = i;
     uint8_t quarter =
@@ -407,7 +426,7 @@ void H264Walk<In, Out>::Motion(const Parts &parts) {
       references[i] = uses(part_of(i), list) ? int8_t{0} : int8_t{-1};
     }
     uint32_t pictures = slice_.header.references[list];
-    if (pictures <= 1) continue;
+    if (pictures <= 1 || parts.only_first) continue;
     for (size_t part = 0; part < count; ++part) {
       if (!uses(part, list)) continue;
       size_t quarter = first(part);
@@ -552,8 +571,9 @@ bool H264Walk<In, Out>::Coefficients(H264Block kind, uint32_t near) {
     }
     end = levels.spots[i];
   }
-  // An 8x8 block has no way to say that it has none.
-  if (kind == H264Block::kLuma8x8 && levels.count == 0) {
+  // CABAC has no way to say that an 8x8 block has none.
+  if (kind == H264Block::kLuma8x8 && levels.count == 0 &&
+      slice_.parameters.has_cabac) {
     is_valid_ = false;
     return false;
   }
@@ -595,8 +615,9 @@ void H264Walk<In, Out>::Residual() {
     uint32_t row = i / 8 * 2 + i / 2 % 2;
     if (now_->has_8x8) {
       if (i % 4 != 0) continue;
-      Coefficients(H264Block::kLuma8x8, 0);
-      now_->has_ac[0] |= static_cast<uint16_t>(0x33U << (row * 4 + column));
+      if (Coefficients(H264Block::kLuma8x8, 0)) {
+        now_->has_ac[0] |= static_cast<uint16_t>(0x33U << (row * 4 + column));
+      }
       continue;
     }
     uint32_t near = NearBlocks(0, column, row, 4, 4);
@@ -625,25 +646,6 @@ void H264Walk<In, Out>::Residual() {
     }
   }
 }
-
-// How many bytes of `payload`, which `slice` was read from, the slice is, if
-// those after its header come out again of its elements. Zeros may come after
-// them.
-std::optional<size_t> CheckH264Slice(const H264ParameterSets::Slice &slice,
-                                     std::span<const uint8_t> payload);
-
-struct H264SliceBeginning {
-  // False if no slice begins like this.
-  bool may_go_on = false;
-  // How many bytes it took to see.
-  size_t read = 0;
-};
-
-// Looks at the first bytes of a payload, which `slice` was read from. More have
-// to follow. Bytes that are no slice are mostly found out long before the end
-// that they seem to have.
-H264SliceBeginning LookAtH264Slice(const H264ParameterSets::Slice &slice,
-                                   std::span<const uint8_t> payload);
 
 }  // namespace refold
 

@@ -1224,8 +1224,7 @@ cc_binary(
         "//refold:h264_headers",
         "//refold:h264_nal",
         "//refold:h264_references",
-        "//refold:h264_slice",
-        "//refold:h264_syntax",
+        "//refold:h264_slice_data",
         "@absl//absl/status",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
@@ -1250,6 +1249,16 @@ H264_STREAMS = {
     "cavlc": (
         "420",
         ["--no-cabac"],
+    ),
+    "cavlc_mono": (
+        "mono",
+        [
+            "--output-csp",
+            "i400",
+            "--no-cabac",
+            "--crf",
+            "20",
+        ],
     ),
     "chroma_422": (
         "422",
@@ -1409,6 +1418,7 @@ H264_STREAMS = {
 # makes them in order to predict from them, by code of its own.
 H264_PICTURES = [
     "cautious",
+    "cavlc_mono",
     "chroma_422",
     "fake_interlaced",
     "fine",
@@ -1436,6 +1446,8 @@ H264_PICTURES = [
 # Those that no encoder makes, whose pictures FFmpeg makes.
 H264_RANDOM_STREAMS = [
     "random",
+    "random_cavlc",
+    "random_cavlc_deep",
     "random_corners",
     "random_deep",
     "random_forward",
@@ -1549,6 +1561,7 @@ cc_library(
         ":test_videos",
         "//refold:h264_headers",
         "//refold:h264_nal",
+        "//refold:h264_slice_data",
         "@googletest//:gtest",
     ],
 )

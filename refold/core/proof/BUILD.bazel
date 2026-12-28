@@ -1044,6 +1044,37 @@ core_proof(
 )
 
 core_proof(
+    name = "cavlc_step",
+    src = "//refold:h264_cavlc_step.h",
+    lib = "//refold:h264_cavlc_step",
+    parts = [
+        "longest_number",
+        "longest_level",
+    ],
+    plants = [
+        (
+            "a_number_of_the_wrong_length",
+            "number_zeros",
+            "std::bit_width(number + 1)",
+            "std::bit_width(number)",
+        ),
+        (
+            "long_levels_that_begin_too_early",
+            "level_zeros",
+            "order == 0 ? 30 :",
+            "order == 0 ? 15 :",
+        ),
+        (
+            "a_level_without_its_last_bit",
+            "level",
+            "<< bits | rest,",
+            "<< bits | (rest & ~1U),",
+        ),
+    ],
+    source = "cavlc_step_proof.cc",
+)
+
+core_proof(
     name = "h264_transform",
     src = "//refold:h264_transform_step.h",
     lib = "//refold:h264_transform_step",

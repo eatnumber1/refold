@@ -1198,14 +1198,15 @@ from front to back would not show that. A run of solid files is kept up to the
 first one that does not come back.
 
 **H.264 video** is stored in 3% to 5% less, as its slices' syntax elements
-under a better model than CABAC's (`refold/h264_fast_model.h`). Containers are
+under a better model than CABAC's (`refold/h264_fast_model.h`); those that
+CAVLC wrote, the older way of the two, in 12% to 13% less. Containers are
 not parsed: refold looks through the whole file for units with a length before
 them that are slices of one of the file's decoder configurations, or for start
 codes. So MP4, Matroska, FLV and a damaged file of any of them are one case.
 The file is then made from two objects: the **rest**, which is all that is not
 a slice, mostly sound, stored as it is; and the **record**, with the slices and
 where they go. Only a slice that comes out again of its elements is taken.
-CAVLC, fields and 4:4:4 are not known yet and stay in the rest. The record is
+Fields and 4:4:4 are not known yet and stay in the rest. The record is
 cut into chunks of about 500 kB of the file, each starting its model anew, and
 a read makes only the chunks that it touches. Each slice says which parameter
 sets it needs, so a chunk needs no other. Longer ones save more: 1 MB takes
@@ -1987,7 +1988,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    What H.264's arithmetic decoder reads, refold's encoder writes again bit for
    bit (`cabac_step_proof.cc`, `cabac_ahead_proof.cc` and
    `cabac_byte_proof.cc`), and the bytes that keep a payload from looking like
-   the start of a unit are taken out and put back (`nal_proof.cc`).
+   the start of a unit are taken out and put back (`nal_proof.cc`). So are the
+   codes of CAVLC (`cavlc_step_proof.cc`); the compiler proves those that are in
+   tables (`refold/h264_cavlc.h`).
    The bits that the quick level of `jpeg-pack` makes of a number give that
    number again (`jpeg_quick_number_proof.cc`). So do those that a progressive
    JPEG sends (`jpeg_part_step_proof.cc`), and where a run of its empty blocks

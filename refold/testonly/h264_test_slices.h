@@ -13,9 +13,13 @@ namespace refold {
 
 struct H264TestSlice {
   H264ParameterSets::Slice slice;
-  // What comes after the header.
+  // From the first byte on that has some of the data: `slice.header.data_bit`
+  // says where in it.
   std::vector<uint8_t> data;
 };
+
+// The bits of the header that `slice.data` begins with, to go on after them.
+std::vector<uint8_t> H264BeginningOf(const H264TestSlice &slice);
 
 // Those of a stream with start codes. A slice whose header cannot be read is a
 // failure of the test.

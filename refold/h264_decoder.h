@@ -108,6 +108,7 @@ class H264Decoder {
   void Samples(std::span<const uint8_t> samples);
   bool Transform8x8(const H264Place &, uint32_t, bool value) { return value; }
   uint8_t Type(const H264Place &place, uint32_t near, uint8_t value);
+  bool OnlyFirst(const H264Place &, bool value) { return value; }
   uint8_t QuarterType(const H264Place &place, uint8_t value);
   uint32_t Reference(const H264Place &, uint32_t, uint32_t value) {
     return value;

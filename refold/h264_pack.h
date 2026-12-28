@@ -20,7 +20,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/core/pieces.h"
 #include "refold/h264_headers.h"
-#include "refold/h264_slice.h"
+#include "refold/h264_slice_data.h"
 #include "refold/slice_chunks.h"
 
 namespace refold {
@@ -100,7 +100,7 @@ class H264ChunkCoder;
 //
 // To read a slice, to make sure that it comes back, and to store it are one
 // walk. If that shows that it is none, the chunk's slices are written anew
-// without it, and the rest of the chunk's are written with CABAC and compared
+// without it, and the rest of the chunk's are written as slices and compared
 // before they are stored. For kDeep that is done from the start, as to write a
 // chunk anew takes it long.
 class H264PackWriter {

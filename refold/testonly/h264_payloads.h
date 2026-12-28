@@ -24,6 +24,8 @@ class H264PayloadBits {
   size_t size() const { return size_; }
   // With ones up to the next byte (cabac_alignment_one_bit).
   std::vector<uint8_t> Aligned() const;
+  // With zeros up to the next byte.
+  const std::vector<uint8_t> &bytes() const { return bytes_; }
   // With the stop bit.
   std::vector<uint8_t> Payload() const;
 
@@ -51,6 +53,10 @@ struct H264SlicePlace {
 // The header of a slice of the sets with number 0, up to its data.
 H264PayloadBits SliceHeader(const H264ParameterSets::Slice &slice,
                             const H264SlicePlace &place);
+// The same as the bytes that WriteH264Slice() goes on after. Sets
+// `slice.header.data_bit`.
+std::vector<uint8_t> BeginSlice(H264ParameterSets::Slice &slice,
+                                const H264SlicePlace &place);
 
 }  // namespace refold
 

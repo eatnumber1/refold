@@ -20,6 +20,7 @@
 #include "refold/h264_headers.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
+#include "refold/h264_slice_data.h"
 #include "refold/h264_syntax.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"

@@ -3,7 +3,7 @@
 # shrink-only: bar-count
 DESIGN.md | written before the check came | ascii_only | 2
 DESIGN.md | wrapped before the check came | long_lines | 118
-README.md | wrapped before the check came | long_lines | 95
+README.md | wrapped before the check came | long_lines | 94
 refold/BUILD.bazel | wrapped before the check came | long_lines | 1
 refold/archive_7z.cc | sized before the check came | fixed_arrays | 2
 refold/archive_functions.cc | sized before the check came | fixed_arrays | 1

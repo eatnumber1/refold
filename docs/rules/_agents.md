@@ -31,9 +31,9 @@ it has, these stand in place of the dcfs rules that need them:
   below, an agent puts the label `submit` on it, and Mergify's merge queue
   submits it ([README.md](/README.md#submitting-a-change)). Only russ may
   approve a merge that passes the queue by. When a pull request changes what the
-  check runs (`.github`, `.mergify.yml`, `.bazelrc`, `tools/bazel`,
-  `weakens.conf` or a `manual` tag), its review looks for what the check would
-  now let through.
+  check runs (`buildbuddy.yaml`, `.github`, `.mergify.yml`, `.bazelrc`,
+  `tools/bazel`, `weakens.conf` or a `manual` tag), its review looks for what
+  the check would now let through.
 - Tests before landing: The queue submits a pull request only if its check
   `//:presubmit` passes on top of `master`: it runs every test, and
   [the Weakens check](/README.md#the-weakens-check) on each commit. A test that

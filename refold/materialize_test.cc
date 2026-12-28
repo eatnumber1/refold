@@ -7,10 +7,12 @@
 #include <linux/fiemap.h>
 #include <linux/fs.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -45,6 +47,30 @@
 #include "refold/functions.h"
 #include "refold/ingest.h"
 #include "refold/store.h"
+
+namespace refold {
+namespace {
+
+// Of the calls of utimensat, the one that does not set the times that it was
+// given, and fails. 1 is the next one, and 0 is none.
+int bad_utimensat = 0;
+
+}  // namespace
+}  // namespace refold
+
+// In place of that of the C library, for the whole program.
+extern "C" int utimensat(int directory, const char *path,
+                         const struct timespec times[2], int flags) noexcept {
+  bool is_bad = refold::bad_utimensat == 1;
+  if (refold::bad_utimensat > 0) --refold::bad_utimensat;
+  const std::array kOther = {timespec{.tv_sec = 1, .tv_nsec = 0},
+                             timespec{.tv_sec = 1, .tv_nsec = 0}};
+  auto result = static_cast<int>(::syscall(
+      SYS_utimensat, directory, path, is_bad ? kOther.data() : times, flags));
+  if (!is_bad) return result;
+  errno = EIO;
+  return -1;
+}
 
 namespace refold {
 namespace {
@@ -556,6 +582,23 @@ TEST_F(MaterializeTest, SaysWhatIsNotAsItWas) {
   ASSERT_OK_AND_ASSIGN(ObjectId manifest, Ingest());
   ASSERT_OK_AND_ASSIGN(MaterializedTree made, Materialize(manifest));
   EXPECT_THAT(made.differences, ElementsAre(Is("./file", "number of links")));
+}
+
+// The comparison reads where a link leads, so its times are set once more after
+// it. There is no proof, as crux-llvm does not follow system calls.
+TEST_F(MaterializeTest, SaysThatALinkDidNotGetItsTimesBack) {
+  Inode link = FileWith("");
+  link.mode = S_IFLNK | 0777;
+  link.content.reset();
+  link.target = "there";
+  link.size = link.target.size();
+  // The link, the directory, and the link again.
+  bad_utimensat = 3;
+  ASSERT_OK_AND_ASSIGN(MaterializedTree made, MaterializeOne(link));
+  EXPECT_EQ(bad_utimensat, 0);
+  EXPECT_THAT(made.differences,
+              ElementsAre(Is("./file", "time of the last modification"),
+                          Is("./file", "time of the last access")));
 }
 
 TEST_F(MaterializeTest, ADamagedObjectCostsItsFilesAlone) {

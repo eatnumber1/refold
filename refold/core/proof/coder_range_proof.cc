@@ -74,6 +74,8 @@ void ProveEnd() {
   CoderRange range = AnyRange();
   Assume(!range.HasByte());
   Check(Invariant(range, uint32_t{range.LastByte()} << 24), "end");
+  // Or, if bytes follow that are not zeros, the four of the lowest number.
+  Check(Invariant(range, range.low), "end-before-others");
   Reached();
 }
 

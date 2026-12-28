@@ -299,8 +299,8 @@ core_proof(
         (
             "a_number_of_both",
             "bit",
-            "low = split + 1;",
-            "low = split;",
+            "((split + 1) & ~if_one)",
+            "(split & ~if_one)",
         ),
         (
             "a_byte_that_differs",
@@ -357,6 +357,63 @@ core_proof(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
     ],
+)
+
+core_proof(
+    name = "fast_step_count",
+    src = "//refold:fast_step.h",
+    lib = "//refold:fast_step",
+    plants = [
+        (
+            "a_count_that_runs_over",
+            "count",
+            "std::min(count() + 1, kMostCount)",
+            "(count() + 1)",
+        ),
+    ],
+    source = "fast_step_count_proof.cc",
+)
+
+core_proof(
+    name = "fast_step_one",
+    src = "//refold:fast_step.h",
+    lib = "//refold:fast_step",
+    plants = [
+        (
+            "a_chance_past_its_bit",
+            "how-far",
+            "left -= (left >> 6) * rate >> 10;",
+            "left -= 1 + ((left >> 6) * rate >> 10);",
+        ),
+        (
+            "a_step_half_as_far",
+            "how-far",
+            "* rate >> 10",
+            "* rate >> 11",
+        ),
+    ],
+    source = "fast_step_one_proof.cc",
+)
+
+core_proof(
+    name = "fast_step_zero",
+    src = "//refold:fast_step.h",
+    lib = "//refold:fast_step",
+    plants = [
+        (
+            "a_chance_past_its_bit",
+            "how-far",
+            "left -= (left >> 6) * rate >> 10;",
+            "left -= 1 + ((left >> 6) * rate >> 10);",
+        ),
+        (
+            "a_step_half_as_far",
+            "how-far",
+            "* rate >> 10",
+            "* rate >> 11",
+        ),
+    ],
+    source = "fast_step_zero_proof.cc",
 )
 
 core_proof(
@@ -651,6 +708,37 @@ core_proof(
         ),
     ],
     source = "number_proof.cc",
+)
+
+core_proof(
+    name = "plain_bits",
+    src = "//refold:fast_step.h",
+    lib = "//refold:fast_step",
+    parts = [
+        "two_bytes",
+        "no_byte",
+    ],
+    plants = [
+        (
+            "a_bit_too_many",
+            "value",
+            "bits_ >> count_ & ((1U << count) - 1)",
+            "bits_ >> count_ & ((2U << count) - 1)",
+        ),
+        (
+            "a_byte_too_late",
+            "written",
+            "return count_ >= 8;",
+            "return count_ >= 9;",
+        ),
+        (
+            "bits_in_the_other_order",
+            "value",
+            "bits_ = bits_ << count | value;",
+            "bits_ = value << count_ | bits_;",
+        ),
+    ],
+    source = "plain_bits_proof.cc",
 )
 
 core_proof(

@@ -1850,6 +1850,12 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    So do the numbers that a progressive JPEG sends bit by bit
    (`jpeg_part_step_proof.cc`), and where a run of its empty blocks ends is
    found as its library counts it (`jpeg_run_ends_proof.cc`, for 3 blocks).
+   Of the coder for data that has to be read fast (`fast_coder.h`), the range
+   is the same one as above, and what one context learns
+   (`fast_step_count_proof.cc`, `fast_step_one_proof.cc` and
+   `fast_step_zero_proof.cc`) and the bits that it stores as they are
+   (`plain_bits_proof.cc`) are proven. The arithmetic of three contexts is in
+   vectors, which crux-llvm cannot follow, so a test tries every value.
    The model that stores the elements of a slice in less (`h264_model.cc`) is
    not proven to undo itself, as it learns from all that came before and has
    megabytes of memory. What speaks for it is how it is built: the same lines

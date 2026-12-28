@@ -106,6 +106,26 @@ TEST_F(Rar4ReaderTest, CannotGoOnAfterAReadThatFails) {
   EXPECT_FALSE(reader.can_go_on());
 }
 
+// A read of a member can still give what was unpacked before a volume failed.
+// There is no proof, as crux-llvm does not follow a whole decoder.
+TEST_F(Rar4ReaderTest, SaysWhyItCannotPassOverAMemberToItsEnd) {
+  ASSERT_THAT(Open(SolidRar()), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor directory,
+      bedrock::syscalls::open(::testing::TempDir(), O_RDONLY | O_CLOEXEC));
+  // The last byte of the first member is in a volume that cannot be read.
+  std::vector<RarMember::Part> &parts = archive_.members[0].parts;
+  ASSERT_EQ(parts.size(), 1);
+  --parts[0].size;
+  parts.push_back({.volume = 1, .offset = 0, .size = 1});
+  std::vector<const bedrock::FileDescriptor *> volumes = {&*file_, &directory};
+  reader_.emplace(volumes, archive_, stop_);
+  ASSERT_THAT(reader_->Next(), IsOk());
+  EXPECT_THAT(reader_->Next().status().message(),
+              ::testing::HasSubstr("directory"));
+  EXPECT_FALSE(reader_->can_go_on());
+}
+
 TEST_F(Rar4ReaderTest, GoesOnBehindAMemberWithoutItsBeginning) {
   // rar does not write one.
   FakeRar rar = {.format = 4,

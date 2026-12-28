@@ -236,7 +236,12 @@ std::vector<std::optional<size_t>> FindOtherForms(
     for (std::string_view extension : kAudioExtensions) {
       absl::StatusOr<std::optional<size_t>> place =
           FindDiscFile(absl::StrCat(stem, extension), names);
-      if (!place.ok()) break;
+      if (!place.ok()) {
+        // It could be one of several, so it is none of them, and the file of
+        // the sheet is missing.
+        bedrock::LogIfFailed(place, "A track of a disc has no file");
+        break;
+      }
       if (!place->has_value() || absl::c_linear_search(found, *place)) continue;
       forms[i] = *place;
       if (taken.try_emplace(**place, file.name).first->second != file.name) {

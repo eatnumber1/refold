@@ -84,6 +84,10 @@ struct Message {
   uint64_t size = 0;
 };
 
+absl::Status NoSense() {
+  return absl::UnavailableError("the other process does not make sense");
+}
+
 // One end of the connection between the two processes.
 class Channel {
  public:
@@ -124,7 +128,8 @@ class Channel {
   }
   // Whoever sends or receives here fails, in this process and in the other one.
   void Close() const {
-    bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
+    bedrock::LogIfFailed(bedrock::syscalls::shutdown(socket_, SHUT_RDWR),
+                         "A read that nobody waits for goes on");
   }
   absl::Status ReceiveAll(std::span<std::byte> out) const {
     while (!out.empty()) {
@@ -138,7 +143,7 @@ class Channel {
   // The error that `message` begins, in `error`. Fails if there is none.
   absl::Status ReceiveError(const Message &message, absl::Status &error) const {
     if (message.kind != Kind::kError || message.size > kMostText) {
-      return absl::UnavailableError("the other process does not make sense");
+      return NoSense();
     }
     std::string text(static_cast<size_t>(message.size), '\0');
     RETURN_IF_ERROR(ReceiveAll(std::as_writable_bytes(std::span(text))));
@@ -522,17 +527,18 @@ class IsolatedBytes : public Bytes {
                     std::span<uint8_t> out) const {
     while (!out.empty()) {
       std::span<uint8_t> part = out.first(std::min(out.size(), kMostBytes));
-      if (!worker.channel()
-               .Send(
-                   {.kind = Kind::kRead, .offset = offset, .size = part.size()})
-               .ok()) {
-        return Broken(worker);
+      if (absl::Status sent = worker.channel().Send(
+              {.kind = Kind::kRead, .offset = offset, .size = part.size()});
+          !sent.ok()) {
+        return Broken(worker, sent);
       }
       ASSIGN_OR_RETURN(Message answer, Answer(worker));
       if (answer.kind != Kind::kBytes) return Failure(worker, answer);
-      if (answer.size != part.size() ||
-          !worker.channel().ReceiveAll(std::as_writable_bytes(part)).ok()) {
-        return Broken(worker);
+      if (answer.size != part.size()) return Broken(worker, NoSense());
+      if (absl::Status received =
+              worker.channel().ReceiveAll(std::as_writable_bytes(part));
+          !received.ok()) {
+        return Broken(worker, received);
       }
       offset += part.size();
       out = out.subspan(part.size());
@@ -542,20 +548,22 @@ class IsolatedBytes : public Bytes {
 
   absl::Status FindParts(Worker &worker, uint64_t offset, size_t most,
                          std::vector<uint64_t> &parts) const {
-    if (!worker.channel()
-             .Send({.kind = Kind::kFindParts, .offset = offset, .size = most})
-             .ok()) {
-      return Broken(worker);
+    if (absl::Status sent = worker.channel().Send(
+            {.kind = Kind::kFindParts, .offset = offset, .size = most});
+        !sent.ok()) {
+      return Broken(worker, sent);
     }
     ASSIGN_OR_RETURN(Message answer, Answer(worker));
     if (answer.kind != Kind::kParts) return Failure(worker, answer);
     // Where the last one ends, too.
-    if (answer.size < 2 || answer.size - 1 > most) return Broken(worker);
+    if (answer.size < 2 || answer.size - 1 > most) {
+      return Broken(worker, NoSense());
+    }
     parts.resize(static_cast<size_t>(answer.size));
-    if (!worker.channel()
-             .ReceiveAll(std::as_writable_bytes(std::span(parts)))
-             .ok()) {
-      return Broken(worker);
+    if (absl::Status received = worker.channel().ReceiveAll(
+            std::as_writable_bytes(std::span(parts)));
+        !received.ok()) {
+      return Broken(worker, received);
     }
     return absl::OkStatus();
   }
@@ -566,34 +574,36 @@ class IsolatedBytes : public Bytes {
     std::vector<uint8_t> buffer;
     while (true) {
       absl::StatusOr<Message> message = channel.Receive();
-      if (!message.ok()) return Broken(worker);
+      if (!message.ok()) return Broken(worker, message.status());
       if (message->kind != Kind::kReadInput) return *message;
       if (message->number >= inputs_.size() || message->size > kMostBytes) {
-        return Broken(worker);
+        return Broken(worker, NoSense());
       }
       buffer.resize(static_cast<size_t>(message->size));
       absl::Status status =
           inputs_[message->number]->ReadAt(message->offset, buffer);
       status =
           status.ok() ? channel.SendBytes(buffer) : channel.SendError(status);
-      if (!status.ok()) return Broken(worker);
+      if (!status.ok()) return Broken(worker, status);
     }
   }
   absl::Status Failure(Worker &worker, const Message &message) const {
     absl::Status error;
-    if (!worker.channel().ReceiveError(message, error).ok()) {
-      return Broken(worker);
+    if (absl::Status received = worker.channel().ReceiveError(message, error);
+        !received.ok()) {
+      return Broken(worker, received);
     }
     return error;
   }
-  // Ends one that crashed or makes no sense.
-  absl::Status Broken(Worker &worker) const {
+  // Ends one that crashed or makes no sense, for the reason `why`.
+  absl::Status Broken(Worker &worker, const absl::Status &why) const {
     int status = worker.End();
     return absl::InternalError(absl::StrCat(
         "The process that ran ", function_.name(),
         WIFSIGNALED(status) && WTERMSIG(status) != SIGKILL
             ? absl::StrCat(" crashed with signal ", WTERMSIG(status))
-            : " ended or gave no sensible answer"));
+            : " ended or gave no sensible answer",
+        ": ", why.ToString()));
   }
 
   const Function &function_;
@@ -647,8 +657,11 @@ std::vector<std::shared_ptr<const Function>> Isolated(
   // The other processes have the functions as they are now.
   auto waiting = std::make_shared<Waiting>(
       most_waiting, Starter::Start([&](FileDescriptor socket) {
-        // An error is that the first process has gone, or wants no more.
-        Serve(Channel(std::move(socket)), functions).IgnoreError();
+        // An error is that the first process has gone, or wants no more. So
+        // nobody is there to be told why.
+        if (!Serve(Channel(std::move(socket)), functions).ok()) {
+          bedrock::syscalls::_exit(1);
+        }
       }));
   auto makers = std::make_shared<PartThreads>(threads);
   std::vector<std::shared_ptr<const Function>> isolated;

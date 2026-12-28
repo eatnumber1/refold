@@ -469,12 +469,12 @@ absl::StatusOr<Rar3PackWriter::Added> Rar3PackWriter::Add(
       return true;
     };
     Run run(limits_, contents_, contents_size_);
-    absl::Status status;
-    for (const Rar3PackedFile &file : files) {
-      status = run.Add(file, take);
-      if (!status.ok()) break;
-    }
-    if (status.ok()) status = run.Finish();
+    absl::Status status = [&]() -> absl::Status {
+      for (const Rar3PackedFile &file : files) {
+        RETURN_IF_ERROR(run.Add(file, take));
+      }
+      return run.Finish();
+    }();
     if (!status.ok()) {
       if (!absl::IsDataLoss(status) && !absl::IsUnimplemented(status) &&
           !absl::IsResourceExhausted(status)) {

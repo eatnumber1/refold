@@ -4,6 +4,7 @@
 #define REFOLD_COMPARE_TREES_H_
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/strings/str_format.h"
@@ -22,6 +23,11 @@ struct Difference {
     absl::Format(&sink, "%s: %s", one.path, one.what);
   }
 };
+
+// The `what` of a file's times.
+inline constexpr std::string_view kModifiedDiffers =
+    "time of the last modification";
+inline constexpr std::string_view kAccessedDiffers = "time of the last access";
 
 // Every difference between two trees that a file system can be told to avoid,
 // in the order of the original's directories. A file with several names is

@@ -69,6 +69,11 @@ absl::StatusOr<uint64_t> WriteGeneralPack(const Bytes &bytes,
                                           const GeneralPackOptions &options,
                                           const bedrock::FileDescriptor &out);
 
+// About how much of what it unpacked the function below keeps, of all objects
+// together: several chunks of the usual size, as a file may be made from some
+// objects in turn, and each chunk takes hours to make.
+inline constexpr uint64_t kMostGeneralKept = uint64_t{1} << 30;
+
 // "general-deep-pack": what its one input, such a file, was written from. It
 // has no parameters.
 std::shared_ptr<const Function> GeneralDeepPackFunction();

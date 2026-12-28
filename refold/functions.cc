@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/functions.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "refold/adpcm_pack.h"
 #include "refold/archive_functions.h"
@@ -33,7 +36,20 @@ namespace refold {
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
   constexpr size_t kMostWaiting = 32;
-  Functions functions = Isolated(DecodingFunctions(scratch), kMostWaiting);
+  // What a process of this one keeps is large, and took long to make. So many
+  // small objects may wait, and few large ones.
+  Functions large = DecodingFunctions(scratch);
+  std::string_view name = GeneralDeepPackFunction()->name();
+  auto others = std::ranges::stable_partition(
+      large, [&](const auto &function) { return function->name() == name; });
+  Functions small(others.begin(), others.end());
+  large.erase(others.begin(), others.end());
+  Functions functions = Isolated(small, {.processes = kMostWaiting});
+  for (auto &function : Isolated(large, {.processes = kMostWaiting,
+                                         .bytes = 4 * kMostGeneralKept,
+                                         .bytes_of_each = kMostGeneralKept})) {
+    functions.push_back(std::move(function));
+  }
   for (const auto &function : OrderingFunctions()) {
     functions.push_back(function);
   }

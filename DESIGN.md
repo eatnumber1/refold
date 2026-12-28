@@ -1847,6 +1847,11 @@ no bytes. This holds for a library of any size and for faults that nobody
 thought of, which a bounded proof of the library would not; such a proof is
 still what shows that every sound input converts.
 
+The process stays for the next read of the object, with what it unpacked. Up to 32
+may wait. Of `general-deep-pack` each may keep 1 GiB, so those that wait keep no
+more than 4 GiB together. A read then starts one again whose process had to go, which
+is slow for the deep archive, but never wrong.
+
 What decides about deleting has to be sound itself. `gc` is a run of its own
 that never calls a borrowed codec in its own process, and it reads the
 stored bytes from the disk again and makes every object again before anything

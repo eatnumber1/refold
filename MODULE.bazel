@@ -39,9 +39,9 @@ single_version_override(
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "8d78f68bf45fe6e3595cdb41ae2a6553e23932642fab45ee5873a5fe3ebdc9fb",
-    strip_prefix = "bedrock-37c3266eb628b0fedcc7f7bc0f0d329cd7bf781e",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/37c3266eb628b0fedcc7f7bc0f0d329cd7bf781e.tar.gz"],
+    sha256 = "0c555ac99ad3ea3b76412e2cd6b1b4e43fbada17bc0d766c5300f3cea8b8441f",
+    strip_prefix = "bedrock-b3149db5fb155fa576598c5d016356e94a0f146e",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/b3149db5fb155fa576598c5d016356e94a0f146e.tar.gz"],
 )
 
 # The rules in AGENTS.md (docs/rules/README.md). BUILD.bazel has the commit too.

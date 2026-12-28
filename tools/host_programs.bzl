@@ -12,19 +12,11 @@ HostPrograms = provider(
     "What of a target uses a program of the host.",
     fields = {
         "found": "a list of sentences, empty if nothing does",
-        "elsewhere": "a depset of structs with a `label` and its `found`: what " +
-                     "the target depends on in other repositories",
+        "elsewhere": "a depset of structs with a `label`, its `found` and " +
+                     "whether it `repacks` a Debian package: what the target " +
+                     "depends on in other repositories",
     },
 )
-
-# What may use the host's shell until it is changed there: the kernels that
-# bedrock's guests boot. The kernel's own makefiles run it. All but 6.18 are for
-# manual tests.
-_KNOWN = [
-    Label("@bedrock//third_party/linux:qemu_%s_%s" % (release, step))
-    for release in ("6_12", "6_18", "latest")
-    for step in ("build", "config", "fragment", "provides")
-]
 
 # What files are called that a program of the host would have to run. A script
 # with another name is not seen: a rule can't read a file.
@@ -82,34 +74,52 @@ def _found(target, ctx):
             ))
     return found
 
+def _repacks(target, ctx):
+    """Whether it is the genrule of rules_distroless that repacks a package."""
+    return (ctx.rule.kind == "genrule" and
+            [file.basename for file in target.files.to_list()] ==
+            ["content.tar.gz"])
+
 def _dependencies(ctx):
-    targets = []
+    """The `elsewhere` of each target that this one depends on."""
+    below = []
     for name in dir(ctx.rule.attr):
-        # refold/testonly/pc/packages.bzl: it takes what the genrules of the
-        # packages read, not what they make, so they never run.
-        if ctx.rule.kind == "debian_tar" and name == "packages":
+        # It is the test that this check finds what `target` uses.
+        if ctx.rule.kind == "found_test" and name == "target":
             continue
         value = getattr(ctx.rule.attr, name)
         if type(value) == "dict":
             value = value.keys() + value.values()
         for each in value if type(value) == "list" else [value]:
             if type(each) == "Target" and HostPrograms in each:
-                targets.append(each)
-    return targets
+                elsewhere = each[HostPrograms].elsewhere
+
+                # bedrock's third_party/debian/debian_packages.bzl: it takes
+                # what these genrules read, not what they make, so they never
+                # run. It takes any other tar as it is made.
+                if ctx.rule.kind == "debian_files" and name == "packages":
+                    elsewhere = depset([
+                        step
+                        for step in elsewhere.to_list()
+                        if not step.repacks
+                    ])
+                below.append(elsewhere)
+    return below
 
 def _host_programs_impl(target, ctx):
     found = _found(target, ctx)
     here = []
     if found and target.label.repo_name:
-        here = [struct(label = target.label, found = tuple(found))]
+        here = [struct(
+            found = tuple(found),
+            label = target.label,
+            repacks = _repacks(target, ctx),
+        )]
     return [HostPrograms(
         found = found,
         elsewhere = depset(
             here,
-            transitive = [
-                each[HostPrograms].elsewhere
-                for each in _dependencies(ctx)
-            ],
+            transitive = _dependencies(ctx),
         ),
     )]
 
@@ -129,10 +139,9 @@ def _no_host_programs_impl(target, _ctx):
               "(//tools:run_in_directory.bzl) or run_binary of bazel_skylib") %
              (target.label, "; ".join(found)))
     for each in target[HostPrograms].elsewhere.to_list():
-        if each.label not in _KNOWN:
-            fail(("%s depends on %s: %s; fix: change it in its repository or " +
-                  "do without it") %
-                 (target.label, each.label, "; ".join(each.found)))
+        fail(("%s depends on %s: %s; fix: change it in its repository or " +
+              "do without it") %
+             (target.label, each.label, "; ".join(each.found)))
     return []
 
 no_host_programs = aspect(

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
 load("@bedrock//third_party/debian:guest_rootfs.bzl", "guest_rootfs")
 load("//tools:run_in_directory.bzl", "run_in_directory")
-load(":packages.bzl", "debian_tar")
 load(":pc.bzl", "dos_run", "windows_run")
 
 package(
@@ -12,19 +12,14 @@ package(
 # The time of the packages' snapshot (MODULE.bazel).
 _EPOCH = 1791275242
 
-debian_tar(
-    name = "dos_packages",
-    packages = "@dos_packages//:packages",
-)
-
 guest_rootfs(
     name = "dos",
     epoch = _EPOCH,
-    packages = ":dos_packages",
+    packages = "@dos_packages//:packages",
     size = "1500M",
 )
 
-debian_tar(
+debian_files(
     name = "windows_64_bit_packages",
     packages = "@windows_packages//:packages",
 )

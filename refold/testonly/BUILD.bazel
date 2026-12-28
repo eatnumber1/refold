@@ -848,6 +848,7 @@ cc_library(
     hdrs = ["rar5_encoder.h"],
     deps = [
         ":rar_bit_writer",
+        "//refold:rar3_filter_steps",
         "//refold:rar3_filters",
         "//refold:rar5_decoder",
     ],
@@ -926,6 +927,7 @@ cc_library(
         ":test_archives",
         "@absl//absl/log:absl_check",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:subprocess",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",
@@ -1153,6 +1155,7 @@ cc_library(
         "//refold:rar_archive",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/log:absl_check",
+        "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",

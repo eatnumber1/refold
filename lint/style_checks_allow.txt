@@ -1856,7 +1856,6 @@ refold/h264_decoder.cc|H264Decoder::AddChroma|readability-math-missing-parenthes
 refold/h264_decoder.cc|H264Decoder::AddLuma|cppcoreguidelines-avoid-magic-numbers|7
 refold/h264_decoder.cc|H264Decoder::AddLuma|readability-math-missing-parentheses|2
 refold/h264_decoder.cc|H264Decoder::AreaOf|readability-math-missing-parentheses|3
-refold/h264_decoder.cc|H264Decoder::AroundBlock|bugprone-misplaced-widening-cast|1
 refold/h264_decoder.cc|H264Decoder::AroundBlock|cppcoreguidelines-avoid-magic-numbers|5
 refold/h264_decoder.cc|H264Decoder::AroundBlock|readability-avoid-nested-conditional-operator|1
 refold/h264_decoder.cc|H264Decoder::AroundBlock|readability-math-missing-parentheses|2
@@ -1876,8 +1875,6 @@ refold/h264_decoder.cc|H264Decoder::ForeseeSkipped|cppcoreguidelines-avoid-magic
 refold/h264_decoder.cc|H264Decoder::ForeseeSkipped|readability-avoid-return-with-void-value|1
 refold/h264_decoder.cc|H264Decoder::Foresee|cppcoreguidelines-avoid-magic-numbers|2
 refold/h264_decoder.cc|H264Decoder::Foresee|readability-function-cognitive-complexity|18
-refold/h264_decoder.cc|H264Decoder::IntraMode|bugprone-signed-char-misuse|1
-refold/h264_decoder.cc|H264Decoder::IntraMode|cert-str34-c|1
 refold/h264_decoder.cc|H264Decoder::IntraMode|cppcoreguidelines-avoid-magic-numbers|2
 refold/h264_decoder.cc|H264Decoder::IntraMode|readability-avoid-nested-conditional-operator|1
 refold/h264_decoder.cc|H264Decoder::IntraMode|readability-math-missing-parentheses|4
@@ -1893,13 +1890,10 @@ refold/h264_decoder.cc|H264Decoder::MakeInter|readability-math-missing-parenthes
 refold/h264_decoder.cc|H264Decoder::MakeSamples|cppcoreguidelines-avoid-magic-numbers|4
 refold/h264_decoder.cc|H264Decoder::MotionAt|cppcoreguidelines-avoid-magic-numbers|2
 refold/h264_decoder.cc|H264Decoder::MotionAt|readability-math-missing-parentheses|3
-refold/h264_decoder.cc|H264Decoder::MotionOf|bugprone-misplaced-widening-cast|1
 refold/h264_decoder.cc|H264Decoder::MotionOf|cppcoreguidelines-avoid-magic-numbers|10
 refold/h264_decoder.cc|H264Decoder::MotionOf|readability-avoid-nested-conditional-operator|1
 refold/h264_decoder.cc|H264Decoder::MotionOf|readability-function-cognitive-complexity|17
 refold/h264_decoder.cc|H264Decoder::MotionOf|readability-math-missing-parentheses|4
-refold/h264_decoder.cc|H264Decoder::Motion|bugprone-signed-char-misuse|1
-refold/h264_decoder.cc|H264Decoder::Motion|cert-str34-c|1
 refold/h264_decoder.cc|H264Decoder::Motion|readability-math-missing-parentheses|2
 refold/h264_decoder.cc|H264Decoder::NeighboursOf|cppcoreguidelines-avoid-magic-numbers|1
 refold/h264_decoder.cc|H264Decoder::NeighboursOf|readability-math-missing-parentheses|1
@@ -1980,8 +1974,6 @@ refold/h264_deep_model.cc|HasLuma|cppcoreguidelines-avoid-magic-numbers|8
 refold/h264_deep_model.cc|HasLuma|pointer_without_nullability|2
 refold/h264_deep_model.cc|HasLuma|readability-math-missing-parentheses|2
 refold/h264_deep_model.cc|IntraMode|cppcoreguidelines-avoid-magic-numbers|7
-refold/h264_deep_model.cc|Motion|bugprone-signed-char-misuse|1
-refold/h264_deep_model.cc|Motion|cert-str34-c|1
 refold/h264_deep_model.cc|Motion|cppcoreguidelines-avoid-magic-numbers|20
 refold/h264_deep_model.cc|Motion|pointer_without_nullability|2
 refold/h264_deep_model.cc|Motion|readability-function-cognitive-complexity|23
@@ -2126,8 +2118,6 @@ refold/h264_foresight.cc|OfLuma|cppcoreguidelines-avoid-magic-numbers|30
 refold/h264_foresight.cc|OfLuma|cppcoreguidelines-pro-type-member-init|1
 refold/h264_foresight.cc|OfLuma|readability-math-missing-parentheses|12
 refold/h264_foresight.cc|OfMode|bugprone-implicit-widening-of-multiplication-result|1
-refold/h264_foresight.cc|OfMode|bugprone-signed-char-misuse|1
-refold/h264_foresight.cc|OfMode|cert-str34-c|1
 refold/h264_foresight.cc|OfMode|cppcoreguidelines-avoid-magic-numbers|24
 refold/h264_foresight.cc|OfMode|readability-function-cognitive-complexity|41
 refold/h264_foresight.cc|OfMode|readability-math-missing-parentheses|11
@@ -2288,8 +2278,6 @@ refold/h264_model.cc|H264Model::HasChroma|pointer_without_nullability|1
 refold/h264_model.cc|H264Model::HasLuma|cppcoreguidelines-avoid-magic-numbers|8
 refold/h264_model.cc|H264Model::HasLuma|pointer_without_nullability|2
 refold/h264_model.cc|H264Model::IntraMode|cppcoreguidelines-avoid-magic-numbers|7
-refold/h264_model.cc|H264Model::Motion|bugprone-signed-char-misuse|1
-refold/h264_model.cc|H264Model::Motion|cert-str34-c|1
 refold/h264_model.cc|H264Model::Motion|cppcoreguidelines-avoid-magic-numbers|15
 refold/h264_model.cc|H264Model::Motion|pointer_without_nullability|2
 refold/h264_model.cc|H264Model::Motion|readability-function-cognitive-complexity|18
@@ -2419,7 +2407,6 @@ refold/h264_pictures_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|11
 refold/h264_prediction.cc|<file scope>|bedrock-constant-comment|3
 refold/h264_prediction.cc|<file scope>|cppcoreguidelines-avoid-magic-numbers|1
 refold/h264_prediction.cc|<file scope>|readability-math-missing-parentheses|1
-refold/h264_prediction.cc|At|bugprone-misplaced-widening-cast|1
 refold/h264_prediction.cc|Copy|readability-math-missing-parentheses|1
 refold/h264_prediction.cc|DownLeft|cppcoreguidelines-avoid-magic-numbers|1
 refold/h264_prediction.cc|DownLeft|readability-math-missing-parentheses|3
@@ -2452,14 +2439,12 @@ refold/h264_prediction.cc|SixTaps|readability-math-missing-parentheses|4
 refold/h264_prediction.cc|Steep|readability-math-missing-parentheses|3
 refold/h264_prediction.cc|Three|readability-math-missing-parentheses|1
 refold/h264_prediction.cc|WeighH264|readability-math-missing-parentheses|5
-refold/h264_prediction.cc|operator[]|bugprone-misplaced-widening-cast|1
 refold/h264_prediction.h|At|readability-math-missing-parentheses|1
 refold/h264_prediction.h|Row|readability-math-missing-parentheses|1
 refold/h264_references.cc|H264References::End|performance-move-const-arg|1
 refold/h264_references.cc|H264References::InOrder|performance-inefficient-vector-operation|1
 refold/h264_references.cc|H264References::InOrder|performance-move-const-arg|1
 refold/h264_references.cc|H264References::Lists|modernize-use-integer-sign-comparison|1
-refold/h264_references.cc|H264References::Mark|bugprone-unchecked-optional-access|1
 refold/h264_references.cc|H264References::Mark|cppcoreguidelines-avoid-magic-numbers|4
 refold/h264_references.cc|H264References::Mark|performance-move-const-arg|1
 refold/h264_references.cc|H264References::OrderOf|readability-function-cognitive-complexity|30
@@ -2543,10 +2528,8 @@ refold/h264_slice_test.cc|ok|readability-convert-member-functions-to-static|1
 refold/h264_slice_test.cc|quarter_types|banned_std|1
 refold/h264_slice_test.cc|types|banned_std|1
 refold/h264_syntax.h|<file scope>|bedrock-constant-comment|4
-refold/h264_syntax.h|Bypass|bugprone-unchecked-optional-access|1
 refold/h264_syntax.h|Bytes|cppcoreguidelines-avoid-magic-numbers|2
 refold/h264_syntax.h|ChromaMode|cppcoreguidelines-avoid-magic-numbers|4
-refold/h264_syntax.h|Decision|bugprone-unchecked-optional-access|1
 refold/h264_syntax.h|Decision|misc-include-cleaner|1
 refold/h264_syntax.h|H264SpotsOf|cppcoreguidelines-avoid-magic-numbers|3
 refold/h264_syntax.h|HasChroma|cppcoreguidelines-avoid-magic-numbers|2
@@ -2567,7 +2550,6 @@ refold/h264_syntax.h|Reference|cppcoreguidelines-avoid-magic-numbers|5
 refold/h264_syntax.h|Skipped|cppcoreguidelines-avoid-magic-numbers|2
 refold/h264_syntax.h|Suffix|cppcoreguidelines-avoid-magic-numbers|1
 refold/h264_syntax.h|Suffix|readability-math-missing-parentheses|1
-refold/h264_syntax.h|Terminate|bugprone-unchecked-optional-access|1
 refold/h264_syntax.h|Transform8x8|cppcoreguidelines-avoid-magic-numbers|1
 refold/h264_syntax.h|Type|cppcoreguidelines-avoid-magic-numbers|35
 refold/h264_syntax.h|Type|readability-avoid-nested-conditional-operator|3
@@ -2592,7 +2574,6 @@ refold/h264_transform.cc|H264ChromaQuantizer|cppcoreguidelines-avoid-magic-numbe
 refold/h264_transform.cc|InPlace|function_pointer|1
 refold/h264_transform.cc|InPlace|pointer_without_nullability|1
 refold/h264_transform.cc|MakeH264Scales|bedrock-constant-comment|2
-refold/h264_transform.cc|MakeH264Scales|bugprone-unchecked-optional-access|2
 refold/h264_transform.cc|MakeH264Scales|cppcoreguidelines-avoid-magic-numbers|12
 refold/h264_transform.cc|MakeH264Scales|readability-avoid-nested-conditional-operator|1
 refold/h264_transform.cc|MakeH264Scales|readability-function-cognitive-complexity|26
@@ -3461,7 +3442,6 @@ refold/jpeg_writer.cc|WriteRecord|cppcoreguidelines-avoid-magic-numbers|4
 refold/jpeg_writer.cc|WriteScan|misc-include-cleaner|1
 refold/jpeg_writer.cc|WriteScan|readability-function-cognitive-complexity|19
 refold/jpeg_writer.cc|Writer|misc-include-cleaner|1
-refold/jpeg_writer.cc|Write|bugprone-unchecked-optional-access|1
 refold/jpeg_writer.cc|Write|capturing_mutating_lambda|1
 refold/jpeg_writer.cc|Write|misc-include-cleaner|2
 refold/jpeg_writer.cc|Write|readability-math-missing-parentheses|1

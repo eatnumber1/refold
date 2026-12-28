@@ -286,8 +286,8 @@ int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
   auto sum = Rough(static_cast<int32_t>(Magnitude(left) + Magnitude(above)));
   auto size = static_cast<int32_t>(place.columns * 8 + place.rows);
   int32_t type = place.now->type;
-  int32_t reference =
-      place.now->references[list][place.row / 2 * 2 + place.column / 2];
+  auto reference = int32_t{
+      place.now->references[list][place.row / 2 * 2 + place.column / 2]};
   int32_t l = Rough(left);
   int32_t a = Rough(above);
   int32_t h = Rough(horizontal);

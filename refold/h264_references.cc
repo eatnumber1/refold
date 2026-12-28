@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -223,7 +224,8 @@ std::array<std::vector<H264Reference>, 2> H264References::Lists(
 
 // 8.2.5.4
 void H264References::Mark(const H264ParameterSets::Slice &slice,
-                          H264Frame &frame, Kept &picture) {
+                          std::span<const H264Step> steps, H264Frame &frame,
+                          Kept &picture) {
   uint32_t now = slice.header.frame_number;
   uint32_t numbers = NumbersOf(slice);
   auto remove = [&](bool is_long_term, auto test) {
@@ -236,7 +238,7 @@ void H264References::Mark(const H264ParameterSets::Slice &slice,
       return PicNum(kept, now, numbers) == number;
     };
   };
-  for (const H264Step &step : *slice.header.markings) {
+  for (const H264Step &step : steps) {
     int64_t before = int64_t{now} - step.number - 1;
     switch (step.operation) {
       case 1:
@@ -300,7 +302,7 @@ void H264References::End(const H264ParameterSets::Slice &slice,
     picture.is_long_term = header.is_long_term;
     if (header.is_long_term) picture.number = 0;
   } else if (header.markings.has_value()) {
-    Mark(slice, frame, picture);
+    Mark(slice, *header.markings, frame, picture);
   }
   if (has_reset_) {
     last_high_ = 0;

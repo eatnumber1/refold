@@ -112,22 +112,28 @@ H264Scales MakeH264Scales(const H264Sequence &sequence,
 
   H264Scales scales;
   for (size_t kind = 0; kind < 6; ++kind) {
+    // Complete leaves out none.
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    const auto &weights = *scaling.small[kind];
     for (size_t remainder = 0; remainder < 6; ++remainder) {
       for (size_t i = 0; i < 16; ++i) {
         size_t place = kH264Zigzag4x4[i];
         size_t odd = place % 4 % 2 + place / 4 % 2;
         size_t which = odd == 0 ? 0 : odd == 2 ? 1 : 2;
         scales.small[kind][remainder][place] =
-            (*scaling.small[kind])[i] * kSmall[remainder][which];
+            weights[i] * kSmall[remainder][which];
       }
     }
   }
   for (size_t kind = 0; kind < 2; ++kind) {
+    // Complete leaves out none.
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    const auto &weights = *scaling.large[kind];
     for (size_t remainder = 0; remainder < 6; ++remainder) {
       for (size_t i = 0; i < 64; ++i) {
         size_t place = kH264Zigzag8x8[i];
         scales.large[kind][remainder][place] =
-            (*scaling.large[kind])[i] *
+            weights[i] *
             kLarge[remainder][kLargePlaces[place / 8 % 4][place % 4]];
       }
     }

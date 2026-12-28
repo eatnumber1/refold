@@ -314,7 +314,7 @@ int8_t H264Decoder::ForeseeMode(const H264Place &place) const {
 int8_t H264Decoder::IntraMode(const H264Place &place, int8_t value) {
   size_t at = (row_ * 4 + RowOf(place.block)) * frame_->blocks_in_row +
               column_ * 4 + ColumnOf(place.block);
-  int32_t foreseen = ForeseeMode(place);
+  auto foreseen = int32_t{ForeseeMode(place)};
   int32_t mode = value < 0 ? foreseen : value < foreseen ? value : value + 1;
   uint32_t size = now_->has_8x8 ? 2 : 1;
   for (uint32_t y = 0; y < size; ++y) {
@@ -333,7 +333,8 @@ H264Motion &H264Decoder::MotionAt(uint32_t column, uint32_t row) {
 H264Decoder::Neighbour H264Decoder::MotionOf(size_t list, int32_t column,
                                              int32_t row, uint32_t from) const {
   if (column >= 0 && column < 4 && row >= 0) {
-    if (kWhen[static_cast<size_t>(row * 4 + column)] >= from) return {};
+    int32_t block = row * 4 + column;
+    if (kWhen[static_cast<size_t>(block)] >= from) return {};
   } else {
     if (row >= 0 && column >= 4) return {};
     int32_t columns = column < 0 ? -1 : column >= 4 ? 1 : 0;
@@ -564,8 +565,8 @@ int32_t H264Decoder::Motion(const H264Place &place, uint32_t coordinate,
                .row = place.row,
                .columns = place.columns,
                .rows = place.rows};
-  int32_t reference =
-      now_->references[place.list][place.row / 2 * 2 + place.column / 2];
+  auto reference = int32_t{
+      now_->references[place.list][place.row / 2 * 2 + place.column / 2]};
   vector_.y = Wrap(foreseen_.y + value);
   SetMotion(place.list, part, reference, vector_);
   return value;
@@ -595,7 +596,8 @@ H264Around H264Decoder::AroundBlock(uint32_t column, uint32_t row,
                                     uint32_t size) const {
   auto usable = [&](int32_t x, int32_t y) {
     if (x >= 0 && x < 4 && y >= 0) {
-      return kWhen[static_cast<size_t>(y * 4 + x)] < kWhen[row * 4 + column];
+      int32_t block = y * 4 + x;
+      return kWhen[static_cast<size_t>(block)] < kWhen[row * 4 + column];
     }
     if (x >= 4 && y >= 0) return false;
     return IsUsable(x < 0 ? -1 : x >= 4 ? 1 : 0, y < 0 ? -1 : 0);

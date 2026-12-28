@@ -98,7 +98,7 @@ class Writer {
             scan = ReadJpegHeaders(found);
             return scan.has_value();
           }));
-      if (!headers.has_value()) break;
+      if (!headers.has_value() || !scan.has_value()) break;
       RETURN_IF_ERROR(WriteScan(*scan, headers->size()));
     }
     RETURN_IF_ERROR(rest_.Finish());

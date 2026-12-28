@@ -78,6 +78,8 @@ class CabacWriter {
   // True ends the codeword with its stop bit, and fills its last byte with
   // zeros. Nothing may be written after it.
   void Terminate(bool bit);
+  // Begins another codeword.
+  void Restart() { state_ = CabacWriterState(); }
 
  private:
   void Drain() {

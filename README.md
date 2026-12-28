@@ -324,14 +324,16 @@ stores the samples of the sensor in about a third of their size
 DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own
 file inside takes little more than that file, which is stored once, also if it lies
 beside the DNG. Of a WAVE file with samples of 16 bits, `refold/wave_plan.h` stores
-the sound as a record (`refold/sound_pack.h`), as is done with the sound of discs, and
-for the deep archive as a smaller one (`refold/sound_deep_model.h`). An
-ISO 9660 image, as data discs have it, is stored as its files (`refold/iso_plan.h`), each
-in the best form for what it is, so a large file that several discs have is stored once. A
-disc, a photo, a WAVE file, a video or an archive inside an archive is stored
-as it is outside of one, and a damaged archive as far as it can be unpacked. The
-volumes of a rar inside an archive are stored together if none between them is missing. The
-files themselves stay where they are.
+the sound as a record (`refold/sound_pack.h`), as is done with the sound of
+discs, and for the deep archive as a smaller one (`refold/sound_deep_model.h`).
+Sound that a game for the PlayStation family has packed is found in any file,
+and stored in about a quarter less than xz takes (`refold/adpcm_pack.h`). An ISO
+9660 image, as data discs have it, is stored as its files (`refold/iso_plan.h`),
+each in the best form for what it is, so a large file that several discs have is
+stored once. A disc, a photo, a WAVE file, a video or an archive inside an
+archive is stored as it is outside of one, and a damaged archive as far as it
+can be unpacked. The volumes of a rar inside an archive are stored together if
+none between them is missing. The files themselves stay where they are.
 
 `refold/record.h` reads a tree of files, with all that the file system says of
 each, and `refold/ingest.h` has the store take its contents and its manifest. The
@@ -369,10 +371,11 @@ bazel run -c opt //refold:measure_packing -- --jobs=4 ISO_OR_GCZ...
 `refold/refold_main.cc` is the `refold` command, which so far puts files, trees and
 discs into a store, gives files and trees back, and explains, verifies and restores objects.
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
-`recompress` gets has to be a zip archive, a rar archive, a raw CD image, an ISO 9660
-image, a GameCube disc,
-a raw photo, a transport or program stream with video or another video with H.264. For a rar in volumes name one of
-them: the others have to be beside it, and all are stored. If one of them is
+`recompress` gets has to be a zip archive, a rar archive, a raw CD image, an ISO
+9660 image, a GameCube disc, a raw photo, a transport or program stream with
+video, another video with H.264, or a file with sound packed as on a
+PlayStation. For a rar in volumes name one of them: the others have to be beside
+it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.

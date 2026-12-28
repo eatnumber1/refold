@@ -25,6 +25,7 @@ class SoundGuess {
   constexpr explicit SoundGuess(int32_t quarters)
       : quarters_(std::clamp(quarters, 4 * kLeastSound, 4 * kMostSound)) {}
 
+  constexpr int32_t quarters() const { return quarters_; }
   constexpr int32_t nearest() const { return (quarters_ + 2) >> 2; }
   // How much more it was than the nearest, plus two quarters: 0 to 3.
   constexpr uint32_t rest() const {

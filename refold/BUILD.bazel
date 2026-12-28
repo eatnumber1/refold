@@ -285,6 +285,7 @@ cc_library(
     srcs = ["container_plan.cc"],
     hdrs = ["container_plan.h"],
     deps = [
+        ":adpcm_find",
         ":cd_image_plan",
         ":contents",
         ":gamecube_plan",
@@ -311,6 +312,8 @@ cc_library(
     srcs = ["contents.cc"],
     hdrs = ["contents.h"],
     deps = [
+        ":adpcm_find",
+        ":adpcm_pack",
         ":archive_functions",
         ":disc_forms",
         ":member_name",
@@ -1561,6 +1564,7 @@ cc_test(
 # with it (README.md, "Freezing"). One that is only among the deps of `functions`
 # is never frozen.
 _FUNCTION_LIBRARIES = [
+    ":adpcm_pack",
     ":archive_functions",
     ":cd_image_split",
     ":deflate_pack",
@@ -2504,9 +2508,113 @@ cc_library(
 )
 
 cc_library(
+    name = "adpcm_model",
+    srcs = ["adpcm_model.cc"],
+    hdrs = ["adpcm_model.h"],
+    deps = [
+        ":exact_float",
+        ":mixing_coder",
+        ":sound_model",
+        ":sound_step",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "adpcm_find",
+    srcs = ["adpcm_find.cc"],
+    hdrs = ["adpcm_find.h"],
+    deps = [
+        ":adpcm_model",
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "adpcm_pack",
+    srcs = ["adpcm_pack.cc"],
+    hdrs = ["adpcm_pack.h"],
+    deps = [
+        ":adpcm_model",
+        ":chunk_table",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_test(
+    name = "adpcm_model_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["adpcm_model_test.cc"],
+    deps = [
+        ":adpcm_model",
+        ":sound_model",
+        "//refold/testonly:fake_sound",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "adpcm_find_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["adpcm_find_test.cc"],
+    deps = [
+        ":adpcm_find",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_sound",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "adpcm_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["adpcm_pack_test.cc"],
+    deps = [
+        ":adpcm_pack",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_sound",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "sound_model",
     srcs = ["sound_model.cc"],
-    hdrs = ["sound_model.h"],
+    hdrs = [
+        "sound_channel.h",
+        "sound_model.h",
+    ],
     deps = [
         ":exact_float",
         ":mixing_coder",
@@ -5809,6 +5917,8 @@ counted_test(
     srcs = ["read_cost_test.cc"],
     shard_count = 13,
     deps = [
+        ":adpcm_model",
+        ":adpcm_pack",
         ":archive_7z",
         ":archive_functions",
         ":cd_image_split",

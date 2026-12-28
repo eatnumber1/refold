@@ -702,6 +702,48 @@ absl::StatusOr<std::vector<Use>> UsesOfProgramStream() {
   return std::vector<Use>{{.parameters = "", .inputs = {video, rest, record}}};
 }
 
+// The record is what refold wrote on 2026-12-28 of 70 frames of notes with a
+// little noise, in two chunks. Two frames have other flags, and three are other
+// bytes than sound has.
+absl::StatusOr<std::vector<Use>> UsesOfAdpcm() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "dc4e68cb6eb5a7df448018a96f2de8faaa10b8dff7e9af7a9fedd49767fd1ea2c409"
+          "068a8366a2e3da1bf161b8e22a90952c2fd15593d9212f67a20c137881de72351cb6"
+          "552b432555c389ea56fc6826fe05ef0488cb7c4023e938bf8520f2cf409c3528ad62"
+          "480ca8f794e2aa00be62a53bd09a1be31acbbf89e6a26b6d741207d18d03f274e156"
+          "136d185c78aa92b3c8479b81e180c48573a4af6d51487cddf7b316ff0f22b03518d8"
+          "145809e2ee83fbd4ec928bab80608bd494ea62bfb624616e940e5d4a3f5d72707383"
+          "0faf09c0f6d513975147166abdf2a6eac219b19dc59eb2c81a537542d92f6020be39"
+          "91a6fede809f4c480e700cadba0f3fd4e4398429b559817026e710f6fc32beccb478"
+          "62dc8bb2ff66c103691f8a7731819df3cecb810fcedc089d2f4d4f442cc8800e176a"
+          "d728db1848ab44c216974cd1e0f26d465bbb805d1e6a75e8b1491c1ff655b21da3ec"
+          "99ddf9737d631dbda83ffa01085aade9793f60056951d41df641da18fc47b6f9f3a8"
+          "48522a928812bc6ce3df368c32097cf0a26e1b1fe146c2b0c6b02cc4ab361a6866b7"
+          "02b49bcd023299eb11ffaeb30b60cd8affaab0da882cba8eb7344215c5e75a8ba7b0"
+          "986bde631a660d9ebc0086678579f1aca4cdf0d3c2530b4e2aa88235e91114345b7d"
+          "c66d190cbd98d02e35eda86c5f7aecad81b4fa3ebe2fbe6c86e809dddd5b5b24678b"
+          "41f28c95ab4dd8ca6d599aad6232330ab6b4ee38ec96fd53086094882017b9711db9"
+          "bb7844cc94b1c66260560edfd48f8d8336741038a01ca0aca6e3fa3c56b57c927d5b"
+          "177afe3d3c27b218bc61eec2e89ee4c46185e507b72521512aae123ba63dbcb0af09"
+          "97d3c7bad804a6c4e4725663dca42627c18788b2d2e2b0c2ee832a21f3016d73b52e"
+          "b34de74765fa57fd1d483a0f510b02b5b7f331735ff56a56522cec6e7cbbbe6fc6e2"
+          "f74849d7c28c362a6b06a446e9748f25907ebb39434d921eb8409e9f774eaea20ff1"
+          "7c68669953ae9c31b54843ff82233523bc6ebeaf46297b15162f2f6ed5fc961f3755"
+          "4037dd4387ce77c7f3924afd185e8ca34cfabc0fe613fb676870b85e43e392e6203b"
+          "de82e72bce60df619b08f4e86ae12c01f964524dba94367d28b60d7fb57fd377f348"
+          "9b2e7167fe1b630148b1c42c307d6195db956c38eefa3c420fcb9188cee3b9b890ea"
+          "2b63341f0bfdcf6e620d3efbcc88f1643a67fd46488b46ff0f5db0ce4e3ef178e7b5"
+          "9d15bb90b31334920996a96bcaaa9bc9614abe973426c0789d19e5e8dd712d8eae8f"
+          "ad2b2984c2d58ec9028c058833355f9dbeb4320000000000000000000080059f04e8"
+          "e081e3040000e0038a0392dca4990f1e00000000000000ed3ce806af6512854391df"
+          "69d424e46469dc4657c87331baf76a7e790e302699",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {record}}};
+}
+
 // The record is what refold wrote on 2026-12-28 of 2,300 samples of two
 // channels, all of them multiples of 3: notes with a little noise, and near the
 // end 200 samples from the beginning again.
@@ -977,6 +1019,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
   ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
   ASSIGN_OR_RETURN(uses["program-stream 1"], UsesOfProgramStream());
+  ASSIGN_OR_RETURN(uses["adpcm 1"], UsesOfAdpcm());
   ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
   ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
@@ -1003,6 +1046,9 @@ struct Pin {
   std::string_view outputs;
 };
 constexpr Pin kPins[] = {
+    {"adpcm 1",
+     "71e3d8d643a3c369e7409c883810e8f1d586931f17cf47157e4fad2e0d407e3a",
+     "2be6eeeec80c3f286d0f6568c7eb136672e61fbad8c351804b851447a1e08a65"},
     {"cd-image 1",
      "efce54a69e252ab52dd7733d8b13327c2b8fa86e150759af31851da35fa56b1d",
      "82ccb4bc9a0dbb15d301489d58214e976032cecca91b990458dc05a838fec685"},

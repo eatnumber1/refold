@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "refold/adpcm_pack.h"
 #include "refold/archive_functions.h"
 #include "refold/cd_image_split.h"
 #include "refold/core/pieces.h"
@@ -58,6 +59,7 @@ Functions DecodingFunctions(const std::string &scratch) {
           ProgramStreamFunction(),
           SoundFunction(),
           DeepSoundFunction(),
+          AdpcmFunction(),
           GeneralDeepPackFunction()};
 }
 

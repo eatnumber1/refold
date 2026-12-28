@@ -185,11 +185,7 @@ cc_binary(
         "x264.c",
     ],
     copts = _COPTS,
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = [
-        "-static",
-        "-lm",
-    ],
+    linkopts = ["-lm"],
     visibility = ["//visibility:public"],
     deps = [
         ":encoder_10",

@@ -29,6 +29,7 @@ refold/core/proof/gate_proof.cc | written before the check came | long_comment_b
 refold/core/proof/gcz_table_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/general_seen_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/join_proof.cc | written before the check came | long_comment_blocks | 1
+refold/core/proof/lean/Refold/Cost.lean | Lean's own notation is not ASCII | ascii_only | 73
 refold/core/proof/lean/Refold/Gate.lean | Lean's own notation is not ASCII | ascii_only | 99
 refold/core/proof/lean/Refold/HashTree.lean | Lean's own notation is not ASCII | ascii_only | 26
 refold/core/proof/lean/Refold/Join.lean | Lean's own notation is not ASCII | ascii_only | 171

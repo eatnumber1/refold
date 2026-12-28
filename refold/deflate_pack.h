@@ -50,7 +50,7 @@ class DeflatePackWriter {
 
 // "deflate-pack": the streams, from the contents and the record. It has no
 // parameters.
-std::shared_ptr<const Function> DeflatePackFunction();
+std::unique_ptr<const Function> DeflatePackFunction();
 
 }  // namespace refold
 

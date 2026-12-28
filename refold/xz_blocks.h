@@ -32,7 +32,7 @@ absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,
 // "unxz": what its one input, an .xz file, unpacks to. It has no parameters.
 // The blocks may have any filters of the .xz format, and no block may be longer
 // than kXzBlockBytes. A file with more blocks than kMostXzBlocks is refused.
-std::shared_ptr<const Function> UnxzFunction();
+std::unique_ptr<const Function> UnxzFunction();
 
 }  // namespace refold
 

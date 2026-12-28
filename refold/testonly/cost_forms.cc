@@ -54,6 +54,7 @@
 #include "refold/jpeg_writer.h"
 #include "refold/lossless_jpeg.h"
 #include "refold/lossless_tiles.h"
+#include "refold/opened_objects.h"
 #include "refold/program_stream_pack.h"
 #include "refold/rar3_chunks.h"
 #include "refold/rar3_pack.h"
@@ -256,9 +257,10 @@ absl::StatusOr<Made> Rar4PackOf(size_t times, RarKind kind) {
   Rar3PackWriter writer(contents, record, {.usual_size = 15'000});
   size_t size = files.contents.size() / files.packed.size();
   for (size_t begin = 0; begin < files.packed.size(); begin += 4) {
+    OpenedObjects read;
     std::vector<Rar3PackedFile> run;
     for (size_t i = begin; i < begin + 4; ++i) {
-      run.push_back({.packed = InMemory(files.packed[i]),
+      run.push_back({.packed = &read.Add(InMemory(files.packed[i])),
                      .size = size,
                      .solid = files.solid[i]});
     }
@@ -298,8 +300,9 @@ absl::StatusOr<Made> WholeRar4PackOf(RarKind kind, std::string_view text,
     if (kind == RarKind::kFilters) block.filter = Rar3Filter::kDelta;
     encoder.Add(block);
   }
+  std::unique_ptr<const Bytes> packed = InMemory(encoder.End());
   std::vector<Rar3PackedFile> run = {
-      {.packed = InMemory(encoder.End()), .size = text.size(), .solid = false}};
+      {.packed = packed.get(), .size = text.size(), .solid = false}};
   ASSIGN_OR_RETURN(Rar3PackWriter::Added added,
                    writer.Add(run, [](uint64_t) { return true; }));
   RETURN_IF_ERROR(added.why);
@@ -580,9 +583,10 @@ absl::StatusOr<Made> MakeGameCubeDisc(size_t times) {
       MakeGameCube({.files = std::vector<std::string>(20 * times, Text(9'000)),
                     .gap = 3'000,
                     .size = 400'000 * times});
-  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(*file));
   Made made = {.parameters = "", .inputs = {std::move(split.map)}};
-  for (const std::shared_ptr<const Bytes> &part : split.data) {
+  for (const std::unique_ptr<const Bytes> &part : split.data) {
     ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*part));
   }
   return made;
@@ -608,9 +612,9 @@ absl::StatusOr<Made> GczOf(size_t blocks, size_t block_bytes) {
   for (size_t i = 0; i < blocks; ++i) gcz += LittleEndian(checksum, 4);
   gcz += Times(packed, blocks);
 
-  std::shared_ptr<const Bytes> file = InMemory(gcz);
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
-  ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(file, *image));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(*file, *image));
   if (split.rest_blocks != 0) return absl::InternalError("not made again");
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*image));
@@ -628,9 +632,10 @@ absl::StatusOr<Made> MakeCdImageOfRuns(size_t times) {
     image +=
         MakeCdSectors(CdSectorKind::kMode2Form2, 10, frame + 10, random, 16);
   }
-  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(*file));
   Made made = {.parameters = "", .inputs = {std::move(split.record)}};
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) continue;
     ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*stream));
   }

@@ -56,15 +56,14 @@ absl::StatusOr<std::optional<uint64_t>> SizeOfDngOriginal(const Bytes &value) {
 }
 
 absl::StatusOr<std::optional<DngOriginal>> UnpackDngOriginal(
-    const std::shared_ptr<const Bytes> &value,
-    const bedrock::FileDescriptor &contents,
+    const Bytes &value, const bedrock::FileDescriptor &contents,
     const bedrock::FileDescriptor &record) {
-  ASSIGN_OR_RETURN(std::optional<uint64_t> size, SizeOfDngOriginal(*value));
+  ASSIGN_OR_RETURN(std::optional<uint64_t> size, SizeOfDngOriginal(value));
   if (!size.has_value()) return std::nullopt;
   DngOriginal original = {.blocks = {}, .size = *size};
   uint64_t blocks = (*size + kBlockBytes - 1) / kBlockBytes;
   std::vector<uint8_t> places((blocks + 1) * kNumberBytes);
-  RETURN_IF_ERROR(value->ReadAt(kNumberBytes, places));
+  RETURN_IF_ERROR(value.ReadAt(kNumberBytes, places));
 
   DeflatePackWriter writer(record);
   for (uint64_t i = 0; i < blocks; ++i) {
@@ -72,14 +71,14 @@ absl::StatusOr<std::optional<DngOriginal>> UnpackDngOriginal(
         std::span(places).subspan(i * kNumberBytes);
     uint64_t begin = BigEndian(place);
     uint64_t end = BigEndian(place.subspan(kNumberBytes));
-    if (end > value->size() || begin + kZlibHeader + kZlibCheck > end) {
+    if (end > value.size() || begin + kZlibHeader + kZlibCheck > end) {
       return std::nullopt;
     }
     std::array<uint8_t, kZlibHeader> header = {};
-    RETURN_IF_ERROR(value->ReadAt(begin, header));
+    RETURN_IF_ERROR(value.ReadAt(begin, header));
     if (!IsZlibHeader(header)) return std::nullopt;
     begin += kZlibHeader;
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed,
                      Slice(value, begin, end - kZlibCheck - begin));
 
     uint64_t offset = i * kBlockBytes;

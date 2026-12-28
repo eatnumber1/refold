@@ -184,40 +184,69 @@ absl::StatusOr<Layout> DecodeRecord(std::string_view record) {
   return layout;
 }
 
-// One stream of an image.
-class StreamOfImage : public Bytes {
+// The streams of an image, one after another. They have the layout together, as
+// it may have 64 MiB.
+class StreamsOfImage : public Bytes {
  public:
-  StreamOfImage(std::shared_ptr<const Bytes> image,
-                std::shared_ptr<const Layout> layout, CdStream stream)
-      : image_(std::move(image)), layout_(std::move(layout)), stream_(stream) {}
+  StreamsOfImage(const Bytes &image, Layout layout)
+      : image_(image), layout_(std::move(layout)) {}
 
-  uint64_t size() const override { return layout_->stream_size(stream_); }
+  uint64_t size_of(CdStream stream) const {
+    return layout_.stream_size(stream);
+  }
+  uint64_t size() const override {
+    uint64_t size = 0;
+    for (size_t i = 0; i < kCdStreams; ++i) {
+      size += size_of(static_cast<CdStream>(i));
+    }
+    return size;
+  }
 
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size(), offset, out.size()));
+    for (size_t i = 0; i < kCdStreams && !out.empty(); ++i) {
+      auto stream = static_cast<CdStream>(i);
+      if (offset >= size_of(stream)) {
+        offset -= size_of(stream);
+        continue;
+      }
+      std::span<uint8_t> part = out.first(static_cast<size_t>(
+          std::min<uint64_t>(out.size(), size_of(stream) - offset)));
+      RETURN_IF_ERROR(ReadStream(stream, offset, part));
+      out = out.subspan(part.size());
+      offset = 0;
+    }
+    return absl::OkStatus();
+  }
+
+ private:
+  absl::Status ReadStream(CdStream stream, uint64_t offset,
+                          std::span<uint8_t> out) const {
     std::vector<uint8_t> sectors;
     while (!out.empty()) {
       uint64_t trailing_at =
-          stream_ == CdStream::kOther ? size() - layout_->trailing() : size();
+          size_of(stream) -
+          (stream == CdStream::kOther ? layout_.trailing() : 0);
       if (offset >= trailing_at) {
-        return image_->ReadAt(
-            layout_->sectors() * kCdSectorBytes + (offset - trailing_at), out);
+        return image_.ReadAt(
+            layout_.sectors() * kCdSectorBytes + (offset - trailing_at), out);
       }
-      const Layout::Begin &begin = layout_->AtPlace(stream_, offset);
-      uint64_t size = BytesOfSector(begin.run.kind)[Number(stream_)];
-      uint64_t place = offset - begin.places[Number(stream_)];
+      const Layout::Begin &begin = layout_.AtPlace(stream, offset);
+      uint64_t size = BytesOfSector(begin.run.kind)[Number(stream)];
+      uint64_t place = offset - begin.places[Number(stream)];
       size_t skip = static_cast<size_t>(place % size);
       // As many sectors as hold what is still asked for.
       size_t count = static_cast<size_t>(
           std::min<uint64_t>({kBatch, begin.run.count - place / size,
                               (skip + out.size() + size - 1) / size}));
       sectors.resize(count * kCdSectorBytes);
-      RETURN_IF_ERROR(image_->ReadAt(
+      RETURN_IF_ERROR(image_.ReadAt(
           (begin.sector + place / size) * kCdSectorBytes, sectors));
       for (size_t i = 0; i < count; ++i) {
         std::span<const uint8_t> part =
-            PartOf(begin.run.kind, CdSector(std::span(sectors).subspan(
-                                       i * kCdSectorBytes, kCdSectorBytes)))
+            PartOf(stream, begin.run.kind,
+                   CdSector(std::span(sectors).subspan(i * kCdSectorBytes,
+                                                       kCdSectorBytes)))
                 .subspan(skip);
         part = part.first(std::min(part.size(), out.size()));
         absl::c_copy(part, out.begin());
@@ -229,19 +258,18 @@ class StreamOfImage : public Bytes {
     return absl::OkStatus();
   }
 
- private:
-  // What this stream has of a sector.
-  std::span<const uint8_t> PartOf(CdRunKind kind, CdSector sector) const {
+  // What the stream has of a sector.
+  static std::span<const uint8_t> PartOf(CdStream stream, CdRunKind kind,
+                                         CdSector sector) {
     std::span<const uint8_t> payload = CdPayloadOf(SectorKindOf(kind), sector);
     size_t subheader =
         static_cast<size_t>(BytesOfSector(kind)[Number(CdStream::kSubheaders)]);
-    return stream_ == CdStream::kSubheaders ? payload.first(subheader)
-                                            : payload.subspan(subheader);
+    return stream == CdStream::kSubheaders ? payload.first(subheader)
+                                           : payload.subspan(subheader);
   }
 
-  std::shared_ptr<const Bytes> image_;
-  std::shared_ptr<const Layout> layout_;
-  CdStream stream_;
+  const Bytes &image_;
+  const Layout layout_;
 };
 
 class CdImage : public Bytes {
@@ -367,15 +395,14 @@ bool IsPlainCdImage(std::span<const uint8_t> front) {
   return next.size() < kCdSync.size() || HasSync(next);
 }
 
-absl::StatusOr<SplitCd> SplitCdImage(
-    const std::shared_ptr<const Bytes> &image) {
-  if (image->size() / kCdSectorBytes > kMaxCdSectors) {
+absl::StatusOr<SplitCd> SplitCdImage(const Bytes &image) {
+  if (image.size() / kCdSectorBytes > kMaxCdSectors) {
     return absl::InvalidArgumentError("a CD image that is too large");
   }
   SplitCd split;
-  split.sectors = image->size() / kCdSectorBytes;
-  auto layout = std::make_shared<Layout>();
-  layout->set_trailing(image->size() % kCdSectorBytes);
+  split.sectors = image.size() / kCdSectorBytes;
+  Layout layout;
+  layout.set_trailing(image.size() % kCdSectorBytes);
   CdRun run;
   bool is_after_others = false;
   std::vector<uint8_t> batch(kBatch * kCdSectorBytes);
@@ -383,7 +410,7 @@ absl::StatusOr<SplitCd> SplitCdImage(
     auto count =
         static_cast<size_t>(std::min<uint64_t>(kBatch, split.sectors - at));
     std::span<uint8_t> sectors = std::span(batch).first(count * kCdSectorBytes);
-    RETURN_IF_ERROR(image->ReadAt(at * kCdSectorBytes, sectors));
+    RETURN_IF_ERROR(image.ReadAt(at * kCdSectorBytes, sectors));
     at += count;
     for (; !sectors.empty(); sectors = sectors.subspan(kCdSectorBytes)) {
       Classified next = Classify(sectors.first<kCdSectorBytes>());
@@ -395,8 +422,8 @@ absl::StatusOr<SplitCd> SplitCdImage(
       is_after_others |= !is_data;
       if (run.count != 0) {
         if (run.Step(next.kind, next.frame)) continue;
-        layout->Add(run);
-        if (layout->begins().size() == kMostCdImageRuns) {
+        layout.Add(run);
+        if (layout.begins().size() == kMostCdImageRuns) {
           return absl::InvalidArgumentError(
               "a CD image with too many runs of sectors");
         }
@@ -404,18 +431,22 @@ absl::StatusOr<SplitCd> SplitCdImage(
       run = {.kind = next.kind, .count = 1, .frame = next.frame};
     }
   }
-  if (run.count != 0) layout->Add(run);
-  split.record = EncodeRecord(*layout);
+  if (run.count != 0) layout.Add(run);
+  split.record = EncodeRecord(layout);
+  auto all = std::make_unique<StreamsOfImage>(image, std::move(layout));
+  uint64_t begin = 0;
   for (size_t i = 0; i < kCdStreams; ++i) {
-    auto stream = static_cast<CdStream>(i);
-    if (layout->stream_size(stream) == 0) continue;
-    split.streams[i] = std::make_shared<StreamOfImage>(image, layout, stream);
+    uint64_t size = all->size_of(static_cast<CdStream>(i));
+    if (size == 0) continue;
+    ASSIGN_OR_RETURN(split.streams[i], Slice(*all, begin, size));
+    begin += size;
   }
+  split.all_streams = std::move(all);
   return split;
 }
 
-std::shared_ptr<const Function> CdImageFunction() {
-  return std::make_shared<CdImageOpener>();
+std::unique_ptr<const Function> CdImageFunction() {
+  return std::make_unique<CdImageOpener>();
 }
 
 }  // namespace refold

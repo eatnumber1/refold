@@ -604,8 +604,8 @@ void AppendRarMembers(std::string &parameters,
 
 }  // namespace
 
-std::shared_ptr<const Function> SliceFunction() {
-  return std::make_shared<Slicer>();
+std::unique_ptr<const Function> SliceFunction() {
+  return std::make_unique<Slicer>();
 }
 
 std::string SliceParameters(uint64_t offset, uint64_t size) {
@@ -615,13 +615,13 @@ std::string SliceParameters(uint64_t offset, uint64_t size) {
   return parameters;
 }
 
-std::shared_ptr<const Function> UnpackFunction(std::string directory) {
-  return std::make_shared<Unpacker>(std::move(directory));
+std::unique_ptr<const Function> UnpackFunction(std::string directory) {
+  return std::make_unique<Unpacker>(std::move(directory));
 }
 
-std::shared_ptr<const Function> CheckpointedUnpackFunction(
+std::unique_ptr<const Function> CheckpointedUnpackFunction(
     std::string directory) {
-  return std::make_shared<CheckpointedUnpacker>(std::move(directory));
+  return std::make_unique<CheckpointedUnpacker>(std::move(directory));
 }
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnpackCheckpoints(
@@ -638,8 +638,8 @@ absl::StatusOr<std::vector<uint64_t>> WriteUnpackCheckpoints(
   return WriteCheckpoints(*source, packed.size, spacing, seconds, out);
 }
 
-std::shared_ptr<const Function> ShortGatherFunction() {
-  return std::make_shared<ShortGatherer>();
+std::unique_ptr<const Function> ShortGatherFunction() {
+  return std::make_unique<ShortGatherer>();
 }
 
 std::string ShortGatherParameters(std::span<const GatheredPart> parts) {
@@ -657,8 +657,8 @@ std::string ShortGatherParameters(std::span<const GatheredPart> parts) {
   return parameters;
 }
 
-std::shared_ptr<const Function> GatherFunction() {
-  return std::make_shared<Gatherer>();
+std::unique_ptr<const Function> GatherFunction() {
+  return std::make_unique<Gatherer>();
 }
 
 std::string GatherParameters(std::span<const GatheredPart> parts) {
@@ -667,8 +667,8 @@ std::string GatherParameters(std::span<const GatheredPart> parts) {
   return parameters;
 }
 
-std::shared_ptr<const Function> UnrarFunction(std::string directory) {
-  return std::make_shared<Unrarer>(std::move(directory));
+std::unique_ptr<const Function> UnrarFunction(std::string directory) {
+  return std::make_unique<Unrarer>(std::move(directory));
 }
 
 std::string UnrarParameters(uint64_t size, uint64_t header_end,
@@ -680,14 +680,14 @@ std::string UnrarParameters(uint64_t size, uint64_t header_end,
   return parameters;
 }
 
-std::shared_ptr<const Function> Unrar4Function(std::string directory) {
-  return std::make_shared<MembersUnrarer>(RarFormat::kRar3,
+std::unique_ptr<const Function> Unrar4Function(std::string directory) {
+  return std::make_unique<MembersUnrarer>(RarFormat::kRar3,
                                           std::move(directory));
 }
 
-std::shared_ptr<const Function> CheckpointedUnrar4Function(
+std::unique_ptr<const Function> CheckpointedUnrar4Function(
     std::string directory) {
-  return std::make_shared<CheckpointedUnrarer>(RarFormat::kRar3,
+  return std::make_unique<CheckpointedUnrarer>(RarFormat::kRar3,
                                                std::move(directory));
 }
 
@@ -710,14 +710,14 @@ std::string Unrar4Parameters(uint64_t size,
   return parameters;
 }
 
-std::shared_ptr<const Function> Unrar5Function(std::string directory) {
-  return std::make_shared<MembersUnrarer>(RarFormat::kRar5,
+std::unique_ptr<const Function> Unrar5Function(std::string directory) {
+  return std::make_unique<MembersUnrarer>(RarFormat::kRar5,
                                           std::move(directory));
 }
 
-std::shared_ptr<const Function> CheckpointedUnrar5Function(
+std::unique_ptr<const Function> CheckpointedUnrar5Function(
     std::string directory) {
-  return std::make_shared<CheckpointedUnrarer>(RarFormat::kRar5,
+  return std::make_unique<CheckpointedUnrarer>(RarFormat::kRar5,
                                                std::move(directory));
 }
 

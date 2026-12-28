@@ -5,7 +5,6 @@
 #define REFOLD_WAVE_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -26,10 +25,10 @@ struct WaveFacts {
 // whose samples have no form of their own: they have other than 16 bits, or
 // more than two channels. `plan_sound` is as for PlanContents, and is given the
 // samples. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanWave(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_sound,
-    WaveFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanWave(const Bytes &file,
+                                                   Scratch &scratch,
+                                                   ContainerPlanner plan_sound,
+                                                   WaveFacts &facts);
 
 }  // namespace refold
 

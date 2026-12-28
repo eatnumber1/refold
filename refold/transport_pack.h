@@ -47,7 +47,7 @@ absl::StatusOr<bool> WriteTransportParts(const TransportPackOptions &options,
 
 // "transport-stream": the file, from the video, the rest and the record. It has
 // no parameters.
-std::shared_ptr<const Function> TransportStreamFunction();
+std::unique_ptr<const Function> TransportStreamFunction();
 
 }  // namespace refold
 

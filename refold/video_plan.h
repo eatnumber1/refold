@@ -5,7 +5,6 @@
 #define REFOLD_VIDEO_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -29,9 +28,9 @@ struct VideoFacts {
 // smaller is for the caller to look at. It is the smallest of what there is for
 // the mode and the video. nullopt if no video is found in it that a record can
 // have. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
-    const std::shared_ptr<const Bytes> &file, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, VideoFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(const Bytes &file,
+                                                    Mode mode, Scratch &scratch,
+                                                    VideoFacts &facts);
 
 }  // namespace refold
 

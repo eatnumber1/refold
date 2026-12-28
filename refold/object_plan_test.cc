@@ -40,14 +40,19 @@ using ::testing::IsEmpty;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
+// An object that is there as long as the plan.
+const Bytes &Text(const ObjectPlan &plan, std::string_view text) {
+  return plan.scratch().objects().Add(InMemory(text));
+}
+
 // Plans `original` as the three bytes from the second on of `kept`.
 absl::StatusOr<ObjectId> PlanSlice(ObjectPlan &plan, std::string_view kept,
                                    std::string_view original) {
-  ASSIGN_OR_RETURN(ObjectId id, plan.Keep(InMemory(kept)));
-  return plan.Make({.function = SliceFunction(),
+  ASSIGN_OR_RETURN(ObjectId id, plan.Keep(Text(plan, kept)));
+  return plan.Make({.function = plan.scratch().Keep(SliceFunction()),
                     .parameters = SliceParameters(1, 3),
                     .inputs = {id}},
-                   InMemory(original));
+                   Text(plan, original));
 }
 
 class ObjectPlanTest : public testing::Test {
@@ -61,12 +66,12 @@ class ObjectPlanTest : public testing::Test {
   }
 
   std::string root_;
-  std::shared_ptr<Scratch> scratch_;
+  std::unique_ptr<Scratch> scratch_;
   std::unique_ptr<Store> store_;
 };
 
 TEST_F(ObjectPlanTest, SaysWhatItHas) {
-  ObjectPlan plan(scratch_);
+  ObjectPlan plan(*scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId bcd, PlanSlice(plan, "abcde", "bcd"));
   ASSERT_OK_AND_ASSIGN(ObjectId kept, IdOf(*InMemory("abcde")));
   uint64_t bytes = 0;
@@ -84,12 +89,12 @@ TEST_F(ObjectPlanTest, SaysWhatItHas) {
 }
 
 TEST_F(ObjectPlanTest, MayTakeAThousandthMoreForWhatCanBeShared) {
-  ObjectPlan plan(scratch_);
+  ObjectPlan plan(*scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId id,
-                       plan.Keep(InMemory(std::string(1'001'000, 'a'))));
+                       plan.Keep(Text(plan, std::string(1'001'000, 'a'))));
   EXPECT_TRUE(plan.IsBetterThan(1'001'001));
   EXPECT_FALSE(plan.IsBetterThan(1'001'000));
-  ObjectPlan sharable(scratch_);
+  ObjectPlan sharable(*scratch_);
   sharable.NoteSharable(id);
   plan.Add(std::move(sharable));
   EXPECT_TRUE(plan.IsBetterThan(1'001'000));
@@ -101,7 +106,7 @@ TEST_F(ObjectPlanTest, MayTakeAThousandthMoreForWhatCanBeShared) {
 }
 
 TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
-  ObjectPlan plan(scratch_);
+  ObjectPlan plan(*scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId bcd, PlanSlice(plan, "abcde", "bcd"));
   uint64_t alone = plan.stored_bytes();
   EXPECT_GT(alone, 5);
@@ -109,7 +114,7 @@ TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
   EXPECT_THAT(PlanSlice(plan, "abcde", "bcd"), IsOkAndHolds(bcd));
   EXPECT_EQ(plan.stored_bytes(), alone);
 
-  ObjectPlan other(scratch_);
+  ObjectPlan other(*scratch_);
   EXPECT_THAT(PlanSlice(other, "abcde", "bcd"), IsOk());
   ASSERT_OK_AND_ASSIGN(ObjectId numbers, PlanSlice(other, "01234", "123"));
   plan.Add(std::move(other));
@@ -126,9 +131,9 @@ TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
 // A recipe has a largest size, as all of it is read to open its object. No
 // proof: crux-llvm cannot follow a loop over so many parts, nor the hashes.
 TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
-  ObjectPlan plan(scratch_);
-  ASSERT_OK_AND_ASSIGN(ObjectId letters, plan.Keep(InMemory("ab")));
-  ASSERT_OK_AND_ASSIGN(ObjectId numbers, plan.Keep(InMemory("0123456789")));
+  ObjectPlan plan(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId letters, plan.Keep(Text(plan, "ab")));
+  ASSERT_OK_AND_ASSIGN(ObjectId numbers, plan.Keep(Text(plan, "0123456789")));
   std::vector<GatheredPart> parts;
   std::string whole;
   for (size_t i = 0; i < kMostGatheredParts; ++i) {
@@ -137,8 +142,8 @@ TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
   }
   parts.push_back({.input = 0, .offset = 1, .size = 1});
   whole += 'b';
-  ASSERT_OK_AND_ASSIGN(ObjectId id,
-                       plan.Gather(parts, {letters, numbers}, InMemory(whole)));
+  ASSERT_OK_AND_ASSIGN(
+      ObjectId id, plan.Gather(parts, {letters, numbers}, Text(plan, whole)));
   EXPECT_THAT(plan.Try(), IsOk());
   std::vector<std::vector<ObjectId>> inputs;
   for (const ObjectPlan::Part &part : plan.Parts()) {
@@ -154,17 +159,17 @@ TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
 
 // The store adds its version to a recipe.
 TEST_F(ObjectPlanTest, TheLongestRecipeOfAPlanIsNotTooLongForTheStore) {
-  ObjectPlan plan(scratch_);
-  ASSERT_OK_AND_ASSIGN(ObjectId letter, plan.Keep(InMemory("a")));
+  ObjectPlan plan(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId letter, plan.Keep(Text(plan, "a")));
   size_t count = kMostRecipeBytes / letter.hash.size();
   ObjectId id;
   do {
     ASSERT_GT(--count, 0);
     ASSERT_OK_AND_ASSIGN(
-        id, plan.Make({.function = JoinFunction(),
+        id, plan.Make({.function = scratch_->Keep(JoinFunction()),
                        .parameters = "",
                        .inputs = std::vector<ObjectId>(count, letter)},
-                      InMemory(std::string(count, 'a'))));
+                      Text(plan, std::string(count, 'a'))));
   } while (!plan.Makes(id));
 
   std::string path = root_ + "/other";
@@ -179,36 +184,36 @@ TEST_F(ObjectPlanTest, TheLongestRecipeOfAPlanIsNotTooLongForTheStore) {
 }
 
 TEST_F(ObjectPlanTest, WhatNeedsATooLongRecipeIsKept) {
-  ObjectPlan plan(scratch_);
+  ObjectPlan plan(*scratch_);
   const std::string text = "abc";
   ASSERT_OK_AND_ASSIGN(
-      ObjectId id, plan.Make({.function = SliceFunction(),
+      ObjectId id, plan.Make({.function = scratch_->Keep(SliceFunction()),
                               .parameters = std::string(kMostRecipeBytes, 'a'),
                               .inputs = {}},
-                             InMemory(text)));
+                             Text(plan, text)));
   EXPECT_TRUE(plan.Has(id));
   EXPECT_FALSE(plan.Makes(id));
   EXPECT_EQ(plan.stored_bytes(), text.size());
 }
 
 TEST_F(ObjectPlanTest, AnObjectIsKeptOrMadeButNotBoth) {
-  ObjectPlan kept(scratch_);
-  ASSERT_OK_AND_ASSIGN(ObjectId bcd, kept.Keep(InMemory("bcd")));
-  ObjectPlan made(scratch_);
+  ObjectPlan kept(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId bcd, kept.Keep(Text(kept, "bcd")));
+  ObjectPlan made(*scratch_);
   EXPECT_THAT(PlanSlice(made, "abcde", "bcd"), IsOkAndHolds(bcd));
   uint64_t bytes = made.stored_bytes();
-  EXPECT_THAT(made.Keep(InMemory("bcd")), IsOkAndHolds(bcd));
+  EXPECT_THAT(made.Keep(Text(made, "bcd")), IsOkAndHolds(bcd));
   EXPECT_EQ(made.stored_bytes(), bytes);
 
-  ObjectPlan again(scratch_);
-  EXPECT_THAT(again.Keep(InMemory("bcd")), IsOk());
+  ObjectPlan again(*scratch_);
+  EXPECT_THAT(again.Keep(Text(again, "bcd")), IsOk());
   made.Add(std::move(again));
   EXPECT_EQ(made.stored_bytes(), bytes);
   EXPECT_THAT(made.Commit(*store_), IsOk());
   EXPECT_THAT(store_->IsStored(bcd), IsOkAndHolds(false));
 
   // The recipe is not needed, but what it is made from comes along.
-  ObjectPlan other(scratch_);
+  ObjectPlan other(*scratch_);
   EXPECT_THAT(PlanSlice(other, "abcde", "bcd"), IsOk());
   kept.Add(std::move(other));
   EXPECT_EQ(kept.stored_bytes(), 8);
@@ -216,7 +221,7 @@ TEST_F(ObjectPlanTest, AnObjectIsKeptOrMadeButNotBoth) {
 }
 
 TEST_F(ObjectPlanTest, AWrongPlanIsRefusedByATrialAndByTheStore) {
-  ObjectPlan plan(scratch_);
+  ObjectPlan plan(*scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcx"));
   EXPECT_THAT(plan.Try(), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_FALSE(plan.Commit(*store_).ok());
@@ -235,7 +240,7 @@ std::string Lines(int count) {
 absl::StatusOr<uint64_t> PackedSize(ObjectPlan &plan,
                                     const std::string &content) {
   std::vector<uint64_t> groups = {content.size()};
-  RETURN_IF_ERROR(plan.Pack(InMemory(content), groups).status());
+  RETURN_IF_ERROR(plan.Pack(Text(plan, content), groups).status());
   return plan.stored_bytes();
 }
 
@@ -247,13 +252,12 @@ bool HasDeepPart(const ObjectPlan &plan) {
 
 TEST_F(ObjectPlanTest, TheDeepArchivePacksInLess) {
   const std::string content = Lines(500);
-  ObjectPlan normal(scratch_);
+  ObjectPlan normal(*scratch_);
   ASSERT_OK_AND_ASSIGN(uint64_t normal_size, PackedSize(normal, content));
   EXPECT_FALSE(HasDeepPart(normal));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<Scratch> scratch,
-      Scratch::Make(root_, 0, /*packed=*/nullptr, Mode::kDeep));
-  ObjectPlan deep(scratch);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
+                       Scratch::Make(root_, 0, Mode::kDeep));
+  ObjectPlan deep(*scratch);
   EXPECT_THAT(PackedSize(deep, content),
               IsOkAndHolds(Lt(normal_size * 8 / 10)));
   EXPECT_TRUE(HasDeepPart(deep));
@@ -268,20 +272,17 @@ TEST_F(ObjectPlanTest, TheDeepArchivePacksInLess) {
 TEST_F(ObjectPlanTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
   const std::string content = Lines(500);
   PackedObjects packed;
-  packed.BeginFile(
-      [&](std::string_view function,
-          const ObjectId &) -> absl::StatusOr<std::shared_ptr<const Bytes>> {
-        if (function != "general-deep-pack") return nullptr;
-        return InMemory(std::string(content.size() - 1, 'a'));
-      },
-      [](const Bytes &bytes) -> absl::StatusOr<std::shared_ptr<const Bytes>> {
-        ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
-        return InMemory(text);
-      });
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
-                       Scratch::Make(root_, 0, &packed, Mode::kDeep));
+  ASSERT_THAT(
+      packed.BeginFile(root_,
+                       [&](std::string_view function, const ObjectId &)
+                           -> absl::StatusOr<std::unique_ptr<const Bytes>> {
+                         if (function != "general-deep-pack") return nullptr;
+                         return InMemory(std::string(content.size() - 1, 'a'));
+                       }),
+      IsOk());
+  Scratch scratch(packed, 0, Mode::kDeep);
   ObjectPlan deep(scratch);
-  ObjectPlan normal(scratch_);
+  ObjectPlan normal(*scratch_);
   ASSERT_OK_AND_ASSIGN(uint64_t normal_size, PackedSize(normal, content));
   EXPECT_THAT(PackedSize(deep, content), IsOkAndHolds(normal_size));
   EXPECT_FALSE(HasDeepPart(deep));
@@ -290,12 +291,14 @@ TEST_F(ObjectPlanTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
 
 TEST_F(ObjectPlanTest, WhatWasPackedForTheDeepArchiveIsNotPackedAgain) {
   PackedObjects packed;
-  packed.BeginFile(
-      [](std::string_view, const ObjectId &)
-          -> absl::StatusOr<std::shared_ptr<const Bytes>> { return nullptr; },
-      [](const Bytes &) { return nullptr; });
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
-                       Scratch::Make(root_, 0, &packed, Mode::kDeep));
+  ASSERT_THAT(
+      packed.BeginFile(root_,
+                       [](std::string_view, const ObjectId &)
+                           -> absl::StatusOr<std::unique_ptr<const Bytes>> {
+                         return nullptr;
+                       }),
+      IsOk());
+  Scratch scratch(packed, 0, Mode::kDeep);
   const std::string content = Lines(100);
   ObjectPlan first(scratch);
   ASSERT_OK_AND_ASSIGN(uint64_t size, PackedSize(first, content));

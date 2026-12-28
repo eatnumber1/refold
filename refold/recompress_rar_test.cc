@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -28,6 +29,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/object_plan.h"
+#include "refold/opened_objects.h"
 #include "refold/recompress.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
@@ -101,17 +103,17 @@ class RecompressRarTest : public testing::Test {
 
   // Has the store take the plan for an archive, whatever its size, and reads
   // each volume back.
-  void CommitAndRead(std::span<const std::shared_ptr<const Bytes>> volumes) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+  void CommitAndRead(std::span<const Bytes *absl_nonnull const> volumes) {
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts facts;
     ASSERT_OK_AND_ASSIGN(
         std::optional<ObjectPlan> plan,
-        PlanRarVolumes(volumes, Mode::kNormal, scratch, facts));
+        PlanRarVolumes(volumes, Mode::kNormal, *scratch, facts));
     ASSERT_TRUE(plan.has_value());
     ASSERT_THAT(plan->Try(), IsOk());
     ASSERT_THAT(plan->Commit(*store_), IsOk());
-    for (const std::shared_ptr<const Bytes> &volume : volumes) {
+    for (const Bytes *volume : volumes) {
       ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*volume));
       EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(false));
       EXPECT_THAT(store_->Verify(id), IsOk());
@@ -167,10 +169,11 @@ TEST_P(RealRarTest, ADryRunSaysTheSame) {
 
 // Of files that xz packs no better than rar, too.
 TEST_P(RealRarTest, ComesBackFromItsContents) {
-  std::vector<std::shared_ptr<const Bytes>> volumes;
+  OpenedObjects opened;
+  std::vector<const Bytes *absl_nonnull> volumes;
   for (const std::string &path : VolumesOfRealRar(GetParam())) {
     ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
-    volumes.push_back(InMemory(bytes));
+    volumes.push_back(&opened.Add(InMemory(bytes)));
   }
   ASSERT_NO_FATAL_FAILURE(CommitAndRead(volumes));
 }
@@ -200,21 +203,22 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
        {std::vector<std::string>{stem + "r01", stem + "r00", old_name},
         VolumesOfRealRar("volumes_of_disc")}) {
     ASSERT_EQ(paths.size(), 3);
-    std::vector<std::shared_ptr<const Bytes>> volumes;
+    OpenedObjects opened;
+    std::vector<const Bytes *absl_nonnull> volumes;
     std::vector<ZippedFile> files = {{.name = "d/"}};
     for (const std::string &path : paths) {
       ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(path));
       files.push_back(
           {.name = "d/" + path.substr(path.rfind('/') + 1), .contents = bytes});
-      volumes.push_back(InMemory(bytes));
+      volumes.push_back(&opened.Add(InMemory(bytes)));
     }
     if (paths[2] == old_name) std::ranges::reverse(volumes);
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts loose;
     ASSERT_OK_AND_ASSIGN(
         std::optional<ObjectPlan> plan,
-        PlanRarVolumes(volumes, Mode::kNormal, scratch, loose));
+        PlanRarVolumes(volumes, Mode::kNormal, *scratch, loose));
     ASSERT_TRUE(plan.has_value());
 
     std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
@@ -244,12 +248,14 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveAreAloneWhereThatIsSmaller) {
     files.push_back(
         {.name = absl::StrCat("a.part", std::string(1, number), ".rar"),
          .contents = bytes});
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts facts;
-    std::vector<std::shared_ptr<const Bytes>> volume = {InMemory(bytes)};
-    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanRarVolumes(volume, Mode::kNormal, scratch, facts));
+    std::unique_ptr<const Bytes> file = InMemory(bytes);
+    const std::array volume = {file.get()};
+    ASSERT_OK_AND_ASSIGN(
+        std::optional<ObjectPlan> plan,
+        PlanRarVolumes(volume, Mode::kNormal, *scratch, facts));
     most += plan.has_value()
                 ? std::min<uint64_t>(plan->stored_bytes(), bytes.size())
                 : bytes.size();
@@ -392,13 +398,13 @@ TEST_F(RecompressRarTest, AZipBehindADamagedRarIsNotPlanned) {
   bytes.resize(bytes.size() / 2);
   bytes += Zip(std::array{ZippedFile{.name = "a", .contents = "some text"}},
                ZipProgram::kInfoZip, {});
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                        Scratch::Make(root_, 1 << 20));
   ContainerFacts facts;
-  ASSERT_OK_AND_ASSIGN(
-      std::optional<ObjectPlan> plan,
-      PlanContainer({.name = "a.rar", .bytes = InMemory(bytes)}, Mode::kNormal,
-                    scratch, facts));
+  std::unique_ptr<const Bytes> file = InMemory(bytes);
+  ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
+                       PlanContainer({.name = "a.rar", .bytes = file.get()},
+                                     Mode::kNormal, *scratch, facts));
   EXPECT_FALSE(plan.has_value());
   EXPECT_EQ(facts.rars.unreadable_archives, 1);
   EXPECT_EQ(facts.zips.archives, 0);
@@ -547,12 +553,12 @@ TEST_F(RecompressRarTest, WhateverIsDamagedItComesBack) {
   size_t rebuilt = 0;
   auto comes_back = [&](const std::string &bytes) {
     ContainerFacts facts;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, 1 << 20));
-    std::shared_ptr<const Bytes> whole = InMemory(bytes);
+    std::unique_ptr<const Bytes> whole = InMemory(bytes);
     ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanContainer({.name = "a.rar", .bytes = whole},
-                                       Mode::kNormal, scratch, facts));
+                         PlanContainer({.name = "a.rar", .bytes = whole.get()},
+                                       Mode::kNormal, *scratch, facts));
     if (!plan.has_value()) return;
     rebuilt += facts.rars.rebuilt_members;
     ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*whole));

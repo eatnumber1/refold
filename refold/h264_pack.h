@@ -103,9 +103,9 @@ class H264PackWriter {
 };
 
 // "h264-pack": the file, from the rest and the record. It has no parameters.
-std::shared_ptr<const Function> H264PackFunction();
+std::unique_ptr<const Function> H264PackFunction();
 // "h264-deep-pack": the same for the deep archive.
-std::shared_ptr<const Function> H264DeepPackFunction();
+std::unique_ptr<const Function> H264DeepPackFunction();
 
 }  // namespace refold
 

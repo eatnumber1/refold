@@ -2,10 +2,8 @@
 #include "refold/jpeg_plan.h"
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
-#include <utility>
 
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
@@ -29,8 +27,8 @@ namespace {
 constexpr uint64_t kLeastShare = 1000;
 
 struct Parts {
-  std::shared_ptr<const Bytes> rest;
-  std::shared_ptr<const Bytes> record;
+  const Bytes *rest = nullptr;
+  const Bytes *record = nullptr;
 };
 
 // Calls `write` with two empty files that it fills.
@@ -55,59 +53,57 @@ absl::StatusOr<Parts> MakeParts(
 
 }  // namespace
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    JpegFacts &facts) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
+                                                   Scratch &scratch,
+                                                   ContainerPlanner plan_inner,
+                                                   JpegFacts &facts) {
   // Pictures with several scans first get one, so that they are as the others.
   JpegScansFacts several;
   ASSIGN_OR_RETURN(
       Parts scans,
-      MakeParts(*scratch,
+      MakeParts(scratch,
                 [&](const bedrock::FileDescriptor &rest,
                     const bedrock::FileDescriptor &record) -> absl::Status {
                   ASSIGN_OR_RETURN(several,
-                                   WriteJpegScans({}, *file, rest, record));
+                                   WriteJpegScans({}, file, rest, record));
                   return absl::OkStatus();
                 }));
   bool has_scans = several.pictures != 0;
-  // They may be as long as the file.
-  if (!has_scans) scans = {};
-  std::shared_ptr<const Bytes> plain = has_scans ? scans.rest : file;
+  const Bytes &plain = has_scans ? *scans.rest : file;
   JpegPackFacts packed;
   ASSIGN_OR_RETURN(
       Parts parts,
-      MakeParts(*scratch,
+      MakeParts(scratch,
                 [&](const bedrock::FileDescriptor &rest,
                     const bedrock::FileDescriptor &record) -> absl::Status {
                   ASSIGN_OR_RETURN(packed,
-                                   WriteJpegPack({}, *plain, rest, record));
+                                   WriteJpegPack({}, plain, rest, record));
                   return absl::OkStatus();
                 }));
   uint64_t record_bytes =
       packed.record_bytes + (has_scans ? scans.record->size() : 0);
   uint64_t stored = parts.rest->size() + record_bytes;
-  if (stored + file->size() / kLeastShare >= file->size()) return std::nullopt;
+  if (stored + file.size() / kLeastShare >= file.size()) return std::nullopt;
   ++facts.files;
   facts.pictures += packed.pictures;
   // More is not in the rest than before.
-  facts.scan_bytes += file->size() - parts.rest->size();
+  facts.scan_bytes += file.size() - parts.rest->size();
   facts.record_bytes += record_bytes;
   ObjectPlan plan(scratch);
   // A photo may have a film behind it, and a PDF has text.
   const Content content = {
-      .name = "rest", .bytes = std::move(parts.rest), .has_gaps = true};
+      .name = "rest", .bytes = parts.rest, .has_gaps = true};
   ASSIGN_OR_RETURN(ObjectId rest_id,
                    PlanContents(plan, std::span(&content, 1), plan_inner));
-  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(std::move(parts.record)));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(*parts.record));
   ASSIGN_OR_RETURN(ObjectId plain_id,
-                   plan.Make({.function = JpegPackFunction(),
+                   plan.Make({.function = scratch.Keep(JpegPackFunction()),
                               .parameters = "",
                               .inputs = {rest_id, record_id}},
                              plain));
   if (!has_scans) return plan;
-  ASSIGN_OR_RETURN(ObjectId scans_id, plan.Keep(std::move(scans.record)));
-  RETURN_IF_ERROR(plan.Make({.function = JpegScansFunction(),
+  ASSIGN_OR_RETURN(ObjectId scans_id, plan.Keep(*scans.record));
+  RETURN_IF_ERROR(plan.Make({.function = scratch.Keep(JpegScansFunction()),
                              .parameters = "",
                              .inputs = {plain_id, scans_id}},
                             file)

@@ -3,12 +3,12 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -40,28 +40,30 @@ namespace {
 constexpr int kMostDepth = 8;
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
-    int depth, std::span<const Content> volumes, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts);
+    int depth, std::span<const Content> volumes, Mode mode, Scratch &scratch,
+    ContainerFacts &facts);
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
-    int depth, const Content &content, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(int depth,
+                                                      const Content &content,
+                                                      Mode mode,
+                                                      Scratch &scratch,
+                                                      ContainerFacts &facts) {
   std::optional<Scratch::PackedAbove> above;
-  if (content.is_packed_above) above.emplace(*scratch);
+  if (content.is_packed_above) above.emplace(scratch);
   if (content.sound_channels != 0) {
-    return PlanSound(content.bytes, content.sound_channels, mode, scratch);
+    return PlanSound(*content.bytes, content.sound_channels, mode, scratch);
   }
   if (depth > kMostDepth) return std::nullopt;
   auto plan_inner = [&](std::span<const Content> inner) {
     return PlanAnyAtDepth(depth + 1, inner, mode, scratch, facts);
   };
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> cd,
-                   PlanCdImage(content.bytes, scratch, plan_inner, facts.cds));
+                   PlanCdImage(*content.bytes, scratch, plan_inner, facts.cds));
   if (cd.has_value()) return cd;
   // Its last file may be an archive, which would be found at its end.
   if (!content.has_gaps) {
     ASSIGN_OR_RETURN(std::optional<ObjectPlan> iso,
-                     PlanIso(content.bytes, scratch, plan_inner, facts.isos));
+                     PlanIso(*content.bytes, scratch, plan_inner, facts.isos));
     if (iso.has_value()) {
       facts.is_iso = depth == 0;
       return iso;
@@ -74,38 +76,38 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       PlanRar(std::span(&content.bytes, 1), scratch, plan_inner, facts.rars));
   if (facts.rars.archives != rars) return rar;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> disc,
-                   PlanGameCube(content.bytes, scratch, facts.gamecube));
+                   PlanGameCube(*content.bytes, scratch, facts.gamecube));
   if (disc.has_value()) return disc;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> zip,
-                   PlanZip(content.bytes, scratch, plan_inner, facts.zips));
+                   PlanZip(*content.bytes, scratch, plan_inner, facts.zips));
   if (zip.has_value()) return zip;
   if (!content.has_gaps) {
     ASSIGN_OR_RETURN(
         std::optional<ObjectPlan> photo,
-        PlanRawPhoto(content.bytes, scratch, plan_inner, facts.photos));
+        PlanRawPhoto(*content.bytes, scratch, plan_inner, facts.photos));
     if (photo.has_value()) return photo;
   }
   ASSIGN_OR_RETURN(
       std::optional<ObjectPlan> transport,
-      PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
+      PlanTransport(*content.bytes, scratch, plan_inner, facts.transports));
   if (transport.has_value()) return transport;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> program,
-                   PlanProgramStream(content.bytes, scratch, plan_inner,
+                   PlanProgramStream(*content.bytes, scratch, plan_inner,
                                      facts.program_streams));
   if (program.has_value()) return program;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> wave,
-                   PlanWave(content.bytes, scratch, plan_inner, facts.waves));
+                   PlanWave(*content.bytes, scratch, plan_inner, facts.waves));
   if (wave.has_value()) return wave;
   // What is left when the pictures are gone may be a film.
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> jpeg,
-                   PlanJpeg(content.bytes, scratch, plan_inner, facts.jpegs));
+                   PlanJpeg(*content.bytes, scratch, plan_inner, facts.jpegs));
   if (jpeg.has_value()) return jpeg;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> video,
-                   PlanVideo(content.bytes, mode, scratch, facts.videos));
+                   PlanVideo(*content.bytes, mode, scratch, facts.videos));
   if (video.has_value() || depth > 0) return video;
   // Whoever has it in a container looks for these in all of that at once.
   ASSIGN_OR_RETURN(std::vector<FoundDeflate> streams,
-                   FindDeflate(content.bytes, scratch->unpacked_left()));
+                   FindDeflate(*content.bytes, scratch.unpacked_left()));
   ASSIGN_OR_RETURN(std::vector<AdpcmSound> sounds, FindAdpcm(*content.bytes));
   ASSIGN_OR_RETURN(std::vector<AdxSound> of_adx, FindAdx(*content.bytes));
   if (streams.empty() && sounds.empty() && of_adx.empty()) return std::nullopt;
@@ -126,8 +128,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
-    int depth, std::span<const Content> volumes, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+    int depth, std::span<const Content> volumes, Mode mode, Scratch &scratch,
+    ContainerFacts &facts) {
   if (volumes.size() == 1) {
     return PlanAtDepth(depth, volumes[0], mode, scratch, facts);
   }
@@ -136,9 +138,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
   if (absl::c_any_of(volumes, [](const Content &volume) {
         return volume.is_packed_above;
       })) {
-    above.emplace(*scratch);
+    above.emplace(scratch);
   }
-  std::vector<std::shared_ptr<const Bytes>> bytes;
+  std::vector<const Bytes *absl_nonnull> bytes;
   for (const Content &volume : volumes) bytes.push_back(volume.bytes);
   ContainerFacts with_these = facts;
   absl::StatusOr<std::optional<ObjectPlan>> plan = PlanRar(
@@ -169,15 +171,16 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
 
 }  // namespace
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
-    const Content &content, Mode mode, const std::shared_ptr<Scratch> &scratch,
-    ContainerFacts &facts) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(const Content &content,
+                                                        Mode mode,
+                                                        Scratch &scratch,
+                                                        ContainerFacts &facts) {
   return PlanAtDepth(0, content, mode, scratch, facts);
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
-    std::span<const std::shared_ptr<const Bytes>> volumes, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+    std::span<const Bytes *absl_nonnull const> volumes, Mode mode,
+    Scratch &scratch, ContainerFacts &facts) {
   auto plan_inner = [&](std::span<const Content> inner) {
     return PlanAnyAtDepth(1, inner, mode, scratch, facts);
   };

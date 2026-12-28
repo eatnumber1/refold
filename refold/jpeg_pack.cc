@@ -155,8 +155,8 @@ std::optional<JpegRows> JpegRows::TakeFrom(const JpegLayout &layout,
   return rows;
 }
 
-std::shared_ptr<const Function> JpegPackFunction() {
-  return std::make_shared<JpegPacker>();
+std::unique_ptr<const Function> JpegPackFunction() {
+  return std::make_unique<JpegPacker>();
 }
 
 }  // namespace refold

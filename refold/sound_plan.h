@@ -5,7 +5,6 @@
 #define REFOLD_SOUND_PLAN_H_
 
 #include <cstddef>
-#include <memory>
 
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
@@ -17,9 +16,8 @@ namespace refold {
 
 // `sound` is as Content::sound_channels has it (refold/contents.h). It is
 // packed instead if that is smaller, and always if no record can have it.
-absl::StatusOr<ObjectPlan> PlanSound(const std::shared_ptr<const Bytes> &sound,
-                                     size_t channels, Mode mode,
-                                     const std::shared_ptr<Scratch> &scratch);
+absl::StatusOr<ObjectPlan> PlanSound(const Bytes &sound, size_t channels,
+                                     Mode mode, Scratch &scratch);
 
 }  // namespace refold
 

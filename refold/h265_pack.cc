@@ -377,8 +377,8 @@ absl::StatusOr<H265PackWriter::Written> H265PackWriter::Finish() {
   return chunks_.files().Finish();
 }
 
-std::shared_ptr<const Function> H265PackFunction() {
-  return std::make_shared<H265Packer>();
+std::unique_ptr<const Function> H265PackFunction() {
+  return std::make_unique<H265Packer>();
 }
 
 }  // namespace refold

@@ -8,7 +8,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -56,14 +55,14 @@ class RecompressGameCubeTest : public testing::Test {
                          Store::Open(root_ + "/store", AllFunctions(root_)));
   }
 
-  absl::StatusOr<StoredContainer> Recompress(
-      std::string_view bytes, bool dry_run = false,
-      std::shared_ptr<PackedObjects> packed = nullptr) {
+  absl::StatusOr<StoredContainer> Recompress(std::string_view bytes,
+                                             bool dry_run = false,
+                                             PackedObjects *packed = nullptr) {
     std::string path = root_ + "/file";
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
     return RecompressContainer(
         *store_, path,
-        {.scratch = root_, .dry_run = dry_run, .packed = std::move(packed)});
+        {.scratch = root_, .dry_run = dry_run, .packed = packed});
   }
 
   // Fails unless the store gives the file back from what it was stored as.
@@ -140,14 +139,14 @@ TEST_F(RecompressGameCubeTest, ADryRunSaysTheSameAndStoresNothing) {
 }
 
 TEST_F(RecompressGameCubeTest, ADryRunPacksADiscOnceForTwoFiles) {
-  std::shared_ptr<PackedObjects> packed = NewPackedObjects();
+  PackedObjects packed;
   ASSERT_OK_AND_ASSIGN(
       StoredContainer iso,
-      Recompress(ReadDisc("padded.iso"), /*dry_run=*/true, packed));
+      Recompress(ReadDisc("padded.iso"), /*dry_run=*/true, &packed));
   EXPECT_GT(iso.packed_bytes, 1'000'000U);
   ASSERT_OK_AND_ASSIGN(
       StoredContainer gcz,
-      Recompress(ReadDisc("moved.gcz"), /*dry_run=*/true, packed));
+      Recompress(ReadDisc("moved.gcz"), /*dry_run=*/true, &packed));
   EXPECT_LT(gcz.packed_bytes, 50'000U);
   EXPECT_THAT(store_->List(), absl_testing::IsOkAndHolds(IsEmpty()));
 }
@@ -167,10 +166,10 @@ TEST_F(RecompressGameCubeTest, KeepsNoScratchFromBeforeTheLastFile) {
 
   // All of them share the files on the disc, and not the map. What the file
   // before was packed to stays until the next one begins.
-  std::shared_ptr<PackedObjects> packed = NewPackedObjects();
+  PackedObjects packed;
   for (std::string_view name :
        {"padded.iso", "wiped.iso", "moved.iso", "moved.gcz"}) {
-    ASSERT_THAT(Recompress(ReadDisc(name), /*dry_run=*/true, packed), IsOk());
+    ASSERT_THAT(Recompress(ReadDisc(name), /*dry_run=*/true, &packed), IsOk());
     EXPECT_LE(open_files(), before + 2) << name;
   }
 }

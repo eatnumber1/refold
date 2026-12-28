@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -196,7 +197,7 @@ class Rar3PackWriter::Run {
   std::vector<Rar3Patch> patches_;
 
   // Of the packed files, those that chunks were compared with.
-  std::vector<std::shared_ptr<const Bytes>> packed_;
+  std::vector<const Bytes *absl_nonnull> packed_;
   uint64_t packed_place_ = 0;
   size_t good_ = 0;
   uint64_t chunk_begin_;
@@ -320,7 +321,7 @@ absl::Status Rar3PackWriter::Run::TakeChunks() {
   for (Built &built : std::exchange(recorder_.builder().built(), {})) {
     // The table has no chunk without packed bytes.
     if (built.packed.empty()) return OtherFrom(packed_place_);
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, Join(packed_));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, Join(packed_));
     std::vector<uint8_t> original(static_cast<size_t>(std::min<uint64_t>(
         built.packed.size(), packed->size() - packed_place_)));
     RETURN_IF_ERROR(packed->ReadAt(packed_place_, original));
@@ -485,10 +486,9 @@ absl::StatusOr<Rar3PackWriter::Added> Rar3PackWriter::Add(
       continue;
     }
 
-    std::vector<std::shared_ptr<const Bytes>> packed;
+    std::vector<const Bytes *absl_nonnull> packed;
     for (const Rar3PackedFile &file : files) packed.push_back(file.packed);
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
-                     Join(std::move(packed)));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> joined, Join(packed));
     Waiting &last = run.last();
     last.head.window = last.raw_begin;
     run.Complete(last.offset, last.built.size, last.head);
@@ -651,8 +651,8 @@ class Rar4Packer : public Function {
 
 }  // namespace
 
-std::shared_ptr<const Function> Rar4PackFunction() {
-  return std::make_shared<Rar4Packer>();
+std::unique_ptr<const Function> Rar4PackFunction() {
+  return std::make_unique<Rar4Packer>();
 }
 
 absl::Status CheckRar3Pack(const Bytes &contents, const Bytes &record,

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
@@ -27,6 +28,7 @@
 #include "refold/core/recipe.h"
 #include "refold/general_pack.h"
 #include "refold/join_function.h"
+#include "refold/opened_objects.h"
 #include "refold/packed_objects.h"
 #include "refold/planner.h"
 #include "refold/scratch.h"
@@ -35,41 +37,39 @@
 
 namespace refold {
 
-absl::StatusOr<ObjectId> ObjectPlan::Keep(std::shared_ptr<const Bytes> bytes) {
-  ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
-  uint64_t size = bytes->size();
-  if (!made_ids_.contains(id) && kept_.emplace(id, std::move(bytes)).second) {
-    stored_bytes_ += size;
+absl::StatusOr<ObjectId> ObjectPlan::Keep(const Bytes &bytes) {
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(bytes));
+  if (!made_ids_.contains(id) && kept_.emplace(id, &bytes).second) {
+    stored_bytes_ += bytes.size();
   }
   return id;
 }
 
-absl::StatusOr<ObjectId> ObjectPlan::Make(
-    Making making, std::shared_ptr<const Bytes> original) {
-  ASSIGN_OR_RETURN(ObjectId id, IdOf(*original));
+absl::StatusOr<ObjectId> ObjectPlan::Make(Making making,
+                                          const Bytes &original) {
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(original));
   if (Has(id)) return id;
   Conversion conversion = ConversionOf(id, original, making);
   size_t recipe_bytes = EncodeRecipe(conversion.recipe).size();
   // The store adds the version that proved it.
   if (recipe_bytes + kMostVersionBytes > kMostRecipeBytes) {
-    return Keep(std::move(original));
+    return Keep(original);
   }
   stored_bytes_ += recipe_bytes;
   made_ids_.insert(id);
-  made_.push_back({.making = std::move(making),
-                   .original = std::move(original),
-                   .conversion = std::move(conversion)});
+  made_.push_back(
+      {.making = std::move(making), .conversion = std::move(conversion)});
   return id;
 }
 
-absl::StatusOr<ObjectId> ObjectPlan::Gather(
-    std::span<const GatheredPart> parts, const std::vector<ObjectId> &inputs,
-    std::shared_ptr<const Bytes> original) {
+absl::StatusOr<ObjectId> ObjectPlan::Gather(std::span<const GatheredPart> parts,
+                                            const std::vector<ObjectId> &inputs,
+                                            const Bytes &original) {
   if (parts.size() <= kMostGatheredParts) {
-    return Make({.function = ShortGatherFunction(),
+    return Make({.function = scratch_->Keep(ShortGatherFunction()),
                  .parameters = ShortGatherParameters(parts),
                  .inputs = inputs},
-                std::move(original));
+                original);
   }
   std::vector<ObjectId> sections;
   uint64_t offset = 0;
@@ -88,62 +88,57 @@ absl::StatusOr<ObjectId> ObjectPlan::Gather(
       size += part.size;
     }
     parts = parts.subspan(count);
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     Slice(original, offset, size));
+    ASSIGN_OR_RETURN(const Bytes *bytes,
+                     scratch_->objects().AddSlice(original, offset, size));
     offset += size;
-    ASSIGN_OR_RETURN(sections.emplace_back(),
-                     Gather(section, needed, std::move(bytes)));
+    ASSIGN_OR_RETURN(sections.emplace_back(), Gather(section, needed, *bytes));
   }
-  return Make({.function = JoinFunction(),
+  return Make({.function = scratch_->Keep(JoinFunction()),
                .parameters = "",
                .inputs = std::move(sections)},
-              std::move(original));
+              original);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> ObjectPlan::PackFor(
+absl::StatusOr<const Bytes *absl_nonnull> ObjectPlan::PackFor(
     const Function &function, const ObjectId &id, const Bytes &bytes,
     absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write) {
   PackedObjects *before = scratch_->packed();
   if (before != nullptr) {
-    std::shared_ptr<const Bytes> known = before->Find(function.name(), id);
+    const Bytes *known = before->Find(function.name(), id);
     if (known != nullptr) return known;
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   scratch_->MakeFile(write));
+  ASSIGN_OR_RETURN(const Bytes *packed, scratch_->MakeFile(write));
   if (before != nullptr) {
-    before->Note(function.name(), id, bytes.size(), packed);
+    before->Note(function.name(), id, bytes.size(), *packed);
   }
   return packed;
 }
 
-absl::StatusOr<ObjectId> ObjectPlan::Pack(std::shared_ptr<const Bytes> bytes,
+absl::StatusOr<ObjectId> ObjectPlan::Pack(const Bytes &bytes,
                                           std::span<const uint64_t> groups) {
-  ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(bytes));
   if (Has(id)) return id;
-  std::shared_ptr<const Function> function = scratch_->unxz();
+  const Function *function = scratch_->unxz();
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> packed,
-      PackFor(*function, id, *bytes, [&](const bedrock::FileDescriptor &out) {
-        return WriteXzBlocks(*bytes, groups, out).status();
+      const Bytes *packed,
+      PackFor(*function, id, bytes, [&](const bedrock::FileDescriptor &out) {
+        return WriteXzBlocks(bytes, groups, out).status();
       }));
   if (scratch_->mode() == Mode::kDeep) {
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const Bytes> general,
-        PackFor(*scratch_->general(), id, *bytes,
-                [&](const bedrock::FileDescriptor &out) {
-                  return WriteGeneralPack(*bytes, {}, out).status();
-                }));
+    ASSIGN_OR_RETURN(const Bytes *general,
+                     PackFor(*scratch_->general(), id, bytes,
+                             [&](const bedrock::FileDescriptor &out) {
+                               return WriteGeneralPack(bytes, {}, out).status();
+                             }));
     if (general->size() < packed->size()) {
-      packed = std::move(general);
+      packed = general;
       function = scratch_->general();
     }
   }
-  if (packed->size() >= bytes->size()) return Keep(std::move(bytes));
-  ASSIGN_OR_RETURN(ObjectId packed_id, Keep(std::move(packed)));
-  return Make({.function = std::move(function),
-               .parameters = "",
-               .inputs = {packed_id}},
-              std::move(bytes));
+  if (packed->size() >= bytes.size()) return Keep(bytes);
+  ASSIGN_OR_RETURN(ObjectId packed_id, Keep(*packed));
+  return Make({.function = function, .parameters = "", .inputs = {packed_id}},
+              bytes);
 }
 
 bool ObjectPlan::IsBetterThan(uint64_t bytes) const {
@@ -153,10 +148,9 @@ bool ObjectPlan::IsBetterThan(uint64_t bytes) const {
 
 void ObjectPlan::Add(ObjectPlan other) {
   sharable_.insert(other.sharable_.begin(), other.sharable_.end());
-  for (auto &[id, bytes] : other.kept_) {
-    uint64_t size = bytes->size();
-    if (!made_ids_.contains(id) && kept_.emplace(id, std::move(bytes)).second) {
-      stored_bytes_ += size;
+  for (const auto &[id, bytes] : other.kept_) {
+    if (!made_ids_.contains(id) && kept_.emplace(id, bytes).second) {
+      stored_bytes_ += bytes->size();
     }
   }
   for (Made &made : other.made_) {
@@ -194,10 +188,11 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
 }
 
 absl::Status ObjectPlan::Try() const {
-  absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> objects = kept_;
+  absl::flat_hash_map<ObjectId, const Bytes *absl_nonnull> objects = kept_;
+  OpenedObjects opened;
   std::vector<uint8_t> room(size_t{1} << 21);
   for (const Made &made : made_) {
-    std::vector<std::shared_ptr<const Bytes>> inputs;
+    std::vector<const Bytes *absl_nonnull> inputs;
     for (const ObjectId &id : made.making.inputs) {
       auto input = objects.find(id);
       if (input == objects.end()) {
@@ -205,15 +200,16 @@ absl::Status ObjectPlan::Try() const {
       }
       inputs.push_back(input->second);
     }
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
-                     OpenKeeping(made.making.function, made.making.parameters,
-                                 std::move(inputs)));
-    Comparison comparison = Compare(*made.original, *rebuilt, room);
+    ASSIGN_OR_RETURN(
+        std::unique_ptr<const Bytes> made_again,
+        made.making.function->Open(made.making.parameters, inputs));
+    const Bytes &rebuilt = opened.Add(std::move(made_again));
+    Comparison comparison = Compare(*made.conversion.original, rebuilt, room);
     if (!comparison.same.has_value()) {
       RETURN_IF_ERROR(comparison.original);
       return comparison.rebuilt;
     }
-    objects[made.conversion.recipe.object] = std::move(rebuilt);
+    objects[made.conversion.recipe.object] = &rebuilt;
   }
   return absl::OkStatus();
 }

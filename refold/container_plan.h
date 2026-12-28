@@ -4,10 +4,10 @@
 #ifndef REFOLD_CONTAINER_PLAN_H_
 #define REFOLD_CONTAINER_PLAN_H_
 
-#include <memory>
 #include <optional>
 #include <span>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "refold/cd_image_plan.h"
 #include "refold/contents.h"
@@ -51,14 +51,15 @@ struct ContainerFacts {
 // the object that has them. Whether it is any smaller is for the caller to look
 // at. nullopt if it is of no kind that is known. `mode` holds for what is
 // inside it too. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
-    const Content &content, Mode mode, const std::shared_ptr<Scratch> &scratch,
-    ContainerFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(const Content &content,
+                                                        Mode mode,
+                                                        Scratch &scratch,
+                                                        ContainerFacts &facts);
 
 // The same of the volumes of one rar archive, as PlanRar takes them.
 absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
-    std::span<const std::shared_ptr<const Bytes>> volumes, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts);
+    std::span<const Bytes *absl_nonnull const> volumes, Mode mode,
+    Scratch &scratch, ContainerFacts &facts);
 
 }  // namespace refold
 

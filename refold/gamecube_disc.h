@@ -36,8 +36,8 @@ struct SplitDisc {
   // itself, such as the header and the main program; what is between files and
   // is neither padding nor one byte repeated; and the files, in the order of
   // the disc's table, cut into parts of kDataPart. A file of padding alone is
-  // not in it. None is empty.
-  std::vector<std::shared_ptr<const Bytes>> data;
+  // not in it. None is empty. They read the image.
+  std::vector<std::unique_ptr<const Bytes>> data;
   // How much of the image is not in `data`.
   uint64_t padding_bytes = 0;
   uint64_t filled_bytes = 0;
@@ -45,15 +45,15 @@ struct SplitDisc {
 
 inline constexpr uint64_t kDataPart = uint64_t{64} << 20;
 
-// Reads `image` once. Damage is no error: what a broken table does not name is
-// looked at like the bytes between files. kInvalidArgument if the image is not
-// one of a GameCube disc, or has more pieces than a map may.
-absl::StatusOr<SplitDisc> SplitGameCubeDisc(
-    const std::shared_ptr<const Bytes> &image);
+// Reads `image` once, which must outlive what this gives. Damage is no error:
+// what a broken table does not name is looked at like the bytes between files.
+// kInvalidArgument if the image is not one of a GameCube disc, or has more
+// pieces than a map may.
+absl::StatusOr<SplitDisc> SplitGameCubeDisc(const Bytes &image);
 
 // "gamecube-disc": the image. The inputs are the map and then the data, and it
 // has no parameters.
-std::shared_ptr<const Function> GameCubeDiscFunction();
+std::unique_ptr<const Function> GameCubeDiscFunction();
 // Far more than any disc has files. Maps are held in memory, and their pieces.
 inline constexpr uint64_t kMostGameCubePieces = uint64_t{1} << 20;
 

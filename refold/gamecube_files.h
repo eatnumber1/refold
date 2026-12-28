@@ -23,15 +23,16 @@ struct FilesOfAKind {
   uint64_t size = 0;
   // All of `size`, or if that is more than what was asked for, four stretches
   // from all over them. Each begins at a multiple of 32 bytes, as what is
-  // packed may hang on where the numbers in it lie.
-  std::shared_ptr<const Bytes> sample;
+  // packed may hang on where the numbers in it lie. It reads the image.
+  std::unique_ptr<const Bytes> sample;
 };
 
 // The largest first. As in the store, a file of padding alone is left out
 // (gamecube_disc.h), and so is one that shares bytes with a file before it.
-// kInvalidArgument if the table of the disc is damaged.
+// kInvalidArgument if the table of the disc is damaged. The image must outlive
+// the samples.
 absl::StatusOr<std::vector<FilesOfAKind>> SortGameCubeFiles(
-    const std::shared_ptr<const Bytes> &image, uint64_t sample_size);
+    const Bytes &image, uint64_t sample_size);
 
 }  // namespace refold
 

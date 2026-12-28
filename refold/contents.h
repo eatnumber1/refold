@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,7 +29,8 @@ struct Content {
   // With its directories, as the container has it. It says which files are
   // those of one disc, and which are like each other. It need not be unique.
   std::string name;
-  std::shared_ptr<const Bytes> bytes;
+  // It outlives the plan.
+  const Bytes *bytes = nullptr;
   // Whether a reader of the container needs it between all the others, as the
   // headers. It is then packed apart, so that it does not take their place in
   // memory.
@@ -78,9 +78,8 @@ struct DiscImage {
 // nullopt if the CHD is no larger, or nothing is made from one. `bytes_of`
 // gives the files, by their index in the forms.
 absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
-    DiscForms &forms,
-    absl::FunctionRef<std::shared_ptr<const Bytes>(size_t)> bytes_of,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_container);
+    DiscForms &forms, absl::FunctionRef<const Bytes &(size_t)> bytes_of,
+    Scratch &scratch, ContainerPlanner plan_container);
 
 // Plans the object that has all the contents, one after another, and returns
 // its id. The CD images whose sheets are among them become CHDs, or what

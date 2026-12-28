@@ -98,7 +98,7 @@ class ArchiveIndexTest : public testing::Test {
     for (size_t archive : plan.archives) {
       ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
     }
-    for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+    for (const Bytes *bytes : plan.kept) {
       ASSERT_THAT(store->Put(*bytes), IsOk());
     }
     ASSERT_THAT(store->Commit(plan.conversions), IsOk());
@@ -122,7 +122,7 @@ class ArchiveIndexTest : public testing::Test {
     for (size_t archive : plan.archives) {
       ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
     }
-    for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+    for (const Bytes *bytes : plan.kept) {
       ASSERT_THAT(store->Put(*bytes), IsOk());
     }
     EXPECT_THAT(store->Commit(plan.conversions), IsOk());

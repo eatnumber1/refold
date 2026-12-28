@@ -6,10 +6,10 @@
 #define REFOLD_OBJECT_PLAN_H_
 
 #include <cstdint>
-#include <memory>
-#include <utility>
+#include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
@@ -28,29 +28,28 @@ namespace refold {
 
 class ObjectPlan {
  public:
-  // What is made for the plan lies in `scratch`, which plans may share.
-  explicit ObjectPlan(std::shared_ptr<Scratch> scratch)
-      : scratch_(std::move(scratch)) {}
+  // What is made for the plan is in `scratch`, which plans may share. That, and
+  // all the bytes that the plan is given, outlive it.
+  explicit ObjectPlan(Scratch &scratch) : scratch_(&scratch) {}
 
-  const std::shared_ptr<Scratch> &scratch() const { return scratch_; }
+  Scratch &scratch() const { return *scratch_; }
 
   // Plans to store an object as it is.
-  absl::StatusOr<ObjectId> Keep(std::shared_ptr<const Bytes> bytes);
+  absl::StatusOr<ObjectId> Keep(const Bytes &bytes);
   // Plans to make `original` from objects of the plan. That it comes out right
   // is not looked at before Try or Commit. If its recipe would be longer than
   // kMostRecipeBytes, it is kept as it is.
-  absl::StatusOr<ObjectId> Make(Making making,
-                                std::shared_ptr<const Bytes> original);
+  absl::StatusOr<ObjectId> Make(Making making, const Bytes &original);
   // The same by "gather" (refold/archive_functions.h). If there are more parts
   // than one recipe may have, some make an object each, and those are joined.
   absl::StatusOr<ObjectId> Gather(std::span<const GatheredPart> parts,
                                   const std::vector<ObjectId> &inputs,
-                                  std::shared_ptr<const Bytes> original);
+                                  const Bytes &original);
   // Plans an object of its own, packed if that makes it smaller. For `groups`
   // see WriteXzBlocks; what was packed before keeps the groups that it had. If
   // the scratch is for the deep archive, it is also packed by WriteGeneralPack,
   // and the smaller one is taken.
-  absl::StatusOr<ObjectId> Pack(std::shared_ptr<const Bytes> bytes,
+  absl::StatusOr<ObjectId> Pack(const Bytes &bytes,
                                 std::span<const uint64_t> groups);
   // Takes over all of another plan.
   void Add(ObjectPlan other);
@@ -106,18 +105,17 @@ class ObjectPlan {
 
  private:
   // What `write` packs the object to for this function, unless it is known.
-  absl::StatusOr<std::shared_ptr<const Bytes>> PackFor(
+  absl::StatusOr<const Bytes *absl_nonnull> PackFor(
       const Function &function, const ObjectId &id, const Bytes &bytes,
       absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
 
   struct Made {
     Making making;
-    std::shared_ptr<const Bytes> original;
     Conversion conversion;
   };
 
-  std::shared_ptr<Scratch> scratch_;
-  absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>> kept_;
+  Scratch *absl_nonnull scratch_;
+  absl::flat_hash_map<ObjectId, const Bytes *absl_nonnull> kept_;
   // Each after what it is made from.
   std::vector<Made> made_;
   // The objects of made_.

@@ -342,8 +342,8 @@ absl::StatusOr<uint64_t> WriteGeneralPack(const Bytes &bytes,
   return output.size();
 }
 
-std::shared_ptr<const Function> GeneralDeepPackFunction() {
-  return std::make_shared<GeneralDeepPack>();
+std::unique_ptr<const Function> GeneralDeepPackFunction() {
+  return std::make_unique<GeneralDeepPack>();
 }
 
 }  // namespace refold

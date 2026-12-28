@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "absl/base/no_destructor.h"
@@ -33,6 +34,7 @@
 #include "refold/file_bytes.h"
 #include "refold/gamecube_files.h"
 #include "refold/gcz.h"
+#include "refold/opened_objects.h"
 #include "refold/packing_ways.h"
 
 ABSL_FLAG(int, jobs, 1, "how many packers to run at a time, of 1 GB each");
@@ -43,12 +45,16 @@ ABSL_FLAG(int, least, 4,
 namespace refold {
 namespace {
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenImage(
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenImage(
     const std::string &path) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
                    OpenFile(bedrock::DirFd::kCwd, path));
-  absl::StatusOr<std::shared_ptr<const Bytes>> image = OpenGczImage(file);
-  return absl::IsInvalidArgument(image.status()) ? file : image;
+  absl::StatusOr<std::unique_ptr<const Bytes>> image = OpenGczImage(*file);
+  if (absl::IsInvalidArgument(image.status())) return file;
+  RETURN_IF_ERROR(image.status());
+  OpenedObjects opened;
+  opened.Add(std::move(file));
+  return OpenedObjects::Join(*std::move(image), std::move(opened));
 }
 
 absl::Status Print(const nlohmann::ordered_json &line) {
@@ -101,11 +107,11 @@ absl::Status MeasureKind(size_t disc, const FilesOfAKind &kind) {
 }
 
 absl::Status MeasureDisc(size_t disc, const std::string &path) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenImage(path));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> image, OpenImage(path));
   ASSIGN_OR_RETURN(
       std::vector<FilesOfAKind> kinds,
       SortGameCubeFiles(
-          image, static_cast<uint64_t>(absl::GetFlag(FLAGS_sample)) << 20));
+          *image, static_cast<uint64_t>(absl::GetFlag(FLAGS_sample)) << 20));
   for (const FilesOfAKind &kind : kinds) {
     RETURN_IF_ERROR(MeasureKind(disc, kind));
   }

@@ -6,7 +6,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,10 +29,10 @@ struct Candidate {
   // all are tried again.
   uint32_t number = 0;
   // A plan that makes the object that has these bytes, or nullopt. Whether it
-  // is right and any smaller is looked at by who asks.
-  std::function<absl::StatusOr<std::optional<ObjectPlan>>(
-      const std::shared_ptr<const Bytes> &bytes,
-      const std::shared_ptr<Scratch> &scratch)>
+  // is right and any smaller is looked at by who asks. `bytes` outlive
+  // `scratch`, and that outlives the plan.
+  std::function<absl::StatusOr<std::optional<ObjectPlan>>(const Bytes &bytes,
+                                                          Scratch &scratch)>
       plan;
   // With kDeep it is only for what no normal root needs.
   Mode mode = Mode::kNormal;

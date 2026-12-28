@@ -54,7 +54,7 @@ absl::StatusOr<std::vector<uint8_t>> MakeJpegScans(std::string contents,
 
 // "jpeg-scans": the file, from the other file and the record. It has no
 // parameters.
-std::shared_ptr<const Function> JpegScansFunction();
+std::unique_ptr<const Function> JpegScansFunction();
 
 }  // namespace refold
 

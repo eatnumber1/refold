@@ -75,7 +75,7 @@ class LosslessTilesWriter {
 
 // "lossless-tiles": the tiles, one after another. The inputs are the samples
 // and the record. It has no parameters.
-std::shared_ptr<const Function> LosslessTilesFunction();
+std::unique_ptr<const Function> LosslessTilesFunction();
 
 }  // namespace refold
 

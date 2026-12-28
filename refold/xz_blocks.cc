@@ -381,8 +381,8 @@ absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,
   return output.size();
 }
 
-std::shared_ptr<const Function> UnxzFunction() {
-  return std::make_shared<Unxz>();
+std::unique_ptr<const Function> UnxzFunction() {
+  return std::make_unique<Unxz>();
 }
 
 }  // namespace refold

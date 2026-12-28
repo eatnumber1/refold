@@ -58,6 +58,61 @@ TEST(ExactFloatTest, TheProcessorDoesWhatTheStandardSays) {
   }
 }
 
+bool IsNumber(uint64_t bits) {
+  return (bits & 0x7fff'ffff'ffff'ffffU) <= 0x7ff0'0000'0000'0000U;
+}
+
+void ExpectSame(ExactDouble hard, SoftDouble soft, uint64_t one,
+                uint64_t other) {
+  if (!IsNumber(hard.bits()) && !IsNumber(soft.bits())) return;
+  ASSERT_THAT(hard.bits(), Eq(soft.bits())) << one << " " << other;
+}
+
+uint64_t AnyLongBits(std::mt19937_64 &random) {
+  static constexpr uint64_t kEdges[] = {
+      0, 0x0010'0000'0000'0000, 0x3ff0'0000'0000'0000, 0x7fef'ffff'ffff'ffff,
+      0x7ff0'0000'0000'0000,
+      // The smallest and the largest of 32 bits.
+      0x3810'0000'0000'0000, 0x47ef'ffff'e000'0000};
+  uint64_t bits = random();
+  switch (random() % 4) {
+    case 0:
+      return (kEdges[random() % std::size(kEdges)] + bits % 9 - 4) ^
+             (bits & 1U << 31) << 32;
+    // Of a size that has a like in 32 bits.
+    case 1:
+      return (bits & 0x800f'ffff'ffff'ffffU) | (0x3ff - 160 + random() % 320)
+                                                   << 52;
+    default:
+      return bits;
+  }
+}
+
+TEST(ExactFloatTest, TheProcessorDoesWhatTheStandardSaysOfDoubles) {
+  std::mt19937_64 random(3);
+  for (int i = 0; i < 3'000'000; ++i) {
+    uint64_t one = AnyLongBits(random);
+    uint64_t other = AnyLongBits(random);
+    // Some that nearly cancel.
+    if (i % 8 == 0) other = (one ^ uint64_t{1} << 63) + other % 64;
+    auto a = ExactDouble::FromBits(one);
+    auto b = ExactDouble::FromBits(other);
+    auto c = SoftDouble::FromBits(one);
+    auto d = SoftDouble::FromBits(other);
+    ExpectSame(a + b, c + d, one, other);
+    ExpectSame(a - b, c - d, one, other);
+    ExpectSame(a * b, c * d, one, other);
+    ExpectSame(a / b, c / d, one, other);
+    ExpectSame(SquareRoot(a), SquareRoot(c), one, other);
+    ASSERT_THAT(a < b, Eq(c < d)) << one << " " << other;
+    ExpectSame(a.Narrow(), c.Narrow(), 0, 0);
+    auto half = static_cast<uint32_t>(one);
+    ExpectSame(ExactDouble(ExactFloat::FromBits(half)),
+               SoftDouble(SoftFloat::FromBits(half)), half, 0);
+    if (HasFatalFailure()) return;
+  }
+}
+
 TEST(ExactFloatTest, FunctionsAreTheSameOfAnything) {
   std::mt19937 random(2);
   for (int i = 0; i < 1'000'000; ++i) {

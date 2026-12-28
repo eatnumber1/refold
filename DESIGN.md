@@ -1296,7 +1296,8 @@ float idea too"):
    its size counted among all that use it.
 
 `refold/exact_float.h` has the numbers for rules 1 to 5: `ExactFloat`, which uses
-the processor, and `SoftFloat`, which uses integers alone (Berkeley SoftFloat).
+the processor, and `SoftFloat`, which uses integers alone (Berkeley SoftFloat), both
+of 32 bits, and `ExactDouble` and `SoftDouble` of 64.
 A model is a template over the two. It has no fused multiply-add, which not
 every processor that refold runs on can do.
 

@@ -717,6 +717,140 @@ TEST_F(UpgradeTest, CountsTheBytesOfADeepPartOfANormalRoot) {
   EXPECT_EQ(Read(whole), kWhole);
 }
 
+// All are made from the same bytes of it, which the store has once.
+TEST_F(UpgradeTest, NormalRootsShareTheBytesOfADeepPart) {
+  ObjectId part = Ask(Twice("a"));
+  ASSERT_THAT(store_->SetMode(part, Mode::kDeep), IsOk());
+  RunAll({DeepHalves()}, {.apply = true});
+  Free();
+  Candidate from_part = Halves(1);
+  from_part.plan = [](const std::shared_ptr<const Bytes> &bytes,
+                      const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    const std::string kPart = Twice("a");
+    if (!text.starts_with(kPart + kPart)) return std::nullopt;
+    ObjectPlan made(scratch);
+    ASSIGN_OR_RETURN(ObjectId first, made.Keep(InMemory(kPart)));
+    ASSIGN_OR_RETURN(ObjectId rest,
+                     made.Keep(InMemory(text.substr(2 * kPart.size()))));
+    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                               .parameters = "",
+                               .inputs = {first, first, rest}},
+                              bytes)
+                        .status());
+    return made;
+  };
+  // Roots have their turns in the order of their ids: the part is the last.
+  for (int i = 0, asked = 0; asked < 3; ++i) {
+    std::string text = Twice("a") + Twice("a") + Half(absl::StrCat("b", i));
+    ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(text)));
+    if (part < id) continue;
+    Ask(text);
+    ++asked;
+  }
+  uint64_t before = Size();
+  std::vector<Report> reports = RunAll({from_part}, {.apply = true});
+  uint64_t saved = 0;
+  std::vector<uint64_t> each;
+  for (const Report &one : reports) {
+    saved += one.result->saved - one.result->added;
+    if (one.id != part) each.push_back(one.result->saved);
+  }
+  // Only the first of them adds the bytes of the part.
+  ASSERT_THAT(each, SizeIs(3));
+  EXPECT_GT(each[1], each[0] + 3500);
+  EXPECT_GT(each[2], each[0] + 3500);
+  Free();
+  EXPECT_EQ(Size(), before - saved);
+}
+
+// The large one stays in the deep archive, and the small one is stored.
+TEST_F(UpgradeTest, ASmallNormalPartDoesNotExpandALargeDeepObject) {
+  for (bool has_plan : {false, true}) {
+    std::string name = has_plan ? "a" : "b";
+    ObjectId whole = Ask(Twice(name));
+    const std::string kSmall = Twice(name).substr(0, 600);
+    ObjectId small = AskForHalfOf(whole, kSmall);
+    for (const ObjectId &id : {whole, small}) {
+      ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
+    }
+    std::vector<Candidate> candidates = {DeepHalves()};
+    if (has_plan) {
+      candidates.push_back(
+          {.name = "keep",
+           .number = 1,
+           .plan = [](const std::shared_ptr<const Bytes> &bytes,
+                      const std::shared_ptr<Scratch> &scratch)
+               -> absl::StatusOr<std::optional<ObjectPlan>> {
+             ObjectPlan made(scratch);
+             RETURN_IF_ERROR(made.Keep(bytes).status());
+             return made;
+           }});
+    }
+    RunAll(candidates, {.apply = true});
+    Free();
+    ASSERT_EQ(FunctionThatMakes(whole), "deep-twice");
+    ASSERT_EQ(FunctionThatMakes(small), "slice");
+    ASSERT_THAT(store_->SetMode(small, Mode::kNormal), IsOk());
+    uint64_t before = Size();
+    std::vector<Report> reports = RunAll(candidates, {.apply = true});
+    // The half of the large one may be new, and is tried then.
+    int64_t added = 0;
+    for (const Report &one : reports) {
+      if (one.id != small) EXPECT_EQ(one.result->added, 0);
+      added += static_cast<int64_t>(one.result->added) -
+               static_cast<int64_t>(one.result->saved);
+    }
+    Free();
+    EXPECT_EQ(FunctionThatMakes(whole), "deep-twice");
+    EXPECT_EQ(FunctionThatMakes(small), "none");
+    EXPECT_EQ(static_cast<int64_t>(Size()),
+              static_cast<int64_t>(before) + added);
+    EXPECT_LT(added, 700);
+    EXPECT_THAT(FindUntried(*store_, candidates), IsOkAndHolds(IsEmpty()));
+    EXPECT_EQ(Read(small), kSmall);
+    EXPECT_EQ(Read(whole), Twice(name));
+  }
+}
+
+// Many small ones together would take more than the large one.
+TEST_F(UpgradeTest, ManyNormalPartsAreMadeFromTheBytesOfADeepObject) {
+  const std::string kWhole = Twice("a");
+  ObjectId whole = Ask(kWhole);
+  ASSERT_THAT(store_->SetMode(whole, Mode::kDeep), IsOk());
+  std::map<ObjectId, std::string> parts;
+  for (size_t size = 800; size < 1400; size += 50) {
+    std::string part = kWhole.substr(0, size);
+    parts.emplace(AskForHalfOf(whole, part), part);
+  }
+  for (const auto &[id, text] : parts) {
+    ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
+  }
+  RunAll({DeepHalves()}, {.apply = true});
+  Free();
+  ASSERT_EQ(FunctionThatMakes(whole), "deep-twice");
+  for (const auto &[id, text] : parts) {
+    ASSERT_THAT(store_->SetMode(id, Mode::kNormal), IsOk());
+  }
+  uint64_t before = Size();
+  int64_t added = 0;
+  for (const Report &one : RunAll({DeepHalves()}, {.apply = true})) {
+    added += static_cast<int64_t>(one.result->added) -
+             static_cast<int64_t>(one.result->saved);
+  }
+  Free();
+  EXPECT_LT(added, 3000);
+  EXPECT_EQ(static_cast<int64_t>(Size()), static_cast<int64_t>(before) + added);
+  EXPECT_EQ(FunctionThatMakes(whole), "none");
+  EXPECT_THAT(FindUntried(*store_, {DeepHalves()}), IsOkAndHolds(IsEmpty()));
+  for (const auto &[id, text] : parts) {
+    EXPECT_EQ(FunctionThatMakes(id), "slice");
+    EXPECT_THAT(store_->IsDeep(id), IsOkAndHolds(false));
+    EXPECT_EQ(Read(id), text);
+  }
+}
+
 // It leaves as a part of another object, and is back once nobody needs that.
 TEST_F(UpgradeTest, APartThatLeavesTheDeepArchiveMayComeBack) {
   ObjectId part = Ask(Twice("a"));

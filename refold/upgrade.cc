@@ -45,6 +45,9 @@ struct Form {
   bool is_there = false;
   // Whether a function of the deep archive makes it.
   bool is_made_deep = false;
+  // Whether its bytes are counted beside a recipe, by a plan. They stay with
+  // that one alone.
+  bool has_kept_bytes = false;
   std::vector<ObjectId> inputs;
 };
 
@@ -188,6 +191,7 @@ class Usage {
         // Its bytes are stored beside its recipe. They stay if that needs a
         // file outside the store, or is too slow.
         Form kept = *known;
+        if (kept.has_kept_bytes) continue;
         if (kept.bytes != 0 && !exceptions.kept.contains(part.id)) {
           ASSIGN_OR_RETURN(bool needs_files, NeedsFiles(part.id));
           if (!needs_files) continue;
@@ -196,6 +200,7 @@ class Usage {
         form.restored = kept.restored;
         form.inputs = std::move(kept.inputs);
         form.is_made_deep = kept.is_made_deep;
+        form.has_kept_bytes = kept.bytes != 0;
       }
       if (IsNeeded(part.id)) {
         changed.emplace_back(part.id, std::move(form));
@@ -343,12 +348,14 @@ class Upgrader {
   static constexpr uint64_t kLeastSaved = 256;
 
   Upgrader(Store &store, const std::vector<Candidate> &candidates,
-           const UpgradeOptions &options, Usage usage, Usage normal)
+           const UpgradeOptions &options, Usage usage, Usage normal,
+           std::vector<ObjectId> asked_for_normal)
       : store_(store),
         candidates_(candidates),
         options_(options),
         usage_(std::move(usage)),
-        normal_(std::move(normal)) {}
+        normal_(std::move(normal)),
+        asked_for_normal_(std::move(asked_for_normal)) {}
 
   bool IsNeeded(const ObjectId &id) const { return usage_.IsNeeded(id); }
   absl::StatusOr<bool> IsTooDeep(const ObjectId &id) {
@@ -380,8 +387,14 @@ class Upgrader {
     // With that one, or without a plan: what is too deep is then stored as it
     // is, or does better when its own turn comes.
     uint64_t least = kBefore;
+    bool takes_bytes = false;
     if (!too_deep.empty()) {
       ASSIGN_OR_RETURN(least, BytesAfter(usage_.TakeBytes(too_deep)));
+      ASSIGN_OR_RETURN(takes_bytes, TakesOwnBytes(id, too_deep));
+      if (takes_bytes) {
+        ASSIGN_OR_RETURN(least,
+                         BytesAfter(usage_.TakeBytes(std::span(&id, 1))));
+      }
     }
     std::vector<const Candidate *> tried;
     const Candidate *best_candidate = nullptr;
@@ -397,6 +410,8 @@ class Upgrader {
         return absl::InternalError(
             absl::StrCat(candidate.name, " made a plan of another object"));
       }
+      // Whether it is best stored as it is was weighed above.
+      if (!too_deep.empty() && !plan->Makes(id)) continue;
       ASSIGN_OR_RETURN(uint64_t after, BytesWith(*plan, id));
       bool is_smaller = after < least &&
                         (!too_deep.empty() ||
@@ -417,7 +432,7 @@ class Upgrader {
       result.candidate = best_candidate->name;
       RETURN_IF_ERROR(usage_.Take(*best, exceptions).status());
       RETURN_IF_ERROR(normal_.Take(*best, exceptions).status());
-    } else if (absl::c_linear_search(too_deep, id)) {
+    } else if (takes_bytes) {
       if (options_.apply) {
         RETURN_IF_ERROR(ForgetDeep(id));
         ASSIGN_OR_RETURN(ObjectId stored, store_.Put(*bytes));
@@ -445,6 +460,32 @@ class Upgrader {
   }
 
  private:
+  // Of an object that is too deep by these: whether to store its own bytes, and
+  // not theirs. Then they need not leave the deep archive, but all that normal
+  // roots need of them has to be stored so. That is why it is weighed together.
+  absl::StatusOr<bool> TakesOwnBytes(const ObjectId &id,
+                                     const std::vector<ObjectId> &too_deep) {
+    if (absl::c_linear_search(too_deep, id)) return true;
+    auto [known, is_new] = takes_own_bytes_.try_emplace(too_deep, false);
+    if (!is_new) return known->second;
+    const absl::flat_hash_set<ObjectId> kTooDeep(too_deep.begin(),
+                                                 too_deep.end());
+    std::vector<ObjectId> all = {id};
+    for (const ObjectId &one : asked_for_normal_) {
+      if (one == id) continue;
+      ASSIGN_OR_RETURN(std::vector<ObjectId> below, usage_.MadeDeepBelow(one));
+      if (absl::c_any_of(below, [&](const ObjectId &deep) {
+            return kTooDeep.contains(deep);
+          })) {
+        all.push_back(one);
+      }
+    }
+    ASSIGN_OR_RETURN(uint64_t with_own, BytesAfter(usage_.TakeBytes(all)));
+    ASSIGN_OR_RETURN(uint64_t with_theirs,
+                     BytesAfter(usage_.TakeBytes(too_deep)));
+    known->second = with_own <= with_theirs;
+    return known->second;
+  }
   bool IsFor(const Candidate &candidate, const ObjectId &id) const {
     return candidate.mode == Mode::kNormal || !normal_.IsNeeded(id);
   }
@@ -570,6 +611,11 @@ class Upgrader {
   Usage usage_;
   // The same as `usage_`, of what normal roots need alone.
   Usage normal_;
+  // The normal roots, and the files of their manifests.
+  std::vector<ObjectId> asked_for_normal_;
+  // Of TakesOwnBytes, by what is too deep. It holds for the whole run, or the
+  // first objects would be stored, and what they are made from too.
+  absl::flat_hash_map<std::vector<ObjectId>, bool> takes_own_bytes_;
   // As in the store, and with what was tried since.
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };
@@ -594,6 +640,8 @@ struct Needs {
   std::vector<ObjectId> order;
   // Of what normal roots need alone.
   Usage normal;
+  // Those roots, and the files of their manifests.
+  std::vector<ObjectId> asked_for_normal;
 };
 absl::StatusOr<Needs> NeedsOf(const Store &store,
                               const UpgradeOptions &options) {
@@ -612,7 +660,8 @@ absl::StatusOr<Needs> NeedsOf(const Store &store,
   std::vector<ObjectId> order = usage.InOrder(asked_for);
   return Needs{.usage = std::move(usage),
                .order = std::move(order),
-               .normal = std::move(normal)};
+               .normal = std::move(normal),
+               .asked_for_normal = std::move(asked_for_normal)};
 }
 
 }  // namespace
@@ -654,7 +703,7 @@ absl::Status Upgrade(
         report) {
   ASSIGN_OR_RETURN(Needs needs, NeedsOf(store, options));
   Upgrader upgrader(store, candidates, options, std::move(needs.usage),
-                    std::move(needs.normal));
+                    std::move(needs.normal), std::move(needs.asked_for_normal));
   absl::flat_hash_set<ObjectId> failed;
   auto run = [&](const ObjectId &id) {
     absl::StatusOr<Upgraded> result = upgrader.Run(id);

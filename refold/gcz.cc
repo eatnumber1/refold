@@ -32,8 +32,6 @@ namespace {
 constexpr uint32_t kMagic = 0xB10BC001;
 constexpr uint64_t kPointerBytes = 8;
 constexpr uint64_t kChecksumBytes = 4;
-// More than a Blu-ray disc in blocks of 16 KiB, and a table of 384 MiB.
-constexpr uint32_t kMaxBlocks = uint32_t{1} << 25;
 // Zlib makes no less of anything: 1032 bytes of zeros are one byte.
 constexpr uint64_t kMostUnpacked = 1100;
 
@@ -70,7 +68,7 @@ std::optional<Header> ParseHeader(std::span<const uint8_t> bytes) {
       .blocks = static_cast<uint32_t>(NumberAt(bytes, 28, 4)),
   };
   if (header.block_bytes == 0 || header.block_bytes > kMaxGczBlockBytes ||
-      header.blocks == 0 || header.blocks > kMaxBlocks ||
+      header.blocks == 0 || header.blocks > kMostGczBlocks ||
       header.image_bytes == 0 ||
       (header.image_bytes - 1) / header.block_bytes + 1 != header.blocks) {
     return std::nullopt;
@@ -300,7 +298,7 @@ class GczFile : public Bytes {
   static absl::StatusOr<std::unique_ptr<const Bytes>> Open(
       const Bytes &image, const Bytes &record,
       const Bytes *absl_nullable rest) {
-    constexpr uint64_t kMaxRecordBytes = uint64_t{9} * kMaxBlocks;
+    constexpr uint64_t kMaxRecordBytes = uint64_t{9} * kMostGczBlocks;
     if (record.size() > kMaxRecordBytes) return DamagedRecord();
     ASSIGN_OR_RETURN(std::vector<uint8_t> all,
                      ReadPart(record, 0, record.size()));

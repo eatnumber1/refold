@@ -29,11 +29,9 @@
 namespace refold {
 namespace {
 
-// Far more than any image has. Records are held in memory, and their runs.
-constexpr uint64_t kMaxRuns = uint64_t{1} << 20;
 // The number of runs, the bytes after the sectors, two numbers for each run,
 // and the hash.
-constexpr uint64_t kMaxRecordBytes = 32 + (2 + 2 * kMaxRuns) * 10;
+constexpr uint64_t kMaxRecordBytes = 32 + (2 + 2 * kMostCdImageRuns) * 10;
 
 // How many sectors are read at once.
 constexpr size_t kBatch = 32;
@@ -165,7 +163,7 @@ absl::StatusOr<Layout> DecodeRecord(std::string_view record) {
   Decoder decoder = {.left = record};
   uint64_t count = decoder.ShortNumber();
   uint64_t trailing = decoder.ShortNumber();
-  if (!decoder.ok || count > kMaxRuns || trailing >= kCdSectorBytes) {
+  if (!decoder.ok || count > kMostCdImageRuns || trailing >= kCdSectorBytes) {
     return DamagedRecord();
   }
   Layout layout;
@@ -398,7 +396,7 @@ absl::StatusOr<SplitCd> SplitCdImage(
       if (run.count != 0) {
         if (run.Step(next.kind, next.frame)) continue;
         layout->Add(run);
-        if (layout->begins().size() == kMaxRuns) {
+        if (layout->begins().size() == kMostCdImageRuns) {
           return absl::InvalidArgumentError(
               "a CD image with too many runs of sectors");
         }

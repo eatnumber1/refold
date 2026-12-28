@@ -703,10 +703,7 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
   }
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
                    Join(std::move(whole)));
-  return plan_.Make({.function = ShortGatherFunction(),
-                     .parameters = ShortGatherParameters(gathered),
-                     .inputs = std::move(inputs)},
-                    std::move(original));
+  return plan_.Gather(gathered, inputs, std::move(original));
 }
 
 }  // namespace

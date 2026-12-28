@@ -199,6 +199,9 @@ absl::Status ChdReader::ReadHeader(std::span<uint8_t, kHeaderBytes> header) {
     return absl::DataLossError("the CHD is far longer than a CD");
   }
   hunk_frames_ = hunk_bytes / kChdFrameBytes;
+  if (frames_ / hunk_frames_ > kChdMostHunks) {
+    return absl::DataLossError("the CHD is in too many hunks");
+  }
   hunk_.resize(hunk_bytes);
   absl::c_copy(header.subspan<kRawSha1At, SHA1_DIGEST_SIZE>(),
                raw_sha1_.begin());

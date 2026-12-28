@@ -298,12 +298,7 @@ absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
                         .size = part.size});
     place += part.size;
   }
-  RETURN_IF_ERROR(plan_
-                      .Make({.function = ShortGatherFunction(),
-                             .parameters = ShortGatherParameters(gathered),
-                             .inputs = std::move(inputs)},
-                            zip_)
-                      .status());
+  RETURN_IF_ERROR(plan_.Gather(gathered, inputs, zip_).status());
   return std::move(plan_);
 }
 

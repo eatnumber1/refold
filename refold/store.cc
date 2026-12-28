@@ -302,6 +302,9 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
                                                    Functions functions,
                                                    IfMissing if_missing,
                                                    std::string_view version) {
+  if (version.size() > kMostVersionBytes) {
+    return absl::InvalidArgumentError("The version of refold is too long");
+  }
   if (if_missing == IfMissing::kMake) {
     RETURN_IF_ERROR(bedrock::OkIfErrno(
         bedrock::syscalls::mkdirat(bedrock::DirFd::kCwd, path, kDirectoryMode),
@@ -858,6 +861,11 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
   absl::flat_hash_set<ObjectId> proved;
   for (Conversion conversion : plan) {
     conversion.recipe.proved_by = version_;
+    if (EncodeRecipe(conversion.recipe).size() > kMostRecipeBytes) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("The new recipe of object ",
+                       conversion.recipe.object.Hex(), " is too long"));
+    }
     if (checked.contains(conversion.recipe.object)) {
       return absl::InvalidArgumentError(absl::StrCat(
           "A plan has two recipes of object ", conversion.recipe.object.Hex()));

@@ -94,6 +94,9 @@ std::string EncodeRecipe(const Recipe &recipe) {
 absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes) {
   Recipe recipe;
   size_t hash_size = recipe.object.hash.size();
+  if (bytes.size() > kMostRecipeBytes) {
+    return absl::DataLossError("A recipe is too long");
+  }
   if (!TakeHash(bytes)) {
     return absl::DataLossError("The hash of a recipe is wrong");
   }

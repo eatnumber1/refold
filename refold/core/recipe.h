@@ -7,6 +7,7 @@
 
 #include <array>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -58,10 +59,16 @@ ObjectId TakeId(Decoder &decoder);
 void AppendHash(std::string &out);
 bool TakeHash(std::string_view &bytes);
 
+// To open an object, its whole recipe is read, so a longer one is refused.
+constexpr size_t kMostRecipeBytes = size_t{1} << 23;
+// Of `proved_by`. Who plans a recipe does not know it yet.
+constexpr size_t kMostVersionBytes = 256;
+
 // Two equal recipes have the same bytes.
 std::string EncodeRecipe(const Recipe &recipe);
 
-// kDataLoss unless `bytes` are what EncodeRecipe wrote.
+// kDataLoss unless `bytes` are what EncodeRecipe wrote, at most
+// kMostRecipeBytes of them.
 absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes);
 
 }  // namespace refold

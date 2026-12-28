@@ -56,6 +56,9 @@ absl::StatusOr<SplitGczFile> SplitGcz(const std::shared_ptr<const Bytes> &file,
 // "gcz": the file. The inputs are the image, the record and, if there is one,
 // the rest; it has no parameters. A read packs the blocks that it touches.
 std::shared_ptr<const Function> GczFunction();
+// More than a Blu-ray disc in blocks of 16 KiB. The table is read as a whole,
+// and is 48 MiB.
+inline constexpr uint32_t kMostGczBlocks = uint32_t{1} << 22;
 
 }  // namespace refold
 

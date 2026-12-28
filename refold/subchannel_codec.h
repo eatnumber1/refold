@@ -37,6 +37,10 @@
 
 namespace refold {
 
+// Of 16,384 sectors. All of their places are read to open the data. A CD has
+// 28 of them.
+inline constexpr uint64_t kMostSubchannelBlocks = uint64_t{1} << 16;
+
 // Reads `original` to its end, which must come after `size` bytes, and writes
 // the format to the empty file `out`. Returns how many bytes that took.
 absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,

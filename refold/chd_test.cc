@@ -537,6 +537,25 @@ TEST(ChdTest, WhatItCannotServeIsRefused) {
   EXPECT_THAT(open_with(32, std::array<uint8_t, 1>{1}), StatusIs(kDataLoss));
 }
 
+// To open a CHD, the places of all of its hunks are read. No proof: the reader
+// calls libchdr and a hash.
+TEST(ChdTest, TooManyHunksAreRefused) {
+  ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
+  // Hunks of one frame, and one more of them than there may be.
+  std::array<uint8_t, 8> length{};
+  uint64_t bytes = (kChdMostHunks + 1) * kChdFrameBytes;
+  for (size_t i = 0; i < length.size(); ++i) {
+    length[length.size() - 1 - i] = static_cast<uint8_t>(bytes >> (8 * i));
+  }
+  const std::array<uint8_t, 4> kOneFrame = {0, 0, kChdFrameBytes >> 8,
+                                            kChdFrameBytes & 0xFF};
+  ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));
+  ASSERT_THAT(WriteAt(chd.file, 32, length), IsOk());
+  ASSERT_THAT(WriteAt(chd.file, 56, kOneFrame), IsOk());
+  EXPECT_THAT(OpenChd(chd.file), StatusIs(absl::StatusCode::kDataLoss,
+                                          HasSubstr("too many hunks")));
+}
+
 TEST(ChdTest, AnErrorOfTheFileIsReported) {
   ASSERT_OK_AND_ASSIGN(FakeDisc disc, LoadDisc("mixed"));
   ASSERT_OK_AND_ASSIGN(Chd chd, Write(disc.tracks, disc.image));

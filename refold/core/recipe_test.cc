@@ -61,6 +61,18 @@ TEST(RecipeTest, ItsFormStaysAsItIs) {
             "88d3fea798991cacec79237f86aeecf6a1790d1710a6f1d574b37599d31e002a");
 }
 
+// No proof: crux-llvm would have to follow the hash of 8 MiB.
+TEST(RecipeTest, HasALargestLength) {
+  Recipe recipe = ARecipe();
+  recipe.parameters.append(kMostRecipeBytes - EncodeRecipe(recipe).size(), 'a');
+  std::string bytes = EncodeRecipe(recipe);
+  ASSERT_EQ(bytes.size(), kMostRecipeBytes);
+  EXPECT_THAT(DecodeRecipe(bytes), IsOkAndHolds(recipe));
+  recipe.parameters += 'a';
+  EXPECT_THAT(DecodeRecipe(EncodeRecipe(recipe)),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
 TEST(RecipeTest, AnyDamageIsFound) {
   std::string bytes = EncodeRecipe(ARecipe());
   for (size_t i = 0; i < bytes.size(); ++i) {

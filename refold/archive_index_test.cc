@@ -22,6 +22,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
+#include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -676,6 +677,30 @@ TEST_F(ArchiveIndexTest, GoesOnBehindAStoredMemberThatItCannotUse) {
     for (const std::string &content : contents) {
       EXPECT_TRUE(index_->Has(Id(content))) << content[0];
     }
+  }
+}
+
+// Those before are found. No proof: it is about an archive of so many files.
+TEST_F(ArchiveIndexTest, FindsNoMoreFilesOfABlockThanOneRecipeCanHave) {
+  for (int format : {4, 5}) {
+    std::vector<std::string> contents(kMostGatheredParts, "a");
+    contents.front() = "first";
+    contents.back() = "last";
+    FakeRar rar = {
+        .format = format, .members = Packed(contents, format), .solid = true};
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", rar.Bytes()));
+    EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+    EXPECT_TRUE(index_->Has(Id("last")));
+
+    contents.insert(contents.end() - 1, "one more");
+    rar.members = Packed(contents, format);
+    index_ = std::make_unique<ArchiveIndex>(root_);
+    ASSERT_NO_FATAL_FAILURE(AddBytes("b.rar", rar.Bytes()));
+    EXPECT_THAT(index_->archives()[0].problems,
+                ElementsAre(HasSubstr("Too many files")));
+    EXPECT_TRUE(index_->Has(Id("one more")));
+    EXPECT_FALSE(index_->Has(Id("last")));
   }
 }
 

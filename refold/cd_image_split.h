@@ -54,6 +54,8 @@ absl::StatusOr<SplitCd> SplitCdImage(const std::shared_ptr<const Bytes> &image);
 // "cd-image": the image. The inputs are the record and then the streams that
 // are not empty, in their order. It has no parameters.
 std::shared_ptr<const Function> CdImageFunction();
+// Far more than any image has. Records are held in memory, and their runs.
+inline constexpr uint64_t kMostCdImageRuns = uint64_t{1} << 20;
 
 }  // namespace refold
 

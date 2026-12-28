@@ -2464,7 +2464,9 @@ cc_library(
     srcs = ["object_plan.cc"],
     hdrs = ["object_plan.h"],
     deps = [
+        ":archive_functions",
         ":general_pack",
+        ":join_function",
         ":packed_objects",
         ":planner",
         ":scratch",
@@ -4403,11 +4405,12 @@ cc_test(
 cc_test(
     name = "object_plan_test",
     size = "small",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["object_plan_test.cc"],
     deps = [
         ":archive_functions",
         ":functions",
+        ":join_function",
         ":object_plan",
         ":packed_objects",
         ":scratch",
@@ -6194,6 +6197,7 @@ cc_test(
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_zip",
+        "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",

@@ -1888,6 +1888,7 @@ cc_library(
         "//refold:xz_blocks",
         "//refold/core:bytes",
         "//refold/core:pieces",
+        "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/algorithm:container",
         "@absl//absl/cleanup",

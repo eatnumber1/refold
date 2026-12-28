@@ -75,6 +75,34 @@ TEST_P(ReadWorkTest, IsLittleEnough) {
   ExpectWithin(steps, form.most_million_steps);
 }
 
+// A read opens some objects, one made from another, and has this for each.
+constexpr uint64_t kMostMillionToOpen = 110;
+
+// An index that is read as a whole has a largest size. As it is read once from
+// front to back, what the largest takes follows from two small ones.
+TEST_P(ReadWorkTest, TheLargestIndexIsOpenedSoonEnough) {
+  const Form &form = GetParam();
+  if (form.known != Known::kOpenGrows && form.known != Known::kBothGrow) {
+    ASSERT_EQ(form.index.most, 0);
+    GTEST_SKIP() << "It does not grow.";
+  }
+  ASSERT_NE(form.index.most, 0) << "It needs a largest size.";
+  std::shared_ptr<const Function> function = FindFunction(form.function);
+  ASSERT_NE(function, nullptr);
+  std::vector<uint64_t> steps;
+  for (size_t times : {size_t{1}, size_t{8}}) {
+    ASSERT_OK_AND_ASSIGN(Made made, form.make(times));
+    ASSERT_OK_AND_ASSIGN(ReadCost cost,
+                         MeasureReads(*function, made.parameters,
+                                      Borrowed(InputsOf(made)), times));
+    steps.push_back(cost.open.steps);
+  }
+  // Were it more than in proportion, no two would tell of a third.
+  ASSERT_LE(steps[1], 8 * steps[0] + 8 * steps[0] / 10);
+  uint64_t each = (steps[1] - steps[0]) / (7 * form.index.entries) + 1;
+  EXPECT_LE(each * form.index.most, kMostMillionToOpen * kMillion);
+}
+
 INSTANTIATE_TEST_SUITE_P(Forms, ReadWorkTest, testing::ValuesIn(CostForms()),
                          [](const testing::TestParamInfo<Form> &form) {
                            return std::string(form.param.name);

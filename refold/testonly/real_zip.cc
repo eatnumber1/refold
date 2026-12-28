@@ -29,7 +29,8 @@ namespace {
 using bedrock::DirFd;
 
 // Runs a program in a directory. It is static, and has no environment but the
-// time zone, so nothing of the machine is in what it writes.
+// time zone, so nothing of the machine is in what it writes, and where a
+// coverage build is to write its report, which is else in the directory.
 void Run(std::string_view program, std::vector<std::string> arguments,
          std::string_view directory, std::string_view input) {
   absl::StatusOr<std::string> root = bedrock::syscalls::getcwd();
@@ -38,7 +39,7 @@ void Run(std::string_view program, std::vector<std::string> arguments,
       *root, "/", TestFilePath(absl::StrCat("zip_programs/", program)));
   arguments.insert(arguments.begin(), path);
   const std::vector<std::pair<std::string, std::string>> environment = {
-      {"TZ", "UTC0"}};
+      {"TZ", "UTC0"}, {"LLVM_PROFILE_FILE", "/dev/null"}};
   absl::StatusOr<bedrock::ProgramRun> run =
       bedrock::RunProgram(path, arguments, bedrock::Capture::kOutput,
                           {.directory = directory,

@@ -85,6 +85,21 @@ coverage --combined_report=lcov
 coverage --instrumentation_filter=^//refold[/:]
 coverage --experimental_use_llvm_covmap
 coverage --experimental_generate_llvm_lcov
+# A guest writes its counts as it runs, into the file itself, for which the
+# counters have to be where the program can move them.
+coverage --copt=-mllvm
+coverage --copt=-runtime-counter-relocation
+# A loop with a counter in it cannot be vectorized, and one of the test does not
+# have to be.
+coverage --per_file_copt=refold/mixing_step_test\\.cc@-Wno-pass-failed
+# Only refold is reported, so nothing else is made slower by counters. The
+# programs of the guest have them, because the runtime of a program with none
+# reports an error. The models of pictures and sound are without: each bit goes
+# through their loops, and with counters in those a test of 25 seconds takes
+# longer than ten minutes.
+coverage --per_file_copt=\
+external/.*,refold/((mixing|jpeg)_coder|(adpcm|adx|jpeg|sound|sound_deep)_model)\\.cc,-external/[^/]*/(test/qemu|tools/base)/.*\
+@-fno-profile-instr-generate,-fno-coverage-mapping
 
 # `--config=remote`: build and test on BuildBuddy, as every project of russ's
 # does (russ, 2026-12-27). The key is in the user's own ~/.bazelrc, never here,

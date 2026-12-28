@@ -50,6 +50,9 @@ struct Upgraded {
   // How many bytes fewer the store has with the new form, once Store::Free has
   // removed what that makes needless. 0 if no smaller one was found.
   uint64_t saved = 0;
+  // Or how many more, up to a thousandth of its own: an object that was stored
+  // whole is taken apart for large files that others may have too.
+  uint64_t added = 0;
   // Of the candidate whose form that is.
   std::string candidate;
   // An error if the store could not note what was tried. The form was taken all
@@ -68,7 +71,8 @@ absl::StatusOr<std::vector<Untried>> FindUntried(
     const Store &store, const std::vector<Candidate> &candidates);
 
 // Tries the candidates on each of those objects, one after another, and takes
-// the smallest form, if the store gets smaller by it. The store proves it as in
+// the smallest form, if the store gets smaller by it, or one that `added` tells
+// of. The store proves it as in
 // every commit, and keeps the former form (Store::Undo). An object that is no
 // longer needed by then is passed over, and so is one that was part of the plan
 // of another.

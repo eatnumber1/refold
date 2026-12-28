@@ -596,25 +596,59 @@ TEST_F(RecompressZipTest, SmallFilesDoNotMakeAnArchiveWorthTakingApart) {
   EXPECT_LT(stored.stored_bytes, zip.size() + 10'000);
 }
 
-TEST_F(RecompressZipTest, AnUpgradeFindsALargeFileThatTheStoreHas) {
+TEST_F(RecompressZipTest, AnUpgradeFindsALargeFileThatTwoArchivesHave) {
   std::mt19937 random(1);
   std::string shared = Noise(256, random);
-  StoredContainer first;
-  ASSERT_NO_FATAL_FAILURE(StoreAndRead(ZipWith(shared, "a", random), first));
-  std::string zip = ZipWith(shared, "b", random);
-  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(zip)));
-  ASSERT_THAT(store_->AddRoot(id), IsOk());
-  ASSERT_THAT(store_->NoteTried(id, "contents", 6), IsOk());
+  std::vector<ObjectId> ids;
+  for (std::string name : {"a", "b"}) {
+    ASSERT_OK_AND_ASSIGN(ids.emplace_back(),
+                         store_->Put(*InMemory(ZipWith(shared, name, random))));
+    ASSERT_THAT(store_->AddRoot(ids.back()), IsOk());
+    // As by a refold that did not look for one.
+    ASSERT_THAT(store_->NoteTried(ids.back(), "contents", 6), IsOk());
+  }
   uint64_t saved = 0;
   ASSERT_THAT(
       Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
               [&](const ObjectId &, const absl::StatusOr<Upgraded> &result) {
-                if (result.ok()) saved += result->saved;
+                if (result.ok()) saved += result->saved - result->added;
                 return result.status();
               }),
       IsOk());
-  EXPECT_GT(saved, 4'990'000);
-  EXPECT_THAT(store_->Verify(id), IsOk());
+  // All but the recipes and hashes of both.
+  EXPECT_GT(saved, 4'980'000);
+  for (const ObjectId &id : ids) EXPECT_THAT(store_->Verify(id), IsOk());
+}
+
+// An archive that would save too little for a new form by itself is taken apart
+// too. A file is an object of its own already.
+TEST_F(RecompressZipTest, AnUpgradeTakesApartArchivesAndNotLargeFiles) {
+  std::mt19937 random(1);
+  std::string noise = Noise(256, random);
+  std::string zip = InfoZip(
+      std::array{
+          ZippedFile{.name = "large", .contents = noise},
+          ZippedFile{.name = "small", .contents = std::string(4'500, 'a')}},
+      {"-X", "-0"});
+  for (const auto &[bytes, is_archive] :
+       {std::pair(zip, true),
+        std::pair(noise + std::string(800, 'a'), false)}) {
+    ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(bytes)));
+    ASSERT_THAT(store_->AddRoot(id), IsOk());
+    ASSERT_THAT(
+        Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+                [&](const ObjectId &, const absl::StatusOr<Upgraded> &result) {
+                  if (result.ok()) {
+                    EXPECT_LT(result->saved, 2'000);
+                    EXPECT_EQ(result->saved != 0, is_archive);
+                    EXPECT_EQ(result->added, 0);
+                  }
+                  return result.status();
+                }),
+        IsOk());
+    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe, store_->FindRecipe(id));
+    EXPECT_EQ(recipe.has_value(), is_archive);
+  }
 }
 
 TEST_F(RecompressZipTest, WhatIsNoZipIsRefused) {

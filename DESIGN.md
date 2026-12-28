@@ -802,8 +802,7 @@ it once however many archives have it, unless those of one block take over
 1% less together: then some are nearly the same. An archive with such a file
 is taken apart even if it saves nothing by itself, as long as it takes no
 more than a thousandth more. Each such file is an input to open, which takes
-some 5 ms. `upgrade` does not do so yet: it finds what an archive
-shares with those that are taken apart already.
+some 5 ms.
 
 **A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
 its volumes from one contents object, inside another archive too. No free program packs as RAR does,
@@ -1078,7 +1077,9 @@ store has. It never decides that they are right.
 3. With `--apply` it does so one object, or one input with all that is
    made of it, after the other. A form is taken only if the store gets
    smaller, with the recipes and hashes counted, and what other objects
-   still need. The former forms are not: they go with `gc`.
+   still need. An archive that is stored whole and has a file of 4 MiB or
+   more may take up to a thousandth more, so that others can share the file.
+   The former forms are not counted: they go with `gc`.
 
 The first candidate, `contents`, looks at the bytes of an object as
 `recompress` looks at a file: for what is in it, and else for the best

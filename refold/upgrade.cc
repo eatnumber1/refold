@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/upgrade.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -220,6 +221,8 @@ class Upgrader {
     Upgraded result;
     result.id = id;
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store_.Get(id));
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store_.FindRecipe(id));
+    bool is_whole = !recipe.has_value();
     std::optional<ObjectPlan> best;
     std::vector<const Candidate *> tried;
     const Candidate *best_candidate = nullptr;
@@ -238,11 +241,18 @@ class Upgrader {
       ASSIGN_OR_RETURN(Usage::Before changes, usage_.Take(*plan));
       uint64_t after = usage_.bytes();
       RETURN_IF_ERROR(usage_.Undo(std::move(changes)));
-      if (before < after + kLeastSaved * plan->Parts().size() ||
-          before - after <= result.saved) {
+      if (before >= after + kLeastSaved * plan->Parts().size() &&
+          before - after > result.saved) {
+        result.saved = before - after;
+        result.added = 0;
+      } else if (is_whole && !best.has_value() &&
+                 plan->HasSharableBesides(id) &&
+                 after <= before + bytes->size() / 1000) {
+        result.saved = before - std::min(before, after);
+        result.added = after - std::min(before, after);
+      } else {
         continue;
       }
-      result.saved = before - after;
       result.candidate = candidate.name;
       best = std::move(plan);
       best_candidate = &candidate;
@@ -316,7 +326,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 7, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 8, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

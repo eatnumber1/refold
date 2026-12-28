@@ -150,6 +150,9 @@ absl::Status CommitPlan(Store &store, const ArchiveIndex &index,
                                              " changed while it was read"));
     }
   }
+  for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+    RETURN_IF_ERROR(store.Put(*bytes).status());
+  }
   return store.Commit(plan.conversions);
 }
 
@@ -157,7 +160,13 @@ absl::Status CommitPlan(Store &store, const ArchiveIndex &index,
 
 absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
                                         const IngestOptions &options) {
-  ArchiveIndex index(options.store_path);
+  // Not a number is not above 0 either.
+  if (options.checkpoint_spacing.bytes == 0 ||
+      !(options.checkpoint_spacing.seconds > 0)) {
+    return absl::InvalidArgumentError(
+        "There have to be bytes, and time, between two checkpoints");
+  }
+  ArchiveIndex index(options.store_path, options.checkpoint_spacing);
   RETURN_IF_ERROR(AddArchives(options.archives, options.store_path, index));
 
   IngestedTree ingested;
@@ -193,6 +202,9 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
                    index.PlanOf(wanted, [&](const auto &ids) {
                      return store.ProveWhole(ids, options.dry_run);
                    }));
+  for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+    ingested.checkpoint_bytes += bytes->size();
+  }
   for (const ArchiveIndex::Archive &archive : index.archives()) {
     ingested.archives.push_back(
         {.path = archive.name, .id = archive.id, .problems = archive.problems});

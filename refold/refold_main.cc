@@ -50,6 +50,15 @@ ABSL_FLAG(std::string, range, "",
 ABSL_FLAG(std::vector<std::string>, archives, {},
           "for ingest: archives, or directories that have some, separated by "
           "commas; a file of the tree that one of them has is made from it");
+ABSL_FLAG(uint64_t, checkpoint_spacing,
+          refold::IngestOptions().checkpoint_spacing.bytes,
+          "for ingest: how many bytes of a long block of an archive a read may "
+          "have to unpack before it finds what it wants; fewer make reads "
+          "faster and the store larger");
+ABSL_FLAG(double, checkpoint_seconds,
+          refold::IngestOptions().checkpoint_spacing.seconds,
+          "for ingest: about how many seconds of a processor core that may "
+          "take, by an estimate for each method");
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize, restore, forget, gc, "
           "upgrade and undo: say what would be done, and do nothing");
@@ -156,12 +165,16 @@ absl::Status Ingest(Store &store, std::string_view path) {
   std::vector<std::string> archives = absl::GetFlag(FLAGS_archives);
   bool has_archives = !archives.empty();
   ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
-  ASSIGN_OR_RETURN(IngestedTree tree,
-                   IngestTree(store, std::string(path),
-                              {.store_path = absl::GetFlag(FLAGS_store),
-                               .archives = std::move(archives),
-                               .dry_run = absl::GetFlag(FLAGS_dry_run),
-                               .mode = mode}));
+  ASSIGN_OR_RETURN(
+      IngestedTree tree,
+      IngestTree(store, std::string(path),
+                 {.store_path = absl::GetFlag(FLAGS_store),
+                  .archives = std::move(archives),
+                  .dry_run = absl::GetFlag(FLAGS_dry_run),
+                  .mode = mode,
+                  .checkpoint_spacing = {
+                      .bytes = absl::GetFlag(FLAGS_checkpoint_spacing),
+                      .seconds = absl::GetFlag(FLAGS_checkpoint_seconds)}}));
   for (const SearchedArchive &archive : tree.archives) {
     Json line = {{"archive", bedrock::EscapeBytes(archive.path)},
                  {"object", archive.id.Hex()},
@@ -184,7 +197,10 @@ absl::Status Ingest(Store &store, std::string_view path) {
                {"inodes", tree.inodes},
                {"size", tree.bytes},
                {"not_looked_for", Escaped(tree.not_looked_for)}};
-  if (has_archives) line["size_from_archives"] = tree.from_archives;
+  if (has_archives) {
+    line["checkpoint_size"] = tree.checkpoint_bytes;
+    line["size_from_archives"] = tree.from_archives;
+  }
   if (mode.has_value() && !absl::GetFlag(FLAGS_dry_run)) {
     ASSIGN_OR_RETURN(Mode present, store.ModeOf(tree.manifest));
     line["mode"] = NameOf(present);
@@ -795,7 +811,9 @@ int main(int argc, char *argv[]) {
       "keeps files in fewer bytes, each of which comes back\n"
       "usage: refold --store=DIR [--mode=normal|deep] put FILE...\n"
       "       refold --store=DIR [--mode=normal|deep] locate FILE...\n"
-      "       refold --store=DIR [--archives=DIR,...] [--mode=normal|deep] "
+      "       refold --store=DIR [--archives=DIR,...] "
+      "[--checkpoint_spacing=BYTES]\n"
+      "              [--checkpoint_seconds=NUMBER] [--mode=normal|deep] "
       "ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR [--mode=normal|deep] recompress "

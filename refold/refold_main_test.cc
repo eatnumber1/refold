@@ -188,7 +188,12 @@ TEST_F(RefoldTest, IngestsATreeFromItsArchives) {
                     HasSubstr("/a.zip\"}\n"
                               "{\"path\":\"./b\",\"size\":6,"
                               "\"loose\":\"no archive has it\"}\n{\"tree\":"),
+                    HasSubstr("\"checkpoint_size\":0,"),
                     HasSubstr("\"size_from_archives\":10}")));
+  ASSERT_OK_AND_ASSIGN(Result none,
+                       Refold({absl::StrCat("--archives=", archive),
+                               "--checkpoint_spacing=0", "ingest", tree}));
+  EXPECT_NE(none.status, 0);
 
   ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory("some bytes")));
   ASSERT_OK_AND_ASSIGN(Result explain, Refold({"explain", id.Hex()}));

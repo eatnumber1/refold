@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -30,8 +31,10 @@
 #include "refold/archive_7z.h"
 #include "refold/byte_source.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/deflate_source.h"
 #include "refold/lzma_source.h"
+#include "refold/ppmd_state.h"
 #include "refold/sdk.h"
 
 namespace refold {
@@ -44,37 +47,78 @@ uint32_t LoadLittleEndian32(std::span<const uint8_t, 4> bytes) {
          uint32_t{bytes[2]} << 16 | uint32_t{bytes[3]} << 24;
 }
 
+absl::Status DamagedCheckpoint() {
+  return absl::DataLossError("A damaged checkpoint of a block");
+}
+
 class PpmdSource : public ByteSource {
  public:
   static absl::StatusOr<std::unique_ptr<ByteSource>> Create(
-      PpmdProps props, uint64_t size, std::unique_ptr<ByteSource> packed) {
+      PpmdProps props, uint64_t size, std::unique_ptr<ByteSource> packed,
+      Checkpoints checkpoints) {
     std::unique_ptr<PpmdSource> source(new PpmdSource(size, std::move(packed)));
     if (!Ppmd7_Alloc(&source->model_, props.memory, SdkAllocator())) {
       return absl::ResourceExhaustedError(absl::StrCat(
           "No memory for a PPMd model of ", props.memory, " bytes"));
     }
+    if (checkpoints == Checkpoints::kYes) ClearPpmdMemory(source->model_);
     Ppmd7_Init(&source->model_, props.order);
     source->model_.rc.dec.Stream = &source->input_.interface;
-    bool started = Ppmd7z_RangeDec_Init(&source->model_.rc.dec);
-    RETURN_IF_ERROR(source->input_.status);
-    if (!started) {
-      return absl::DataLossError("Damaged start of a PPMd stream");
-    }
+    // Restore wants inputs that nothing was read from.
+    if (checkpoints == Checkpoints::kNo) RETURN_IF_ERROR(source->Start());
+    source->stops_when_it_forgets_ = checkpoints == Checkpoints::kYes;
     return source;
   }
 
   ~PpmdSource() override { Ppmd7_Free(&model_, SdkAllocator()); }
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
+    if (!started_) RETURN_IF_ERROR(Start());
     out = out.first(static_cast<size_t>(std::min<uint64_t>(out.size(), left_)));
-    for (uint8_t &byte : out) {
+    forgot_ = false;
+    size_t count = 0;
+    while (count < out.size() && !forgot_) {
+      const Byte *contexts = model_.HiUnit;
       int symbol = Ppmd7z_DecodeSymbol(&model_);
       if (symbol < 0) return absl::DataLossError("Damaged PPMd stream");
-      byte = static_cast<uint8_t>(symbol);
+      out[count++] = static_cast<uint8_t>(symbol);
+      // It grows downwards until the model begins anew, for want of memory.
+      forgot_ = stops_when_it_forgets_ && model_.HiUnit > contexts;
     }
     RETURN_IF_ERROR(input_.status);
-    left_ -= out.size();
-    return out.size();
+    left_ -= count;
+    return count;
+  }
+
+  Forgets forgets() const override {
+    return forgot_ ? Forgets::kJustNow : Forgets::kLater;
+  }
+
+  absl::Status Save(std::string &state, size_t & /*unread*/) override {
+    RETURN_IF_ERROR(SaveInput(
+        *input_.packed,
+        std::span(input_.buffer).subspan(input_.next, input_.end - input_.next),
+        state));
+    AppendNumber(state, left_);
+    SavePpmdModel(model_, state);
+    return absl::OkStatus();
+  }
+  absl::Status SaveNeeded(std::string &needed) override {
+    return input_.packed->SaveNeeded(needed);
+  }
+  absl::Status Restore(Decoder &state, Decoder &needed) override {
+    ASSIGN_OR_RETURN(std::string_view unread,
+                     RestoreInput(*input_.packed, state, needed));
+    uint64_t left = state.Number();
+    if (unread.size() > input_.buffer.size() || left > left_) {
+      return DamagedCheckpoint();
+    }
+    absl::c_copy(unread, input_.buffer.begin());
+    input_.next = 0;
+    input_.end = unread.size();
+    left_ = left;
+    started_ = true;
+    return RestorePpmdModel(state, model_);
   }
 
  private:
@@ -99,6 +143,16 @@ class PpmdSource : public ByteSource {
     Ppmd7_Construct(&model_);
   }
 
+  absl::Status Start() {
+    bool is_right = Ppmd7z_RangeDec_Init(&model_.rc.dec);
+    RETURN_IF_ERROR(input_.status);
+    if (!is_right) {
+      return absl::DataLossError("Damaged start of a PPMd stream");
+    }
+    started_ = true;
+    return absl::OkStatus();
+  }
+
   static Byte ReadByte(IByteInPtr interface) {
     Input &input = *reinterpret_cast<Input *>(const_cast<IByteIn *>(interface));
     if (input.next == input.end) {
@@ -117,14 +171,49 @@ class PpmdSource : public ByteSource {
   }
 
   uint64_t left_;
+  bool started_ = false;
+  bool stops_when_it_forgets_ = false;
+  // Whether the model began anew with the last byte that was read.
+  bool forgot_ = false;
   Input input_;
-  CPpmd7 model_;
+  // Zeroed, as not every format sets all of what a checkpoint saves.
+  CPpmd7 model_{};
 };
 
-// Undoes a filter in place. It converts the front of what it is given and
-// returns how much that was: less than all where an instruction may go on in
-// bytes that it has not seen.
-using Filter = absl::AnyInvocable<size_t(std::span<uint8_t>)>;
+// Undoes a filter in place.
+struct Filter {
+  // What it goes on with.
+  struct State {
+    // Of the next byte, for one that converts branches.
+    uint32_t address = 0;
+    // Of x86.
+    UInt32 x86 = Z7_BRANCH_CONV_ST_X86_STATE_INIT_VAL;
+    // The last bytes, for Delta.
+    std::array<Byte, DELTA_STATE_SIZE> last{};
+  };
+
+  // Converts the front of what it is given and returns how much that was: less
+  // than all where an instruction may go on in bytes that it has not seen.
+  absl::AnyInvocable<size_t(State &, std::span<uint8_t>) const> convert;
+  State state;
+};
+
+// As ReadUpTo, but once it has `least` bytes it stops where the source forgets
+// (ByteSource::Forgets), so that whoever reads can stop there too.
+absl::StatusOr<size_t> ReadUntilItForgets(ByteSource &source,
+                                          std::span<uint8_t> out,
+                                          size_t least) {
+  size_t filled = 0;
+  while (filled < out.size()) {
+    ASSIGN_OR_RETURN(size_t count, source.Read(out.subspan(filled)));
+    filled += count;
+    if (count == 0 || (filled >= least &&
+                       source.forgets() == ByteSource::Forgets::kJustNow)) {
+      break;
+    }
+  }
+  return filled;
+}
 
 class FilterSource : public ByteSource {
  public:
@@ -141,6 +230,47 @@ class FilterSource : public ByteSource {
     return count;
   }
 
+  // What waits to be converted is less than an instruction.
+  Forgets forgets() const override {
+    Forgets input = input_->forgets();
+    bool has_more = input == Forgets::kJustNow && next_ != converted_;
+    return has_more ? Forgets::kLater : input;
+  }
+
+  // The buffer is always saved, as part of it is converted.
+  absl::Status Save(std::string &state, size_t & /*unread*/) override {
+    RETURN_IF_ERROR(SaveInput(*input_, {}, state));
+    std::span<const uint8_t> buffer =
+        std::span(buffer_).subspan(next_, filled_ - next_);
+    AppendText(state, std::string(buffer.begin(), buffer.end()));
+    AppendNumber(state, converted_ - next_);
+    AppendNumber(state, filter_.state.address);
+    AppendNumber(state, filter_.state.x86);
+    state.append(filter_.state.last.begin(), filter_.state.last.end());
+    return absl::OkStatus();
+  }
+  absl::Status SaveNeeded(std::string &needed) override {
+    return input_->SaveNeeded(needed);
+  }
+  absl::Status Restore(Decoder &state, Decoder &needed) override {
+    RETURN_IF_ERROR(RestoreInput(*input_, state, needed).status());
+    std::string_view buffer = state.Text();
+    uint64_t converted = state.Number();
+    filter_.state.address = state.Number32();
+    filter_.state.x86 = state.Number32();
+    std::string_view last = state.Bytes(filter_.state.last.size());
+    if (!state.ok || buffer.size() > buffer_.size() ||
+        converted > buffer.size()) {
+      return DamagedCheckpoint();
+    }
+    absl::c_copy(buffer, buffer_.begin());
+    absl::c_copy(last, filter_.state.last.begin());
+    next_ = 0;
+    converted_ = static_cast<size_t>(converted);
+    filled_ = buffer.size();
+    return absl::OkStatus();
+  }
+
  private:
   // Every converted byte is delivered: moves the rest to the front, fills up
   // and converts again.
@@ -148,10 +278,13 @@ class FilterSource : public ByteSource {
     std::span<uint8_t> buffer = buffer_;
     size_t kept = filled_ - converted_;
     std::ranges::copy(buffer.subspan(converted_, kept), buffer.begin());
-    ASSIGN_OR_RETURN(size_t count, ReadUpTo(*input_, buffer.subspan(kept)));
+    // More than any instruction, so that some of it is converted.
+    constexpr size_t kLeast = 64;
+    ASSIGN_OR_RETURN(size_t count,
+                     ReadUntilItForgets(*input_, buffer.subspan(kept), kLeast));
     filled_ = kept + count;
     next_ = 0;
-    converted_ = filter_(buffer.first(filled_));
+    converted_ = filter_.convert(filter_.state, buffer.first(filled_));
     // The end of the stream cuts an instruction: the encoder left it alone.
     if (converted_ == 0) converted_ = filled_;
     return absl::OkStatus();
@@ -171,23 +304,34 @@ class FilterSource : public ByteSource {
 // first byte, it returns the end of what it converted.
 template <typename Convert>
 Filter BranchFilter(Convert convert, uint32_t start) {
-  return [convert, address = start](std::span<uint8_t> data) mutable {
-    size_t count = static_cast<size_t>(
-        convert(data.data(), data.size(), address) - data.data());
-    address += static_cast<uint32_t>(count);
-    return count;
-  };
+  return {.convert =
+              [convert](Filter::State &state, std::span<uint8_t> data) {
+                size_t count = static_cast<size_t>(
+                    convert(data.data(), data.size(), state) - data.data());
+                state.address += static_cast<uint32_t>(count);
+                return count;
+              },
+          .state = {.address = start}};
+}
+
+// One that needs no more than the address.
+template <Byte *(*kConvert)(Byte *, SizeT, UInt32)>
+Byte *ByAddress(Byte *data, SizeT size, const Filter::State &state) {
+  return kConvert(data, size, state.address);
 }
 
 absl::StatusOr<Filter> FilterOf(const Coder &coder) {
   std::span<const uint8_t> props = coder.props;
   if (coder.method == Method::kDelta && props.size() == 1) {
     unsigned distance = unsigned{props[0]} + 1;
-    std::array<Byte, DELTA_STATE_SIZE> state{};
-    return [state, distance](std::span<uint8_t> data) mutable {
-      Delta_Decode(state.data(), distance, data.data(), data.size());
-      return data.size();
-    };
+    return Filter{
+        .convert =
+            [distance](Filter::State &state, std::span<uint8_t> data) {
+              Delta_Decode(state.last.data(), distance, data.data(),
+                           data.size());
+              return data.size();
+            },
+        .state = {}};
   }
   // Only these two may start at another address than 0.
   bool may_start =
@@ -204,25 +348,25 @@ absl::StatusOr<Filter> FilterOf(const Coder &coder) {
   switch (coder.method) {
     case Method::kX86:
       return BranchFilter(
-          [state = UInt32{Z7_BRANCH_CONV_ST_X86_STATE_INIT_VAL}](
-              Byte *data, SizeT size, UInt32 address) mutable {
-            return z7_BranchConvSt_X86_Dec(data, size, address, &state);
+          [](Byte *data, SizeT size, Filter::State &state) {
+            return z7_BranchConvSt_X86_Dec(data, size, state.address,
+                                           &state.x86);
           },
           start);
     case Method::kArm64:
-      return BranchFilter(z7_BranchConv_ARM64_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_ARM64_Dec>, start);
     case Method::kArm:
-      return BranchFilter(z7_BranchConv_ARM_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_ARM_Dec>, start);
     case Method::kArmThumb:
-      return BranchFilter(z7_BranchConv_ARMT_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_ARMT_Dec>, start);
     case Method::kPowerPc:
-      return BranchFilter(z7_BranchConv_PPC_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_PPC_Dec>, start);
     case Method::kSparc:
-      return BranchFilter(z7_BranchConv_SPARC_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_SPARC_Dec>, start);
     case Method::kIa64:
-      return BranchFilter(z7_BranchConv_IA64_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_IA64_Dec>, start);
     case Method::kRiscv:
-      return BranchFilter(z7_BranchConv_RISCV_Dec, start);
+      return BranchFilter(ByAddress<z7_BranchConv_RISCV_Dec>, start);
     case Method::kCopy:
     case Method::kDelta:
     case Method::kLzma2:
@@ -259,26 +403,97 @@ class Bcj2Source : public ByteSource {
       // The state is the stream that the decoder is out of, if any.
       if (decoder_.state < BCJ2_NUM_STREAMS &&
           decoder_.dest != decoder_.destLim) {
+        if (decoder_.dest != out.data() && forgets() == Forgets::kJustNow) {
+          break;
+        }
         RETURN_IF_ERROR(Refill(decoder_.state));
       }
     }
-    left_ -= out.size();
-    return out.size();
+    size_t count = static_cast<size_t>(decoder_.dest - out.data());
+    left_ -= count;
+    return count;
+  }
+
+  // Most of the bytes go through the first stream.
+  Forgets forgets() const override {
+    Forgets input = inputs_[0]->forgets();
+    bool has_more = input == Forgets::kJustNow &&
+                    *std::begin(decoder_.bufs) != *std::begin(decoder_.lims);
+    return has_more ? Forgets::kLater : input;
+  }
+
+  absl::Status Save(std::string &state, size_t & /*unread*/) override {
+    for (size_t i = 0; i < inputs_.size(); ++i) {
+      const Byte *begin = std::span(decoder_.bufs)[i];
+      size_t unread = static_cast<size_t>(std::span(decoder_.lims)[i] - begin);
+      RETURN_IF_ERROR(
+          SaveInput(*inputs_[i], bedrock::SpanOf(begin, unread), state));
+    }
+    AppendNumber(state, left_);
+    for (uint32_t number : {uint32_t{decoder_.state}, decoder_.ip,
+                            decoder_.temp, decoder_.range, decoder_.code}) {
+      AppendNumber(state, number);
+    }
+    for (CBcj2Prob probability : decoder_.probs) {
+      AppendShortNumber(state, probability);
+    }
+    return absl::OkStatus();
+  }
+  absl::Status SaveNeeded(std::string &needed) override {
+    for (const std::unique_ptr<ByteSource> &input : inputs_) {
+      RETURN_IF_ERROR(input->SaveNeeded(needed));
+    }
+    return absl::OkStatus();
+  }
+  absl::Status Restore(Decoder &state, Decoder &needed) override {
+    for (size_t i = 0; i < inputs_.size(); ++i) {
+      ASSIGN_OR_RETURN(std::string_view unread,
+                       RestoreInput(*inputs_[i], state, needed));
+      if (unread.size() > buffers_[i].size() ||
+          (BCJ2_IS_32BIT_STREAM(i) && unread.size() % 4 != 0)) {
+        return DamagedCheckpoint();
+      }
+      absl::c_copy(unread, buffers_[i].begin());
+      SetBuffer(i, unread.size());
+    }
+    uint64_t left = state.Number();
+    for (UInt32 *absl_nonnull number :
+         {&decoder_.state, &decoder_.ip, &decoder_.temp, &decoder_.range,
+          &decoder_.code}) {
+      *number = state.Number32();
+    }
+    for (CBcj2Prob &probability : decoder_.probs) {
+      probability = static_cast<CBcj2Prob>(state.ShortNumber());
+    }
+    if (!state.ok || left > left_ || decoder_.state > BCJ2_DEC_STATE_ORIG) {
+      return DamagedCheckpoint();
+    }
+    left_ = left;
+    return absl::OkStatus();
   }
 
  private:
+  // The decoder is to read the first `count` bytes of the stream's buffer.
+  void SetBuffer(size_t stream, size_t count) {
+    std::span<const uint8_t> filled = std::span(buffers_[stream]).first(count);
+    std::span(decoder_.bufs)[stream] = filled.data();
+    std::span(decoder_.lims)[stream] = std::to_address(filled.end());
+  }
+
   absl::Status Refill(size_t stream) {
     std::span<uint8_t> buffer = buffers_[stream];
-    ASSIGN_OR_RETURN(size_t count, ReadUpTo(*inputs_[stream], buffer));
+    // The targets come in whole numbers only.
+    ASSIGN_OR_RETURN(size_t count,
+                     stream == BCJ2_STREAM_MAIN
+                         ? ReadUntilItForgets(*inputs_[stream], buffer, 1)
+                         : ReadUpTo(*inputs_[stream], buffer));
     // The targets are 4 bytes each, and the decoder takes only whole ones.
     if (BCJ2_IS_32BIT_STREAM(stream)) count -= count % 4;
     if (count == 0) {
       return absl::DataLossError(
           absl::StrCat("BCJ2 stream ", stream, " ends too early"));
     }
-    std::span<const uint8_t> filled = buffer.first(count);
-    std::span(decoder_.bufs)[stream] = filled.data();
-    std::span(decoder_.lims)[stream] = std::to_address(filled.end());
+    SetBuffer(stream, count);
     return absl::OkStatus();
   }
 
@@ -288,8 +503,10 @@ class Bcj2Source : public ByteSource {
   CBcj2Dec decoder_{};
 };
 
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
-    const Block &block, const Coder &coder, PackedOpener open_packed) {
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(const Block &block,
+                                                      const Coder &coder,
+                                                      PackedOpener open_packed,
+                                                      Checkpoints checkpoints) {
   size_t expected = coder.method == Method::kBcj2 ? BCJ2_NUM_STREAMS : 1;
   if (coder.inputs.size() != expected) {
     return absl::UnimplementedError(
@@ -298,7 +515,8 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
   }
   std::array<std::unique_ptr<ByteSource>, BCJ2_NUM_STREAMS> inputs;
   for (size_t i = 0; i < expected; ++i) {
-    ASSIGN_OR_RETURN(inputs[i], OpenInput(block, coder.inputs[i], open_packed));
+    ASSIGN_OR_RETURN(
+        inputs[i], OpenInput(block, coder.inputs[i], open_packed, checkpoints));
   }
   if (coder.method == Method::kCopy) return std::move(inputs[0]);
   if (coder.method == Method::kBcj2) {
@@ -306,18 +524,19 @@ absl::StatusOr<std::unique_ptr<ByteSource>> OpenCoder(
   }
   if (coder.method == Method::kPpmd) {
     ASSIGN_OR_RETURN(PpmdProps props, ParsePpmdProps(coder.props));
-    return PpmdSource::Create(props, coder.unpacked_size, std::move(inputs[0]));
+    return PpmdSource::Create(props, coder.unpacked_size, std::move(inputs[0]),
+                              checkpoints);
   }
   if (std::optional<LzmaFormat> format = LzmaFormatOf(coder)) {
     return LzmaSource::Create(*format, coder.props, coder.unpacked_size,
                               std::move(inputs[0]));
   }
-  if (coder.method == Method::kDeflate) {
+  if (coder.method == Method::kDeflate && checkpoints == Checkpoints::kNo) {
     return OpenWithZlib(std::move(inputs[0]));
   }
-  if (coder.method == Method::kDeflate64) {
-    return std::make_unique<DeflateSource>(
-        DeflateFormat::kDeflate64, coder.unpacked_size, std::move(inputs[0]));
+  if (std::optional<DeflateFormat> format = DeflateFormatOf(coder)) {
+    return std::make_unique<DeflateSource>(*format, coder.unpacked_size,
+                                           std::move(inputs[0]));
   }
   ASSIGN_OR_RETURN(Filter filter, FilterOf(coder));
   return std::make_unique<FilterSource>(std::move(filter),
@@ -402,6 +621,29 @@ std::optional<DeflateFormat> DeflateFormatOf(const Coder &coder) {
   return std::nullopt;
 }
 
+double DecodeSeconds(const Block &block, uint64_t packed, uint64_t unpacked) {
+  // For each byte. Measured on 2026-12-28 on a cloud machine with all of its 4
+  // cores at work, on the source of Linux and on what xz had made of it: LZMA
+  // unpacked 80 and 12 MiB a second, Deflate 160 and 130, and PPMd with 192 MiB
+  // of memory 6 and 0.9. PPMd with 16 MiB is 3 times as fast.
+  struct Nanoseconds {
+    double packed = 0;
+    double unpacked = 1;
+  };
+  Nanoseconds slowest;
+  for (const Coder &coder : block.coders) {
+    Nanoseconds its;
+    if (LzmaFormatOf(coder).has_value()) its = {.packed = 80, .unpacked = 5};
+    if (DeflateFormatOf(coder).has_value()) its = {.packed = 20, .unpacked = 5};
+    if (coder.method == Method::kPpmd) its = {.packed = 1000, .unpacked = 60};
+    slowest.packed = std::max(slowest.packed, its.packed);
+    slowest.unpacked = std::max(slowest.unpacked, its.unpacked);
+  }
+  constexpr double kNanosecond = 1e-9;
+  return kNanosecond * (slowest.packed * static_cast<double>(packed) +
+                        slowest.unpacked * static_cast<double>(unpacked));
+}
+
 absl::StatusOr<uint64_t> DecoderMemory(const Block &block) {
   uint64_t memory = 0;
   for (const Coder &coder : block.coders) {
@@ -421,26 +663,35 @@ absl::StatusOr<uint64_t> DecoderMemory(const Block &block) {
   return memory;
 }
 
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(
-    const Block &block, size_t index, PackedOpener open_packed) {
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(const Block &block,
+                                                      size_t index,
+                                                      PackedOpener open_packed,
+                                                      Checkpoints checkpoints) {
   const CoderInput &input = block.inputs[index];
   if (input.coder.has_value()) {
-    return OpenCoder(block, block.coders[*input.coder], open_packed);
+    return OpenCoder(block, block.coders[*input.coder], open_packed,
+                     checkpoints);
   }
   return open_packed(index);
 }
 
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
-    const Block &block, PackedOpener open_packed) {
-  return OpenCoder(block, block.coders[block.main_coder], open_packed);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Block &block,
+                                                      PackedOpener open_packed,
+                                                      Checkpoints checkpoints) {
+  return OpenCoder(block, block.coders[block.main_coder], open_packed,
+                   checkpoints);
 }
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Bytes &file,
-                                                      const Block &block) {
-  return OpenBlock(block, [&](size_t index) {
-    const CoderInput &input = block.inputs[index];
-    return std::make_unique<BytesSource>(file, input.offset, input.size);
-  });
+                                                      const Block &block,
+                                                      Checkpoints checkpoints) {
+  return OpenBlock(
+      block,
+      [&](size_t index) {
+        const CoderInput &input = block.inputs[index];
+        return std::make_unique<BytesSource>(file, input.offset, input.size);
+      },
+      checkpoints);
 }
 
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(

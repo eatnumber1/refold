@@ -21,6 +21,7 @@
 #include "refold/archive_7z.h"
 #include "refold/block_decoder.h"
 #include "refold/byte_source.h"
+#include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/join.h"
@@ -135,6 +136,55 @@ class Unpacker : public Function {
                  [archive = std::move(inputs[0]), unpacked = std::move(block)] {
                    return OpenBlock(*archive, unpacked);
                  });
+  }
+
+ private:
+  std::string directory_;
+};
+
+// Counts the bytes that one thread reads of `bytes`, which must outlive it.
+class CountedBytes : public Bytes {
+ public:
+  explicit CountedBytes(const Bytes &bytes) : bytes_(bytes) {}
+
+  uint64_t size() const override { return bytes_.size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    count_ += out.size();
+    return bytes_.ReadAt(offset, out);
+  }
+  uint64_t count() const { return count_; }
+
+ private:
+  const Bytes &bytes_;
+  mutable uint64_t count_ = 0;
+};
+
+class CheckpointedUnpacker : public Function {
+ public:
+  explicit CheckpointedUnpacker(std::string directory)
+      : directory_(std::move(directory)) {}
+
+  std::string_view name() const override { return "unpack"; }
+  uint32_t version() const override { return 2; }
+  bool keeps_work() const override { return true; }
+
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    Decoder decoder = {.left = parameters};
+    uint64_t size = decoder.Number();
+    Block block;
+    ASSIGN_OR_RETURN(block.main_coder, TakeCoder(decoder, block));
+    if (!decoder.ok || !decoder.left.empty() || inputs.size() != 2 ||
+        size > block.unpacked_size()) {
+      return Damaged();
+    }
+    return OpenWithCheckpoints(
+        directory_,
+        [archive = std::move(inputs[0]), unpacked = std::move(block)] {
+          return OpenBlock(*archive, unpacked, Checkpoints::kYes);
+        },
+        std::move(inputs[1]), size);
   }
 
  private:
@@ -398,6 +448,23 @@ std::string SliceParameters(uint64_t offset, uint64_t size) {
 
 std::shared_ptr<const Function> UnpackFunction(std::string directory) {
   return std::make_shared<Unpacker>(std::move(directory));
+}
+
+std::shared_ptr<const Function> CheckpointedUnpackFunction(
+    std::string directory) {
+  return std::make_shared<CheckpointedUnpacker>(std::move(directory));
+}
+
+absl::StatusOr<std::vector<uint64_t>> WriteBlockCheckpoints(
+    const Bytes &archive, const Block &block, uint64_t size,
+    const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
+  CountedBytes counted(archive);
+  ASSIGN_OR_RETURN(std::unique_ptr<ByteSource> source,
+                   OpenBlock(counted, block, Checkpoints::kYes));
+  auto seconds = [&](uint64_t unpacked) {
+    return DecodeSeconds(block, counted.count(), unpacked);
+  };
+  return WriteCheckpoints(*source, size, spacing, seconds, out);
 }
 
 std::shared_ptr<const Function> ShortGatherFunction() {

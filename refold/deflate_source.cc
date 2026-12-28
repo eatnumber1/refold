@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +19,8 @@
 #include "bedrock/status.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/core/encoding.h"
+#include "refold/window_reads.h"
 #include "zlib.h"
 
 namespace refold {
@@ -34,6 +38,10 @@ absl::Status CheckYield(uint64_t read, uint64_t made) {
     return absl::OkStatus();
   }
   return absl::DataLossError("A Deflate stream makes next to nothing");
+}
+
+absl::Status DamagedCheckpoint() {
+  return absl::DataLossError("A damaged checkpoint of a Deflate stream");
 }
 
 class ZlibInflate : public ByteSource {
@@ -170,6 +178,30 @@ absl::Status DeflateSource::Code::Build(std::span<const uint8_t> lengths) {
   return absl::OkStatus();
 }
 
+void DeflateSource::Code::Save(std::string &state) const {
+  // By symbol, and 0 for one without a code.
+  size_t front = state.size();
+  state.append(symbols.size(), '\0');
+  size_t next = 0;
+  for (size_t length = 1; length < counts.size(); ++length) {
+    for (uint16_t symbol : std::span(symbols).subspan(next, counts[length])) {
+      state[front + symbol] = static_cast<char>(length);
+    }
+    next += counts[length];
+  }
+}
+
+absl::Status DeflateSource::Code::Restore(Decoder &state) {
+  std::string_view text = state.Bytes(symbols.size());
+  std::vector<uint8_t> lengths(text.begin(), text.end());
+  if (text.empty() || absl::c_any_of(lengths, [](uint8_t length) {
+        return length > kMostBits;
+      })) {
+    return DamagedCheckpoint();
+  }
+  return Build(lengths);
+}
+
 DeflateSource::DeflateSource(DeflateFormat format, uint64_t size,
                              std::unique_ptr<ByteSource> packed,
                              std::span<CheckpointMeter> meters)
@@ -180,6 +212,67 @@ DeflateSource::DeflateSource(DeflateFormat format, uint64_t size,
       window_(DeflateWindow(format)),
       input_(kInputBytes) {
   for (CheckpointMeter &meter : meters_) meter.OnState(0, kDeflateStateBytes);
+}
+
+absl::Status DeflateSource::Save(std::string &state, size_t & /*unread*/) {
+  RETURN_IF_ERROR(SaveInput(
+      *packed_,
+      std::span(input_).subspan(input_begin_, input_end_ - input_begin_),
+      state));
+  for (uint64_t number : {position_, bits_, uint64_t{bit_count_},
+                          uint64_t{static_cast<uint8_t>(part_)},
+                          uint64_t{last_block_}, uint64_t{stored_left_},
+                          uint64_t{match_left_}, uint64_t{match_distance_}}) {
+    AppendNumber(state, number);
+  }
+  if (part_ == Part::kCoded) {
+    literals_.Save(state);
+    distances_.Save(state);
+  }
+  if (!reads_.has_value()) {
+    ASSIGN_OR_RETURN(reads_, WindowReads::Create(window_.size()));
+  }
+  reads_->Begin(position_);
+  return absl::OkStatus();
+}
+
+absl::Status DeflateSource::SaveNeeded(std::string &needed) {
+  RETURN_IF_ERROR(packed_->SaveNeeded(needed));
+  reads_->Save(needed);
+  return absl::OkStatus();
+}
+
+absl::Status DeflateSource::Restore(Decoder &state, Decoder &needed) {
+  ASSIGN_OR_RETURN(std::string_view unread,
+                   RestoreInput(*packed_, state, needed));
+  if (unread.size() > input_.size()) return DamagedCheckpoint();
+  absl::c_copy(unread, input_.begin());
+  input_begin_ = 0;
+  input_end_ = unread.size();
+  // Counted from here: what is made in all is only more.
+  read_ = 0;
+
+  position_ = state.Number();
+  bits_ = state.Number();
+  bit_count_ = state.Number32();
+  uint64_t part = state.Number();
+  last_block_ = state.Number() != 0;
+  stored_left_ = state.Number32();
+  match_left_ = state.Number32();
+  match_distance_ = state.Number32();
+  // Fill leaves at most 7 bits more than it was asked for.
+  constexpr unsigned kMostBuffered = 32 + 7;
+  if (!state.ok || position_ > size_ || bit_count_ > kMostBuffered ||
+      part > static_cast<uint8_t>(Part::kEnd) || match_distance_ > position_ ||
+      match_distance_ > window_.size()) {
+    return DamagedCheckpoint();
+  }
+  part_ = static_cast<Part>(part);
+  if (part_ == Part::kCoded) {
+    RETURN_IF_ERROR(literals_.Restore(state));
+    RETURN_IF_ERROR(distances_.Restore(state));
+  }
+  return RestoreWindow(needed, position_, window_);
 }
 
 absl::StatusOr<size_t> DeflateSource::Read(std::span<uint8_t> out) {
@@ -359,6 +452,7 @@ size_t DeflateSource::CopyMatch(std::span<uint8_t> out) {
     // What was copied is what was read.
     meter.OnRead(position_, match_distance_, out);
   }
+  if (reads_.has_value()) reads_->OnRead(position_, match_distance_, out);
   position_ += count;
   match_left_ -= static_cast<uint32_t>(count);
   return count;

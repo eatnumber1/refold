@@ -2,12 +2,10 @@
 #include "refold/checkpoint_meter.h"
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <new>
 #include <span>
 #include <utility>
 #include <vector>
@@ -16,14 +14,12 @@
 #include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
-#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "refold/window_reads.h"
 #include "zstd.h"
 
 namespace refold {
 namespace {
-
-constexpr uint64_t kWordBits = 64;
 
 constexpr size_t kStaged = size_t{128} * 1024;
 
@@ -34,21 +30,6 @@ void AppendLeb128(uint64_t value, std::vector<uint8_t> &out) {
     value >>= 7;
   }
   out.push_back(static_cast<uint8_t>(value));
-}
-
-// The first position from `from` on whose bit is `set`, or the end.
-uint64_t FindBit(std::span<const uint64_t> words, uint64_t from, bool set) {
-  uint64_t flip = set ? 0 : ~uint64_t{0};
-  uint64_t end = words.size() * kWordBits;
-  if (from >= end) return end;
-  size_t index = from / kWordBits;
-  uint64_t word = (words[index] ^ flip) & (~uint64_t{0} << (from % kWordBits));
-  while (word == 0) {
-    ++index;
-    if (index == words.size()) return end;
-    word = words[index] ^ flip;
-  }
-  return index * kWordBits + static_cast<uint64_t>(std::countr_zero(word));
 }
 
 }  // namespace
@@ -127,30 +108,22 @@ absl::StatusOr<CheckpointMeter> CheckpointMeter::Create(
     uint64_t spacing, uint64_t window, uint64_t size,
     NeededByteStore *absl_nullable store, CheckpointCallback on_checkpoint) {
   window = std::min(window, size);
-  size_t words = window / kWordBits + 1;
-  std::unique_ptr<uint64_t[]> needed(new (std::nothrow) uint64_t[words]());
-  if (needed == nullptr) {
-    return absl::ResourceExhaustedError(absl::StrCat(
-        "No memory to measure a dictionary of ", window, " bytes"));
-  }
-  return CheckpointMeter(spacing, window, size, std::move(needed), words, store,
+  ASSIGN_OR_RETURN(WindowReads reads, WindowReads::Create(window));
+  return CheckpointMeter(spacing, window, size, std::move(reads), store,
                          std::move(on_checkpoint));
 }
 
 CheckpointMeter::CheckpointMeter(uint64_t spacing, uint64_t window,
-                                 uint64_t size,
-                                 std::unique_ptr<uint64_t[]> needed,
-                                 size_t words,
+                                 uint64_t size, WindowReads reads,
                                  NeededByteStore *absl_nullable store,
                                  CheckpointCallback on_checkpoint)
     : spacing_(spacing),
       window_(window),
       size_(size),
       on_checkpoint_(std::move(on_checkpoint)),
-      needed_storage_(std::move(needed)),
-      needed_(bedrock::SpanOf(needed_storage_.get(), words)),
+      reads_(std::move(reads)),
       store_(store),
-      // A Piece holds 32 bits; no dictionary of LZMA is longer.
+      // WindowReads keeps no more; no dictionary of LZMA is longer.
       keeping_(store != nullptr &&
                window <= std::numeric_limits<uint32_t>::max()) {}
 
@@ -181,12 +154,8 @@ void CheckpointMeter::OnRead(uint64_t position, uint64_t distance,
     while (position - segment_begin_ >= spacing_) CompleteSegment();
     size_t count = static_cast<size_t>(
         std::min<uint64_t>(bytes.size(), segment_begin_ + spacing_ - position));
-    uint64_t from = position - distance;
-    // What the segment itself made is there when it is decoded again.
-    if (from < segment_begin_) {
-      Need(from, bytes.first(static_cast<size_t>(
-                     std::min<uint64_t>(count, segment_begin_ - from))));
-    }
+    reads_.OnRead(position, distance, bytes.first(count), keeping_);
+    if (keeping_) TakeRoom();
     position += count;
     bytes = bytes.subspan(count);
   }
@@ -197,93 +166,36 @@ void CheckpointMeter::Finish() {
   if (segment_begin_ > 0) CompleteSegment();
 }
 
-void CheckpointMeter::Need(uint64_t position, std::span<const uint8_t> bytes) {
-  uint64_t begin = position - window_begin_;
-  uint64_t bit = begin;
-  uint64_t end = begin + bytes.size();
-  while (bit < end) {
-    uint64_t shift = bit % kWordBits;
-    uint64_t count = std::min(end - bit, kWordBits - shift);
-    uint64_t mask = (~uint64_t{0} >> (kWordBits - count)) << shift;
-    uint64_t &word = needed_[bit / kWordBits];
-    uint64_t fresh = mask & ~word;
-    word |= mask;
-    while (keeping_ && fresh != 0) {
-      uint64_t first = static_cast<uint64_t>(std::countr_zero(fresh));
-      uint64_t length = static_cast<uint64_t>(std::countr_one(fresh >> first));
-      uint64_t window = bit - shift + first;
-      Keep(static_cast<uint32_t>(window),
-           bytes.subspan(window - begin, length));
-      fresh &= ~((~uint64_t{0} >> (kWordBits - length)) << first);
-    }
-    bit += count;
-  }
-}
-
-void CheckpointMeter::Keep(uint32_t window, std::span<const uint8_t> bytes) {
-  if (pieces_.empty() ||
-      pieces_.back().window + (kept_.size() - pieces_.back().kept) != window) {
-    pieces_.push_back(
-        {.window = window, .kept = static_cast<uint32_t>(kept_.size())});
-  }
-  kept_.insert(kept_.end(), bytes.begin(), bytes.end());
-  uint64_t takes = kept_.capacity() + pieces_.capacity() * sizeof(Piece);
-  if (takes > taken_) {
-    if (store_->Take(takes - taken_)) {
-      taken_ = takes;
-    } else {
-      ForgetKept();
-      keeping_ = false;
-    }
+void CheckpointMeter::TakeRoom() {
+  uint64_t takes = reads_.kept_memory();
+  if (takes <= taken_) return;
+  if (store_->Take(takes - taken_)) {
+    taken_ = takes;
+  } else {
+    ForgetKept();
+    keeping_ = false;
   }
 }
 
 void CheckpointMeter::ForgetKept() {
-  // `= {}` would keep the memory.
-  kept_ = std::vector<uint8_t>();
-  pieces_ = std::vector<Piece>();
+  reads_.ForgetKept();
   store_->Give(std::exchange(taken_, 0));
 }
 
 uint64_t CheckpointMeter::CompressKept(std::span<const uint8_t> table) {
-  // The end of the last piece, for the subtraction below.
-  std::vector<std::pair<Piece, uint32_t>> sorted;
-  sorted.reserve(pieces_.size());
-  for (size_t i = 0; i < pieces_.size(); ++i) {
-    size_t end = i + 1 < pieces_.size() ? pieces_[i + 1].kept : kept_.size();
-    sorted.emplace_back(pieces_[i],
-                        static_cast<uint32_t>(end - pieces_[i].kept));
-  }
-  std::ranges::sort(sorted, {},
-                    [](const auto &piece) { return piece.first.window; });
   store_->Add(table);
-  for (const auto &[piece, length] : sorted) {
-    store_->Add(std::span(kept_).subspan(piece.kept, length));
-  }
+  reads_.ForEachKept(
+      [&](std::span<const uint8_t> bytes) { store_->Add(bytes); });
   return store_->End();
-}
-
-std::vector<ByteRange> CheckpointMeter::TakeNeeded() {
-  std::vector<ByteRange> ranges;
-  uint64_t end = needed_.size() * kWordBits;
-  uint64_t begin = FindBit(needed_, 0, true);
-  while (begin < end) {
-    uint64_t stop = FindBit(needed_, begin, false);
-    ranges.push_back(
-        {.begin = window_begin_ + begin, .end = window_begin_ + stop});
-    begin = FindBit(needed_, stop, true);
-  }
-  std::ranges::fill(needed_, 0);
-  return ranges;
 }
 
 void CheckpointMeter::CompleteSegment() {
   // The start of the stream needs no checkpoint.
   if (segment_begin_ > 0) {
-    std::vector<ByteRange> ranges = TakeNeeded();
+    std::vector<ByteRange> ranges = reads_.Ranges();
     std::vector<uint8_t> table;
     uint64_t needed = 0;
-    uint64_t previous = window_begin_;
+    uint64_t previous = reads_.begin();
     for (const ByteRange &range : ranges) {
       uint64_t length = range.end - range.begin;
       needed += length;
@@ -292,7 +204,7 @@ void CheckpointMeter::CompleteSegment() {
       previous = range.end;
     }
     IndexSize one = {.checkpoints = 1,
-                     .full_window_bytes = segment_begin_ - window_begin_,
+                     .full_window_bytes = segment_begin_ - reads_.begin(),
                      .needed_bytes = needed,
                      .ranges = ranges.size(),
                      .range_table_bytes = table.size(),
@@ -321,7 +233,7 @@ void CheckpointMeter::CompleteSegment() {
   checkpoint_state_ = state_;
   checkpoint_reset_ = reset_;
   checkpoint_reset_state_ = reset_state_;
-  window_begin_ = segment_begin_ - std::min(segment_begin_, window_);
+  reads_.Begin(segment_begin_);
 }
 
 }  // namespace refold

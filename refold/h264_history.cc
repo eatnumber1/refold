@@ -30,15 +30,12 @@ int32_t CountOf(std::span<const uint8_t> levels) {
 }  // namespace
 
 bool H264History::Knows(const H264Sequence &sequence) {
-  return size_t{sequence.width} * sequence.height *
-             (sequence.has_fields ? 2 : 1) <=
-         kMostMacroblocks;
+  return size_t{sequence.width} * sequence.frame_height() <= kMostMacroblocks;
 }
 
 void H264History::Begin(const H264ParameterSets::Slice &slice) {
   const H264Sequence &sequence = slice.sequence;
-  size_t end =
-      size_t{sequence.width} * sequence.height * (sequence.has_fields ? 2 : 1);
+  size_t end = size_t{sequence.width} * sequence.frame_height();
   ++slice_;
   if (width_ != sequence.width || end_ != end) {
     // Nothing of another size helps.

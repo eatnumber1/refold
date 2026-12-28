@@ -96,6 +96,7 @@ INSTANTIATE_TEST_SUITE_P(
     Streams, H264DeepModelStreamTest,
     ::testing::Values(std::pair("cautious", 20'499),
                       std::pair("chroma_422", 37'084),
+                      std::pair("fake_interlaced", 22'302),
                       std::pair("fine", 165'714), std::pair("high", 21'455),
                       std::pair("intra", 16'882), std::pair("main", 15'639),
                       std::pair("mono", 18'266), std::pair("open", 32'113),

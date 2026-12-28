@@ -90,6 +90,9 @@ struct H264Sequence {
   std::vector<int32_t> order_offsets;
   // max_num_ref_frames
   uint32_t most_references = 0;
+
+  // In macroblocks, of a whole picture (FrameHeightInMbs).
+  uint32_t frame_height() const { return has_fields ? 2 * height : height; }
 };
 
 struct H264Parameters {

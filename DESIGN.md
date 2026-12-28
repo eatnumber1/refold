@@ -850,8 +850,10 @@ second. Its chunks are about 64 MB, as beginning anew costs some 30 kB. Whoever 
 one has all of it in memory, and also its coder's memory, of 64 to 128 bytes for each byte of the chunk but at most
 1 GiB, and the pictures. An 8 MB clip took 0.04% more with 256 MiB than with 1 GiB. How long a chunk takes has no limit, as a few bytes may begin a picture.
 It computes with the processor's floating point, and does a chunk that comes out
-wrong again with integers. It does not know streams that may have fields, nor those
-that may store samples as they are: `recompress` makes both forms and
+wrong again with integers. It does not know fields, nor frames of which each pair of
+macroblocks may be either (MBAFF), nor streams that may have blocks without a
+transform. It knows the other frames of a stream that may have fields, as many Blu-ray
+discs have them. For what it does not know the normal form may be less, so `recompress` makes both forms and
 takes the smaller one.
 
 Sound has many bytes that could be the start of a slice, most with a length of

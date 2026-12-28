@@ -30,6 +30,7 @@
 #include "refold/byte_source.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/testonly/test_archives.h"
@@ -194,18 +195,17 @@ TEST_P(BlockCheckpointsTest, SurvivesADamagedState) {
     for (int bits : {1, 0x80, 0xFF}) {
       std::string damaged = state;
       damaged[i] = static_cast<char>(damaged[i] ^ bits);
-      // Any answer will do.
-      go_on(damaged, needed).IgnoreError();
+      EXPECT_THAT(go_on(damaged, needed).status(), IsOkOrDamage());
     }
   }
   for (size_t i = 0; i < std::min<size_t>(needed.size(), 600); ++i) {
     std::string damaged = needed;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x81);
-    go_on(state, damaged).IgnoreError();
-    go_on(state, needed.substr(0, i)).IgnoreError();
+    EXPECT_THAT(go_on(state, damaged).status(), IsOkOrDamage());
+    EXPECT_THAT(go_on(state, needed.substr(0, i)).status(), IsOkOrDamage());
   }
   for (size_t size : {size_t{0}, size_t{7}, state.size() / 2}) {
-    go_on(state.substr(0, size), needed).IgnoreError();
+    EXPECT_THAT(go_on(state.substr(0, size), needed).status(), IsOkOrDamage());
   }
 }
 

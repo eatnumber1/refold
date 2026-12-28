@@ -30,6 +30,7 @@
 #include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/join_function.h"
@@ -243,7 +244,9 @@ class UpgradeTest : public testing::Test {
     uint64_t size = 0;
     absl::StatusOr<std::vector<ObjectId>> ids = store_->List();
     EXPECT_THAT(ids, IsOk());
-    for (const ObjectId &id : *ids) size += store_->BytesFor(id).value_or(0);
+    for (const ObjectId &id : *ids) {
+      size += ValueOrFailure(store_->BytesFor(id));
+    }
     return size;
   }
 

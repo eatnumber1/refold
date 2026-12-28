@@ -184,7 +184,14 @@ TEST(SubchannelCodecTest, DamageIsReported) {
     damaged[i] ^= 0x11;
     std::unique_ptr<const Bytes> file = InMemory(damaged);
     absl::StatusOr<SubchannelReader> reader = SubchannelReader::Open(*file);
-    if (!reader.ok()) continue;
+    if (!reader.ok()) {
+      EXPECT_THAT(reader.status().code(),
+                  ::testing::AnyOf(absl::StatusCode::kInvalidArgument,
+                                   absl::StatusCode::kUnimplemented,
+                                   absl::StatusCode::kDataLoss))
+          << "byte " << i;
+      continue;
+    }
     EXPECT_FALSE(ReadFrom(*reader, 0, reader->size()).ok()) << "byte " << i;
   }
   for (size_t size : {size_t{0}, size_t{15}, whole.size() - 1}) {

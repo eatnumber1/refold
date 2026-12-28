@@ -26,6 +26,7 @@
 #include "refold/core/encoding.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/fake_gamecube.h"
 
@@ -107,10 +108,8 @@ absl::StatusOr<uint64_t> NewBytes(const SplitDisc &split,
 // The images of one disc: with its padding, and with its files moved together
 // by NKit's own program.
 std::string ReadDisc(std::string_view name) {
-  absl::StatusOr<std::string> file = bedrock::ReadFileToString(
-      absl::StrCat("refold/testonly/gamecube/", name));
-  EXPECT_TRUE(file.ok()) << file.status();
-  return file.value_or("");
+  return ValueOrFailure(bedrock::ReadFileToString(
+      absl::StrCat("refold/testonly/gamecube/", name)));
 }
 
 TEST(GameCubeDiscTest, FilesThatNKitMovedAddOnlyTheHeaderAndTheTable) {

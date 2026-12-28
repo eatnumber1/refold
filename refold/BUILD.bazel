@@ -2401,11 +2401,32 @@ cc_library(
 )
 
 cc_library(
+    name = "missing_values",
+    srcs = ["missing_values.cc"],
+    hdrs = ["missing_values.h"],
+    deps = [":sound_values"],
+)
+
+cc_test(
+    name = "missing_values_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["missing_values_test.cc"],
+    deps = [
+        ":missing_values",
+        ":sound_values",
+        "//refold/testonly:fake_sound",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "sound_pack",
     srcs = ["sound_pack.cc"],
     hdrs = ["sound_pack.h"],
     deps = [
         ":chunk_table",
+        ":missing_values",
         ":shared_blocks",
         ":sound_matches",
         ":sound_model",

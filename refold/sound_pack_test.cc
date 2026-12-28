@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -26,6 +28,7 @@ namespace {
 
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::Lt;
 
 std::string Sound(size_t frames, size_t channels = 2) {
   return SoundBytes(MakeSound({.channels = channels, .frames = frames}));
@@ -72,6 +75,24 @@ TEST(SoundPackTest, AnyPartCanBeReadAlone) {
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(sound.substr(offset, size)));
   }
+}
+
+// How large the record is of a sound that was made `percent` as loud.
+absl::StatusOr<size_t> RecordSize(size_t frames, int32_t percent) {
+  std::vector<int16_t> samples = MakeSound({.frames = frames});
+  for (int16_t &sample : samples) {
+    sample = static_cast<int16_t>(sample * percent / 100);
+  }
+  ASSIGN_OR_RETURN(std::string record,
+                   RecordOf(SoundBytes(samples), 2, frames));
+  return record.size();
+}
+
+TEST(SoundPackTest, ValuesThatAreMissingAreWrittenIfTheySayMore) {
+  // A short sound does not have each value, but that is by chance.
+  EXPECT_THAT(RecordSize(4'000, 100), IsOkAndHolds(Lt(6'500U)));
+  EXPECT_THAT(RecordSize(4'000, 270), IsOkAndHolds(Lt(7'800U)));
+  EXPECT_THAT(RecordSize(60'000, 270), IsOkAndHolds(Lt(97'000U)));
 }
 
 TEST(SoundPackTest, WhatIsNoSoundIsRefused) {

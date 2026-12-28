@@ -22,6 +22,7 @@
 #include "refold/core/encoding.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
+#include "refold/missing_values.h"
 #include "refold/shared_blocks.h"
 #include "refold/sound_matches.h"
 #include "refold/sound_model.h"
@@ -132,14 +133,21 @@ absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
       options.chunk_frames > kMostSoundFrames / 2) {
     return false;
   }
-  SoundValues::Used used;
+  std::vector<uint64_t> counts(SoundValues::Used().size());
   constexpr uint64_t kReadBytes = uint64_t{1} << 20;
   for (uint64_t offset = 0; offset < sound.size(); offset += kReadBytes) {
     std::vector<uint8_t> bytes(std::min(kReadBytes, sound.size() - offset));
     RETURN_IF_ERROR(sound.ReadAt(offset, bytes));
     for (int16_t sample : SamplesOf(bytes)) {
-      used.set(SoundValues::PlaceOf(sample));
+      ++counts[SoundValues::PlaceOf(sample)];
     }
+  }
+  SoundValues::Used used;
+  for (size_t i = 0; i < counts.size(); ++i) used[i] = counts[i] != 0;
+  if (BitsOfMissingValues(counts) <=
+      8 * static_cast<double>(SoundValues(used).Write().size())) {
+    // Then each value is its own number.
+    used.set();
   }
   SoundValues values(used);
 

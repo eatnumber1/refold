@@ -48,9 +48,11 @@ class PartThreads {
     // Whether a read waits for it. The others may be given up.
     bool is_needed = false;
     enum class State : uint8_t { kWaits, kRuns, kDone } state = State::kWaits;
+    // How many reads take its bytes from here once it is done.
+    size_t readers = 0;
     // Once it is done.
     absl::Status status;
-    SharedBlocks::Block data;
+    std::vector<uint8_t> data;
   };
 
   // It no longer waits, if it did.
@@ -76,11 +78,11 @@ class PartThreads {
 
 // Several threads may read `source` at once, and it takes no thread of
 // `threads` for good. Where it has no parts, or very large ones, it is read as
-// it is, by one thread at a time. `stop` is
-// called at the end: what others still read of `source` should fail soon then,
-// as the destructor waits for it.
-std::shared_ptr<const Bytes> ReadAhead(std::shared_ptr<const Bytes> source,
-                                       std::shared_ptr<PartThreads> threads,
+// it is, by one thread at a time. `stop` is called at the end: what others
+// still read of `source` should fail soon then, as the destructor waits for it.
+// `threads` must outlive this.
+std::unique_ptr<const Bytes> ReadAhead(std::unique_ptr<const Bytes> source,
+                                       PartThreads &threads,
                                        std::function<void()> stop);
 
 }  // namespace refold

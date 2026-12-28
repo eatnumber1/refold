@@ -58,24 +58,23 @@ absl::StatusOr<std::vector<uint8_t>> MakeRows(const JpegScan &scan,
 
 class JpegRebuilder : public ChunkRebuilder {
  public:
-  explicit JpegRebuilder(std::shared_ptr<const ChunkTable> table)
-      : table_(std::move(table)) {}
+  explicit JpegRebuilder(const ChunkTable &table) : table_(table) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     if (chunk.packed_size > kMostJpegChunk ||
         chunk.record_size > kMostJpegChunk ||
         chunk.contents_size > kMostJpegChunk) {
       return Damaged();
     }
     ASSIGN_OR_RETURN(std::vector<uint8_t> contents,
-                     ReadPart(table_->contents(), chunk.contents_offset,
+                     ReadPart(table_.contents(), chunk.contents_offset,
                               chunk.contents_size));
     if (chunk.record_size == 0) return contents;
 
     std::optional<JpegScan> scan = ReadJpegHeaders(contents);
     if (!scan.has_value()) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     Decoder decoder = {.left = record};
     std::optional<JpegRows> rows = JpegRows::TakeFrom(scan->layout, decoder);
     if (!rows.has_value()) return Damaged();
@@ -87,7 +86,7 @@ class JpegRebuilder : public ChunkRebuilder {
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
 };
 
 class JpegPacker : public Function {
@@ -96,20 +95,18 @@ class JpegPacker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     if (!table->file_record().empty()) return Damaged();
-    return RebuiltChunks(table, std::make_unique<JpegRebuilder>(table), kept_);
+    auto rebuilder = std::make_unique<JpegRebuilder>(*table);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 }  // namespace

@@ -50,16 +50,15 @@ class Slicer : public Function {
   std::string_view name() const override { return "slice"; }
   uint32_t version() const override { return 1; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     Decoder decoder = {.left = parameters};
     uint64_t offset = decoder.Number();
     uint64_t size = decoder.Number();
     if (!decoder.ok || !decoder.left.empty() || inputs.size() != 1) {
       return Damaged();
     }
-    return Slice(std::move(inputs[0]), offset, size);
+    return Slice(*inputs[0], offset, size);
   }
 };
 
@@ -140,16 +139,14 @@ class Unpacker : public Function {
   uint32_t version() const override { return 1; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1) return Damaged();
     ASSIGN_OR_RETURN(PackedBlock packed, TakeBlock(parameters));
-    return Spool(
-        directory_, packed.size,
-        [archive = std::move(inputs[0]), block = std::move(packed.block)] {
-          return OpenBlock(*archive, block);
-        });
+    return Spool(directory_, packed.size,
+                 [&archive = *inputs[0], block = std::move(packed.block)] {
+                   return OpenBlock(archive, block);
+                 });
   }
 
  private:
@@ -182,17 +179,16 @@ class CheckpointedUnpacker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2) return Damaged();
     ASSIGN_OR_RETURN(PackedBlock packed, TakeBlock(parameters));
     return OpenWithCheckpoints(
         directory_,
-        [archive = std::move(inputs[0]), block = std::move(packed.block)] {
-          return OpenBlock(*archive, block, Checkpoints::kYes);
+        [&archive = *inputs[0], block = std::move(packed.block)] {
+          return OpenBlock(archive, block, Checkpoints::kYes);
         },
-        std::move(inputs[1]), packed.size);
+        *inputs[1], packed.size);
   }
 
  private:
@@ -205,13 +201,13 @@ void AppendPart(std::string &out, const GatheredPart &part) {
   AppendNumber(out, part.size);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> TakePart(
-    Decoder &decoder, const std::vector<std::shared_ptr<const Bytes>> &inputs) {
+absl::StatusOr<std::unique_ptr<const Bytes>> TakePart(Decoder &decoder,
+                                                      Inputs inputs) {
   uint64_t input = decoder.Number();
   uint64_t offset = decoder.Number();
   uint64_t size = decoder.Number();
   if (!decoder.ok || input >= inputs.size()) return Damaged();
-  return Slice(inputs[input], offset, size);
+  return Slice(*inputs[input], offset, size);
 }
 
 class Gatherer : public Function {
@@ -219,13 +215,12 @@ class Gatherer : public Function {
   std::string_view name() const override { return "gather"; }
   uint32_t version() const override { return 1; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     Decoder decoder = {.left = parameters};
-    std::vector<std::shared_ptr<const Bytes>> parts;
+    std::vector<std::unique_ptr<const Bytes>> parts;
     while (decoder.ok && !decoder.left.empty()) {
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
+      ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
                        TakePart(decoder, inputs));
       parts.push_back(std::move(part));
     }
@@ -239,11 +234,10 @@ class ShortGatherer : public Function {
   std::string_view name() const override { return "gather"; }
   uint32_t version() const override { return 2; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     Decoder decoder = {.left = parameters};
-    std::vector<std::shared_ptr<const Bytes>> parts;
+    std::vector<std::unique_ptr<const Bytes>> parts;
     std::vector<uint64_t> ends(inputs.size());
     while (!decoder.left.empty()) {
       uint64_t input = decoder.ShortNumber();
@@ -251,8 +245,8 @@ class ShortGatherer : public Function {
       uint64_t &end = ends[input];
       uint64_t begin = decoder.Place(end);
       uint64_t size = decoder.ShortNumber();
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
-                       Slice(inputs[input], begin, size));
+      ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
+                       Slice(*inputs[input], begin, size));
       parts.push_back(std::move(part));
       end = begin + size;
     }
@@ -264,9 +258,9 @@ class ShortGatherer : public Function {
 // The contents of the members of a rar archive, one after another.
 class RarSource : public ByteSource {
  public:
-  explicit RarSource(std::vector<std::shared_ptr<const Bytes>> volumes)
-      : volumes_(std::move(volumes)) {
-    for (const std::shared_ptr<const Bytes> &volume : volumes_) {
+  // The volumes must outlive it.
+  explicit RarSource(Inputs volumes) {
+    for (const Bytes *volume : volumes) {
       sources_.push_back(std::make_unique<BytesSource>(*volume));
     }
   }
@@ -294,7 +288,6 @@ class RarSource : public ByteSource {
   }
 
  private:
-  std::vector<std::shared_ptr<const Bytes>> volumes_;
   std::vector<std::unique_ptr<BytesSource>> sources_;
   // Nothing sets it.
   bedrock::TerminationFlag never_;
@@ -311,9 +304,8 @@ class Unrarer : public Function {
   uint32_t version() const override { return 1; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     Decoder decoder = {.left = parameters};
     uint64_t size = decoder.Number();
     uint64_t header_end = decoder.Number();
@@ -323,14 +315,22 @@ class Unrarer : public Function {
       return Damaged();
     }
     // As if the archive began with the member.
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> header,
-                     Slice(inputs[0], 0, header_end));
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rest,
-                     Slice(inputs[0], member, inputs[0]->size() - member));
-    ASSIGN_OR_RETURN(inputs[0], Join({std::move(header), std::move(rest)}));
-    return Spool(directory_, size, [volumes = std::move(inputs)] {
-      return std::make_unique<RarSource>(volumes);
-    });
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> header,
+                     Slice(*inputs[0], 0, header_end));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rest,
+                     Slice(*inputs[0], member, inputs[0]->size() - member));
+    std::vector<std::unique_ptr<const Bytes>> parts;
+    parts.push_back(std::move(header));
+    parts.push_back(std::move(rest));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> first,
+                     Join(std::move(parts)));
+    std::vector<const Bytes *absl_nonnull> volumes(inputs.begin(),
+                                                   inputs.end());
+    volumes[0] = first.get();
+    return Spool(directory_, size,
+                 [kept = std::move(first), all = std::move(volumes)] {
+                   return std::make_unique<RarSource>(all);
+                 });
   }
 
  private:
@@ -344,23 +344,23 @@ constexpr uint64_t kSolidMember = 2;
 struct PackedMember {
   uint64_t size = 0;
   uint64_t kind = kStoredMember;
-  std::shared_ptr<const Bytes> packed;
+  std::unique_ptr<const Bytes> packed;
 };
 
 // The contents of the members, one after another.
 class MembersSource : public ByteSource {
  public:
-  // `decoder` is a new one.
-  MembersSource(std::shared_ptr<const std::vector<PackedMember>> members,
+  // `decoder` is a new one. `members` must outlive it.
+  MembersSource(const std::vector<PackedMember> &members,
                 std::unique_ptr<RarDecoder> decoder)
-      : members_(std::move(members)), decoder_(std::move(decoder)) {}
+      : members_(members), decoder_(std::move(decoder)) {}
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
     if (out.empty()) return 0;
     while (left_ == 0) {
-      if (next_ == members_->size()) return 0;
+      if (next_ == members_.size()) return 0;
       // One without contents has no part in what is solid.
-      if ((*members_)[next_].size == 0) {
+      if (members_[next_].size == 0) {
         ++next_;
         continue;
       }
@@ -395,13 +395,13 @@ class MembersSource : public ByteSource {
     uint64_t next = state.Number();
     left_ = state.Number();
     bool has_begun = state.Number() != 0;
-    if (!state.ok || next > members_->size() || (has_begun && next == 0) ||
+    if (!state.ok || next > members_.size() || (has_begun && next == 0) ||
         (!has_begun && left_ != 0)) {
       return Damaged();
     }
     next_ = static_cast<size_t>(next);
     if (has_begun) {
-      Open((*members_)[next_ - 1]);
+      Open(members_[next_ - 1]);
       if (is_stored_) RETURN_IF_ERROR(packed_->Restore(state, needed));
     }
     if (has_begun && !is_stored_) {
@@ -427,7 +427,7 @@ class MembersSource : public ByteSource {
       ASSIGN_OR_RETURN(size_t count, decoder_->Read(end));
       if (count > 0) return absl::DataLossError("A rar member is too long");
     }
-    const PackedMember &member = (*members_)[next_++];
+    const PackedMember &member = members_[next_++];
     left_ = member.size;
     Open(member);
     if (!is_stored_) {
@@ -449,7 +449,7 @@ class MembersSource : public ByteSource {
     packed_.emplace(*member.packed);
   }
 
-  std::shared_ptr<const std::vector<PackedMember>> members_;
+  const std::vector<PackedMember> &members_;
   size_t next_ = 0;
   // Of the member before next_.
   std::optional<BytesSource> packed_;
@@ -466,8 +466,9 @@ struct RarPack {
   RarFormat format = RarFormat::kRar3;
   // Of kRar5.
   uint64_t dictionary = 0;
-  std::shared_ptr<const std::vector<PackedMember>> members;
+  std::vector<PackedMember> members;
 
+  // It must outlive what this gives.
   std::unique_ptr<MembersSource> Open() const {
     std::unique_ptr<RarDecoder> decoder;
     if (format == RarFormat::kRar5) {
@@ -479,32 +480,30 @@ struct RarPack {
   }
 };
 
-absl::StatusOr<RarPack> OpenRarPack(
-    RarFormat format, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &volumes) {
+// The volumes must outlive it.
+absl::StatusOr<RarPack> OpenRarPack(RarFormat format,
+                                    std::string_view parameters,
+                                    Inputs volumes) {
   Decoder decoder = {.left = parameters};
   RarPack pack = {.size = decoder.Number(), .format = format, .members = {}};
   if (format == RarFormat::kRar5) pack.dictionary = decoder.Number();
   if (pack.dictionary > kMostRar5Dictionary) return Damaged();
-  std::vector<PackedMember> members;
   while (decoder.ok && !decoder.left.empty()) {
     PackedMember member = {
         .size = decoder.Number(), .kind = decoder.Number(), .packed = nullptr};
     uint64_t count = decoder.Number();
     if (!decoder.ok || member.kind > kSolidMember) return Damaged();
-    std::vector<std::shared_ptr<const Bytes>> parts;
+    std::vector<std::unique_ptr<const Bytes>> parts;
     // Each takes some of the parameters, so there cannot be too many.
     for (uint64_t i = 0; i < count; ++i) {
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
+      ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
                        TakePart(decoder, volumes));
       parts.push_back(std::move(part));
     }
     ASSIGN_OR_RETURN(member.packed, Join(std::move(parts)));
-    members.push_back(std::move(member));
+    pack.members.push_back(std::move(member));
   }
   if (!decoder.ok) return Damaged();
-  pack.members =
-      std::make_shared<const std::vector<PackedMember>>(std::move(members));
   return pack;
 }
 
@@ -522,11 +521,12 @@ class MembersUnrarer : public Function {
   }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format_, parameters, inputs));
-    return Spool(directory_, pack.size, [pack] { return pack.Open(); });
+    uint64_t size = pack.size;
+    return Spool(directory_, size,
+                 [kept = std::move(pack)] { return kept.Open(); });
   }
 
  private:
@@ -547,16 +547,16 @@ class CheckpointedUnrarer : public Function {
   }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.empty()) return Damaged();
-    std::shared_ptr<const Bytes> checkpoints = std::move(inputs.back());
-    inputs.pop_back();
-    ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format_, parameters, inputs));
+    ASSIGN_OR_RETURN(
+        RarPack pack,
+        OpenRarPack(format_, parameters, inputs.first(inputs.size() - 1)));
+    uint64_t size = pack.size;
     return OpenWithCheckpoints(
-        directory_, [pack] { return pack.Open(); }, std::move(checkpoints),
-        pack.size);
+        directory_, [kept = std::move(pack)] { return kept.Open(); },
+        *inputs.back(), size);
   }
 
  private:
@@ -565,15 +565,15 @@ class CheckpointedUnrarer : public Function {
 };
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnrarCheckpoints(
-    RarFormat format, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    RarFormat format, std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
-  std::vector<std::shared_ptr<const CountedBytes>> counted;
-  for (const std::shared_ptr<const Bytes> &input : inputs) {
-    counted.push_back(std::make_shared<const CountedBytes>(*input));
+  std::vector<std::unique_ptr<const CountedBytes>> counted;
+  std::vector<const Bytes *absl_nonnull> volumes;
+  for (const Bytes *input : inputs) {
+    counted.push_back(std::make_unique<const CountedBytes>(*input));
+    volumes.push_back(counted.back().get());
   }
-  ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format, parameters,
-                                             {counted.begin(), counted.end()}));
+  ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format, parameters, volumes));
   std::unique_ptr<MembersSource> source = pack.Open();
   auto seconds = [&](uint64_t unpacked) {
     uint64_t packed = 0;
@@ -618,8 +618,7 @@ std::shared_ptr<const Function> CheckpointedUnpackFunction(
 }
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnpackCheckpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
   if (inputs.size() != 1) return Damaged();
   ASSIGN_OR_RETURN(PackedBlock packed, TakeBlock(parameters));
@@ -686,8 +685,7 @@ std::shared_ptr<const Function> CheckpointedUnrar4Function(
 }
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnrar4Checkpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
   return WriteUnrarCheckpoints(RarFormat::kRar3, parameters, inputs, spacing,
                                out);
@@ -717,8 +715,7 @@ std::shared_ptr<const Function> CheckpointedUnrar5Function(
 }
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnrar5Checkpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
   return WriteUnrarCheckpoints(RarFormat::kRar5, parameters, inputs, spacing,
                                out);

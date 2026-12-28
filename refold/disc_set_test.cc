@@ -74,7 +74,7 @@ absl::StatusOr<std::vector<std::string>> Restore(const DiscPlan &plan,
                                 O_TMPFILE | O_RDWR, 0600));
   RETURN_IF_ERROR(WriteDisc(plan, files.of_sheet, out).status());
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> written, BytesOf(out));
-  ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(std::move(written)));
+  ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(*written));
   std::vector<std::string> restored;
   for (size_t i = 0; i < plan.files.size(); ++i) {
     std::string &content = restored.emplace_back();
@@ -376,7 +376,8 @@ INDEX 01 00:00:00
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
 
   ASSERT_OK_AND_ASSIGN(disc, ParseDiscSheet("a.ccd", kCcd));
-  EXPECT_THAT(PlanDisc(disc.sheet, std::vector{InMemory("")}),
+  EXPECT_THAT(PlanDisc(disc.sheet,
+                       std::vector<std::shared_ptr<const Bytes>>{InMemory("")}),
               StatusIs(absl::StatusCode::kUnimplemented));
   EXPECT_THAT(
       PlanDisc(disc.sheet, std::vector<std::shared_ptr<const Bytes>>(1)),

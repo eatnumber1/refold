@@ -131,7 +131,7 @@ TEST(GameCubeFilesTest, SortsOnlyWhatTheStoreKeeps) {
 
 TEST(GameCubeFilesTest, RefusesADamagedTable) {
   std::string disc = DiscOf({{.name = "a.x", .contents = "0123456789"}});
-  auto with = [&](size_t at, size_t number) {
+  auto with = [&](size_t at, size_t number) -> std::shared_ptr<const Bytes> {
     return InMemory(std::string(disc).replace(at, 4, Number(number)));
   };
   for (const auto &damaged :

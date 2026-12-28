@@ -30,8 +30,8 @@ absl::Status MemoryBytes::ReadAt(uint64_t offset,
   return absl::OkStatus();
 }
 
-std::shared_ptr<const Bytes> InMemory(std::string_view content) {
-  return std::make_shared<MemoryBytes>(std::string(content));
+std::unique_ptr<const Bytes> InMemory(std::string_view content) {
+  return std::make_unique<MemoryBytes>(std::string(content));
 }
 
 absl::StatusOr<std::string> ReadText(const Bytes &bytes, uint64_t offset,

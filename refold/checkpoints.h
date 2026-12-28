@@ -48,14 +48,14 @@ using StreamOpener =
     absl::AnyInvocable<absl::StatusOr<std::unique_ptr<ByteSource>>() const>;
 
 // The first `size` bytes of what `open` gives. `checkpoints` is what
-// WriteCheckpoints wrote of the same stream and size. A read decodes at most a
-// stretch between two checkpoints more than it returns at each of its ends. The
-// stretches that were read last are kept in files without a name in `directory`
-// (refold/spool.h). Checkpoints that are damaged make a read fail or give wrong
-// bytes.
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenWithCheckpoints(
-    std::string directory, StreamOpener open,
-    std::shared_ptr<const Bytes> checkpoints, uint64_t size);
+// WriteCheckpoints wrote of the same stream and size, and must outlive this. A
+// read decodes at most a stretch between two checkpoints more than it returns
+// at each of its ends. The stretches that were read last are kept in files
+// without a name in `directory` (refold/spool.h). Checkpoints that are damaged
+// make a read fail or give wrong bytes.
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenWithCheckpoints(
+    std::string directory, StreamOpener open, const Bytes &checkpoints,
+    uint64_t size);
 
 }  // namespace refold
 

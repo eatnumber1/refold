@@ -225,15 +225,37 @@ absl::Status DamagedMap() {
   return absl::DataLossError("a damaged map of a GameCube disc");
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenDisc(
-    std::string_view map, const std::shared_ptr<const Bytes> &data) {
+// A disc, and what it is made from beside the inputs.
+class Disc : public Bytes {
+ public:
+  // Opens the parts of it that `map` names.
+  static absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view map, std::unique_ptr<const Bytes> data);
+
+  uint64_t size() const override { return parts_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    return parts_->ReadAt(offset, out);
+  }
+
+ private:
+  Disc(std::unique_ptr<const Bytes> data, uint32_t seed)
+      : data_(std::move(data)), padding_(seed) {}
+
+  const std::unique_ptr<const Bytes> data_;
+  const DiscPadding padding_;
+  // They read the two before.
+  std::unique_ptr<const Bytes> parts_;
+};
+
+absl::StatusOr<std::unique_ptr<const Bytes>> Disc::Open(
+    std::string_view map, std::unique_ptr<const Bytes> data) {
   if (!TakeHash(map)) return DamagedMap();
   Decoder decoder = {.left = map};
   uint32_t seed = decoder.Number32();
   uint64_t count = decoder.Number();
   if (!decoder.ok || count > kMaxPieces) return DamagedMap();
-  auto padding = std::make_shared<const DiscPadding>(seed);
-  std::vector<std::shared_ptr<const Bytes>> parts;
+  std::unique_ptr<Disc> disc(new Disc(std::move(data), seed));
+  std::vector<std::unique_ptr<const Bytes>> parts;
   parts.reserve(static_cast<size_t>(count));
   uint64_t at = 0;
   uint64_t data_end = 0;
@@ -250,44 +272,43 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenDisc(
         piece = DecodeGameCubePiece(coded, at, data_end);
         if (!decoder.ok || !piece.has_value()) return DamagedMap();
         ASSIGN_OR_RETURN(parts.emplace_back(),
-                         Slice(data, piece->value, piece->size));
+                         Slice(*disc->data_, piece->value, piece->size));
         data_end = piece->value + piece->size;
         break;
       }
       case GameCubePieceKind::kPadding:
-        parts.push_back(PaddingBytes(padding, at, piece->size));
+        parts.push_back(PaddingBytes(disc->padding_, at, piece->size));
         break;
       case GameCubePieceKind::kFill: {
         std::string_view byte = decoder.Bytes(1);
         if (byte.empty()) return DamagedMap();
         parts.push_back(
-            std::make_shared<Fill>(static_cast<uint8_t>(byte[0]), piece->size));
+            std::make_unique<Fill>(static_cast<uint8_t>(byte[0]), piece->size));
         break;
       }
     }
     at += piece->size;
   }
   if (!decoder.left.empty()) return DamagedMap();
-  return Join(std::move(parts));
+  ASSIGN_OR_RETURN(disc->parts_, Join(std::move(parts)));
+  return disc;
 }
 
 class DiscOpener : public Function {
  public:
   std::string_view name() const override { return "gamecube-disc"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty() || inputs.empty()) {
       return absl::DataLossError("a damaged recipe for a GameCube disc");
     }
     if (inputs[0]->size() > kMaxMapBytes) return DamagedMap();
     ASSIGN_OR_RETURN(std::vector<uint8_t> map,
                      ReadFrom(*inputs[0], 0, inputs[0]->size()));
-    inputs.erase(inputs.begin());
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> data,
-                     Join(std::move(inputs)));
-    return OpenDisc(std::string(map.begin(), map.end()), data);
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> data,
+                     Join(inputs.subspan(1)));
+    return Disc::Open(std::string(map.begin(), map.end()), std::move(data));
   }
   // The map is read when it is opened.
   bool keeps_work() const override { return true; }

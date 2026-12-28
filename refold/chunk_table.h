@@ -9,12 +9,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
@@ -63,11 +66,12 @@ class ChunkTableWriter {
 // use it at the same time. What is damaged is kDataLoss for those that need it.
 class ChunkTable {
  public:
-  // Reads what the table says of all chunks together.
-  static absl::StatusOr<std::shared_ptr<const ChunkTable>> Open(
-      std::shared_ptr<const Bytes> contents,
-      std::shared_ptr<const Bytes> record);
+  // Reads what the table says of all chunks together. Both must outlive it. No
+  // chunk may pack contents if there are none.
+  static absl::StatusOr<std::unique_ptr<const ChunkTable>> Open(
+      const Bytes *absl_nullable contents, const Bytes &record);
 
+  // If there are any.
   const Bytes &contents() const { return *contents_; }
   std::string_view file_record() const { return file_record_; }
   // How many chunks there are.
@@ -89,7 +93,8 @@ class ChunkTable {
     std::vector<Chunk> chunks;
   };
 
-  ChunkTable() = default;
+  ChunkTable(const Bytes *absl_nullable contents, const Bytes &record)
+      : contents_(contents), record_(record) {}
 
   // What the list says of a group: where its packed bytes begin, and where it
   // begins in the file. `index` may be one behind the last, for the end of it.
@@ -98,11 +103,13 @@ class ChunkTable {
     uint64_t offset = 0;
   };
   absl::StatusOr<Place> PlaceOf(uint64_t index) const;
-  absl::StatusOr<std::shared_ptr<const Group>> GroupAt(uint64_t index) const;
-  absl::StatusOr<std::shared_ptr<const Group>> ReadGroup(uint64_t index) const;
+  absl::StatusOr<Group> ReadGroup(uint64_t index) const;
+  // Calls `use` with the group, which may be gone afterwards.
+  absl::Status UseGroup(uint64_t index,
+                        absl::FunctionRef<void(const Group &)> use) const;
 
-  std::shared_ptr<const Bytes> contents_;
-  std::shared_ptr<const Bytes> record_;
+  const Bytes *absl_nullable contents_;
+  const Bytes &record_;
   std::string file_record_;
   uint64_t count_ = 0;
   uint64_t packed_size_ = 0;
@@ -110,8 +117,8 @@ class ChunkTable {
   uint64_t records_end_ = 0;
   ChunkTableLayout layout_;
   mutable absl::Mutex mutex_;
-  // The one that was read last, or null.
-  mutable std::shared_ptr<const Group> last_ ABSL_GUARDED_BY(mutex_);
+  // The one that was read last.
+  mutable std::optional<Group> last_ ABSL_GUARDED_BY(mutex_);
 };
 
 // Makes the packed bytes of the chunks. It is used by one thread at a time, in
@@ -123,12 +130,12 @@ class ChunkRebuilder {
 };
 
 // The packed bytes of all the chunks. Those that were made last are kept in
-// `kept`, so a Function that gives this keeps work. A chunk that comes out with
-// another size or CRC-32 is kDataLoss.
-std::shared_ptr<const Bytes> RebuiltChunks(
-    std::shared_ptr<const ChunkTable> table,
-    std::unique_ptr<ChunkRebuilder> rebuilder,
-    std::shared_ptr<SharedBlocks> kept);
+// `kept`, which must outlive this, so a Function that gives this keeps work. A
+// chunk that comes out with another size or CRC-32 is kDataLoss. `rebuilder`
+// may read `table`.
+std::unique_ptr<const Bytes> RebuiltChunks(
+    std::unique_ptr<const ChunkTable> table,
+    std::unique_ptr<ChunkRebuilder> rebuilder, SharedBlocks &kept);
 
 }  // namespace refold
 

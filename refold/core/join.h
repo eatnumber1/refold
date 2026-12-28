@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 
@@ -53,6 +54,13 @@ struct JoinedRead {
 
 // The bytes of `parts` in their order. kOutOfRange if 64 bits cannot count
 // them.
+absl::StatusOr<std::unique_ptr<const Bytes>> Join(
+    std::vector<std::unique_ptr<const Bytes>> parts);
+// The same of parts that must outlive it.
+absl::StatusOr<std::unique_ptr<const Bytes>> Join(
+    std::span<const Bytes *absl_nonnull const> parts);
+
+// For those that still share them.
 absl::StatusOr<std::shared_ptr<const Bytes>> Join(
     std::vector<std::shared_ptr<const Bytes>> parts);
 

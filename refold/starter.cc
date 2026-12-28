@@ -176,12 +176,12 @@ absl::StatusOr<int32_t> Ask(const FileDescriptor &socket, Question question,
 Starter::Starter(pid_t process, FileDescriptor socket)
     : process_(process), socket_(std::move(socket)) {}
 
-absl::StatusOr<std::shared_ptr<Starter>> Starter::Start(const Body &body) {
+absl::StatusOr<std::unique_ptr<Starter>> Starter::Start(const Body &body) {
   ASSIGN_OR_RETURN(auto sockets, Connect(/*has_packets=*/true));
   ASSIGN_OR_RETURN(pid_t process, bedrock::syscalls::fork());
   if (process == 0) RunStarter(sockets.second, body);
   // That `sockets.second` is closed here lets this process see the other's end.
-  return std::shared_ptr<Starter>(
+  return std::unique_ptr<Starter>(
       new Starter(process, std::move(sockets.first)));
 }
 

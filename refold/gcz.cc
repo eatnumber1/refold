@@ -297,13 +297,13 @@ absl::Status DamagedRecord() {
 // The file, made again.
 class GczFile : public Bytes {
  public:
-  static absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::shared_ptr<const Bytes> image, std::shared_ptr<const Bytes> record,
-      std::shared_ptr<const Bytes> absl_nullable rest) {
+  static absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      const Bytes &image, const Bytes &record,
+      const Bytes *absl_nullable rest) {
     constexpr uint64_t kMaxRecordBytes = uint64_t{9} * kMaxBlocks;
-    if (record->size() > kMaxRecordBytes) return DamagedRecord();
+    if (record.size() > kMaxRecordBytes) return DamagedRecord();
     ASSIGN_OR_RETURN(std::vector<uint8_t> all,
-                     ReadPart(*record, 0, record->size()));
+                     ReadPart(record, 0, record.size()));
     std::string text(all.begin(), all.end());
     std::string_view whole = text;
     if (!TakeHash(whole)) return DamagedRecord();
@@ -311,7 +311,7 @@ class GczFile : public Bytes {
         std::span<const uint8_t>(all).first(whole.size());
     if (bytes.size() < kGczHeaderBytes + 1) return DamagedRecord();
     std::optional<Header> header = ParseHeader(bytes.first(kGczHeaderBytes));
-    if (!header.has_value() || header->image_bytes != image->size()) {
+    if (!header.has_value() || header->image_bytes != image.size()) {
       return DamagedRecord();
     }
     int level = bytes[kGczHeaderBytes];
@@ -321,8 +321,7 @@ class GczFile : public Bytes {
       return DamagedRecord();
     }
 
-    std::shared_ptr<GczFile> file(
-        new GczFile(std::move(image), std::move(rest), *header, level));
+    std::unique_ptr<GczFile> file(new GczFile(image, rest, *header, level));
     file->front_.assign(bytes.begin(), bytes.begin() + kGczHeaderBytes);
     uint64_t rest_end = 0;
     uint64_t begin = 0;
@@ -396,13 +395,9 @@ class GczFile : public Bytes {
   }
 
  private:
-  GczFile(std::shared_ptr<const Bytes> image,
-          std::shared_ptr<const Bytes> absl_nullable rest, Header header,
+  GczFile(const Bytes &image, const Bytes *absl_nullable rest, Header header,
           int level)
-      : image_(std::move(image)),
-        rest_(std::move(rest)),
-        header_(header),
-        packer_(level) {}
+      : image_(image), rest_(rest), header_(header), packer_(level) {}
 
   absl::Status MakeBlock(size_t index, std::vector<uint8_t> &out) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
@@ -410,12 +405,12 @@ class GczFile : public Bytes {
     switch (block.kind) {
       case GczBlockKind::kPacked:
         room_.resize(header_.block_bytes);
-        RETURN_IF_ERROR(ReadImageBlock(*image_, index, room_));
+        RETURN_IF_ERROR(ReadImageBlock(image_, index, room_));
         RETURN_IF_ERROR(packer_.Pack(room_, out));
         break;
       case GczBlockKind::kStored:
         out.resize(header_.block_bytes);
-        RETURN_IF_ERROR(ReadImageBlock(*image_, index, out));
+        RETURN_IF_ERROR(ReadImageBlock(image_, index, out));
         break;
       case GczBlockKind::kOther:
       case GczBlockKind::kOtherStored:
@@ -428,8 +423,8 @@ class GczFile : public Bytes {
     return absl::OkStatus();
   }
 
-  std::shared_ptr<const Bytes> image_;
-  std::shared_ptr<const Bytes> absl_nullable rest_;
+  const Bytes &image_;
+  const Bytes *absl_nullable rest_;
   Header header_;
   // The header and the tables.
   std::vector<uint8_t> front_;
@@ -451,14 +446,13 @@ class GczOpener : public Function {
  public:
   std::string_view name() const override { return "gcz"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty() || inputs.size() < 2 || inputs.size() > 3) {
       return absl::DataLossError("a damaged recipe for a GCZ");
     }
-    return GczFile::Open(std::move(inputs[0]), std::move(inputs[1]),
-                         inputs.size() == 3 ? std::move(inputs[2]) : nullptr);
+    return GczFile::Open(*inputs[0], *inputs[1],
+                         inputs.size() == 3 ? inputs[2] : nullptr);
   }
   bool keeps_work() const override { return true; }
 };

@@ -51,7 +51,7 @@ absl::StatusOr<std::string> RecordOf(std::string_view picture, size_t width,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record) {
-  return SensorPictureFunction()->Open("", {InMemory(record)});
+  return OpenKeeping(SensorPictureFunction(), "", {InMemory(record)});
 }
 
 absl::StatusOr<std::string> Rebuild(std::string_view record) {
@@ -87,8 +87,9 @@ TEST(SensorPackTest, APictureUnderLensesComesBackInAnyPart) {
   std::string picture = LensPicture(40);
   ASSERT_OK_AND_ASSIGN(std::string record,
                        RecordOf(picture, kWidth, 16, /*has_lenses=*/true));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
-                       LensPictureFunction()->Open("", {InMemory(record)}));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> opened,
+      OpenKeeping(LensPictureFunction(), "", {InMemory(record)}));
   EXPECT_THAT(ReadAll(*opened), IsOkAndHolds(picture));
   for (size_t offset = 0; offset < picture.size(); offset += 331) {
     size_t size = std::min<size_t>(picture.size() - offset, 500);
@@ -119,7 +120,7 @@ TEST(SensorPackTest, DamageUnderLensesIsAnErrorAndNeverOtherBytes) {
     std::string damaged = record;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x10);
     absl::StatusOr<std::shared_ptr<const Bytes>> opened =
-        LensPictureFunction()->Open("", {InMemory(damaged)});
+        OpenKeeping(LensPictureFunction(), "", {InMemory(damaged)});
     absl::StatusOr<std::string> rebuilt =
         opened.ok() ? ReadAll(**opened) : opened.status();
     if (rebuilt.ok()) {
@@ -168,10 +169,11 @@ TEST(SensorPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 TEST(SensorPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Picture(4), kWidth, 8));
   std::shared_ptr<const Function> function = SensorPictureFunction();
-  EXPECT_THAT(function->Open("x", {InMemory(record)}),
+  EXPECT_THAT(OpenKeeping(function, "x", {InMemory(record)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {}), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {InMemory(record), InMemory(record)}),
+  EXPECT_THAT(OpenKeeping(function, "", {}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(OpenKeeping(function, "", {InMemory(record), InMemory(record)}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

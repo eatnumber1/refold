@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -21,9 +22,12 @@ namespace {
 
 class JoinedBytes : public Bytes {
  public:
-  JoinedBytes(std::vector<std::shared_ptr<const Bytes>> parts,
-              std::vector<uint64_t> ends)
-      : parts_(std::move(parts)), ends_(std::move(ends)) {}
+  JoinedBytes(std::vector<const Bytes *absl_nonnull> parts,
+              std::vector<uint64_t> ends,
+              std::vector<std::unique_ptr<const Bytes>> owned)
+      : owned_(std::move(owned)),
+        parts_(std::move(parts)),
+        ends_(std::move(ends)) {}
 
   uint64_t size() const override { return ends_.empty() ? 0 : ends_.back(); }
 
@@ -41,10 +45,33 @@ class JoinedBytes : public Bytes {
   }
 
  private:
-  std::vector<std::shared_ptr<const Bytes>> parts_;
+  // Those of the parts that go with this.
+  std::vector<std::unique_ptr<const Bytes>> owned_;
+  std::vector<const Bytes *absl_nonnull> parts_;
   // Of each part, where it ends in the whole.
   std::vector<uint64_t> ends_;
 };
+
+absl::StatusOr<std::unique_ptr<const Bytes>> JoinParts(
+    std::span<const Bytes *absl_nonnull const> parts,
+    std::vector<std::unique_ptr<const Bytes>> owned) {
+  std::vector<const Bytes *absl_nonnull> joined;
+  std::vector<uint64_t> ends;
+  uint64_t begin = 0;
+  for (const Bytes *part : parts) {
+    // An empty part has nothing to read, so nothing of it is needed.
+    if (part->size() == 0) continue;
+    std::optional<uint64_t> end = EndOfPart(begin, part->size());
+    if (!end.has_value()) {
+      return absl::OutOfRangeError("The parts of an object are too long");
+    }
+    joined.push_back(part);
+    ends.push_back(*end);
+    begin = *end;
+  }
+  return std::make_unique<JoinedBytes>(std::move(joined), std::move(ends),
+                                       std::move(owned));
+}
 
 }  // namespace
 
@@ -78,24 +105,25 @@ JoinedRead::Turn JoinedRead::Step(uint64_t begin, uint64_t end) {
   return turn;
 }
 
+absl::StatusOr<std::unique_ptr<const Bytes>> Join(
+    std::span<const Bytes *absl_nonnull const> parts) {
+  return JoinParts(parts, {});
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> Join(
+    std::vector<std::unique_ptr<const Bytes>> parts) {
+  std::vector<const Bytes *absl_nonnull> borrowed;
+  borrowed.reserve(parts.size());
+  for (const std::unique_ptr<const Bytes> &part : parts) {
+    borrowed.push_back(part.get());
+  }
+  return JoinParts(borrowed, std::move(parts));
+}
+
 absl::StatusOr<std::shared_ptr<const Bytes>> Join(
     std::vector<std::shared_ptr<const Bytes>> parts) {
-  // An empty part has nothing to read, so nothing of it is needed.
-  std::erase_if(parts, [](const std::shared_ptr<const Bytes> &part) {
-    return part->size() == 0;
-  });
-  std::vector<uint64_t> ends;
-  ends.reserve(parts.size());
-  uint64_t begin = 0;
-  for (const std::shared_ptr<const Bytes> &part : parts) {
-    std::optional<uint64_t> end = EndOfPart(begin, part->size());
-    if (!end.has_value()) {
-      return absl::OutOfRangeError("The parts of an object are too long");
-    }
-    ends.push_back(*end);
-    begin = *end;
-  }
-  return std::make_shared<JoinedBytes>(std::move(parts), std::move(ends));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> joined, Join(Borrowed(parts)));
+  return Keeping(std::move(joined), std::move(parts));
 }
 
 }  // namespace refold

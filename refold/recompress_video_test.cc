@@ -178,9 +178,9 @@ TEST_F(RecompressVideoTest, SoItDoesInARar) {
   EXPECT_THAT(deep.stored_bytes, Lt(normal.stored_bytes));
 }
 
-// Its model does not know streams that may have fields.
+// Its model does not know streams that may have blocks without a transform.
 TEST_F(RecompressVideoTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
-  ASSERT_OK_AND_ASSIGN(std::string video, Video("fake_interlaced"));
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("lossless"));
   uint64_t saved = 0;
   ASSERT_NO_FATAL_FAILURE(TryDeep(video, 30, saved));
   EXPECT_THAT(saved, Eq(0U));

@@ -840,6 +840,8 @@ H264_STREAMS = {
     "fine": ("420", ["--qp", "1", "--preset", "slower", "--no-psy"]),
     "high": ("420", ["--crf", "22", "--preset", "veryslow"]),
     "intra": ("420", ["--keyint", "1", "--crf", "36"]),
+    # Blocks of samples that are not transformed.
+    "lossless": ("420", ["--qp", "0"]),
     "main": ("420", ["--crf", "28", "--profile", "main", "--partitions", "all"]),
     "mono": ("mono", ["--output-csp", "i400", "--crf", "20"]),
     "open": ("420", ["--open-gop", "--keyint", "10", "--b-pyramid", "strict", "--bframes", "5", "--b-adapt", "0", "--ref", "5", "--deblock", "3:-2", "--chroma-qp-offset", "-5"]),
@@ -864,6 +866,7 @@ H264_STREAMS = {
 H264_PICTURES = [
     "cautious",
     "chroma_422",
+    "fake_interlaced",
     "fine",
     "high",
     "intra",

@@ -38,6 +38,7 @@
 #include "refold/chd_writer.h"
 #include "refold/checkpoints.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/pieces.h"
@@ -148,8 +149,10 @@ absl::StatusOr<Made> MakeUnxz(size_t times) {
   std::string group = Text(20'000);
   std::vector<uint64_t> groups(8 * times, group.size());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   RETURN_IF_ERROR(
-      WriteXzBlocks(*InMemory(Times(group, 8 * times)), groups, out).status());
+      WriteXzBlocks(*computing, *InMemory(Times(group, 8 * times)), groups, out)
+          .status());
   ASSIGN_OR_RETURN(std::string packed, Contents(out));
   return Made{.parameters = "", .inputs = {packed}};
 }
@@ -157,8 +160,10 @@ absl::StatusOr<Made> MakeUnxz(size_t times) {
 absl::StatusOr<Made> MakeWholeUnxz() {
   std::vector<uint64_t> groups = {kXzBlockBytes};
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   RETURN_IF_ERROR(
-      WriteXzBlocks(*InMemory(Text(kXzBlockBytes)), groups, out).status());
+      WriteXzBlocks(*computing, *InMemory(Text(kXzBlockBytes)), groups, out)
+          .status());
   ASSIGN_OR_RETURN(std::string packed, Contents(out));
   return Made{.parameters = "", .inputs = {packed}};
 }
@@ -965,8 +970,9 @@ absl::StatusOr<Made> MakeWholeTransportStream() {
 absl::StatusOr<Made> SoundOf(size_t parts, size_t frames, size_t chunk_frames) {
   std::string part = SoundBytes(MakeSound({.frames = frames}));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   ASSIGN_OR_RETURN(bool is_sound,
-                   WriteSound({.chunk_frames = chunk_frames},
+                   WriteSound(*computing, {.chunk_frames = chunk_frames},
                               *InMemory(Times(part, parts)), 2, out));
   if (!is_sound) return absl::InternalError("no sound");
   Made made;
@@ -987,7 +993,8 @@ absl::StatusOr<Made> AdpcmPackOf(size_t chunks, size_t frames) {
   std::string part = AdpcmOf(
       MakeSound({.channels = 1, .frames = frames * kAdpcmFrameSamples}));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  RETURN_IF_ERROR(WriteAdpcm({.chunk_frames = frames},
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(WriteAdpcm(*computing, {.chunk_frames = frames},
                              *InMemory(Times(part, chunks)), out));
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
@@ -1007,9 +1014,11 @@ absl::StatusOr<Made> AdxPackOf(size_t chunks, size_t frames) {
   std::string part =
       file.substr(kTestAdxHeaderBytes, kPartFrames * kAdxFrameBytes);
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  RETURN_IF_ERROR(WriteAdx(
-      {.chunk_frames = frames}, {.channels = 2, .last = 7334, .before = -3283},
-      *InMemory(Times(part, chunks * frames / kPartFrames)), out));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(
+      WriteAdx(*computing, {.chunk_frames = frames},
+               {.channels = 2, .last = 7334, .before = -3283},
+               *InMemory(Times(part, chunks * frames / kPartFrames)), out));
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
   return made;
@@ -1355,7 +1364,9 @@ absl::StatusOr<Made> InRar4WithPpmd(std::string_view contents) {
 }
 absl::StatusOr<Made> InSound(std::string_view contents) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  ASSIGN_OR_RETURN(bool is_sound, WriteSound({}, *InMemory(contents), 2, out));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  ASSIGN_OR_RETURN(bool is_sound,
+                   WriteSound(*computing, {}, *InMemory(contents), 2, out));
   if (!is_sound) return bedrock::NotFoundErrorBuilder() << "no sound";
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
@@ -1445,8 +1456,10 @@ absl::StatusOr<Made> JpegPackOf(const std::string &file, size_t pictures,
                                 const JpegPackOptions &options) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
-  ASSIGN_OR_RETURN(JpegPackFacts facts,
-                   WriteJpegPack(options, *InMemory(file), rest, record));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  ASSIGN_OR_RETURN(
+      JpegPackFacts facts,
+      WriteJpegPack(*computing, options, *InMemory(file), rest, record));
   if (facts.pictures != pictures) return absl::InternalError("not packed");
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));

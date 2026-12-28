@@ -77,8 +77,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
       MakeParts(scratch,
                 [&](const bedrock::FileDescriptor &rest,
                     const bedrock::FileDescriptor &record) -> absl::Status {
-                  ASSIGN_OR_RETURN(packed,
-                                   WriteJpegPack(options, plain, rest, record));
+                  ASSIGN_OR_RETURN(
+                      packed, WriteJpegPack(scratch.computing(), options, plain,
+                                            rest, record));
                   return absl::OkStatus();
                 }));
   uint64_t record_bytes =

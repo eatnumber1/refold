@@ -10,6 +10,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 
@@ -23,9 +24,10 @@ inline constexpr uint64_t kMostXzBlocks = uint64_t{1} << 20;
 
 // Writes `bytes` to the empty file `out`, and returns how many bytes that took.
 // Each block is packed in the best of several ways: a long one in the way that
-// is the best for a sample of it. A block ends after each of the `groups`, which are sizes that add up to that of
-// `bytes`, and in a longer one after every kXzBlockBytes.
-absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,
+// is the best for a sample of it. A block ends after each of the `groups`,
+// which are sizes that add up to that of `bytes`, and in a longer one after
+// every kXzBlockBytes.
+absl::StatusOr<uint64_t> WriteXzBlocks(Computing &computing, const Bytes &bytes,
                                        std::span<const uint64_t> groups,
                                        const bedrock::FileDescriptor &out);
 

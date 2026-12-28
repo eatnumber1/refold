@@ -15,6 +15,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/scratch_file.h"
@@ -38,6 +39,9 @@ class PackedObjects {
   // Where what is made for this file lies, until the next BeginFile. After the
   // first one.
   ScratchFile &file() { return *file_; }
+  // What packs on several cores at once, for all files. After the first
+  // BeginFile.
+  Computing &computing() { return *computing_; }
 
   // What the object was packed to for the function of this name, or nullptr. It
   // is in file(). An error is taken for nothing found: the object can be packed
@@ -60,6 +64,7 @@ class PackedObjects {
                                       const Bytes *absl_nonnull>;
 
   FindStored find_stored_;
+  absl_nullable std::unique_ptr<Computing> computing_;
   std::unique_ptr<ScratchFile> file_before_;
   std::unique_ptr<ScratchFile> file_;
   // In file_before_.

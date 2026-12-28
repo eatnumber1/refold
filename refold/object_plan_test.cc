@@ -66,9 +66,10 @@ class ObjectPlanTest : public testing::Test {
   void SetUp() override {
     ASSERT_OK_AND_ASSIGN(
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "plan"));
-    ASSERT_OK_AND_ASSIGN(scratch_, Scratch::Make(root_, 0));
+    // First, as the functions start a process while there is one thread.
     ASSERT_OK_AND_ASSIGN(store_,
                          Store::Open(root_ + "/store", AllFunctions(root_)));
+    ASSERT_OK_AND_ASSIGN(scratch_, Scratch::Make(root_, 0));
   }
 
   std::string root_;

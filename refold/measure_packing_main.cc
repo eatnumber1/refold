@@ -5,7 +5,6 @@
 // the files' names, and rounds the sizes.
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +12,6 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -30,6 +28,7 @@
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
 #include "refold/clocks.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/gamecube_files.h"
@@ -79,7 +78,6 @@ absl::Status MeasureKind(size_t disc, const FilesOfAKind &kind) {
 
   std::span<const PackingWay> ways = PackingWays();
   std::vector<absl::Status> results(ways.size());
-  std::atomic<size_t> next = 0;
   auto pack = [&](const PackingWay &way) -> absl::Status {
     ASSIGN_OR_RETURN(Clocks before, ReadClocks());
     ASSIGN_OR_RETURN(uint64_t packed, way.packed_size(sample));
@@ -92,16 +90,11 @@ absl::Status MeasureKind(size_t disc, const FilesOfAKind &kind) {
     line["cpu_seconds"] = absl::ToInt64Seconds((after - before).cpu);
     return Print(line);
   };
-  {
-    std::vector<std::jthread> workers;
-    for (int i = 0; i < std::max(1, absl::GetFlag(FLAGS_jobs)); ++i) {
-      workers.emplace_back([&] {
-        for (size_t way = next++; way < ways.size(); way = next++) {
-          results[way] = pack(ways[way]);
-        }
-      });
-    }
-  }
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing,
+                   Computing::Create(std::max(1, absl::GetFlag(FLAGS_jobs))));
+  RETURN_IF_ERROR(computing->Run(computing->PackEach(
+      /*memory=*/0, ways.size(),
+      [&](size_t way) { results[way] = pack(ways[way]); })));
   for (const absl::Status &result : results) RETURN_IF_ERROR(result);
   return absl::OkStatus();
 }

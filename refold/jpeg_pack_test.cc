@@ -15,19 +15,20 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/fd.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
-#include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
-#include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/jpeg_blocks.h"
@@ -58,15 +59,18 @@ struct Packed {
 };
 
 absl::StatusOr<Packed> Pack(std::string_view file,
-                            const JpegPackOptions &options = {}) {
+                            const JpegPackOptions &options = {},
+                            std::optional<size_t> cores = std::nullopt) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor rest,
                    OpenBytes("", testing::TempDir()));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record,
                    OpenBytes("", testing::TempDir()));
   Packed packed;
   packed.level = options.level;
-  ASSIGN_OR_RETURN(packed.facts,
-                   WriteJpegPack(options, *InMemory(file), rest, record));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing,
+                   Computing::Create(cores));
+  ASSIGN_OR_RETURN(packed.facts, WriteJpegPack(*computing, options,
+                                               *InMemory(file), rest, record));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(rest));
   ASSIGN_OR_RETURN(packed.rest, ReadAll(*bytes));
   ASSIGN_OR_RETURN(bytes, BorrowFile(record));
@@ -136,6 +140,21 @@ TEST_P(JpegPackLevelTest, PicturesOfAnyKindComeBack) {
                   Eq(file.size() - packed.rest.size()));
       EXPECT_THAT(packed.size(), Lt(file.size()));
     }
+  }
+}
+
+// No proof: none was tried, as this runs threads, which crux-llvm does not
+// have.
+TEST(JpegPackTest, IsTheSameWithAnyNumberOfCores) {
+  // 15 chunks.
+  std::string file = MakeJpeg({.down = 1});
+  JpegPackOptions options = {.usual_chunk = 1};
+  ASSERT_OK_AND_ASSIGN(Packed one, Pack(file, options, 1));
+  EXPECT_THAT(Rebuild(one), IsOkAndHolds(file));
+  // Some are written before the last is read, and none.
+  for (size_t cores : {4U, 64U}) {
+    ASSERT_OK_AND_ASSIGN(Packed many, Pack(file, options, cores));
+    EXPECT_TRUE(many.rest == one.rest && many.record == one.record) << cores;
   }
 }
 

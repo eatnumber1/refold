@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
@@ -17,15 +18,18 @@
 
 #include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/fd.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/answers.h"
@@ -45,12 +49,15 @@ using ::testing::Lt;
 
 // `groups` is one of everything if empty.
 absl::StatusOr<std::string> Pack(std::string_view content,
-                                 std::vector<uint64_t> groups = {}) {
+                                 std::vector<uint64_t> groups = {},
+                                 std::optional<size_t> cores = std::nullopt) {
   if (groups.empty()) groups.push_back(content.size());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out,
                    OpenBytes("", testing::TempDir()));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing,
+                   Computing::Create(cores));
   ASSIGN_OR_RETURN(uint64_t size,
-                   WriteXzBlocks(*InMemory(content), groups, out));
+                   WriteXzBlocks(*computing, *InMemory(content), groups, out));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file, BorrowFile(out));
   EXPECT_EQ(file->size(), size);
   return ReadAll(*file);
@@ -66,6 +73,19 @@ std::string Lines(size_t count) {
     lines += "line " + std::to_string(i * 7919 % 100003) + "\n";
   }
   return lines;
+}
+
+// No proof: none was tried, as this runs threads, which crux-llvm does not
+// have.
+TEST(XzBlocksTest, IsTheSameWithAnyNumberOfCores) {
+  constexpr size_t kLines = 5000;
+  constexpr size_t kGroups = 10;
+  constexpr size_t kManyCores = 16;
+  std::string content = Lines(kLines);
+  std::vector<uint64_t> groups(kGroups, content.size() / kGroups);
+  groups.push_back(content.size() % kGroups);
+  ASSERT_OK_AND_ASSIGN(std::string one, Pack(content, groups, 1));
+  EXPECT_THAT(Pack(content, groups, kManyCores), IsOkAndHolds(one));
 }
 
 TEST(XzBlocksTest, WhatWasPackedComesBack) {

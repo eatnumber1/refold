@@ -9,26 +9,31 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "bedrock/fd.h"
 #include "bedrock/span_of.h"
-#include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/bit_coder.h"
 #include "refold/branch_step.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
 #include "refold/general_model.h"
+#include "refold/in_order.h"
 #include "refold/shared_blocks.h"
+#include "ringwork/co.h"
+#include "ringwork/status_macros.h"
 
 namespace refold {
 namespace {
@@ -143,31 +148,6 @@ std::vector<uint8_t> Sample(std::span<const uint8_t> bytes, size_t size) {
   return sample;
 }
 
-GeneralSettings ChooseSettings(std::span<const uint8_t> bytes,
-                               const GeneralPackOptions &options) {
-  if (options.settings.has_value()) return *options.settings;
-  std::vector<uint8_t> sample = Sample(bytes, options.sample);
-  // They run side by side, and are to take no more memory together than the
-  // chunk does.
-  uint32_t table_bits =
-      options.most_table_bits - std::min(options.most_table_bits, 2U);
-  std::array<size_t, kBranchCodes> sizes;
-  {
-    std::vector<std::jthread> threads;
-    for (size_t i = 0; i < sizes.size(); ++i) {
-      threads.emplace_back([&, i] {
-        sizes[i] =
-            PackGeneral(sample, UsualGeneralSettings(static_cast<BranchCode>(i),
-                                                     sample.size(), table_bits))
-                .size();
-      });
-    }
-  }
-  auto best = std::ranges::min_element(sizes) - sizes.begin();
-  return UsualGeneralSettings(static_cast<BranchCode>(best), bytes.size(),
-                              options.most_table_bits);
-}
-
 class Output {
  public:
   explicit Output(const bedrock::FileDescriptor &file) : file_(file) {}
@@ -187,6 +167,88 @@ class Output {
  private:
   const bedrock::FileDescriptor &file_;
   uint64_t size_ = 0;
+};
+
+// About what PackGeneral takes besides its bytes.
+uint64_t MemoryFor(const GeneralSettings &settings) {
+  // Of GeneralModel::Options::table_bits.
+  constexpr uint64_t kForEachPlace = 64;
+  return kForEachPlace << settings.table_bits;
+}
+
+// For PackInOrder.
+class GeneralPacker {
+ public:
+  struct Part {
+    std::vector<uint8_t> bytes;
+    GeneralSettings settings = {};
+    std::vector<uint8_t> packed = {};
+  };
+
+  GeneralPacker(Computing &computing, const Bytes &bytes,
+                const GeneralPackOptions &options,
+                const bedrock::FileDescriptor &out)
+      : computing_(computing), bytes_(bytes), options_(options), output_(out) {}
+
+  absl::StatusOr<std::optional<Part>> Read() {
+    if (offset_ == bytes_.size()) return std::nullopt;
+    uint64_t most =
+        std::clamp(options_.chunk, size_t{1}, GeneralPackOptions::kMostChunk);
+    Part part;
+    part.bytes.resize(std::min(most, bytes_.size() - offset_));
+    RETURN_IF_ERROR(bytes_.ReadAt(offset_, part.bytes));
+    offset_ += part.bytes.size();
+    return part;
+  }
+
+  co::Co<absl::Status> Pack(Part &part) {
+    CO_RETURN_IF_ERROR(co_await ChooseSettings(part));
+    co_return co_await computing_.Pack(MemoryFor(part.settings), [&] {
+      part.packed = PackGeneral(part.bytes, part.settings);
+    });
+  }
+
+  absl::Status Write(Part &part) {
+    RETURN_IF_ERROR(
+        output_.Write(bedrock::BlobOf(Encode({.size = part.bytes.size(),
+                                              .packed_size = part.packed.size(),
+                                              .settings = part.settings}))));
+    return output_.Write(part.packed);
+  }
+
+  uint64_t size() const { return output_.size(); }
+
+ private:
+  co::Co<absl::Status> ChooseSettings(Part &part) {
+    if (options_.settings.has_value()) {
+      part.settings = *options_.settings;
+      co_return absl::OkStatus();
+    }
+    std::vector<uint8_t> sample = Sample(part.bytes, options_.sample);
+    // They are to take no more memory together than the chunk does.
+    uint32_t table_bits =
+        options_.most_table_bits - std::min(options_.most_table_bits, 2U);
+    auto settings = [&](size_t code) {
+      return UsualGeneralSettings(static_cast<BranchCode>(code), sample.size(),
+                                  table_bits);
+    };
+    std::array<size_t, kBranchCodes> sizes = {};
+    CO_RETURN_IF_ERROR(co_await computing_.PackEach(
+        MemoryFor(settings(0)), sizes.size(), [&](size_t code) {
+          sizes[code] = PackGeneral(sample, settings(code)).size();
+        }));
+    auto best = std::ranges::min_element(sizes) - sizes.begin();
+    part.settings =
+        UsualGeneralSettings(static_cast<BranchCode>(best), part.bytes.size(),
+                             options_.most_table_bits);
+    co_return absl::OkStatus();
+  }
+
+  Computing &computing_;
+  const Bytes &bytes_;
+  const GeneralPackOptions &options_;
+  uint64_t offset_ = 0;
+  Output output_;
 };
 
 struct PackedChunk {
@@ -318,28 +380,17 @@ std::vector<uint8_t> UnpackGeneral(std::span<const uint8_t> packed, size_t size,
   return bytes;
 }
 
-absl::StatusOr<uint64_t> WriteGeneralPack(const Bytes &bytes,
+absl::StatusOr<uint64_t> WriteGeneralPack(Computing &computing,
+                                          const Bytes &bytes,
                                           const GeneralPackOptions &options,
                                           const bedrock::FileDescriptor &out) {
   if (options.settings.has_value() && !CanBeRead(*options.settings)) {
     return absl::InvalidArgumentError("Settings that no deep pack may have");
   }
-  Output output(out);
-  size_t most =
-      std::clamp(options.chunk, size_t{1}, GeneralPackOptions::kMostChunk);
-  std::vector<uint8_t> chunk;
-  for (uint64_t offset = 0; offset != bytes.size(); offset += chunk.size()) {
-    chunk.resize(std::min<uint64_t>(most, bytes.size() - offset));
-    RETURN_IF_ERROR(bytes.ReadAt(offset, chunk));
-    GeneralSettings settings = ChooseSettings(chunk, options);
-    std::vector<uint8_t> packed = PackGeneral(chunk, settings);
-    RETURN_IF_ERROR(
-        output.Write(bedrock::BlobOf(Encode({.size = chunk.size(),
-                                             .packed_size = packed.size(),
-                                             .settings = settings}))));
-    RETURN_IF_ERROR(output.Write(packed));
-  }
-  return output.size();
+  GeneralPacker packer(computing, bytes, options, out);
+  // A chunk and its model may take most of the memory.
+  RETURN_IF_ERROR(PackInOrder(computing, /*at_a_time=*/1, packer));
+  return packer.size();
 }
 
 std::unique_ptr<const Function> GeneralDeepPackFunction() {

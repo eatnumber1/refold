@@ -4,29 +4,32 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "bedrock/status.h"
-#include "bedrock/syscalls.h"
+#include "bedrock/fd.h"
 #include "refold/adpcm_model.h"
 #include "refold/adx_model.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
+#include "refold/in_order.h"
 #include "refold/shared_blocks.h"
 #include "refold/sound_model.h"
+#include "ringwork/co.h"
 
 namespace refold {
 namespace {
@@ -118,40 +121,70 @@ class FrameMaker : public Function {
   mutable SharedBlocks kept_{uint64_t{16} << 20};
 };
 
-struct Part {
-  std::vector<uint8_t> frames;
-  absl::StatusOr<std::string> record;
+// About what a chunk takes while it is packed.
+constexpr uint64_t kChunkMemory = uint64_t{24} << 20;
+
+using ChunkWriter =
+    absl::FunctionRef<absl::StatusOr<std::string>(std::span<const uint8_t>)>;
+
+// For PackInOrder. Chunks have nothing to do with each other.
+class ChunkPacker {
+ public:
+  struct Part {
+    std::vector<uint8_t> frames;
+    absl::StatusOr<std::string> record;
+  };
+
+  ChunkPacker(Computing &computing, const Bytes &frames, uint64_t chunk_bytes,
+              ChunkWriter write, const bedrock::FileDescriptor &out)
+      : computing_(computing),
+        frames_(frames),
+        chunk_bytes_(chunk_bytes),
+        write_(write),
+        table_(out) {}
+
+  absl::StatusOr<std::optional<Part>> Read() {
+    if (offset_ == frames_.size()) return std::nullopt;
+    Part part;
+    part.frames.resize(std::min(chunk_bytes_, frames_.size() - offset_));
+    RETURN_IF_ERROR(frames_.ReadAt(offset_, part.frames));
+    offset_ += part.frames.size();
+    return part;
+  }
+
+  co::Co<absl::Status> Pack(Part &part) {
+    co_return co_await computing_.Pack(
+        kChunkMemory, [&] { part.record = write_(part.frames); });
+  }
+
+  absl::Status Write(Part &part) {
+    RETURN_IF_ERROR(part.record.status());
+    return table_.Add(0, 0, part.frames, *part.record);
+  }
+
+  // After the last chunk.
+  absl::Status Finish(std::string_view file_record) {
+    return table_.Finish(file_record).status();
+  }
+
+ private:
+  Computing &computing_;
+  const Bytes &frames_;
+  const uint64_t chunk_bytes_;
+  const ChunkWriter write_;
+  uint64_t offset_ = 0;
+  ChunkTableWriter table_;
 };
 
 // Chunks of `chunk_bytes`, each with the record that `write` makes of it.
-absl::Status WriteChunks(
-    const Bytes &frames, uint64_t chunk_bytes, std::string_view file_record,
-    const std::function<absl::StatusOr<std::string>(std::span<const uint8_t>)>
-        &write,
-    const bedrock::FileDescriptor &out) {
-  // Chunks have nothing to do with each other, and each takes long.
-  size_t workers = std::clamp(std::thread::hardware_concurrency(), 1U, 16U);
-  ChunkTableWriter table(out);
-  for (uint64_t offset = 0; offset < frames.size();) {
-    std::vector<Part> parts;
-    while (parts.size() < workers && offset < frames.size()) {
-      Part &part = parts.emplace_back();
-      part.frames.resize(std::min(chunk_bytes, frames.size() - offset));
-      RETURN_IF_ERROR(frames.ReadAt(offset, part.frames));
-      offset += part.frames.size();
-    }
-    std::vector<std::thread> threads;
-    for (Part &part : parts) {
-      threads.emplace_back(
-          [&part, &write] { part.record = write(part.frames); });
-    }
-    for (std::thread &thread : threads) thread.join();
-    for (const Part &part : parts) {
-      RETURN_IF_ERROR(part.record.status());
-      RETURN_IF_ERROR(table.Add(0, 0, part.frames, *part.record));
-    }
-  }
-  return table.Finish(file_record).status();
+absl::Status WriteChunks(Computing &computing, const Bytes &frames,
+                         uint64_t chunk_bytes, std::string_view file_record,
+                         ChunkWriter write,
+                         const bedrock::FileDescriptor &out) {
+  ChunkPacker packer(computing, frames, chunk_bytes, write, out);
+  RETURN_IF_ERROR(
+      PackInOrder(computing, computing.PartsAtOnce(kChunkMemory), packer));
+  return packer.Finish(file_record);
 }
 
 absl::Status NoFrames() {
@@ -160,20 +193,23 @@ absl::Status NoFrames() {
 
 }  // namespace
 
-absl::Status WriteAdpcm(const AdpcmPackOptions &options, const Bytes &frames,
+absl::Status WriteAdpcm(Computing &computing, const AdpcmPackOptions &options,
+                        const Bytes &frames,
                         const bedrock::FileDescriptor &out) {
   if (frames.size() == 0 || frames.size() % kAdpcmFrameBytes != 0 ||
       options.chunk_frames == 0 || options.chunk_frames > kMostAdpcmFrames) {
     return NoFrames();
   }
   return WriteChunks(
-      frames, options.chunk_frames * kAdpcmFrameBytes, /*file_record=*/"",
+      computing, frames, options.chunk_frames * kAdpcmFrameBytes,
+      /*file_record=*/"",
       [](std::span<const uint8_t> chunk) { return WriteAdpcmChunk(chunk); },
       out);
 }
 
-absl::Status WriteAdx(const AdpcmPackOptions &options, const AdxFormat &format,
-                      const Bytes &frames, const bedrock::FileDescriptor &out) {
+absl::Status WriteAdx(Computing &computing, const AdpcmPackOptions &options,
+                      const AdxFormat &format, const Bytes &frames,
+                      const bedrock::FileDescriptor &out) {
   if (format.channels == 0 || format.channels > kMostSoundChannels ||
       frames.size() == 0 ||
       frames.size() % (format.channels * kAdxFrameBytes) != 0 ||
@@ -186,7 +222,7 @@ absl::Status WriteAdx(const AdpcmPackOptions &options, const AdxFormat &format,
   AppendShortNumber(file_record, static_cast<uint16_t>(format.last));
   AppendShortNumber(file_record, static_cast<uint16_t>(format.before));
   return WriteChunks(
-      frames, options.chunk_frames * kAdxFrameBytes, file_record,
+      computing, frames, options.chunk_frames * kAdxFrameBytes, file_record,
       [&format](std::span<const uint8_t> chunk) {
         return WriteAdxChunk(format, chunk);
       },

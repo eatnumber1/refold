@@ -10,6 +10,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,6 +23,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/computing.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/exact_float.h"
 #include "refold/fast_coder.h"
@@ -91,9 +93,11 @@ absl::StatusOr<uint64_t> StepsToPack(std::string_view content) {
       bedrock::FileDescriptor out,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   StartWork();
   RETURN_IF_ERROR(
-      WriteXzBlocks(*InMemory(content), std::span(&group, 1), out).status());
+      WriteXzBlocks(*computing, *InMemory(content), std::span(&group, 1), out)
+          .status());
   return WorkSoFar().steps;
 }
 

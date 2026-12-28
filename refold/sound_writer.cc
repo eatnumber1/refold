@@ -4,23 +4,28 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
-#include <thread>
+#include <string_view>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "bedrock/status.h"
-#include "bedrock/syscalls.h"
+#include "bedrock/fd.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/in_order.h"
 #include "refold/missing_values.h"
 #include "refold/sound_deep_model.h"
 #include "refold/sound_matches.h"
 #include "refold/sound_model.h"
 #include "refold/sound_pack.h"
 #include "refold/sound_values.h"
+#include "ringwork/co.h"
 
 namespace refold {
 namespace {
@@ -33,10 +38,10 @@ std::vector<int16_t> SamplesOf(std::span<const uint8_t> bytes) {
   return samples;
 }
 
-struct Part {
-  std::vector<uint8_t> bytes;
-  absl::StatusOr<std::string> record;
-};
+// About what a chunk takes while it is packed, by the most that its model has.
+constexpr uint64_t kMemory = uint64_t{60} << 20;
+// The same for a deep one.
+constexpr uint64_t kDeepMemory = uint64_t{500} << 20;
 
 absl::StatusOr<std::string> RecordOf(std::span<const uint8_t> bytes,
                                      size_t channels, const SoundValues &values,
@@ -48,9 +53,70 @@ absl::StatusOr<std::string> RecordOf(std::span<const uint8_t> bytes,
       settings, channels, samples, SoundNumbers::kExact);
 }
 
+// For PackInOrder. Chunks have nothing to do with each other.
+class SoundPacker {
+ public:
+  struct Part {
+    std::vector<uint8_t> bytes;
+    absl::StatusOr<std::string> record;
+  };
+
+  SoundPacker(Computing &computing, const SoundPackOptions &options,
+              const Bytes &sound, size_t channels, const SoundValues &values,
+              const bedrock::FileDescriptor &out)
+      : computing_(computing),
+        options_(options),
+        sound_(sound),
+        channels_(channels),
+        values_(values),
+        table_(out) {}
+
+  absl::StatusOr<std::optional<Part>> Read() {
+    if (offset_ == sound_.size()) return std::nullopt;
+    uint64_t frame_bytes = channels_ * kSoundSampleBytes;
+    uint64_t frames = (sound_.size() - offset_) / frame_bytes;
+    if (frames > options_.chunk_frames + (options_.chunk_frames / 2)) {
+      frames = options_.chunk_frames;
+    }
+    Part part;
+    part.bytes.resize(frames * frame_bytes);
+    RETURN_IF_ERROR(sound_.ReadAt(offset_, part.bytes));
+    offset_ += part.bytes.size();
+    return part;
+  }
+
+  co::Co<absl::Status> Pack(Part &part) {
+    co_return co_await computing_.Pack(
+        options_.is_deep ? kDeepMemory : kMemory, [&] {
+          part.record =
+              RecordOf(part.bytes, channels_, values_, options_.is_deep);
+        });
+  }
+
+  absl::Status Write(Part &part) {
+    RETURN_IF_ERROR(part.record.status());
+    return table_.Add(0, 0, part.bytes, *part.record);
+  }
+
+  // After the last chunk.
+  absl::Status Finish(std::string_view file_record) {
+    return table_.Finish(file_record).status();
+  }
+
+ private:
+  Computing &computing_;
+  const SoundPackOptions &options_;
+  const Bytes &sound_;
+  const size_t channels_;
+  const SoundValues &values_;
+  uint64_t offset_ = 0;
+  ChunkTableWriter table_;
+};
+
 }  // namespace
 
-absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
+absl::StatusOr<bool> WriteSound(Computing &computing,
+                                const SoundPackOptions &options,
                                 const Bytes &sound, size_t channels,
                                 const bedrock::FileDescriptor &out) {
   uint64_t frame_bytes = uint64_t{channels} * kSoundSampleBytes;
@@ -77,39 +143,14 @@ absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
   }
   SoundValues values(used);
 
-  // Chunks have nothing to do with each other, and each takes long.
-  // Each of the deep archive's takes up to some 500 MB.
-  size_t workers = std::clamp(std::thread::hardware_concurrency(), 1U,
-                              options.is_deep ? 4U : 16U);
-  ChunkTableWriter table(out);
-  for (uint64_t offset = 0; offset < sound.size();) {
-    std::vector<Part> parts;
-    while (parts.size() < workers && offset < sound.size()) {
-      uint64_t frames = (sound.size() - offset) / frame_bytes;
-      if (frames > options.chunk_frames + options.chunk_frames / 2) {
-        frames = options.chunk_frames;
-      }
-      Part &part = parts.emplace_back();
-      part.bytes.resize(frames * frame_bytes);
-      RETURN_IF_ERROR(sound.ReadAt(offset, part.bytes));
-      offset += part.bytes.size();
-    }
-    std::vector<std::thread> threads;
-    for (Part &part : parts) {
-      threads.emplace_back([&part, &values, &options, channels] {
-        part.record = RecordOf(part.bytes, channels, values, options.is_deep);
-      });
-    }
-    for (std::thread &thread : threads) thread.join();
-    for (Part &part : parts) {
-      RETURN_IF_ERROR(part.record.status());
-      RETURN_IF_ERROR(table.Add(0, 0, part.bytes, *part.record));
-    }
-  }
+  SoundPacker packer(computing, options, sound, channels, values, out);
+  RETURN_IF_ERROR(PackInOrder(
+      computing, computing.PartsAtOnce(options.is_deep ? kDeepMemory : kMemory),
+      packer));
   std::string file_record;
   AppendShortNumber(file_record, channels);
   AppendText(file_record, values.Write());
-  RETURN_IF_ERROR(table.Finish(file_record).status());
+  RETURN_IF_ERROR(packer.Finish(file_record));
   return true;
 }
 

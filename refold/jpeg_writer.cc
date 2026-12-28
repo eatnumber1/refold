@@ -9,17 +9,19 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/exact_float.h"
+#include "refold/in_order.h"
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_model.h"
 #include "refold/jpeg_pack.h"
@@ -29,12 +31,13 @@
 #include "refold/jpeg_scan.h"
 #include "refold/jpeg_scan_reader.h"
 #include "refold/stream_parts.h"
+#include "ringwork/co.h"
 
 namespace refold {
 namespace {
 
-// How many chunks are coded at once at most. Each takes up to some 100 MiB.
-constexpr size_t kMostWorkers = 8;
+// About the most memory that a chunk takes while it is coded.
+constexpr uint64_t kChunkMemory = uint64_t{100} << 20;
 // How many blocks may be read, for each byte of the file up to there, of scans
 // that turn out to be none, and how many more.
 constexpr uint64_t kMostWaste = 4;
@@ -105,10 +108,13 @@ void WriteRecord(JpegLevel level, const JpegLayout &layout, Part &part) {
 
 class Writer {
  public:
-  Writer(const JpegPackOptions &options, const Bytes &file,
-         const bedrock::FileDescriptor &rest,
+  Writer(Computing &computing, const JpegPackOptions &options,
+         const Bytes &file, const bedrock::FileDescriptor &rest,
          const bedrock::FileDescriptor &record)
-      : options_(options), file_(file), rest_(file, rest, record) {}
+      : computing_(computing),
+        options_(options),
+        file_(file),
+        rest_(file, rest, record) {}
 
   absl::StatusOr<JpegPackFacts> Write() {
     while (wasted_ <= kMostWaste * looked_ + kFreeWaste) {
@@ -172,7 +178,7 @@ class Writer {
       absl::c_copy(packed, std::back_inserter(part.packed));
       part.blocks.push_back(std::move(row));
       begins = options_.IsFull(part.load.bytes, part.load.blocks);
-      if (begins && parts.size() > kMostWorkers) {
+      if (begins && parts.size() > computing_.PartsAtOnce(kChunkMemory)) {
         // The last one is kept, as only a short one may follow.
         RETURN_IF_ERROR(WriteParts(layout, parts, parts.size() - 1));
       }
@@ -194,6 +200,37 @@ class Writer {
     return absl::OkStatus();
   }
 
+  using ScanPart = Part;
+
+  // For PackInOrder. Chunks have nothing to do with each other.
+  class JpegPartPacker {
+   public:
+    using Part = ScanPart *absl_nonnull;
+
+    JpegPartPacker(Writer &writer, const JpegLayout &layout,
+                   std::span<ScanPart> parts)
+        : writer_(writer), layout_(layout), left_(parts) {}
+
+    absl::StatusOr<std::optional<Part>> Read() {
+      if (left_.empty()) return std::nullopt;
+      Part next = &left_.front();
+      left_ = left_.subspan(1);
+      return next;
+    }
+    co::Co<absl::Status> Pack(Part part) {
+      if (!Fit(writer_.options_.level, part->load)) co_return absl::OkStatus();
+      co_return co_await writer_.computing_.Pack(kChunkMemory, [&] {
+        WriteRecord(writer_.options_.level, layout_, *part);
+      });
+    }
+    absl::Status Write(Part part) { return writer_.WritePart(*part); }
+
+   private:
+    Writer &writer_;
+    const JpegLayout &layout_;
+    std::span<ScanPart> left_;
+  };
+
   // Whether these are the bytes of the file from `looked_` on.
   absl::StatusOr<bool> IsNext(std::span<const uint8_t> bytes) const {
     ASSIGN_OR_RETURN(std::vector<uint8_t> next,
@@ -204,23 +241,10 @@ class Writer {
   // Takes the first `count` parts, which come next in the file.
   absl::Status WriteParts(const JpegLayout &layout, std::vector<Part> &parts,
                           size_t count) {
-    // Chunks have nothing to do with each other, and each takes long.
-    size_t workers = std::clamp<size_t>(std::thread::hardware_concurrency(), 1,
-                                        kMostWorkers);
-    std::span<Part> left = std::span(parts).first(count);
-    while (!left.empty()) {
-      std::span<Part> now = left.first(std::min(workers, left.size()));
-      left = left.subspan(now.size());
-      std::vector<std::thread> threads;
-      for (Part &part : now) {
-        if (!Fit(options_.level, part.load)) continue;
-        threads.emplace_back([this, &layout, &part] {
-          WriteRecord(options_.level, layout, part);
-        });
-      }
-      for (std::thread &thread : threads) thread.join();
-      for (const Part &part : now) RETURN_IF_ERROR(WritePart(part));
-    }
+    if (count == 0) return absl::OkStatus();
+    JpegPartPacker packer(*this, layout, std::span(parts).first(count));
+    RETURN_IF_ERROR(
+        PackInOrder(computing_, computing_.PartsAtOnce(kChunkMemory), packer));
     parts.erase(parts.begin(), parts.begin() + static_cast<ptrdiff_t>(count));
     return absl::OkStatus();
   }
@@ -237,6 +261,7 @@ class Writer {
                      part.record);
   }
 
+  Computing &computing_;
   const JpegPackOptions options_;
   const Bytes &file_;
   JpegRestWriter rest_;
@@ -255,10 +280,10 @@ class Writer {
 }  // namespace
 
 absl::StatusOr<JpegPackFacts> WriteJpegPack(
-    const JpegPackOptions &options, const Bytes &file,
+    Computing &computing, const JpegPackOptions &options, const Bytes &file,
     const bedrock::FileDescriptor &rest,
     const bedrock::FileDescriptor &record) {
-  return Writer(options, file, rest, record).Write();
+  return Writer(computing, options, file, rest, record).Write();
 }
 
 }  // namespace refold

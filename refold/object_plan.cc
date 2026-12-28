@@ -132,13 +132,16 @@ absl::StatusOr<ObjectId> ObjectPlan::PackAs(std::string_view way,
   ASSIGN_OR_RETURN(
       const Bytes *packed,
       PackFor(way, id, bytes, [&](const bedrock::FileDescriptor &out) {
-        return WriteXzBlocks(bytes, groups, out).status();
+        return WriteXzBlocks(scratch_->computing(), bytes, groups, out)
+            .status();
       }));
   if (scratch_->mode() == Mode::kDeep) {
     ASSIGN_OR_RETURN(const Bytes *general,
                      PackFor(scratch_->general()->name(), id, bytes,
                              [&](const bedrock::FileDescriptor &out) {
-                               return WriteGeneralPack(bytes, {}, out).status();
+                               return WriteGeneralPack(scratch_->computing(),
+                                                       bytes, {}, out)
+                                   .status();
                              }));
     if (general->size() < packed->size()) {
       packed = general;

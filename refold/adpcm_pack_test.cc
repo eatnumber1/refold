@@ -20,6 +20,7 @@
 #include "gtest/gtest.h"
 #include "refold/adx_model.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -43,8 +44,9 @@ absl::StatusOr<std::string> RecordOf(std::string_view sound,
                                      size_t chunk_frames) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
-  RETURN_IF_ERROR(
-      WriteAdpcm({.chunk_frames = chunk_frames}, *InMemory(sound), file));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(WriteAdpcm(*computing, {.chunk_frames = chunk_frames},
+                             *InMemory(sound), file));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
   return ReadAll(*bytes);
 }
@@ -110,8 +112,9 @@ absl::StatusOr<std::string> AdxRecordOf(const AdxFormat &format,
                                         size_t chunk_frames) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
-  RETURN_IF_ERROR(
-      WriteAdx({.chunk_frames = chunk_frames}, format, *InMemory(sound), file));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(WriteAdx(*computing, {.chunk_frames = chunk_frames}, format,
+                           *InMemory(sound), file));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
   return ReadAll(*bytes);
 }

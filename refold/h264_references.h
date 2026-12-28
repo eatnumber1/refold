@@ -34,6 +34,8 @@ class H264References {
   // The two lists of a slice of the picture that has this order.
   std::array<std::vector<H264Reference>, 2> Lists(
       const H264ParameterSets::Slice &slice, int32_t order) const;
+  // Those that are kept, as they came.
+  std::vector<std::shared_ptr<const H264Frame>> frames() const;
   // After the picture that `slice` is the first one of.
   void End(const H264ParameterSets::Slice &slice,
            const std::shared_ptr<H264Frame> &frame);

@@ -56,14 +56,49 @@ class H264Decoder {
   // For a model, before the coefficients of a block are given: from then until
   // the next call, frame() has the samples that the block is predicted as, and
   // all that come before it. Of kLumaDc that is the whole of luma, and of
-  // chroma all of both planes. Blocks have to be asked for in their order, and
-  // any may be left out.
+  // kChromaDc all of both planes. Blocks have to be asked for in their order,
+  // and any may be left out.
   //
   // The pictures are the same whether it is called or not, if each slice comes
   // to its end. One that stops within a macroblock leaves there what was asked
   // for. So whoever keeps such a picture has to ask alike when writing and
   // reading.
   void Foresee(const H264Place &place, H264Block kind);
+  // The same before anything is known of the coefficients: the motion of the
+  // macroblock is all there, and so is its luma if that is predicted as a
+  // whole.
+  void ForeseeWhole() { Prepare(); }
+  // Before it is known whether a macroblock is skipped: frame() has the motion
+  // that it has if it is. Not in a slice of I.
+  void ForeseeSkipped(const H264Place &place);
+  // What is foreseen of a vector, before its first coordinate is known.
+  H264Vector ForeseeMotion(const H264Place &place);
+  // And of the mode of a block.
+  int8_t ForeseeMode(const H264Place &place) const;
+
+  // The pictures that this slice may use, by list. None is nullptr.
+  const std::vector<H264Reference> &references(size_t list) const {
+    return lists_[list];
+  }
+  // All that are kept.
+  std::vector<std::shared_ptr<const H264Frame>> kept() const {
+    return references_.frames();
+  }
+  // Of luma, without what more bits add to it.
+  int32_t quantizer() const { return quantizer_; }
+
+  // What a motion makes of the samples at (left, top) of a plane, which may be
+  // outside of it: at most 16x16. `to` has rows of 16 samples. At least one
+  // reference of the motion has to be there, and both be of this slice.
+  using Samples16 = std::array<uint16_t, 256>;
+  struct Parts {
+    // Of each list alone, or twice the same if the motion has only one.
+    std::array<Samples16, 2> lists;
+    Samples16 both;
+  };
+  void Predict(const H264Motion &motion, size_t plane, int32_t left,
+               int32_t top, uint32_t width, uint32_t height,
+               Parts &parts) const;
 
   // Those of H264Syntax.
   bool Skipped(const H264Place &place, uint32_t near, bool value);
@@ -154,7 +189,8 @@ class H264Decoder {
   void PredictLuma(uint32_t block);
   void AddLuma(uint32_t block);
   void PredictChroma();
-  void AddChroma(size_t plane);
+  // Adds the coefficients of the blocks before `end` that have none yet.
+  void AddChroma(size_t plane, size_t end);
   void MakeSamples();
   H264Around AroundBlock(uint32_t column, uint32_t row, uint32_t size) const;
   H264Around AroundMacroblock() const;
@@ -203,6 +239,8 @@ class H264Decoder {
   uint32_t luma_end_ = 0;
   std::array<int32_t, 16> luma_dc_ = {};
   bool has_chroma_ = false;
+  // How many blocks of each plane have their coefficients.
+  std::array<size_t, 2> chroma_end_ = {};
   bool has_motion_ = false;
   bool has_direct_ = false;
   H264Motion direct_;

@@ -939,6 +939,24 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_random_headers",
+    hdrs = ["h264_random_headers.h"],
+    deps = ["//refold:h264_headers"],
+)
+
+cc_library(
+    name = "h264_test_slices",
+    srcs = ["h264_test_slices.cc"],
+    hdrs = ["h264_test_slices.h"],
+    deps = [
+        ":test_videos",
+        "//refold:h264_headers",
+        "//refold:h264_nal",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "h264_payloads",
     srcs = ["h264_payloads.cc"],
     hdrs = ["h264_payloads.h"],

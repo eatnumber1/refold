@@ -597,11 +597,68 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_deep_model",
+    srcs = ["h264_deep_model.cc"],
+    hdrs = ["h264_deep_model.h"],
+    deps = [
+        ":deep_coder",
+        ":exact_float",
+        ":h264_decoder",
+        ":h264_foresight",
+        ":h264_headers",
+        ":h264_history",
+        ":h264_measures",
+        ":h264_slice",
+        ":h264_syntax",
+        ":h264_transform",
+    ],
+)
+
+cc_library(
+    name = "h264_foresight",
+    srcs = ["h264_foresight.cc"],
+    hdrs = ["h264_foresight.h"],
+    deps = [
+        ":exact_float",
+        ":h264_decoder",
+        ":h264_frame",
+        ":h264_headers",
+        ":h264_history",
+        ":h264_measures",
+        ":h264_prediction",
+        ":h264_references",
+        ":h264_slice",
+        ":h264_syntax",
+        ":h264_transform",
+        ":least_squares",
+        ":small_network",
+    ],
+)
+
+cc_library(
+    name = "h264_history",
+    srcs = ["h264_history.cc"],
+    hdrs = ["h264_history.h"],
+    deps = [
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+    ],
+)
+
+cc_library(
+    name = "h264_measures",
+    hdrs = ["h264_measures.h"],
+)
+
+cc_library(
     name = "h264_model",
     srcs = ["h264_model.cc"],
     hdrs = ["h264_model.h"],
     deps = [
         ":h264_headers",
+        ":h264_history",
+        ":h264_measures",
         ":h264_slice",
         ":h264_syntax",
         ":mixing_coder",
@@ -3100,6 +3157,29 @@ cc_test(
 )
 
 cc_test(
+    name = "h264_deep_model_test",
+    size = "medium",
+    srcs = ["h264_deep_model_test.cc"],
+    shard_count = 8,
+    deps = [
+        ":deep_coder",
+        ":exact_float",
+        ":h264_deep_model",
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+        "//refold/testonly:h264_random_elements",
+        "//refold/testonly:h264_random_headers",
+        "//refold/testonly:h264_test_slices",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "h264_model_test",
     size = "small",
     timeout = "short",
@@ -3107,12 +3187,11 @@ cc_test(
     deps = [
         ":h264_headers",
         ":h264_model",
-        ":h264_nal",
         ":h264_slice",
         ":h264_syntax",
         ":mixing_coder",
-        "//refold/testonly:h264_payloads",
         "//refold/testonly:h264_random_elements",
+        "//refold/testonly:h264_test_slices",
         "//refold/testonly:test_videos",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -3336,6 +3415,7 @@ cc_test(
         ":h264_slice",
         ":h264_syntax",
         "//refold/testonly:h264_random_elements",
+        "//refold/testonly:h264_random_headers",
         "//refold/testonly:test_videos",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",

@@ -5,10 +5,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -16,6 +16,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/fd.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -26,6 +27,7 @@
 #include "refold/archive_7z.h"
 #include "refold/cd_image_scanner.h"
 #include "refold/cd_sector.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/hash.h"
 #include "refold/testonly/test_archives.h"
 
@@ -35,6 +37,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::Optional;
 using ::testing::SizeIs;
 
 // Scans `data` as `members`, `piece` bytes at a time.
@@ -74,11 +77,11 @@ TEST(MemberScannerTest, TakesTheMembersApartHoweverTheyArrive) {
     EXPECT_EQ(reports[1].size, archive.size());
     EXPECT_EQ(reports[1].blake3, hash.Hex());
     EXPECT_EQ(reports[1].type.name, "7z");
-    ASSERT_TRUE(reports[1].archive.has_value());
-    ASSERT_THAT(*reports[1].archive, IsOk());
+    ASSERT_OK_AND_ASSIGN(absl::StatusOr<bedrock::FileDescriptor> kept,
+                         Present(std::move(reports[1].archive)));
+    ASSERT_THAT(kept, IsOk());
     std::string copy(archive.size() + 1, '\0');
-    ASSERT_THAT(bedrock::syscalls::pread(**reports[1].archive, copy.data(),
-                                         copy.size(), 0),
+    ASSERT_THAT(bedrock::syscalls::pread(*kept, copy.data(), copy.size(), 0),
                 IsOkAndHolds(archive.size()));
     copy.pop_back();
     EXPECT_TRUE(copy == archive) << piece;
@@ -98,8 +101,9 @@ TEST(MemberScannerTest, TheCopiesTogetherAreNoLongerThanTheLimit) {
       std::vector<MemberReport> reports,
       Scan(archive + archive, {member, member}, 100, 2 * archive.size() - 1));
   ASSERT_THAT(reports, SizeIs(2));
-  EXPECT_THAT(*reports[0].archive, IsOk());
-  EXPECT_THAT(*reports[1].archive, StatusIs(absl::StatusCode::kOutOfRange));
+  EXPECT_THAT(reports[0].archive, Optional(IsOk()));
+  EXPECT_THAT(reports[1].archive,
+              Optional(StatusIs(absl::StatusCode::kOutOfRange)));
 }
 
 TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
@@ -129,14 +133,16 @@ TEST(MemberScannerTest, ScansAnImageOfACdHoweverItArrives) {
                          Scan(data, members, piece));
     ASSERT_THAT(reports, SizeIs(6));
     EXPECT_FALSE(reports[0].cd_image.has_value());
-    ASSERT_TRUE(reports[1].cd_image.has_value());
-    ASSERT_THAT(*reports[1].cd_image, IsOk());
-    EXPECT_EQ((*reports[1].cd_image)->mode1.exact, 1) << piece;
-    EXPECT_EQ((*reports[1].cd_image)->silent_sectors, 1);
+    ASSERT_OK_AND_ASSIGN(absl::StatusOr<CdImageCounts> data_track,
+                         Present(reports[1].cd_image));
+    ASSERT_THAT(data_track, IsOk());
+    EXPECT_EQ(data_track->mode1.exact, 1) << piece;
+    EXPECT_EQ(data_track->silent_sectors, 1);
     EXPECT_FALSE(reports[1].may_have_subchannels);
-    ASSERT_TRUE(reports[2].cd_image.has_value());
-    ASSERT_THAT(*reports[2].cd_image, IsOk());
-    EXPECT_EQ((*reports[2].cd_image)->silent_sectors, 1);
+    ASSERT_OK_AND_ASSIGN(absl::StatusOr<CdImageCounts> sound_track,
+                         Present(reports[2].cd_image));
+    ASSERT_THAT(sound_track, IsOk());
+    EXPECT_EQ(sound_track->silent_sectors, 1);
     EXPECT_FALSE(reports[2].may_have_subchannels);
     EXPECT_FALSE(reports[3].cd_image.has_value());
     EXPECT_FALSE(reports[4].cd_image.has_value());

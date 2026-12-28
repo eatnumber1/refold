@@ -275,7 +275,7 @@ class StoreLifeTest : public testing::Test {
     return {.name = "free",
             .run =
                 [](Store &store) {
-                  absl::Status failed;
+                  absl::Status failed = absl::OkStatus();
                   absl::Status status = store.Free(
                       [&](const Store::Spare &, const absl::Status &one) {
                         failed.Update(one);

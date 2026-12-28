@@ -601,7 +601,7 @@ TEST(IsolatedTest, ALockOfAnotherThreadIsNotHeldThere) {
       })),
       1, 0);
   absl::MutexLock held(lock);
-  absl::StatusOr<std::string> found;
+  absl::StatusOr<std::string> found = absl::UnknownError("It did not run");
   std::jthread([&] {
     Opened opened = functions[0].Open("", {});
     found = opened.ok() ? ReadAll(**opened) : opened.status();

@@ -279,7 +279,7 @@ TEST(CdImageSplitTest, RefusesAWrongRecordWithARightHash) {
   // One run and no bytes after it: 2 sectors of mode 1 from the frame 150.
   ASSERT_THAT(open(std::string("\x01\x00\x13\xAC\x02", 5), 4096), IsOk());
   const std::vector<std::pair<std::string, size_t>> kWrong = {
-      {std::string("", 0), 4096},
+      {"", 4096},
       {std::string("\x01", 1), 4096},
       {std::string("\x02\x00\x13\xAC\x02", 5), 4096},
       {std::string("\x01\x00\x13", 3), 4096},

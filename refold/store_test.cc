@@ -513,10 +513,8 @@ TEST_F(StoreTest, LocatesAFileWithoutCopyingIt) {
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
   EXPECT_THAT(Read("abcd"), IsOkAndHolds("abcd"));
   EXPECT_THAT(store_->Verify(IdOf("abcd")), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::optional<Place> place,
-                       store_->FindPlace(IdOf("abc")));
-  ASSERT_TRUE(place.has_value());
-  EXPECT_THAT(place->path, HasSubstr("store.file"));
+  ASSERT_OK_AND_ASSIGN(Place place, Present(store_->FindPlace(IdOf("abc"))));
+  EXPECT_THAT(place.path, HasSubstr("store.file"));
 
   // Another file in its place is not it, whatever is in it.
   auto set_time = [&](time_t seconds) {
@@ -1300,10 +1298,9 @@ TEST_F(FreeTest, AFormerRecipeStaysIfThePresentOneIsGone) {
   ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
   ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
   EXPECT_THAT(Free(), IsOkAndHolds(testing::Contains(IsFreed("abc", false))));
-  ASSERT_OK_AND_ASSIGN(std::optional<Former> former,
-                       store_->FindFormer(IdOf("abc")));
-  ASSERT_TRUE(former.has_value() && former->recipe.has_value());
-  EXPECT_THAT(former->recipe->inputs, ElementsAre(IdOf("a")));
+  ASSERT_OK_AND_ASSIGN(Former former, Present(store_->FindFormer(IdOf("abc"))));
+  ASSERT_OK_AND_ASSIGN(Recipe recipe, Present(former.recipe));
+  EXPECT_THAT(recipe.inputs, ElementsAre(IdOf("a")));
   EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
 }
 
@@ -1317,10 +1314,9 @@ TEST_F(FreeTest, AFormerRecipeStaysIfTheBytesAreDamaged) {
   ASSERT_THAT(Put("abc"), IsOk());
   Damage(FileOf("objects", "abc"));
   EXPECT_THAT(Free(), IsOkAndHolds(testing::Contains(IsFreed("abc", false))));
-  ASSERT_OK_AND_ASSIGN(std::optional<Former> former,
-                       store_->FindFormer(IdOf("abc")));
-  ASSERT_TRUE(former.has_value() && former->recipe.has_value());
-  EXPECT_THAT(former->recipe->inputs, ElementsAre(IdOf("a")));
+  ASSERT_OK_AND_ASSIGN(Former former, Present(store_->FindFormer(IdOf("abc"))));
+  ASSERT_OK_AND_ASSIGN(Recipe recipe, Present(former.recipe));
+  EXPECT_THAT(recipe.inputs, ElementsAre(IdOf("a")));
   EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
 }
 
@@ -1452,10 +1448,9 @@ TEST_F(FreeTest, UndoPutsBackTheRecipeBefore) {
   // And then the one after it.
   for (std::string_view input : {"a", "ab"}) {
     ASSERT_THAT(store_->Undo(IdOf("abc")), IsOk());
-    ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
-                         store_->FindRecipe(IdOf("abc")));
-    ASSERT_TRUE(recipe.has_value());
-    EXPECT_THAT(recipe->inputs, ElementsAre(IdOf(input)));
+    ASSERT_OK_AND_ASSIGN(Recipe recipe,
+                         Present(store_->FindRecipe(IdOf("abc"))));
+    EXPECT_THAT(recipe.inputs, ElementsAre(IdOf(input)));
   }
 }
 
@@ -1477,10 +1472,8 @@ TEST_F(FreeTest, ARecipeWithoutSizesIsTheSameAsOneWithThem) {
   // It does not take the place of the former one.
   ASSERT_THAT(CommitOne(second), IsOk());
   ASSERT_THAT(store_->Undo(IdOf("abc")), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> now,
-                       store_->FindRecipe(IdOf("abc")));
-  ASSERT_TRUE(now.has_value());
-  EXPECT_EQ(now->inputs, first.inputs);
+  ASSERT_OK_AND_ASSIGN(Recipe now, Present(store_->FindRecipe(IdOf("abc"))));
+  EXPECT_EQ(now.inputs, first.inputs);
 }
 
 TEST_F(FreeTest, UndoMakesNothingNeedAFileOutside) {

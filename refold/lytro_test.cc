@@ -12,6 +12,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/fake_photo.h"
 
@@ -30,11 +31,10 @@ absl::StatusOr<std::optional<LytroPicture>> Find(std::string_view file) {
 TEST(LytroTest, ThePictureIsFound) {
   std::string file = FakeLfr(kSensor);
   std::string samples = LensBytes(MakeSensorPicture(kSensor));
-  ASSERT_OK_AND_ASSIGN(std::optional<LytroPicture> picture, Find(file));
-  ASSERT_TRUE(picture.has_value());
-  EXPECT_THAT(picture->width, Eq(16U));
-  EXPECT_THAT(picture->rows, Eq(6U));
-  EXPECT_TRUE(file.substr(picture->offset, picture->size) == samples);
+  ASSERT_OK_AND_ASSIGN(LytroPicture picture, Present(Find(file)));
+  EXPECT_THAT(picture.width, Eq(16U));
+  EXPECT_THAT(picture.rows, Eq(6U));
+  EXPECT_TRUE(file.substr(picture.offset, picture.size) == samples);
 }
 
 TEST(LytroTest, OtherFilesHaveNone) {

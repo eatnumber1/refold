@@ -26,6 +26,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/object_plan.h"
@@ -108,11 +109,10 @@ class RecompressRarTest : public testing::Test {
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts facts;
     ASSERT_OK_AND_ASSIGN(
-        std::optional<ObjectPlan> plan,
-        PlanRarVolumes(volumes, Mode::kNormal, *scratch, facts));
-    ASSERT_TRUE(plan.has_value());
-    ASSERT_THAT(plan->Try(), IsOk());
-    ASSERT_THAT(plan->Commit(*store_), IsOk());
+        ObjectPlan plan,
+        Present(PlanRarVolumes(volumes, Mode::kNormal, *scratch, facts)));
+    ASSERT_THAT(plan.Try(), IsOk());
+    ASSERT_THAT(plan.Commit(*store_), IsOk());
     for (const Bytes *volume : volumes) {
       ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*volume));
       EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(false));
@@ -217,9 +217,8 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts loose;
     ASSERT_OK_AND_ASSIGN(
-        std::optional<ObjectPlan> plan,
-        PlanRarVolumes(volumes, Mode::kNormal, *scratch, loose));
-    ASSERT_TRUE(plan.has_value());
+        ObjectPlan plan,
+        Present(PlanRarVolumes(volumes, Mode::kNormal, *scratch, loose)));
 
     std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
     ASSERT_OK_AND_ASSIGN(std::string path, Write("a.zip", zip));
@@ -228,7 +227,7 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
         RecompressContainer(*store_, path, {.scratch = root_}));
     EXPECT_EQ(stored.facts.rars.archives, 1);
     EXPECT_EQ(stored.facts.rars.rebuilt_members, loose.rars.rebuilt_members);
-    EXPECT_LT(stored.stored_bytes, plan->stored_bytes() + 2'000);
+    EXPECT_LT(stored.stored_bytes, plan.stored_bytes() + 2'000);
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     EXPECT_THAT(ReadAll(*read), IsOkAndHolds(zip));

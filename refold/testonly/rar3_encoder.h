@@ -98,7 +98,9 @@ class Rar3Encoder : private RarBitWriter {
   static void WriteByte(IByteOutPtr interface, Byte byte);
 
   void EndBlock();
-  Rar3FilterCall FilterCall(const Rar3Block &block, size_t length);
+  // Of `filter`, which is that of the block.
+  Rar3FilterCall FilterCall(const Rar3Block &block, Rar3Filter filter,
+                            size_t length);
   void AddLz(std::string_view bytes, const std::vector<std::string> &filters);
   void AddPpmd(const Rar3Block &block, std::string_view bytes,
                const std::vector<std::string> &filters);

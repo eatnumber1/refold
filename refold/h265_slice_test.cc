@@ -20,6 +20,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_syntax.h"
 #include "refold/h265_headers.h"
@@ -458,11 +459,10 @@ class H265StreamTest : public ::testing::TestWithParam<std::string> {
 TEST_P(H265StreamTest, EachSliceComesBack) {
   H265SliceChecker checker;
   for (const H265TestSlice &test : slices_) {
-    std::optional<H265SliceChecker::Found> found =
-        checker.Check(test.slice, test.payload);
-    ASSERT_TRUE(found.has_value());
-    EXPECT_THAT(found->end, Eq(test.payload.size()));
-    EXPECT_TRUE(found->has_right_sizes);
+    ASSERT_OK_AND_ASSIGN(H265SliceChecker::Found found,
+                         Present(checker.Check(test.slice, test.payload)));
+    EXPECT_THAT(found.end, Eq(test.payload.size()));
+    EXPECT_TRUE(found.has_right_sizes);
   }
 }
 
@@ -543,11 +543,10 @@ TEST(H265SliceTest, SaysWhetherTheSizesOfPartsAreRight) {
   size_t bit = header.part_sizes_at + header.part_size_bits - 1;
   test.payload[bit / 8] ^= static_cast<uint8_t>(0x80U >> bit % 8);
   H265SliceChecker checker;
-  std::optional<H265SliceChecker::Found> found =
-      checker.Check(test.slice, test.payload);
-  ASSERT_TRUE(found.has_value());
-  EXPECT_THAT(found->end, Eq(test.payload.size()));
-  EXPECT_FALSE(found->has_right_sizes);
+  ASSERT_OK_AND_ASSIGN(H265SliceChecker::Found found,
+                       Present(checker.Check(test.slice, test.payload)));
+  EXPECT_THAT(found.end, Eq(test.payload.size()));
+  EXPECT_FALSE(found.has_right_sizes);
 }
 
 // Sizes count the bytes that keep a start code from appearing, and take the
@@ -879,23 +878,23 @@ TEST(H265SliceTest, SurvivesDamage) {
       H265ParameterSets::Before before;
       H265SliceChecker checker;
       for (std::span<const uint8_t> bytes : UnitsOf(stream)) {
-        std::optional<H265UnitHeader> unit = ReadH265UnitHeader(bytes);
-        ASSERT_TRUE(unit.has_value());
+        ASSERT_OK_AND_ASSIGN(H265UnitHeader unit,
+                             Present(ReadH265UnitHeader(bytes)));
         std::vector<uint8_t> payload =
             UnescapeNal(bytes.subspan(H265UnitHeader::kSize))
                 .value_or(std::vector<uint8_t>());
         // The sets less often, or no slice could be read.
-        if (unit->is_slice() || random() % 8 == 0) {
+        if (unit.is_slice() || random() % 8 == 0) {
           size_t range = random() % 2 == 0
                              ? std::min(payload.size(), size_t{12})
                              : payload.size();
           payload[random() % range] ^= static_cast<uint8_t>(1U << random() % 8);
         }
-        sets.Read(unit->type, payload);
-        if (!unit->is_slice()) continue;
+        sets.Read(unit.type, payload);
+        if (!unit.is_slice()) continue;
         std::optional<H265ParameterSets::Slice> slice =
-            sets.ReadSlice(*unit, payload, before);
-        if (slice.has_value()) before.Show(*unit, *slice);
+            sets.ReadSlice(unit, payload, before);
+        if (slice.has_value()) before.Show(unit, *slice);
         if (!slice.has_value() || !checker.Check(*slice, payload).has_value()) {
           ++refused;
         }

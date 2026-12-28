@@ -400,8 +400,8 @@ TEST_F(IngestTest, AgreesWithSizesAndChecksums) {
     for (const absl::StatusOr<Block> &block : read.blocks) {
       ASSERT_THAT(block, IsOk());
       for (const Member &member : block->members) {
-        ASSERT_TRUE(member.crc32.has_value());
-        listed.insert(Sum(member.size, *member.crc32));
+        ASSERT_OK_AND_ASSIGN(uint32_t crc32, Present(member.crc32));
+        listed.insert(Sum(member.size, crc32));
       }
     }
   }

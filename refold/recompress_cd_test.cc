@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -21,6 +20,7 @@
 #include "refold/cd_sector.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/recompress.h"
@@ -277,10 +277,9 @@ TEST_F(RecompressCdTest, ADiscThatBeginsWithSoundStaysAChd) {
       StoredDisc disc,
       RecompressDisc(*store_, root_ + "/a.cue", {.scratch = root_}));
   ASSERT_EQ(disc.files.size(), 2U);
-  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
-                       store_->FindRecipe(disc.files[1].id));
-  ASSERT_TRUE(recipe.has_value());
-  EXPECT_EQ(recipe->function, "chd-image");
+  ASSERT_OK_AND_ASSIGN(Recipe recipe,
+                       Present(store_->FindRecipe(disc.files[1].id)));
+  EXPECT_EQ(recipe.function, "chd-image");
 }
 
 // Its image is no file, and each file is a part of it.

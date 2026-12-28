@@ -120,8 +120,8 @@ TEST(DeflateFindTest, OfAGzipHeaderEachFieldIsPassed) {
   std::string rest = gzip.substr(kGzipHeader);
   // gzip itself writes only the name.
   std::string more("\x03\x00\x01\x02\x03", 5);
-  std::string name("a.txt", 6);
-  std::string comment("why", 4);
+  std::string name("a.txt\0", 6);
+  std::string comment("why\0", 4);
   std::string check = "cc";
   auto with = [&](char flags, std::string_view fields) {
     std::string header = gzip.substr(0, kGzipHeader);
@@ -213,6 +213,7 @@ TEST(DeflateFindTest, OneThatUnpacksToMoreThanAllowedIsNone) {
 // breaks: without a limit, hours for each MB of such a file.
 TEST(DeflateFindTest, AFileMadeToBeSlowIsGivenUp) {
   constexpr size_t kUnits = 4'000;
+  // NOLINTNEXTLINE(bugprone-string-constructor): it is meant to be long.
   std::string zeros = InnerOfZlib(ZlibStream(std::string(36'000'000, '\0'), 9));
   zeros.resize(zeros.size() - 100);
   zeros += std::string(100, '\xff');

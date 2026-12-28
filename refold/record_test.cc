@@ -38,6 +38,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/directory.h"
 #include "refold/store.h"
@@ -289,7 +290,9 @@ TEST_F(RecordTest, HasTheFlagsOfFilesAndDirectories) {
     EXPECT_NE(flags & FS_NODUMP_FL, 0);
     ASSERT_EQ(InodeAt(tree, name).extended_flags.has_value(), has_extended);
     if (has_extended) {
-      EXPECT_EQ(InodeAt(tree, name).extended_flags->flags, extended.fsx_xflags);
+      ASSERT_OK_AND_ASSIGN(auto recorded,
+                           Present(InodeAt(tree, name).extended_flags));
+      EXPECT_EQ(recorded.flags, extended.fsx_xflags);
       EXPECT_NE(extended.fsx_xflags & FS_XFLAG_NODUMP, 0U);
     }
   }
@@ -322,9 +325,10 @@ TEST_F(RecordTest, AllocatedSpaceIsAHoleEachTime) {
   ASSERT_OK_AND_ASSIGN(Tree first, Record());
   ASSERT_OK_AND_ASSIGN(Tree second, Record());
   EXPECT_EQ(InodeAt(first, "file"), InodeAt(second, "file"));
-  ASSERT_TRUE(InodeAt(first, "file").data.has_value());
-  ASSERT_THAT(*InodeAt(first, "file").data, SizeIs(1));
-  EXPECT_EQ(InodeAt(first, "file").data->front().offset, kMiB);
+  ASSERT_OK_AND_ASSIGN(std::vector<Stretch> data,
+                       Present(InodeAt(first, "file").data));
+  ASSERT_THAT(data, SizeIs(1));
+  EXPECT_EQ(data.front().offset, kMiB);
 }
 
 TEST_F(RecordTest, HasTheHoles) {
@@ -341,9 +345,10 @@ TEST_F(RecordTest, HasTheHoles) {
   }
   ASSERT_OK_AND_ASSIGN(Tree tree, Record());
   EXPECT_THAT(InodeAt(tree, "empty").data, testing::Optional(IsEmpty()));
-  ASSERT_TRUE(InodeAt(tree, "middle").data.has_value());
-  ASSERT_THAT(*InodeAt(tree, "middle").data, SizeIs(1));
-  Stretch data = InodeAt(tree, "middle").data->front();
+  ASSERT_OK_AND_ASSIGN(std::vector<Stretch> stretches,
+                       Present(InodeAt(tree, "middle").data));
+  ASSERT_THAT(stretches, SizeIs(1));
+  Stretch data = stretches.front();
   EXPECT_EQ(data.offset, kMiB);
   EXPECT_LT(data.size, kMiB);
   // The contents have them as zeros.

@@ -5,12 +5,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -50,7 +52,7 @@ class Rar4ReaderTest : public ::testing::Test {
     ASSIGN_OR_RETURN(file_, OpenBytes(rar, ::testing::TempDir()));
     volumes_ = {&*file_};
     ASSIGN_OR_RETURN(archive_, ReadRarArchive(volumes_));
-    reader_.emplace(volumes_, archive_, stop_);
+    reader_ = std::make_unique<Rar4Reader>(volumes_, archive_, stop_);
     return absl::OkStatus();
   }
 
@@ -69,7 +71,7 @@ class Rar4ReaderTest : public ::testing::Test {
   std::vector<const bedrock::FileDescriptor *> volumes_;
   RarArchive archive_;
   bedrock::TerminationFlag stop_;
-  std::optional<Rar4Reader> reader_;
+  absl_nullable std::unique_ptr<Rar4Reader> reader_;
 };
 
 TEST_F(Rar4ReaderTest, UnpacksWhatWasPassedOverForASolidMember) {
@@ -118,8 +120,9 @@ TEST_F(Rar4ReaderTest, SaysWhyItCannotPassOverAMemberToItsEnd) {
   ASSERT_EQ(parts.size(), 1);
   --parts[0].size;
   parts.push_back({.volume = 1, .offset = 0, .size = 1});
-  std::vector<const bedrock::FileDescriptor *> volumes = {&*file_, &directory};
-  reader_.emplace(volumes, archive_, stop_);
+  std::vector<const bedrock::FileDescriptor *> volumes = {volumes_.front(),
+                                                          &directory};
+  reader_ = std::make_unique<Rar4Reader>(volumes, archive_, stop_);
   ASSERT_THAT(reader_->Next(), IsOk());
   EXPECT_THAT(reader_->Next().status().message(),
               ::testing::HasSubstr("directory"));

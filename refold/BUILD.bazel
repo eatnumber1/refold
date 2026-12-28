@@ -7133,6 +7133,7 @@ counted_test(
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:read_cost",
+        "//refold/testonly:work_meter",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <span>
 #include <string>
@@ -25,6 +26,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/isolated.h"
 #include "refold/testonly/read_cost.h"
+#include "refold/testonly/work_meter.h"
 
 namespace refold {
 namespace {
@@ -225,6 +227,38 @@ TEST(ReadCostMeterTest, OpeningThatGrowsIsFound) {
   ASSERT_OK_AND_ASSIGN(Growing found, GrowingPartsOf(function));
   EXPECT_EQ(found.open, "copied bytes, memory, input bytes");
   EXPECT_EQ(found.read, "");
+}
+
+// The allocator may give a little more than was asked for, if that much is left
+// of what was freed before. No proof: the allocator is no part of refold.
+TEST(WorkMeterTest, CountsTheMemoryThatWasAskedFor) {
+  constexpr size_t kBytes = 4000;
+  auto most_memory = [] {
+    StartWork();
+    std::vector<uint8_t> wanted(kBytes);
+    // So that the compiler does not leave it out.
+    std::span<volatile uint8_t> bytes = wanted;
+    bytes[0] = 1;
+    return WorkSoFar().most_memory;
+  };
+  auto larger = std::make_unique<std::vector<uint8_t>>(kBytes + 16);
+  // Keeps the larger one from being joined with what is free behind it.
+  std::vector<uint8_t> behind(kBytes);
+  larger.reset();
+  EXPECT_EQ(most_memory(), kBytes);
+}
+
+TEST(WorkMeterTest, FollowsMemoryThatMoves) {
+  StartWork();
+  void *memory = std::malloc(100);
+  ASSERT_NE(memory, nullptr);
+  memory = std::realloc(memory, 5000);
+  ASSERT_NE(memory, nullptr);
+  std::free(memory);
+  EXPECT_EQ(WorkSoFar().most_memory, 5000);
+  memory = std::calloc(10, 600);
+  EXPECT_EQ(WorkSoFar().most_memory, 6000);
+  std::free(memory);
 }
 
 }  // namespace

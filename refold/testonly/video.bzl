@@ -30,6 +30,27 @@ def h264_of(name, out, video, switches):
 
 _FFMPEG = "@ffmpeg"
 
+def transport_stream_of(name, out, video, switches):
+    """An MPEG-2 transport stream of a video in Matroska, with sound.
+
+    FFmpeg makes it, and the sound too: a tone in AC-3, as long as the video.
+    """
+    path = "$(execpath %s)"
+    run_in_directory(
+        name = name,
+        srcs = [video],
+        out = out,
+        steps = [
+            ["copy", "video.mkv", path % video],
+            ["run", path % _FFMPEG, "-v", "error", "-cpuflags", "0", "-threads", "1"] +
+            ["-i", "video.mkv", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"] +
+            ["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "ac3", "-b:a", "192k", "-shortest"] +
+            ["-fflags", "+bitexact", "-flags:a", "+bitexact"] + switches +
+            ["-f", "mpegts", "{out}"],
+        ],
+        tools = [_FFMPEG],
+    )
+
 def pictures_of(name, out, stream):
     """The pictures that FFmpeg makes of an H.264 stream, one after another."""
     path = "$(execpath %s)"

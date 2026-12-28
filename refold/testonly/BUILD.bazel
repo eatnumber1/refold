@@ -5,7 +5,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
-load(":video.bzl", "h264_of", "pictures_of")
+load(":video.bzl", "h264_of", "pictures_of", "transport_stream_of")
 
 package(
     default_testonly = True,
@@ -931,6 +931,20 @@ H264_RANDOM_STREAMS = [
     ]
 ]
 
+[
+    transport_stream_of(
+        name = "h264_in_" + extension,
+        out = "high." + extension,
+        switches = switches,
+        video = "high.mkv",
+    )
+    for extension, switches in {
+        # As on a Blu-ray disc.
+        "m2ts": ["-mpegts_m2ts_mode", "1"],
+        "ts": ["-mpegts_m2ts_mode", "0"],
+    }.items()
+]
+
 cc_library(
     name = "h264_random_elements",
     hdrs = ["h264_random_elements.h"],
@@ -979,7 +993,9 @@ cc_library(
         ]
     ] + [
         "high.flv",
+        "high.m2ts",
         "high.mkv",
+        "high.ts",
     ],
     deps = [
         "@absl//absl/status:statusor",

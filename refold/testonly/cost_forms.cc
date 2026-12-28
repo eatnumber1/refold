@@ -684,13 +684,21 @@ absl::StatusOr<Made> MakeH264Pack(size_t times) {
   return H264PackOf(times, {.usual_chunk = 1, .level = H264Level::kSmall});
 }
 absl::StatusOr<Made> MakeH265Pack(size_t times) {
-  return H265PackOf(times, {.usual_chunk = 1});
+  return H265PackOf(times, {.level = H265Level::kSmall, .usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeH265FastPack(size_t times) {
+  return H265PackOf(times, {.level = H265Level::kFast, .usual_chunk = 1});
 }
 absl::StatusOr<Made> MakeWholeH264FastPack() { return H264PackOf(40, {}); }
 absl::StatusOr<Made> MakeWholeH264Pack() {
   return H264PackOf(40, {.level = H264Level::kSmall});
 }
-absl::StatusOr<Made> MakeWholeH265Pack() { return H265PackOf(200, {}); }
+absl::StatusOr<Made> MakeWholeH265Pack() {
+  return H265PackOf(200, {.level = H265Level::kSmall});
+}
+absl::StatusOr<Made> MakeWholeH265FastPack() {
+  return H265PackOf(200, {.level = H265Level::kFast});
+}
 
 absl::StatusOr<Made> JpegPackOf(const FakeJpeg &picture, size_t times,
                                 const JpegPackOptions &options) {
@@ -1146,6 +1154,12 @@ constexpr Form kForms[] = {
      .make_whole = MakeWholeH265Pack,
      .search = kChunkSearch,
      .most_million_steps = 360},
+    {.name = "H265FastPack",
+     .function = "h265-fast-pack 1",
+     .make = MakeH265FastPack,
+     .make_whole = MakeWholeH265FastPack,
+     .search = kChunkSearch,
+     .most_million_steps = 60},
     {.name = "JpegPack",
      .function = "jpeg-pack 3",
      .make = MakeJpegPack<JpegLevel::kQuick>,

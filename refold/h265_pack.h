@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // A file with H.265 video, made again from the rest of the file and a record of
-// its slices in less than they take (refold/h265_model.h). What the file is
-// does not matter here: whoever reads its format says where the units are.
+// its slices in less than they take. What the file is does not matter here:
+// whoever reads its format says where the units are.
 #ifndef REFOLD_H265_PACK_H_
 #define REFOLD_H265_PACK_H_
 
@@ -25,10 +25,23 @@
 
 namespace refold {
 
+// How the slices are stored, by functions of their own. What both have in
+// common is all but the slices' elements.
+enum class H265Level : uint8_t {
+  // By H265Model: "h265-pack".
+  kSmall,
+  // By H265FastModel, which takes a tenth of the time and saves about two
+  // thirds as much: "h265-fast-pack".
+  kFast,
+};
+
 // A read makes a whole chunk, and each chunk begins to learn anew. So a chunk
 // ends before the first picture that begins after so much. These are no part of
 // how chunks are stored.
 struct H265PackOptions {
+  // With the other one, a film of more than a few Mbit/s can't be read as fast
+  // as it plays, and takes longer to store than docs/performance.md allows.
+  H265Level level = H265Level::kFast;
   // In bytes of the file. After four times as many it ends before any slice
   // that does not depend on the one before it.
   size_t usual_chunk = 500'000;
@@ -109,8 +122,11 @@ class H265PackWriter {
   H265Picture picture_;
 };
 
-// "h265-pack": the file, from the rest and the record. It has no parameters.
+// The file, from the rest and the record. It has no parameters.
+std::unique_ptr<const Function> H265PackAt(H265Level level);
+// Both, by names of their own, for AllFunctions.
 std::unique_ptr<const Function> H265PackFunction();
+std::unique_ptr<const Function> H265FastPackFunction();
 
 }  // namespace refold
 

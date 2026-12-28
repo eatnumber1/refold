@@ -55,11 +55,12 @@ Functions DecodingFunctions(const std::string &scratch) {
       UnxzFunction(), DeflatePackFunction(), Rar4PackFunction(),
       SubchannelFunction(), GameCubeDiscFunction(), GczFunction(),
       CdImageFunction(), H264FastPackFunction(), H264PackFunction(),
-      H264DeepPackFunction(), H265PackFunction(), JpegPackFunction(),
-      QuickJpegPackFunction(), JpegScansFunction(), SensorPictureFunction(),
-      LosslessTilesFunction(), LensPictureFunction(), TransportStreamFunction(),
-      ProgramStreamFunction(), SoundFunction(), DeepSoundFunction(),
-      AdpcmFunction(), AdxFunction(), GeneralDeepPackFunction());
+      H264DeepPackFunction(), H265PackFunction(), H265FastPackFunction(),
+      JpegPackFunction(), QuickJpegPackFunction(), JpegScansFunction(),
+      SensorPictureFunction(), LosslessTilesFunction(), LensPictureFunction(),
+      TransportStreamFunction(), ProgramStreamFunction(), SoundFunction(),
+      DeepSoundFunction(), AdpcmFunction(), AdxFunction(),
+      GeneralDeepPackFunction());
 }
 
 Functions OrderingFunctions() {

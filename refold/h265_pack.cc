@@ -22,8 +22,11 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/fast_coder.h"
+#include "refold/fast_contexts.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_syntax.h"
+#include "refold/h265_fast_model.h"
 #include "refold/h265_headers.h"
 #include "refold/h265_model.h"
 #include "refold/h265_slice.h"
@@ -55,12 +58,7 @@ constexpr uint64_t kCellsOfHeader = 1000;
 // before it follows from those of the chunk.
 class H265ChunkCoder : public SliceItems {
  public:
-  // One that writes.
-  H265ChunkCoder() : model_(coder_) {}
-  explicit H265ChunkCoder(std::span<const uint8_t> record)
-      : coder_(record), model_(coder_) {}
-
-  std::vector<uint8_t> Finish() override;
+  ~H265ChunkCoder() override;
 
   const H265ParameterSets::Before &before() const { return before_; }
   // How long its slices take to read (H265PackOptions::usual_cells).
@@ -77,12 +75,7 @@ class H265ChunkCoder : public SliceItems {
     H264BitsIn bits(data);
     H265Syntax in(bits, kept_, slice.header);
     before_.Show(unit, slice);
-    if (!model_.Begin(slice) ||
-        !H265Walk(slice, model_.picture(), in, model_).Run()) {
-      return false;
-    }
-    Count();
-    return true;
+    return Count(Walk(slice, in));
   }
   // Appends the data to `payload`, and says where its parts begin.
   std::optional<std::vector<size_t>> Read(const H265UnitHeader &unit,
@@ -91,41 +84,138 @@ class H265ChunkCoder : public SliceItems {
     H264BitsOut bits(payload);
     H265Syntax out(bits, kept_, slice.header);
     before_.Show(unit, slice);
-    if (!model_.Begin(slice) ||
-        !H265Walk(slice, model_.picture(), model_, out).Run()) {
-      return std::nullopt;
-    }
-    Count();
+    if (!Count(Walk(slice, out))) return std::nullopt;
     return out.parts();
   }
 
+ protected:
+  static constexpr uint32_t kEndOfKinds = SliceItems::kEndOfKinds + 1;
+
+  // Walks over the elements of a slice, from `in` or to `out`, and says how
+  // many cells that took; or nothing if they are no slice.
+  virtual std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                                       H265Syntax<H264BitsIn> &in) = 0;
+  virtual std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                                       H265Syntax<H264BitsOut> &out) = 0;
+
  private:
-  static constexpr uint32_t kHasRightSizes = kEndOfKinds;
-  static_assert(H265Model::kKinds + kHasRightSizes < MixingCoder::kKinds);
+  static constexpr uint32_t kHasRightSizes = SliceItems::kEndOfKinds;
 
-  // The kinds of the model come before those of the items.
-  bool Code(bool bit, uint32_t kind,
-            std::span<const uint32_t> contexts) override {
-    return coder_.Bit(bit, H265Model::kKinds + kind, 0, contexts);
-  }
   uint32_t TypeOf(uint8_t first) const override { return first >> 1 & 31U; }
-  void Count() { cells_ += model_.picture().TakeWork() + kCellsOfHeader; }
+  bool Count(std::optional<uint64_t> cells) {
+    cells_ += cells.value_or(0) + kCellsOfHeader;
+    return cells.has_value();
+  }
 
-  MixingCoder coder_;
-  H265Model model_;
   H265KeptContexts kept_;
   H265ParameterSets::Before before_;
   uint64_t cells_ = 0;
 };
 
-std::vector<uint8_t> H265ChunkCoder::Finish() { return coder_.Finish(); }
+H265ChunkCoder::~H265ChunkCoder() = default;
 
 namespace {
 
+template <class Model, class In, class Out>
+std::optional<uint64_t> WalkWith(Model &model,
+                                 const H265ParameterSets::Slice &slice, In &in,
+                                 Out &out) {
+  if (!model.Begin(slice) || !H265Walk(slice, model.picture(), in, out).Run()) {
+    return std::nullopt;
+  }
+  return model.picture().TakeWork();
+}
+
+// The kinds of each model come before those of the items.
+class SmallChunkCoder final : public H265ChunkCoder {
+ public:
+  // One that writes.
+  SmallChunkCoder() : model_(coder_) {}
+  explicit SmallChunkCoder(std::span<const uint8_t> record)
+      : coder_(record), model_(coder_) {}
+
+  std::vector<uint8_t> Finish() override { return coder_.Finish(); }
+
+ private:
+  static_assert(H265Model::kKinds + kEndOfKinds <= MixingCoder::kKinds);
+
+  bool Code(bool bit, uint32_t kind,
+            std::span<const uint32_t> contexts) override {
+    return coder_.Bit(bit, H265Model::kKinds + kind, 0, contexts);
+  }
+  std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                               H265Syntax<H264BitsIn> &in) override {
+    return WalkWith(model_, slice, in, model_);
+  }
+  std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                               H265Syntax<H264BitsOut> &out) override {
+    return WalkWith(model_, slice, model_, out);
+  }
+
+  MixingCoder coder_;
+  H265Model model_;
+};
+
+template <bool kReads>
+class FastChunkCoder final : public H265ChunkCoder {
+ public:
+  FastChunkCoder()
+    requires(!kReads)
+      : contexts_(coder_, kKinds), model_(coder_, contexts_) {}
+  explicit FastChunkCoder(std::span<const uint8_t> record)
+    requires kReads
+      : coder_(record), contexts_(coder_, kKinds), model_(coder_, contexts_) {}
+
+  std::vector<uint8_t> Finish() override {
+    // One that reads has nothing to end.
+    if constexpr (kReads) return {};
+    if constexpr (!kReads) return coder_.Finish();
+  }
+
+ private:
+  static constexpr uint32_t kModelKinds = H265FastModel<kReads>::kKinds;
+  static constexpr uint32_t kKinds = kModelKinds + kEndOfKinds;
+
+  bool Code(bool bit, uint32_t kind,
+            std::span<const uint32_t> contexts) override {
+    typename FastContexts<FastCoder<kReads>>::Contexts all = {};
+    std::ranges::copy(contexts, all.begin());
+    return contexts_.Bit(bit, kModelKinds + kind, 0, all);
+  }
+  std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                               H265Syntax<H264BitsIn> &in) override {
+    return WalkWith(model_, slice, in, model_);
+  }
+  std::optional<uint64_t> Walk(const H265ParameterSets::Slice &slice,
+                               H265Syntax<H264BitsOut> &out) override {
+    return WalkWith(model_, slice, model_, out);
+  }
+
+  FastCoder<kReads> coder_;
+  FastContexts<FastCoder<kReads>> contexts_;
+  H265FastModel<kReads> model_;
+};
+
+std::unique_ptr<H265ChunkCoder> WriterOf(H265Level level) {
+  if (level == H265Level::kFast) {
+    return std::make_unique<FastChunkCoder<false>>();
+  }
+  return std::make_unique<SmallChunkCoder>();
+}
+
+std::unique_ptr<H265ChunkCoder> ReaderOf(H265Level level,
+                                         std::span<const uint8_t> record) {
+  if (level == H265Level::kFast) {
+    return std::make_unique<FastChunkCoder<true>>(record);
+  }
+  return std::make_unique<SmallChunkCoder>(record);
+}
+
 class H265Rebuilder : public ChunkRebuilder {
  public:
-  H265Rebuilder(const ChunkTable &table, std::vector<H265ParameterSets> sets)
-      : table_(table), all_sets_(std::move(sets)) {}
+  H265Rebuilder(H265Level level, const ChunkTable &table,
+                std::vector<H265ParameterSets> sets)
+      : level_(level), table_(table), all_sets_(std::move(sets)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
@@ -139,10 +229,11 @@ class H265Rebuilder : public ChunkRebuilder {
     rest.resize(chunk.contents_size);
     RETURN_IF_ERROR(table_.contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
-    H265ChunkCoder coder(bedrock::BlobOf(record));
+    std::unique_ptr<H265ChunkCoder> coder =
+        ReaderOf(level_, bedrock::BlobOf(record));
     return RebuildSliceChunk(
-        chunk, rest, coder,
-        [&](std::vector<uint8_t> &packed) { return Slice(coder, packed); });
+        chunk, rest, *coder,
+        [&](std::vector<uint8_t> &packed) { return Slice(*coder, packed); });
   }
 
  private:
@@ -175,14 +266,21 @@ class H265Rebuilder : public ChunkRebuilder {
     return absl::OkStatus();
   }
 
+  const H265Level level_;
   const ChunkTable &table_;
   const std::vector<H265ParameterSets> all_sets_;
 };
 
 class H265Packer : public Function {
  public:
-  std::string_view name() const override { return "h265-pack"; }
-  uint32_t version() const override { return 2; }
+  explicit H265Packer(H265Level level) : level_(level) {}
+
+  std::string_view name() const override {
+    return level_ == H265Level::kFast ? "h265-fast-pack" : "h265-pack";
+  }
+  uint32_t version() const override {
+    return level_ == H265Level::kFast ? 1 : 2;
+  }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
@@ -193,11 +291,13 @@ class H265Packer : public Function {
     ASSIGN_OR_RETURN(
         std::vector<H265ParameterSets> sets,
         DecodeSliceSets<H265ParameterSets>(table->file_record(), kSetTypes));
-    auto rebuilder = std::make_unique<H265Rebuilder>(*table, std::move(sets));
+    auto rebuilder =
+        std::make_unique<H265Rebuilder>(level_, *table, std::move(sets));
     return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
+  const H265Level level_;
   mutable SharedBlocks kept_{kMostKept};
 };
 
@@ -365,7 +465,7 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
   stream.before_.Show(*header, *slice);
   stream.last_order_ = slice->header.order;
   H265ChunkCoder &chunk =
-      chunks_.BeginSlice([] { return std::make_unique<H265ChunkCoder>(); });
+      chunks_.BeginSlice([this] { return WriterOf(options_.level); });
   chunk.SequenceNumber(*sequence);
   chunk.PictureNumber(*picture);
   chunk.LengthBytes(static_cast<uint32_t>(length_bytes));
@@ -388,8 +488,16 @@ absl::StatusOr<H265PackWriter::Written> H265PackWriter::Finish() {
   return chunks_.files().Finish();
 }
 
+std::unique_ptr<const Function> H265PackAt(H265Level level) {
+  return std::make_unique<H265Packer>(level);
+}
+
 std::unique_ptr<const Function> H265PackFunction() {
-  return std::make_unique<H265Packer>();
+  return H265PackAt(H265Level::kSmall);
+}
+
+std::unique_ptr<const Function> H265FastPackFunction() {
+  return H265PackAt(H265Level::kFast);
 }
 
 }  // namespace refold

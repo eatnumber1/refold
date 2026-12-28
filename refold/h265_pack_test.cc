@@ -69,6 +69,9 @@ uint32_t TypeOf(std::span<const uint8_t> unit) {
 
 bool IsSlice(std::span<const uint8_t> unit) { return TypeOf(unit) < 32; }
 
+// The whole file is a test of each level.
+constexpr H265Level kLevel = IS_FAST ? H265Level::kFast : H265Level::kSmall;
+
 struct Packed {
   std::string file;
   std::string rest;
@@ -83,7 +86,7 @@ class TestPacker {
       : length_bytes_(length_bytes),
         rest_(*OpenBytes("", testing::TempDir())),
         record_(*OpenBytes("", testing::TempDir())),
-        writer_(options, rest_, record_) {}
+        writer_(AtLevel(options), rest_, record_) {}
 
   void Rest(std::string_view bytes) {
     file_ += bytes;
@@ -127,6 +130,11 @@ class TestPacker {
   }
 
  private:
+  static H265PackOptions AtLevel(H265PackOptions options) {
+    options.level = kLevel;
+    return options;
+  }
+
   const size_t length_bytes_;
   bedrock::FileDescriptor rest_;
   bedrock::FileDescriptor record_;
@@ -161,7 +169,7 @@ absl::StatusOr<std::string> Rebuild(std::string_view rest,
                                     std::string_view record) {
   ASSIGN_OR_RETURN(
       std::shared_ptr<const Bytes> file,
-      OpenKeeping(H265PackFunction(), "", {InMemory(rest), InMemory(record)}));
+      OpenKeeping(H265PackAt(kLevel), "", {InMemory(rest), InMemory(record)}));
   return ReadAll(*file);
 }
 
@@ -481,7 +489,7 @@ TEST(H265PackTest, SlicesWithTheSetsOfOthersStayAsTheyAre) {
 TEST(H265PackTest, AReadNeedsOnlyItsChunk) {
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("fine", {.usual_chunk = 30'000}));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
-                       OpenKeeping(H265PackFunction(), "",
+                       OpenKeeping(H265PackAt(kLevel), "",
                                    {InMemory(all.rest), InMemory(all.record)}));
   std::mt19937 random(1);
   for (int i = 0; i < 20; ++i) {
@@ -545,10 +553,10 @@ TEST(H265PackTest, RefusesWhatDoesNotAddUp) {
             all, [&](Chunk &, std::string &all_sets) { all_sets = sets; }),
         IsDamaged());
   }
-  EXPECT_THAT(OpenKeeping(H265PackFunction(), "a",
+  EXPECT_THAT(OpenKeeping(H265PackAt(kLevel), "a",
                           {InMemory(all.rest), InMemory(all.record)}),
               IsDamaged());
-  EXPECT_THAT(OpenKeeping(H265PackFunction(), "", {InMemory(all.rest)}),
+  EXPECT_THAT(OpenKeeping(H265PackAt(kLevel), "", {InMemory(all.rest)}),
               IsDamaged());
 }
 
@@ -803,16 +811,18 @@ TEST(H265PackTest, StreamsHaveSetsOfTheirOwn) {
 }
 
 // Records that are stored have to stay readable, also long ones, which
-// function_outputs_test does not have. If this changes, "h265-pack" needs
+// function_outputs_test does not have. If this changes, the function needs
 // another version.
 TEST(H265PackTest, TheRecordNeverChanges) {
   ASSERT_OK_AND_ASSIGN(Packed all,
                        PackStream("usual", {.usual_chunk = 20'000}));
   Blake3 hash;
   hash.Update(bedrock::BlobOf(all.record));
-  EXPECT_THAT(
-      hash.Hex(),
-      Eq("0697e5614c9a5f055b89a214e7c978ac4b14270cdb3aa9abdb2b6d79bf308e23"));
+  constexpr std::string_view kOfSmall =
+      "0697e5614c9a5f055b89a214e7c978ac4b14270cdb3aa9abdb2b6d79bf308e23";
+  constexpr std::string_view kOfFast =
+      "3ea436c2bdba0a35d403d5be3f393768f0adad59650f296b30bf5f6cfa6052d5";
+  EXPECT_THAT(hash.Hex(), Eq(IS_FAST ? kOfFast : kOfSmall));
 }
 
 TEST(H265PackTest, NothingComesFromNothing) {

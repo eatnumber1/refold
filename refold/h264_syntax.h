@@ -124,6 +124,8 @@ class H264BitsOut {
     out_.insert(out_.end(), bytes.begin(), bytes.end());
     writer_.emplace(out_);
   }
+  // How many bits were written, up to the end of the last codeword's byte.
+  size_t position() const { return out_.size() * 8; }
 
  private:
   std::vector<uint8_t> &out_;

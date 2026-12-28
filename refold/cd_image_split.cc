@@ -378,6 +378,7 @@ absl::StatusOr<SplitCd> SplitCdImage(
   auto layout = std::make_shared<Layout>();
   layout->set_trailing(image->size() % kCdSectorBytes);
   CdRun run;
+  bool is_after_others = false;
   std::vector<uint8_t> batch(kBatch * kCdSectorBytes);
   for (uint64_t at = 0; at < split.sectors;) {
     auto count =
@@ -389,6 +390,10 @@ absl::StatusOr<SplitCd> SplitCdImage(
       Classified next = Classify(sectors.first<kCdSectorBytes>());
       split.audio_sectors += next.kind == CdRunKind::kAudio ? 1 : 0;
       split.whole_sectors += next.kind == CdRunKind::kWhole ? 1 : 0;
+      bool is_data =
+          BytesOfSector(next.kind)[static_cast<size_t>(CdStream::kData)] != 0;
+      split.data_has_gaps |= is_data && is_after_others;
+      is_after_others |= !is_data;
       if (run.count != 0) {
         if (run.Step(next.kind, next.frame)) continue;
         layout->Add(run);

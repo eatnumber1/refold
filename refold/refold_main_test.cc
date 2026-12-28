@@ -30,6 +30,7 @@
 #include "refold/functions.h"
 #include "refold/planner.h"
 #include "refold/store.h"
+#include "refold/testonly/real_iso.h"
 #include "refold/testonly/real_zip.h"
 
 namespace refold {
@@ -443,6 +444,25 @@ TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {
               AllOf(HasSubstr("{\"cd_image\":\"refold/testonly/track.bin\","),
                     HasSubstr(kCounts)));
   EXPECT_THAT(result.output.substr(rar), HasSubstr(kCounts));
+}
+
+// A disc is one also if there is a zip archive on it.
+TEST_F(RefoldTest, RecompressesTheImageOfADataDisc) {
+  std::string zip = Zip(
+      std::array{ZippedFile{.name = "a", .contents = std::string(9'000, 'a')}},
+      ZipProgram::kInfoZip, {"-X"});
+  std::string image = root_ + "/disc.iso";
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(
+          image, Iso(std::array{IsoMember{.name = "A.ZIP", .contents = zip}})),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", image}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("{\"iso_image\":"), HasSubstr("\"archives\":1,"),
+                    HasSubstr(absl::StrCat("\"iso_images\":1,\"iso_files\":1,"
+                                           "\"iso_files_size\":",
+                                           zip.size(), ","))));
 }
 
 // What is in an archive is said beside what the archive is.

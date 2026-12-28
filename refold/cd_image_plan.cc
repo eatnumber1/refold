@@ -56,7 +56,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
     auto stream = static_cast<CdStream>(i);
     Content content = {.name = "",
                        .bytes = std::move(split->streams[i]),
-                       .sound_channels = stream == CdStream::kAudio ? 2U : 0U};
+                       .sound_channels = stream == CdStream::kAudio ? 2U : 0U,
+                       .has_gaps = split->data_has_gaps};
     ASSIGN_OR_RETURN(
         inputs.emplace_back(),
         PlanContents(plan, std::span(&content, 1),

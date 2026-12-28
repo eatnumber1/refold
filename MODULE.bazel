@@ -247,12 +247,16 @@ debian_packages = use_repo_rule(
     "debian_packages",
 )
 
-# GNU tar and gzip, which make archives for tests (third_party/debian/README.md).
+# GNU tar, gzip and genisoimage, which make archives and images for tests
+# (third_party/debian/README.md).
 debian_packages(
     name = "debian",
     build_file = "//third_party/debian:BUILD.debian",
     packages = {
         "main/a/acl/libacl1_2.3.2-2+b1_amd64.deb": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
+        "main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb": "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310",
+        "main/c/cdrkit/genisoimage_1.1.11-4_amd64.deb": "e6dc605d0ef3fc375d6cc96c16af32b48a1053e2f08db769d3483d3c7fdb6884",
+        "main/f/file/libmagic1t64_5.46-5_amd64.deb": "53f653873216b135570b42c423ea93825c008ac464780b4578e80ee424237a4e",
         "main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
         "main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
         "main/g/glibc/libc6_2.41-12+deb13u4_amd64.deb": "967aa62605721081c3eb2a17650611a792aa802d76a6511d1840242623d204c9",
@@ -260,6 +264,8 @@ debian_packages(
         "main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
         "main/p/pcre2/libpcre2-8-0_10.46-1~deb13u2_amd64.deb": "1252b96a5bc44bb5db982bef8eb18e54f5047cede2aff641bce4f8e1edb91c3e",
         "main/t/tar/tar_1.35+dfsg-3.1_amd64.deb": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
+        "main/x/xz-utils/liblzma5_5.8.1-1+deb13u1_amd64.deb": "1cfcc6e0dc36f438a79b6e2189facdb9d150b08f57d190a60e01c98075c7f896",
+        "main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb": "015be740d6236ad114582dea500c1d907f29e16d6db00566ca32fb68d71ac90d",
     },
     snapshot = "20261006T082722Z",
 )

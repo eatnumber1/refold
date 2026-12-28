@@ -288,6 +288,7 @@ cc_library(
         ":cd_image_plan",
         ":contents",
         ":gamecube_plan",
+        ":iso_plan",
         ":object_plan",
         ":rar_plan",
         ":raw_photo_plan",
@@ -2678,6 +2679,79 @@ cc_library(
 )
 
 cc_library(
+    name = "iso_image",
+    srcs = ["iso_image.cc"],
+    hdrs = ["iso_image.h"],
+    deps = [
+        ":fields",
+        "//refold/core:bytes",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "iso_image_test",
+    size = "small",
+    srcs = ["iso_image_test.cc"],
+    deps = [
+        ":iso_image",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:real_iso",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "recompress_iso_test",
+    size = "medium",
+    srcs = ["recompress_iso_test.cc"],
+    deps = [
+        ":cd_sector",
+        ":functions",
+        ":recompress",
+        ":store",
+        ":upgrade",
+        "//refold/core:bytes",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_cd_image",
+        "//refold/testonly:fake_sound",
+        "//refold/testonly:real_iso",
+        "//refold/testonly:real_zip",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "iso_plan",
+    srcs = ["iso_plan.cc"],
+    hdrs = ["iso_plan.h"],
+    deps = [
+        ":contents",
+        ":iso_image",
+        ":object_plan",
+        ":scratch",
+        "//refold/core:bytes",
+        "//refold/core:join",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "wave_plan",
     srcs = ["wave_plan.cc"],
     hdrs = ["wave_plan.h"],
@@ -3469,6 +3543,7 @@ cc_test(
         "//refold/testonly/rar:old_names",
     ],
     deps = [
+        "//refold/testonly:real_iso",
         "//refold/testonly:real_zip",
         ":functions",
         ":planner",

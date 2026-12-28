@@ -473,13 +473,11 @@ it finds mistakes and proves nothing.
 **The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
 constant big-oh isn't reasonable. I want to be able to use this as a
 filesystem and access my files still. Slow is fine. Unusably slow is
-not."). The working figures are ours and not russ's: a cold read of one
-byte in a new place takes 5 s at most on one processor, and sound and
-video play from the store on an ordinary computer, on several processors
-if they need it. `read_work_test` holds each format to a limit on the
-counted steps, and forms on forms too. The limits are what the formats
-take now and some tenths more. A format over the 5 s is reported to the
-owner, not dropped.
+not."). [How fast refold has to be](/docs/performance.md) has the
+limits, with their reasons and what breaks them today. A form that
+breaks one is not to be used. That is not enforced yet: `read_work_test`
+holds each format to a limit on the counted steps, and forms on forms
+too. The limits are what the formats take now and some tenths more.
 
 Such a read of the largest chunks took so long (2026-12-28, one processor,
 made-up data; a slower machine of BuildBuddy took up to 6.7 s for
@@ -512,8 +510,8 @@ A 7z of PPMD at its strongest setting that hardly shrinks takes 12 s
 (section 6.3), as shorter reads would need checkpoints larger than it. A
 whole photo of 12 megapixels takes 8 to 15 s to open, as its chunks are
 made one after another; russ chose so (2026-12-28).
-An archive over sound or video can be
-over the 5 s: one chunk of the zip lies on some chunks of what it holds,
+An archive over sound or video can
+take more than 5 s: one chunk of the zip lies on some chunks of what it holds,
 and one of the RAR needs up to 8 MB of it. Archives in archives multiply
 this once more for each layer, up to 8 deep, and are not measured. All
 this stays so until the chunks that one read needs are made on several

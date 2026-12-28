@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "absl/container/flat_hash_map.h"
@@ -21,10 +23,10 @@ namespace refold {
 // ObjectPlan do.
 class PackedObjects {
  public:
-  // The .xz file that a store makes the object from, or nullptr. An error if
-  // not all of it can be read.
+  // The one input that a store makes the object from by the function of this
+  // name, or nullptr. An error if not all of it can be read.
   using FindStored = std::function<absl::StatusOr<std::shared_ptr<const Bytes>>(
-      const ObjectId &id)>;
+      std::string_view function, const ObjectId &id)>;
 
   // Makes a copy that keeps nothing of an earlier file, and no file open.
   using Copy = std::function<absl::StatusOr<std::shared_ptr<const Bytes>>(
@@ -34,20 +36,24 @@ class PackedObjects {
   // still known, and nothing older: it takes room on the disk.
   void BeginFile(FindStored find_stored, Copy copy);
 
-  // What the object was packed to, or nullptr. It is a copy, if
-  // it is of the file before or of the store. An error is taken for nothing
-  // found: the object can be packed again.
-  std::shared_ptr<const Bytes> Find(const ObjectId &id);
+  // What the object was packed to for the function of this name, or nullptr. It
+  // is a copy, if it is of the file before or of the store. An error is taken
+  // for nothing found: the object can be packed again.
+  std::shared_ptr<const Bytes> Find(std::string_view function,
+                                    const ObjectId &id);
 
   // Takes what an object of `size` bytes was just packed to.
-  void Note(const ObjectId &id, uint64_t size,
+  void Note(std::string_view function, const ObjectId &id, uint64_t size,
             std::shared_ptr<const Bytes> packed);
 
-  // How many bytes were packed for this file, and not found.
+  // How many bytes were packed for this file, and not found. Those that were
+  // packed for two functions count twice.
   uint64_t packed_bytes() const { return packed_bytes_; }
 
  private:
-  using Objects = absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>>;
+  // By the name of the function and the object.
+  using Objects = absl::flat_hash_map<std::pair<std::string, ObjectId>,
+                                      std::shared_ptr<const Bytes>>;
 
   FindStored find_stored_;
   Copy copy_;

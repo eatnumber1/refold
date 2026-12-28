@@ -864,6 +864,60 @@ absl::StatusOr<std::vector<Use>> UsesOfDeepSound() {
   return std::vector<Use>{{.parameters = "", .inputs = {record}}};
 }
 
+// What refold wrote on 2026-12-28, in five chunks: lines of text; calls of x86,
+// with the smallest table; calls of PowerPC; records of 40 bytes, without every
+// third context; and 60 random bytes, twice.
+absl::StatusOr<std::vector<Use>> UsesOfGeneralDeepPack() {
+  std::string packed;
+  if (!absl::HexStringToBytes(
+          "ad1100000000000009010000000000000010ffffffffffffffffffffff0000000000"
+          "b3848c40574cd5a20fa2e05129bd4237a8f2ad4139a8cd45f4a686e8090d6c0829e3"
+          "f0f4c5f8bf86020be7f674855565ae9aedd34f15d69874d082cff711ef666e4c1c2b"
+          "07c0aa3c095c89d466b0196a086f746ee4c600c9015ddf49130514020611d98d18e9"
+          "a3ff7417eccd420f620f598a709fda6318016ebf97be5473e0e59412582b48d10316"
+          "58f9717c59837a975300cbeb4eacfde0c6d63dae3366f56fee53c6f13ac7e1ee56c4"
+          "a481ea15a749af9564d4ada35b08a375fff59735fd479f3b275865aca4cd405e758c"
+          "de974bdec72491c852e13996e1dd21d12b3260df7567ce11888a43f3b70cfee409da"
+          "93fac415909f982ce536fca811437ea3af862225d8f60d9efdb8e2581b0000000000"
+          "008200000000000000010affffffffffffffffffffff00000000001725325eef7ba4"
+          "14e8dbc3fd7791e38d232991e05807edd5b6e5edd999a03407bb7e9941b883993844"
+          "a14b3dbbb1dbbced056dd902520f441192c597af1e9acf41bd87d428ed246fb6b6b9"
+          "6af29a835558c7bdb7643ca01c1479c393ae82836639fee9e8927d94fc1de7ebc575"
+          "8258d88ba804aa909be99c050105940447537d1a93800c0000000000002500000000"
+          "000000020effffffffffffffffffffff0000000000b7ffff8534da3e267c6f227d39"
+          "11e135ff61644472b7f4b953bf49022638cf900e7cb69d9a7017000000000000d302"
+          "00000000000000126ddbb66ddbb66ddbb66ddb0000000000ffec2d553cd7dd21d246"
+          "b12d5a468df25b051ff9f8053a979d41409cfe241685608075162f31b4d05ed2c100"
+          "6037e15b6ac714cb94434aab98d2d712fe5b19d231df9768b63b699e941e00982153"
+          "8a44bc9d8e4a12efca99c133cc0d28ec4a5b1a6038e6411f765c5cb1f720095da74a"
+          "52663f196ec6e30282778e49f6e5a356da90371e5f8401339540cfe9d316c6d8b607"
+          "44a46bea6fe799bede8201dd061ba769187c35de061398ea812cab936ac6e5f2aa2d"
+          "73aba2618e869b82a3b31356544ef94abe26a267715525670d9bdd98138188648961"
+          "5abc88477f9f2753280b8a21dd4101ce8d548df6b1234eb6c15146f890da9004c5bf"
+          "9748e1c60b0bd9ab9d2eea2489d3f3876b9f45513da0f968ac4dc673d91396250cca"
+          "33cf1cb8fdbd1d75588330bf1c19e6d403f11861f5e73bc088d72b7d0a8113d017cd"
+          "2ff8dad13fdb89ff7a94a6117bfd84fcb4c9c9cbd7641d2469ef00ab25be6bfb1156"
+          "fad34fe6995b0ff777e398f0c08193252b5fe017d2a4b488ec4fa3e7639936c925bc"
+          "e20efff70417f4b599186887b0037f50a73520bf451d5aefe328f869b2e6dd3ed11e"
+          "186d26122ea985d65fc1b28fa9ba167cf53f442e987e9db42dbba7db173081a1e8cf"
+          "a80e629471ef34e106c08bfef7a1b40cd5c29f3261d6420995b3c916a48a47bc991b"
+          "62a91dfb3e57418780087ef4c7235aac849b9481efe3dbfb6b310f94ccea876fedfe"
+          "3a92b2ddaa209380903129e98be68a3829682b96ea293a02e7219887d94a4308b9f3"
+          "ef372a06d891fcc019b0b2bf14a456a236f527e8f184abc4d793243f00ca3a2a7f0e"
+          "44b54b76dac243935f70586f44b4a92c3451882be11d5e1399ea6856613f34bd38bd"
+          "371493a2937a115c6128209b248116907b63b99c04fc1638455ee12cd105aff17d86"
+          "c91fae24269284983c644491aa87ea07e17bef3eb078543e2eeabc3ed3f3140ebcc5"
+          "7ed789223e19827c6908d664960bcf6da3fec9c371d00cb218b7474a9b5ab1d82078"
+          "000000000000005800000000000000000affffffffffffffffffffff0000000000da"
+          "1148f6fed1837bbdd16724bc856d88bb1c7c6ce1984fa8722f5236001b4f23cd327e"
+          "d75cd1cbb74a5877dd89aceb77ad86bfcc9e04b50d33b4216a9795ab140644fc6e72"
+          "6a1bb90215bcbadfe9e170f4c3f70873ea3733",
+          &packed)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {packed}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -880,6 +934,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
+  ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 1"], UsesOfH264DeepPack());
   ASSIGN_OR_RETURN(uses["lens-picture 1"], UsesOfLensPicture());
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
@@ -932,6 +987,9 @@ constexpr Pin kPins[] = {
     {"gcz 1",
      "03509e996acca267f31560e36cc78487d0947bcd11d70e6769a8a513e7ac8728",
      "1511f3cdb7082b2a7d8e22c90cdc710498a7729c274e432b1d4e8c361b310c00"},
+    {"general-deep-pack 1",
+     "e98495daa50ac19a342da02da0d67e0285861404a59b3f489b47cf82fe8e3c57",
+     "6a95f9fa8eb6b6615fca9af0d4f696820eb3600e8b13edf903f449bf422f78a3"},
     {"h264-deep-pack 1",
      "43bea3f5fa45fdbdbc1cf26deca3ddfb4a044d29ca54b0e613d00b02e9c7d083",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
@@ -985,14 +1043,15 @@ constexpr Pin kPins[] = {
 TEST(FunctionOutputsTest, NeverChange) {
   ASSERT_OK_AND_ASSIGN(auto uses, AllUses());
   const std::set<std::string_view> kInThisProcess = {"gather", "join", "slice"};
+  const std::set<std::string_view> kDeep = {"general-deep-pack",
+                                            "h264-deep-pack", "sound-deep"};
   std::set<std::string> found;
   for (const auto &function : AllFunctions(testing::TempDir())) {
     std::string name = absl::StrCat(function->name(), " ", function->version());
     SCOPED_TRACE(name);
     found.insert(name);
     // The store has to know those that are slow to read.
-    EXPECT_EQ(function->is_deep(), function->name() == "h264-deep-pack" ||
-                                       function->name() == "sound-deep");
+    EXPECT_EQ(function->is_deep(), kDeep.contains(function->name()));
     Blake3 inputs;
     Blake3 outputs;
     for (const Use &use : uses[name]) {

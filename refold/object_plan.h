@@ -15,6 +15,7 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
@@ -39,7 +40,9 @@ class ObjectPlan {
   absl::StatusOr<ObjectId> Make(Making making,
                                 std::shared_ptr<const Bytes> original);
   // Plans an object of its own, packed if that makes it smaller. For `groups`
-  // see WriteXzBlocks; what was packed before keeps the groups that it had.
+  // see WriteXzBlocks; what was packed before keeps the groups that it had. If
+  // the scratch is for the deep archive, it is also packed by WriteGeneralPack,
+  // and the smaller one is taken.
   absl::StatusOr<ObjectId> Pack(std::shared_ptr<const Bytes> bytes,
                                 std::span<const uint64_t> groups);
   // Takes over all of another plan.
@@ -95,6 +98,11 @@ class ObjectPlan {
   absl::Status Commit(Store &store) const;
 
  private:
+  // What `write` packs the object to for this function, unless it is known.
+  absl::StatusOr<std::shared_ptr<const Bytes>> PackFor(
+      const Function &function, const ObjectId &id, const Bytes &bytes,
+      absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
+
   struct Made {
     Making making;
     std::shared_ptr<const Bytes> original;

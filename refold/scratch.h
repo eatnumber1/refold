@@ -13,7 +13,9 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/pieces.h"
+#include "refold/general_pack.h"
 #include "refold/packed_objects.h"
 #include "refold/xz_blocks.h"
 
@@ -33,9 +35,10 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   // The file is in `directory`. `most_unpacked` is for TakeUnpacked. Without
   // `packed`, everything is packed anew. It has bytes that keep the scratch, so
   // the scratch does not keep it: it has to be there while anything is planned.
+  // `mode` says which forms ObjectPlan::Pack may take.
   static absl::StatusOr<std::shared_ptr<Scratch>> Make(
       std::string directory, uint64_t most_unpacked,
-      PackedObjects *packed = nullptr);
+      PackedObjects *packed = nullptr, Mode mode = Mode::kNormal);
 
   // What `write` makes in the empty file that it gets. The bytes stay as long
   // as something has them, or this.
@@ -50,21 +53,29 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   // One for all plans, as each keeps up to 256 MiB of what it unpacked.
   const std::shared_ptr<const Function> &unxz() const { return unxz_; }
 
+  // The same for the deep archive.
+  const std::shared_ptr<const Function> &general() const { return general_; }
+
+  Mode mode() const { return mode_; }
+
   // What was packed before, or nullptr.
   PackedObjects *packed() const { return packed_; }
 
  private:
   Scratch(std::string directory, uint64_t most_unpacked, PackedObjects *packed,
-          bedrock::FileDescriptor file)
+          Mode mode, bedrock::FileDescriptor file)
       : directory_(std::move(directory)),
         unpacked_left_(most_unpacked),
         packed_(packed),
+        mode_(mode),
         file_(std::move(file)) {}
 
   const std::string directory_;
   uint64_t unpacked_left_;
   PackedObjects *packed_;
+  const Mode mode_;
   std::shared_ptr<const Function> unxz_ = UnxzFunction();
+  std::shared_ptr<const Function> general_ = GeneralDeepPackFunction();
   bedrock::FileDescriptor file_;
   uint64_t size_ = 0;
 };

@@ -417,6 +417,18 @@ TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {
   EXPECT_THAT(deep.output, HasSubstr("only be tried with a dry run"));
 }
 
+TEST_F(RefoldTest, TriesAnyFileForTheDeepArchive) {
+  const std::string path = File(std::string(5'000, 'a'));
+  // A dry run needs a store too.
+  ASSERT_THAT(Refold({"put", path}), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      Result deep, Refold({"--dry_run", "--mode=deep", "recompress", path}));
+  EXPECT_EQ(deep.status, 0);
+  EXPECT_THAT(deep.output, HasSubstr("\"other\":"));
+  EXPECT_THAT(deep.output, HasSubstr("\"size\":5000,"));
+  EXPECT_THAT(deep.output, Not(HasSubstr("\"video")));
+}
+
 TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {
   const std::string kImage = "refold/testonly/track.bin";
   const std::string kRar = "refold/testonly/rar/track/track.rar";

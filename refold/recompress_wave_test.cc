@@ -36,6 +36,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
 using ::testing::Eq;
 using ::testing::Gt;
+using ::testing::Le;
 using ::testing::Lt;
 
 constexpr size_t kFrames = 40'000;
@@ -115,6 +116,23 @@ TEST_F(RecompressWaveTest, HalfAFrameAtTheEndIsKept) {
   ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(wave));
   EXPECT_THAT(stored.stored_bytes, Lt(kMostStored));
   ExpectHas(stored.id, wave);
+}
+
+// The deep archive takes files of any kind.
+TEST_F(RecompressWaveTest, OnlyTheDeepArchivePacksWhatItDoesNotKnow) {
+  for (const std::string &file : {WaveOf(2, 24, std::string(6'000, 'a')),
+                                  std::string("a"), std::string()}) {
+    ASSERT_OK_AND_ASSIGN(std::string path, Write("file", file));
+    RecompressOptions options = {.scratch = root_, .dry_run = true};
+    EXPECT_THAT(RecompressContainer(*store_, path, options),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    options.mode = Mode::kDeep;
+    ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                         RecompressContainer(*store_, path, options));
+    EXPECT_TRUE(stored.is_of_no_kind);
+    EXPECT_THAT(stored.stored_bytes, Le(file.size()));
+    if (file.size() > 1) EXPECT_THAT(stored.stored_bytes, Lt(300U));
+  }
 }
 
 TEST_F(RecompressWaveTest, OtherSamplesAreNotTakenForSound) {

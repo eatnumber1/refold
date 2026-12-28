@@ -373,12 +373,15 @@ damaged so that its headers cannot be read, all are stored as they are. With `--
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
 With `--mode=deep` too it says that for the deep archive, whose forms take the least room
-and are very slow to make and to read: of a video some 10 kB a second. So far that is
-only for a dry run, and only videos have such a form.
+and are very slow to make and to read: some 10 kB a second. So far that is only for a
+dry run. Videos and sound have such a form, and all else that is packed is packed by
+`refold/general_pack.h` too, if that is smaller. A file of any other kind is then packed
+as a whole, and named `other`.
 Of those, `shared_size` counts what the archives and GameCube discs named before it
 on the same command line are made from too. `packed_size` is how many bytes had to be
 packed, which takes most of the time: what the store has packed already is taken from
-it, and in a dry run what the file just before was packed to. So name the forms of one
+it, and in a dry run what the file just before was packed to. What the deep archive packs in
+two ways counts twice. So name the forms of one
 disc one after the other. A GameCube disc that no plan can be made
 for, such as a GCZ that is cut short, counts in `unplanned_discs` and is stored as it
 is.

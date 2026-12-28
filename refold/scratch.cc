@@ -19,6 +19,7 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/file_bytes.h"
 
 namespace refold {
@@ -51,11 +52,12 @@ class ScratchBytes : public Bytes {
 
 absl::StatusOr<std::shared_ptr<Scratch>> Scratch::Make(std::string directory,
                                                        uint64_t most_unpacked,
-                                                       PackedObjects *packed) {
+                                                       PackedObjects *packed,
+                                                       Mode mode) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file, OpenNameless(directory));
   // The constructor is private.
   return std::shared_ptr<Scratch>(new Scratch(
-      std::move(directory), most_unpacked, packed, std::move(file)));
+      std::move(directory), most_unpacked, packed, mode, std::move(file)));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Scratch::MakeFile(

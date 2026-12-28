@@ -62,7 +62,8 @@ enum Kind : uint32_t {
   kAboveTwo = kAboveOne + 6,
   kAboveMore = kAboveTwo + 6,
   kSign = kAboveMore + 6,
-  kEndOfKinds = kSign + 6,
+  kOnlyFirst = kSign + 6,
+  kEndOfKinds,
 };
 static_assert(kEndOfKinds <= H264DeepModel<ExactFloat>::kKinds);
 
@@ -77,6 +78,7 @@ void H264DeepModel<Float>::Begin(const H264ParameterSets::Slice &slice) {
   history_.Begin(slice);
   foresight_.Begin(slice);
   slice_type_ = static_cast<uint32_t>(slice.header.type);
+  has_cabac_ = slice.parameters.has_cabac;
   slice_quantizer_ = slice.header.quantizer;
 }
 
@@ -255,6 +257,14 @@ uint8_t H264DeepModel<Float>::Type(const H264Place &place, uint32_t near,
     return bit;
   }));
   return decoder_.Type(place, near, value);
+}
+
+template <class Float>
+bool H264DeepModel<Float>::OnlyFirst(const H264Place &, bool value) {
+  return Bit(value, kOnlyFirst, 0,
+             {All(H264History::TypeOf(history_.left()),
+                  H264History::TypeOf(history_.above())),
+              0});
 }
 
 template <class Float>
@@ -611,7 +621,7 @@ bool H264DeepModel<Float>::Coefficients(const H264Place &place, H264Block kind,
       has_any = true;
     }
   }
-  if (!is_8x8) {
+  if (!is_8x8 || !has_cabac_) {
     has_any = HasAny(place, kind, block, has_any);
     if (!has_any) return false;
   }

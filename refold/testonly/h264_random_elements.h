@@ -26,6 +26,7 @@ class H264RandomElements {
   H264RandomElements(const H264ParameterSets::Slice &slice, size_t macroblocks,
                      bool are_wild, std::mt19937 &random)
       : are_wild_(are_wild),
+        has_cabac_(slice.parameters.has_cabac),
         type_(slice.header.type),
         references_(slice.header.references),
         left_(macroblocks),
@@ -48,6 +49,7 @@ class H264RandomElements {
     if (type_ == H264SliceType::kP) return static_cast<uint8_t>(Below(4));
     return static_cast<uint8_t>(Below(3) == 0 ? 22 : Below(23));
   }
+  bool OnlyFirst(const H264Place &, bool) { return Below(2) == 0; }
   uint8_t QuarterType(const H264Place &, uint8_t) {
     auto type =
         static_cast<uint8_t>(Below(type_ == H264SliceType::kP ? 4 : 13));
@@ -86,8 +88,9 @@ class H264RandomElements {
   bool Coefficients(const H264Place &, H264Block kind, uint32_t, uint32_t,
                     std::span<int32_t> values) {
     std::ranges::fill(values, 0);
-    // An 8x8 block without any has no way to say so.
-    if (kind != H264Block::kLuma8x8 && Below(3) == 0) return false;
+    // CABAC has no way to say that an 8x8 block has none.
+    bool may_be_empty = kind != H264Block::kLuma8x8 || !has_cabac_;
+    if (may_be_empty && Below(3) == 0) return false;
     uint32_t one_in = 1 + Below(8);
     for (int32_t &value : values) {
       if (Below(one_in) != 0) continue;
@@ -120,6 +123,7 @@ class H264RandomElements {
   }
 
   bool are_wild_;
+  bool has_cabac_;
   H264SliceType type_;
   std::array<uint32_t, 2> references_;
   size_t left_;

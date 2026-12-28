@@ -168,7 +168,7 @@ TEST_P(H264PackTest, TheFileComesBack) {
 INSTANTIATE_TEST_SUITE_P(Streams, H264PackTest,
                          ::testing::Values("high", "intra", "main", "slices",
                                            "temporal", "ten_bits", "chroma_422",
-                                           "mono"),
+                                           "mono", "cavlc"),
                          [](const auto &test) { return test.param; });
 
 // A level that takes more work, and the one before it.
@@ -207,7 +207,7 @@ INSTANTIATE_TEST_SUITE_P(
                                  .level = H264Level::kDeep,
                                  .before = H264Level::kSmall}),
         ::testing::Values("high", "intra", "main", "slices", "temporal",
-                          "ten_bits", "chroma_422", "mono")),
+                          "ten_bits", "chroma_422", "mono", "cavlc")),
     [](const auto &test) {
       return absl::StrCat(std::get<0>(test.param).name, "_",
                           std::get<1>(test.param));
@@ -242,28 +242,27 @@ TEST(H264DeepPackRecordTest, DoesWithoutExactFloats) {
 
 // What the walk does not know stays as it is.
 TEST(H264PackTest, OtherSlicesAreInTheRest) {
-  for (std::string_view name : {"cavlc", "field_pairs"}) {
-    ASSERT_OK_AND_ASSIGN(Packed all, PackStream(name, {}, 4));
-    EXPECT_THAT(all.written.slices, Eq(0U));
-    EXPECT_TRUE(all.rest == all.file);
-    EXPECT_THAT(all.record.size(), Lt(1000U));
-    ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
-    EXPECT_TRUE(rebuilt == all.file);
-  }
+  ASSERT_OK_AND_ASSIGN(Packed all, PackStream("field_pairs", {}, 4));
+  EXPECT_THAT(all.written.slices, Eq(0U));
+  EXPECT_TRUE(all.rest == all.file);
+  EXPECT_THAT(all.record.size(), Lt(1000U));
+  ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
+  EXPECT_TRUE(rebuilt == all.file);
 }
 
 // A chunk that begins anywhere needs the sets that were in effect there.
 TEST(H264PackTest, StreamsWithOtherSetsFollowOneAnother) {
   TestPacker packer({.usual_chunk = 5'000}, 4);
   std::vector<std::vector<uint8_t>> streams;
-  for (std::string_view name : {"high", "main", "ten_bits", "high", "mono"}) {
+  for (std::string_view name :
+       {"high", "main", "cavlc", "ten_bits", "high", "mono"}) {
     ASSERT_OK_AND_ASSIGN(streams.emplace_back(), ReadTestVideo(name));
   }
   for (const std::vector<uint8_t> &stream : streams) {
     for (std::span<const uint8_t> unit : UnitsOf(stream)) packer.Unit(unit);
   }
   ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
-  EXPECT_THAT(all.written.slices, Eq(150U));
+  EXPECT_THAT(all.written.slices, Eq(180U));
   ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
   EXPECT_TRUE(rebuilt == all.file);
 }
@@ -588,7 +587,9 @@ TEST(H264PackTest, ARefusedSliceLeavesNoTrace) {
     SCOPED_TRACE(round);
     H264Level level = round % 4 == 3 ? H264Level::kSmall : H264Level::kFast;
     ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream,
-                         ReadTestVideo(round % 2 == 0 ? "slices" : "main"));
+                         ReadTestVideo(round % 2 == 0   ? "slices"
+                                       : round % 3 == 0 ? "cavlc"
+                                                        : "main"));
     TestPacker packer({.level = level}, 4);
     TestPacker knows({.level = level}, 4);
     for (std::span<const uint8_t> unit : UnitsOf(stream)) {
@@ -649,6 +650,39 @@ TEST(H264PackTest, ARefusedSliceAfterManyLeavesNoTrace) {
     EXPECT_THAT(all.written.slices, Eq(count + 1));
     EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
   }
+}
+
+// A full chunk ends before a unit that then turns out to be no slice. The file
+// comes back as well if that is at the end of the chunk, but the same file is
+// to have the same record on every machine.
+TEST(H264PackTest, ARefusedSliceBeginsAChunk) {
+  std::mt19937 random(1);
+  H264ParameterSets::Slice slice;
+  slice.parameters.has_cabac = true;
+  std::vector<uint8_t> unit =
+      SmallSlice(slice, SliceHeader(slice, {}).Aligned(), random);
+  std::vector<uint8_t> other = unit;
+  other.push_back(1);
+  std::array<Packed, 2> packed;
+  for (bool looks_like_one : {false, true}) {
+    TestPacker packer({.usual_chunk = unit.size()}, 4);
+    packer.Show(Unit(0x67, SequencePayload(slice.sequence)));
+    packer.Show(Unit(0x68, ParametersPayload(slice.parameters)));
+    EXPECT_TRUE(packer.Unit(unit));
+    if (looks_like_one) {
+      EXPECT_FALSE(packer.Unit(other));
+    } else {
+      packer.Rest(WithLength(other));
+    }
+    EXPECT_TRUE(packer.Unit(unit));
+    Packed &all = packed[looks_like_one ? 1 : 0];
+    ASSERT_OK_AND_ASSIGN(all, packer.Finish());
+    ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
+    EXPECT_TRUE(rebuilt == all.file);
+  }
+  EXPECT_TRUE(packed[0].file == packed[1].file);
+  // It is in the first chunk only if nothing shows that it may be a slice.
+  EXPECT_FALSE(packed[0].record == packed[1].record);
 }
 
 // Who reads a record needs the whole header at once, so a longer one stays in
@@ -812,21 +846,31 @@ TEST(H264PackTest, AHeaderMayHaveEscapes) {
 // function_outputs_test does not have. If one changes, its function needs
 // another version.
 TEST(H264PackTest, TheRecordsNeverChange) {
-  constexpr auto kHashes = std::to_array<std::pair<H264Level,
-                                                   std::string_view>>(
-      {{H264Level::kFast,
+  struct Known {
+    std::string_view stream;
+    H264Level level;
+    std::string_view hash;
+  };
+  constexpr auto kKnown = std::to_array<Known>(
+      {{"high", H264Level::kFast,
         "e8786c89a1f3b3bdb6631b34fffddb348b0f6550be6946a81fe66a1180c1489c"},
-       {H264Level::kSmall,
+       {"high", H264Level::kSmall,
         "72e6c9334f8fff6d92b8ff3cffa25ab4cddfb6c8d850d2eb7ed21e27e816fa48"},
-       {H264Level::kDeep,
-        "5a739f9d2ec070f86536350331ef86cb270858aa776d992d12e1c36827594b2a"}});
-  for (const auto &[level, expected] : kHashes) {
+       {"high", H264Level::kDeep,
+        "5a739f9d2ec070f86536350331ef86cb270858aa776d992d12e1c36827594b2a"},
+       {"cavlc", H264Level::kFast,
+        "20d0e1a77c30dac18696b21a01ecf9dac41371fc40c1e811cbfb2fd7148a1c60"},
+       {"cavlc", H264Level::kSmall,
+        "d453e2620422c07fce3568fecbadbd7143ec25dfd6841fb3773d158c444e715a"},
+       {"cavlc", H264Level::kDeep,
+        "7f908289a026a21e815fd200db4f451bac7b6e6e28af66d9fd71cf59ac07c0a1"}});
+  for (const Known &known : kKnown) {
     ASSERT_OK_AND_ASSIGN(
-        Packed all,
-        PackStream("high", {.usual_chunk = 20'000, .level = level}));
+        Packed all, PackStream(known.stream, {.usual_chunk = 20'000,
+                                              .level = known.level}));
     Blake3 hash;
     hash.Update(bedrock::BlobOf(all.record));
-    EXPECT_THAT(hash.Hex(), Eq(expected));
+    EXPECT_THAT(hash.Hex(), Eq(known.hash));
   }
 }
 

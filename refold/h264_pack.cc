@@ -33,6 +33,7 @@
 #include "refold/h264_model.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
+#include "refold/h264_slice_data.h"
 #include "refold/h264_syntax.h"
 #include "refold/mixing_coder.h"
 #include "refold/shared_blocks.h"
@@ -49,10 +50,6 @@ constexpr size_t kMostHeader = H264PackWriter::kMostHeader;
 // The most that the chunks keep in memory after they were made.
 constexpr uint64_t kMostKept = uint64_t{32} << 20;
 
-size_t HeaderSize(const H264SliceHeader &header) {
-  return (header.data_bit + 7) / 8;
-}
-
 // The slice that a unit is, of which `header` are the first bytes of the
 // payload, up to its data at least. nullopt if it cannot be stored.
 std::optional<H264ParameterSets::Slice> ReadSlice(
@@ -65,7 +62,7 @@ std::optional<H264ParameterSets::Slice> ReadSlice(
       (is_deep && !H264DeepModel<ExactFloat>::Knows(*slice))) {
     return std::nullopt;
   }
-  if (HeaderSize(slice->header) > header.size()) return std::nullopt;
+  if (H264HeaderSize(slice->header) > header.size()) return std::nullopt;
   return slice;
 }
 
@@ -76,12 +73,12 @@ class H264ChunkCoder : public SliceItems {
  public:
   ~H264ChunkCoder() override;
 
-  // The slice's elements, from one that writes or to one that reads. False if
-  // they are no slice.
-  virtual bool Write(const H264ParameterSets::Slice &slice,
-                     H264Syntax<H264BitsIn> &in) = 0;
+  // The elements of a slice, from its payload, or to one that has the header.
+  // Read gives false if they are no slice.
+  virtual H264SliceRead Write(const H264ParameterSets::Slice &slice,
+                              std::span<const uint8_t> payload) = 0;
   virtual bool Read(const H264ParameterSets::Slice &slice,
-                    H264Syntax<H264BitsOut> &out) = 0;
+                    std::vector<uint8_t> &payload) = 0;
   // How many were written or read. 0 for the deep archive, which has no limit
   // of them.
   virtual uint64_t macroblocks() const = 0;
@@ -108,16 +105,16 @@ class FastChunkCoder : public H264ChunkCoder {
       return coder_.Finish();
     }
   }
-  bool Write(const H264ParameterSets::Slice &slice,
-             H264Syntax<H264BitsIn> &in) override {
+  H264SliceRead Write(const H264ParameterSets::Slice &slice,
+                      std::span<const uint8_t> payload) override {
     model_.Begin(slice);
-    return H264Walk(slice, in, model_).Run();
+    return ReadH264Slice(slice, payload, model_);
   }
   uint64_t macroblocks() const override { return model_.macroblocks(); }
   bool Read(const H264ParameterSets::Slice &slice,
-            H264Syntax<H264BitsOut> &out) override {
+            std::vector<uint8_t> &payload) override {
     model_.Begin(slice);
-    return H264Walk(slice, model_, out).Run();
+    return WriteH264Slice(slice, model_, payload);
   }
 
  private:
@@ -153,10 +150,10 @@ class ModelChunkCoder : public H264ChunkCoder {
     if (front_.has_value()) record.insert(record.begin(), *front_);
     return record;
   }
-  bool Write(const H264ParameterSets::Slice &slice,
-             H264Syntax<H264BitsIn> &in) override {
+  H264SliceRead Write(const H264ParameterSets::Slice &slice,
+                      std::span<const uint8_t> payload) override {
     model_.Begin(slice);
-    return H264Walk(slice, in, model_).Run();
+    return ReadH264Slice(slice, payload, model_);
   }
   uint64_t macroblocks() const override {
     if constexpr (requires { model_.macroblocks(); }) {
@@ -165,9 +162,9 @@ class ModelChunkCoder : public H264ChunkCoder {
     return 0;
   }
   bool Read(const H264ParameterSets::Slice &slice,
-            H264Syntax<H264BitsOut> &out) override {
+            std::vector<uint8_t> &payload) override {
     model_.Begin(slice);
-    return H264Walk(slice, model_, out).Run();
+    return WriteH264Slice(slice, model_, payload);
   }
 
  private:
@@ -270,12 +267,10 @@ class H264Rebuilder : public ChunkRebuilder {
     std::vector<uint8_t> payload(header.begin() + 1, header.end());
     std::optional<H264ParameterSets::Slice> slice =
         ReadSlice(sets, header[0], payload, level_ == H264Level::kDeep);
-    if (!slice.has_value() || HeaderSize(slice->header) != payload.size()) {
+    if (!slice.has_value() || H264HeaderSize(slice->header) != payload.size()) {
       return DamagedSlices();
     }
-    H264BitsOut bits(payload);
-    H264Syntax out(bits, slice->header);
-    if (!coder.Read(*slice, out)) return DamagedSlices();
+    if (!coder.Read(*slice, payload)) return DamagedSlices();
     uint32_t zeros = coder.Zeros(0);
     if (zeros > kMostSliceZeros) return DamagedSlices();
     payload.resize(payload.size() + zeros);
@@ -465,9 +460,11 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
                 options_.level == H264Level::kDeep);
   if (!slice.has_value()) return false;
   // What reads a chunk has no more than the header.
-  size_t size = HeaderSize(slice->header);
+  size_t size = H264HeaderSize(slice->header);
   if (size >= kMostHeader) return false;
 
+  // Whether the unit is a slice is not known yet. So one that is none may also
+  // end a full chunk, and is then at the beginning of the next.
   uint64_t most_macroblocks = options_.most_macroblocks.value_or(
       H264PackOptions::MostMacroblocks(options_.level));
   if (chunks_.size() >= 4 * options_.usual_chunk ||
@@ -530,19 +527,16 @@ bool H264PackWriter::Write(const Kept &kept, uint8_t type,
   chunk.SequenceNumber(kept.sequence.value_or(0));
   chunk.PictureNumber(kept.picture.value_or(0));
   chunk.LengthBytes(kept.length_bytes);
-  size_t size = HeaderSize(kept.slice.header);
+  size_t size = H264HeaderSize(kept.slice.header);
   if (size > payload.size()) return false;
   std::vector<uint8_t> header = {type};
   header.insert(header.end(), payload.begin(),
                 payload.begin() + static_cast<ptrdiff_t>(size));
+  ClearH264Data(kept.slice, header);
   chunk.Header(header, kMostHeader);
-  std::span<const uint8_t> data = payload.subspan(size);
-  H264BitsIn bits(data);
-  H264Syntax in(bits, kept.slice.header);
-  if (!chunk.Write(kept.slice, in) || !bits.is_exact() || !bits.ok()) {
-    return false;
-  }
-  std::span<const uint8_t> after = data.subspan((bits.position() + 7) / 8);
+  H264SliceRead read = chunk.Write(kept.slice, payload);
+  if (!read.is_slice) return false;
+  std::span<const uint8_t> after = payload.subspan(read.end);
   if (!IsSliceEnd(after)) return false;
   chunk.Zeros(static_cast<uint32_t>(after.size()));
   return true;

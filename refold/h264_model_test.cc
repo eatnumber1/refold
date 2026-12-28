@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <random>
 #include <span>
@@ -20,8 +21,7 @@
 #include "refold/fast_contexts.h"
 #include "refold/h264_fast_model.h"
 #include "refold/h264_headers.h"
-#include "refold/h264_slice.h"
-#include "refold/h264_syntax.h"
+#include "refold/h264_slice_data.h"
 #include "refold/hash.h"
 #include "refold/mixing_coder.h"
 #include "refold/testonly/h264_random_elements.h"
@@ -102,10 +102,9 @@ template <class Model>
 std::vector<uint8_t> Pack(const std::vector<H264TestSlice> &slices) {
   typename Model::template Both<false> packer;
   for (const H264TestSlice &test : slices) {
-    H264BitsIn bits(test.data);
-    H264Syntax in(bits, test.slice.header);
     packer.model().Begin(test.slice);
-    EXPECT_TRUE(H264Walk(test.slice, in, packer.model()).Run());
+    H264SliceRead read = ReadH264Slice(test.slice, test.data, packer.model());
+    EXPECT_TRUE(read.is_slice);
   }
   return packer.Finish();
 }
@@ -117,11 +116,9 @@ bool Unpacks(std::span<const uint8_t> packed,
   typename Model::template Both<true> unpacker(packed);
   bool is_same = true;
   for (const H264TestSlice &test : slices) {
-    std::vector<uint8_t> written;
-    H264BitsOut bits(written);
-    H264Syntax out(bits, test.slice.header);
+    std::vector<uint8_t> written = H264BeginningOf(test);
     unpacker.model().Begin(test.slice);
-    is_same &= H264Walk(test.slice, unpacker.model(), out).Run() &&
+    is_same &= WriteH264Slice(test.slice, unpacker.model(), written) &&
                written == test.data;
   }
   return is_same;
@@ -135,7 +132,8 @@ TYPED_TEST_SUITE(H264ModelTest, Models);
 
 TYPED_TEST(H264ModelTest, GivesEachSliceBackInLess) {
   for (std::string_view name : {"high", "intra", "main", "fine", "slices",
-                                "temporal", "ten_bits", "chroma_422", "mono"}) {
+                                "temporal", "ten_bits", "chroma_422", "mono",
+                                "cavlc"}) {
     SCOPED_TRACE(name);
     ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
     std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
@@ -150,10 +148,11 @@ TYPED_TEST(H264ModelTest, GivesEachSliceBackInLess) {
 
 // Pictures of random elements, some of them the largest that there are, in one
 // or two slices each. Some pictures are of another size or kind than the last.
-std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
+std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures,
+                                      bool has_cabac = true) {
   std::vector<H264TestSlice> slices;
   H264ParameterSets::Slice slice;
-  slice.parameters.has_cabac = true;
+  slice.parameters.has_cabac = has_cabac;
   slice.parameters.has_8x8 = true;
   auto below = [&](uint32_t end) {
     return static_cast<uint32_t>(random() % end);
@@ -182,9 +181,7 @@ std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
       header.first_macroblock = static_cast<uint32_t>(begin);
       H264TestSlice test = {.slice = slice, .data = {}};
       H264RandomElements in(slice, end - begin, /*are_wild=*/true, random);
-      H264BitsOut bits(test.data);
-      H264Syntax out(bits, header);
-      EXPECT_TRUE(H264Walk(slice, in, out).Run());
+      EXPECT_TRUE(WriteH264Slice(slice, in, test.data));
       slices.push_back(std::move(test));
       if (end == macroblocks) break;
     }
@@ -194,23 +191,27 @@ std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
 
 TYPED_TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
   std::mt19937 random(1);
-  for (int round = 0; round < 10; ++round) {
-    std::vector<H264TestSlice> slices = WildSlices(random, 40);
+  for (int round = 0; round < 20; ++round) {
+    std::vector<H264TestSlice> slices =
+        WildSlices(random, 40, /*has_cabac=*/round < 10);
     EXPECT_TRUE(Unpacks<TypeParam>(Pack<TypeParam>(slices), slices));
   }
 }
 
-// H264PackWriter only reads a slice, and takes it if is_exact() says so;
+// H264PackWriter only reads a slice, and takes it if ReadH264Slice() says so;
 // CheckH264Slice writes it too, and compares. Each finds the same to be slices.
-// That CABAC comes back is proven (core/proof/cabac_step_proof.cc). That each
+// That CABAC and each code of CAVLC come back is proven
+// (cabac_step_proof.cc and cavlc_step_proof.cc in core/proof). That each
 // element is read in only one way is not: the walk has loops over all elements,
 // and the solver takes no more than some steps of it.
 TEST(H264FastModelTest, ToReadASliceTellsAsMuchAsToWriteItToo) {
   std::mt19937 random(3);
   size_t taken = 0;
-  size_t inexact = 0;
   size_t refused = 0;
-  for (const H264TestSlice &test : WildSlices(random, 150)) {
+  std::vector<H264TestSlice> slices = WildSlices(random, 150);
+  std::ranges::move(WildSlices(random, 150, /*has_cabac=*/false),
+                    std::back_inserter(slices));
+  for (const H264TestSlice &test : slices) {
     for (int round = 0; round < 40; ++round) {
       std::vector<uint8_t> data = test.data;
       // The first bits, the last ones, any others, or none.
@@ -224,23 +225,17 @@ TEST(H264FastModelTest, ToReadASliceTellsAsMuchAsToWriteItToo) {
       std::optional<size_t> end = CheckH264Slice(test.slice, data);
 
       FastModel::Both<false> packer;
-      H264BitsIn bits(data);
-      H264Syntax in(bits, test.slice.header);
       packer.model().Begin(test.slice);
-      bool is_slice =
-          H264Walk(test.slice, in, packer.model()).Run() && bits.ok();
-      ASSERT_EQ(is_slice && bits.is_exact(), end.has_value())
-          << "round " << round;
-      if (!is_slice) ++refused;
-      if (is_slice && !bits.is_exact()) ++inexact;
+      H264SliceRead read = ReadH264Slice(test.slice, data, packer.model());
+      ASSERT_EQ(read.is_slice, end.has_value()) << "round " << round;
+      if (!read.is_slice) ++refused;
       if (!end.has_value()) continue;
       ++taken;
-      EXPECT_EQ((bits.position() + 7) / 8, *end);
+      EXPECT_EQ(read.end, *end);
     }
   }
-  EXPECT_THAT(taken, Gt(1000U));
-  EXPECT_THAT(inexact, Gt(100U));
-  EXPECT_THAT(refused, Gt(1000U));
+  EXPECT_THAT(taken, Gt(2000U));
+  EXPECT_THAT(refused, Gt(2000U));
 }
 
 // A slice may be lost, or stand elsewhere than it should.

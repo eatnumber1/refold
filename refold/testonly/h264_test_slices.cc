@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/testonly/h264_test_slices.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -9,6 +10,7 @@
 #include "gtest/gtest.h"
 #include "refold/h264_headers.h"
 #include "refold/h264_nal.h"
+#include "refold/h264_slice_data.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -28,11 +30,23 @@ std::vector<H264TestSlice> H264TestSlicesOf(std::span<const uint8_t> stream) {
       ADD_FAILURE() << "a slice whose header cannot be read";
       continue;
     }
-    std::span<const uint8_t> data =
-        std::span(payload).subspan((slice->header.data_bit + 7) / 8);
+    size_t header = slice->parameters.has_cabac
+                        ? H264HeaderSize(slice->header)
+                        : slice->header.data_bit / 8;
+    std::span<const uint8_t> data = std::span(payload).subspan(header);
+    slice->header.data_bit =
+        slice->parameters.has_cabac ? 0 : slice->header.data_bit % 8;
     slices.push_back({.slice = *slice, .data = {data.begin(), data.end()}});
   }
   return slices;
+}
+
+std::vector<uint8_t> H264BeginningOf(const H264TestSlice &slice) {
+  std::span<const uint8_t> beginning =
+      std::span(slice.data).first(H264HeaderSize(slice.slice.header));
+  std::vector<uint8_t> bytes(beginning.begin(), beginning.end());
+  ClearH264Data(slice.slice, bytes);
+  return bytes;
 }
 
 }  // namespace refold

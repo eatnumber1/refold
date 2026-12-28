@@ -57,7 +57,8 @@ enum Kind : uint32_t {
   kAboveOne = kNotZero + 6,
   kAboveTwo = kAboveOne + 6,
   kAboveMore = kAboveTwo + 6,
-  kEndOfKinds = kAboveMore + 6,
+  kOnlyFirst = kAboveMore + 6,
+  kEndOfKinds,
 };
 static_assert(kEndOfKinds <= H264Model::kKinds);
 
@@ -69,6 +70,7 @@ constexpr int32_t kLongFrom = 15;
 void H264Model::Begin(const H264ParameterSets::Slice &slice) {
   history_.Begin(slice);
   slice_type_ = static_cast<uint32_t>(slice.header.type);
+  has_cabac_ = slice.parameters.has_cabac;
   slice_quantizer_ = slice.header.quantizer;
   quantizer_ = slice.header.quantizer;
   least_quantizer_ = -6 * static_cast<int32_t>(slice.sequence.luma_bits - 8);
@@ -209,6 +211,13 @@ uint8_t H264Model::Type(const H264Place &place, uint32_t near, uint8_t value) {
       {All(near), All(left, above), All(left, 1), All(above, 2), All(before, 3),
        All(left, above, H264History::TypeOf(history_.At(1, -1))),
        All(coded, before), 0}));
+}
+
+bool H264Model::OnlyFirst(const H264Place &, bool value) {
+  return Bit(value, kOnlyFirst, 0,
+             {All(H264History::TypeOf(history_.left()),
+                  H264History::TypeOf(history_.above())),
+              0});
 }
 
 uint8_t H264Model::QuarterType(const H264Place &place, uint8_t value) {
@@ -486,7 +495,7 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
       has_any = true;
     }
   }
-  if (!is_8x8) {
+  if (!is_8x8 || !has_cabac_) {
     int32_t luma_blocks = plane == 0 ? -1 : std::popcount(now.has_ac[0]) / 4;
     has_any =
         Bit(has_any, kHasAny + number, set_near,

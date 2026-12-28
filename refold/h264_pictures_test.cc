@@ -23,6 +23,7 @@
 #include "refold/h264_headers.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
+#include "refold/h264_slice_data.h"
 #include "refold/h264_syntax.h"
 #include "refold/testonly/h264_random_elements.h"
 #include "refold/testonly/h264_random_headers.h"
@@ -56,10 +57,7 @@ Frames Decode(std::span<const uint8_t> stream, Decoder &decoder) {
     }
     if (decoder.BeginsPicture(*slice)) end();
     decoder.Begin(*slice);
-    H264BitsIn bits(std::span<const uint8_t>(payload).subspan(
-        (slice->header.data_bit + 7) / 8));
-    H264Syntax in(bits, slice->header);
-    EXPECT_TRUE(H264Walk(*slice, in, decoder).Run());
+    EXPECT_TRUE(ReadH264Slice(*slice, payload, decoder).is_slice);
   }
   end();
   return frames;
@@ -277,7 +275,7 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   });
   // Samples of more than 8 bits take two bytes, the lower one first.
   std::string name = GetParam();
-  size_t bytes = name == "ten_bits" || name == "random_deep" ? 2 : 1;
+  size_t bytes = name == "ten_bits" || name.ends_with("_deep") ? 2 : 1;
   size_t at = 0;
   for (size_t i = 0; i < frames.size(); ++i) {
     for (size_t plane = 0; plane < 3; ++plane) {
@@ -329,6 +327,7 @@ INSTANTIATE_TEST_SUITE_P(
     Streams, H264PicturesTest,
     ::testing::Values("cautious", "chroma_422", "fake_interlaced", "fine",
                       "high", "intra", "main", "mono", "open", "random",
+                      "random_cavlc", "random_cavlc_deep", "cavlc_mono",
                       "random_corners", "random_deep", "random_forward",
                       "random_gaps", "random_steps", "scaled", "slices",
                       "temporal", "ten_bits"));
@@ -453,7 +452,6 @@ TEST(H264DecoderTest, KnowsWhatItCanMake) {
     return H264Decoder::Knows(slice);
   };
   using Slice = H264ParameterSets::Slice;
-  EXPECT_FALSE(knows([](Slice &slice) { slice.parameters.has_cabac = false; }));
   // Then a frame is twice as high.
   EXPECT_TRUE(knows([](Slice &slice) { slice.sequence.height = 100; }));
   EXPECT_FALSE(knows([](Slice &slice) {

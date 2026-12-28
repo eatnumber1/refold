@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import Refold.Cost
 import Refold.Gate
 import Refold.Pieces
 import Refold.Join
@@ -45,6 +46,13 @@ namespace Refold
 #guard_msgs in #print axioms check_proves
 /-- info: 'Refold.check_passes' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms check_passes
+
+/-- info: 'Refold.cost_is_constant' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms cost_is_constant
+/-- info: 'Refold.calculated_is_enough' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms calculated_is_enough
+/-- info: 'Refold.cost_is_whole' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms cost_is_whole
 
 /-! A planted hole is seen, by the compiler and in the axioms. -/
 
@@ -99,6 +107,9 @@ def mark (file : String) : UInt64 :=
 /-! `Gets`, `Makes` and `Step` -/
 /-- info: 1630280555048958780 -/
 #guard_msgs in #eval mark (include_str "../../../../store.cc")
+/-! `cost`, `Takes` and `Ends` -/
+/-- info: 5944074975728965490 -/
+#guard_msgs in #eval mark (include_str "../../../../read_time.cc")
 /-! `descend`, `check` and `PartTree.kept` -/
 /-- info: 13213843124988338747 -/
 #guard_msgs in #eval mark (include_str "../../../hash_tree.cc")

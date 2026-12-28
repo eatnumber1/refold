@@ -9,6 +9,8 @@ package(
     default_visibility = ["//visibility:private"],
 )
 
+lean_proof(name = "Cost")
+
 lean_proof(name = "Gate")
 
 lean_proof(name = "HashTree")
@@ -45,6 +47,7 @@ lean_proof(
 lean_proof(
     name = "Tied",
     data = [
+        "//refold:read_time.cc",
         "//refold:store.cc",
         "//refold/core:bytes.cc",
         "//refold/core:gate.cc",
@@ -61,6 +64,7 @@ lean_proof(
         "//refold/core/proof:reach_proof.cc",
     ],
     deps = [
+        ":Cost",
         ":Gate",
         ":HashTree",
         ":Join",

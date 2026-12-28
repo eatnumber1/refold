@@ -2133,6 +2133,19 @@ step, and holds for files of any length that 64 bits can count:
   on the set of what is needed having the roots and the inputs of each
   recipe in it, which `Store::Free` checks before it removes anything.
 
+- `cost_is_constant`: if each part of an object takes at most a fixed amount of
+  work and needs at most a fixed number of other parts, then one number
+  bounds every read of every object with the same number of layers, however
+  large it is. The
+  versions of `unpack`, `unrar` and `unrar4` without checkpoints have parts
+  of any size, so it says nothing of them.
+- `calculated_is_enough`: a read is over no later than `refold/read_time.h`
+  calculates, if none of its parts takes longer or needs others than were
+  calculated, in whatever order the cores make them, as long as none waits
+  while there is one to make. What a part takes is not proven, but tested
+  (section 6.0). That a part which two others need is made once is taken for
+  granted, and what the functions take that only pass bytes on is left out.
+
 Two things stay by hand: that a premise says what the check in C++ says,
 and that the model of a loop is that loop. A test fails if the code of
 the files that they were written from changes, so that somebody looks. Like crux-llvm, Lean is pinned and run by Bazel, and it is

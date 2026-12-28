@@ -152,6 +152,50 @@ inline H265Spot SpotOfH265Block(const H265Block &block, uint32_t column,
   return {.column = column, .row = row, .number = square * 16 + spot};
 }
 
+// One of the squares of 4x4 that a block is coded in.
+struct H265SquarePlace {
+  // Its place in the order of coding, which goes down to 0.
+  uint32_t number = 0;
+  uint32_t column = 0;
+  uint32_t row = 0;
+  // Bit 0 is whether the square to the right has any, and bit 1 whether the one
+  // below has.
+  uint32_t near = 0;
+  // The first spot that may have any. If `has_first`, it has: it is the last
+  // one of the block.
+  uint32_t first = 15;
+  bool has_first = false;
+  // Whether some spot must have any, since HasSquare() said so.
+  bool has_any = false;
+};
+
+// Those coefficients of a square that are not 0, in the order of coding.
+struct H265Square {
+  uint32_t count = 0;
+  // Their numbers in the scan (kH265Scans), which go down.
+  std::array<uint8_t, 16> spots = {};
+  std::array<uint16_t, 16> sizes = {};
+  // Whether each is negative, the first in bit 15.
+  uint32_t signs = 0;
+  bool IsNegative(uint32_t i) const { return (signs >> (15 - i) & 1) != 0; }
+
+  void Add(uint32_t spot, uint32_t size) {
+    spots[count] = static_cast<uint8_t>(spot);
+    sizes[count] = static_cast<uint16_t>(size);
+    ++count;
+  }
+  uint32_t SumOfSizes() const {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < count; ++i) sum += sizes[i];
+    return sum;
+  }
+  // Whether the last sign follows from the sum of the sizes (7.4.9.11): the
+  // coefficient is negative if that is odd.
+  bool HidesSign(const H265Block &block) const {
+    return block.hides_signs && spots[0] - spots[count - 1] > 3;
+  }
+};
+
 // The prefix of a place (9.3.4.2.3 and 7.4.9.11): the place itself if it is
 // less than 4, and otherwise its two highest bits and how many follow.
 inline uint32_t H265PlacePrefix(uint32_t place) {
@@ -377,20 +421,30 @@ class H265Syntax {
     return i;
   }
 
-  // The coefficients of a block, row by row, some of which are not 0. One that
-  // reads gets them as 0.
+  // Before the coefficients of a block. Says whether it skips its transform.
   template <class Place>
-  void Coefficients(const Place &place, H265Block &block,
-                    std::span<int32_t> values);
+  void BeginBlock(const Place &, H265Block &block) {
+    over_one_ = 1;
+    if (!block.may_skip_transform) return;
+    block.skips_transform =
+        Decision(kH265SkipsTransform + (block.plane != 0 ? 1 : 0),
+                 block.skips_transform);
+  }
+  // The last coefficient that is not 0.
+  H265Spot Last(const H265Block &block, H265Spot value);
+  // Whether a square has any that are not 0.
+  bool HasSquare(const H265Block &block, const H265SquarePlace &at,
+                 bool value) {
+    return Decision(
+        kH265HasSquare + (at.near != 0 ? 1 : 0) + (block.plane != 0 ? 2 : 0),
+        value);
+  }
+  // One that reads gets an empty square, and fills it.
+  void Coefficients(const H265Block &block, const H265SquarePlace &at,
+                    H265Square &square);
+  void EndBlock(const H265Block &) {}
 
  private:
-  // The coefficients of a square that are not 0, in the order of coding.
-  struct Square {
-    std::array<int32_t *, 16> at = {};
-    std::array<uint8_t, 16> numbers = {};
-    uint32_t count = 0;
-  };
-
   bool Decision(uint32_t context, bool bit) {
     return bits_.Decision(contexts_[context], bit);
   }
@@ -413,16 +467,9 @@ class H265Syntax {
   uint32_t Rest(uint32_t rice, uint32_t value);
   uint32_t LastPrefix(uint32_t first, const H265Block &block, uint32_t value);
   uint32_t LastSuffix(uint32_t prefix, uint32_t value);
-  H265Spot Last(const H265Block &block, H265Spot value);
-  // Which context says whether a coefficient is 0 (9.3.4.2.5). `near` is
-  // whether the squares to the right and below have any.
-  static uint32_t SignificantContext(const H265Block &block, uint32_t column,
-                                     uint32_t row, uint32_t near);
-  // Those of `square`, of which one that reads knows only the places.
-  // `over_one` is what the last square left (greater1Ctx, 9.3.4.2.6): 0 if it
-  // had one over 1.
-  void Levels(const H265Block &block, Square &square, uint32_t set,
-              uint32_t &over_one);
+  // Those of `square`, of which one that reads knows only the spots.
+  void Levels(const H265Block &block, const H265SquarePlace &at,
+              H265Square &square);
 
   Bits &bits_;
   H265KeptContexts &kept_;
@@ -430,6 +477,9 @@ class H265Syntax {
   int32_t quantizer_;
   H265Contexts contexts_;
   std::vector<size_t> parts_;
+  // What the last square of the block left (greater1Ctx, 9.3.4.2.6): 0 if it
+  // had one over 1.
+  uint32_t over_one_ = 1;
   bool ok_ = true;
 };
 
@@ -564,33 +614,6 @@ H265Spot H265Syntax<Bits>::Last(const H265Block &block, H265Spot value) {
 }
 
 template <class Bits>
-uint32_t H265Syntax<Bits>::SignificantContext(const H265Block &block,
-                                              uint32_t column, uint32_t row,
-                                              uint32_t near) {
-  // ctxIdxMap
-  static constexpr std::array<uint8_t, 16> kSmall = {0, 1, 4, 5, 2, 3, 4, 5,
-                                                     6, 6, 8, 8, 7, 7, 8, 8};
-  bool is_chroma = block.plane != 0;
-  uint32_t first = kH265Significant + (is_chroma ? 27 : 0);
-  if (block.size == 2) return first + kSmall[row * 4 + column];
-  if (column + row == 0) return first;
-  uint32_t x = column % 4;
-  uint32_t y = row % 4;
-  uint32_t context = 2;
-  if (near == 0) {
-    context = x + y == 0 ? 2 : x + y < 3 ? 1 : 0;
-  } else if (near == 1) {
-    context = y == 0 ? 2 : y == 1 ? 1 : 0;
-  } else if (near == 2) {
-    context = x == 0 ? 2 : x == 1 ? 1 : 0;
-  }
-  if (is_chroma) return first + context + (block.size == 3 ? 9 : 12);
-  if (column >= 4 || row >= 4) context += 3;
-  if (block.size == 3) return first + context + (block.scan == 0 ? 9 : 15);
-  return first + context + 21;
-}
-
-template <class Bits>
 uint32_t H265Syntax<Bits>::Rest(uint32_t rice, uint32_t value) {
   // Each step of the prefix is as large as those before it together, after the
   // first four.
@@ -611,128 +634,131 @@ uint32_t H265Syntax<Bits>::Rest(uint32_t rice, uint32_t value) {
 }
 
 template <class Bits>
-void H265Syntax<Bits>::Levels(const H265Block &block, Square &square,
-                              uint32_t set, uint32_t &over_one) {
+void H265Syntax<Bits>::Levels(const H265Block &block, const H265SquarePlace &at,
+                              H265Square &square) {
   // Only so many have decisions of their own.
   constexpr uint32_t kMostOverOne = 8;
   bool is_chroma = block.plane != 0;
   uint32_t count = square.count;
-  std::array<uint32_t, 16> wanted = {};
-  for (uint32_t i = 0; i < count; ++i) {
-    wanted[i] = static_cast<uint32_t>(std::abs(*square.at[i]));
-  }
+  uint32_t set = at.number == 0 || is_chroma ? 0 : 2;
+  if (over_one_ == 0) ++set;
   std::array<uint32_t, 16> sizes;
   sizes.fill(1);
   // The first that is over 1.
   uint32_t first = kMostOverOne;
-  over_one = 1;
+  over_one_ = 1;
   for (uint32_t i = 0; i < std::min(count, kMostOverOne); ++i) {
-    uint32_t context = kH265OverOne + set * 4 + over_one + (is_chroma ? 16 : 0);
-    if (Decision(context, wanted[i] > 1)) {
-      over_one = 0;
+    uint32_t context =
+        kH265OverOne + set * 4 + over_one_ + (is_chroma ? 16 : 0);
+    if (Decision(context, square.sizes[i] > 1)) {
+      over_one_ = 0;
       sizes[i] = 2;
       first = std::min(first, i);
-    } else if (over_one > 0 && over_one < 3) {
-      ++over_one;
+    } else if (over_one_ > 0 && over_one_ < 3) {
+      ++over_one_;
     }
   }
-  if (first < kMostOverOne &&
-      Decision(kH265OverTwo + set + (is_chroma ? 4 : 0), wanted[first] > 2)) {
+  if (first < kMostOverOne && Decision(kH265OverTwo + set + (is_chroma ? 4 : 0),
+                                       square.sizes[first] > 2)) {
     sizes[first] = 3;
   }
-  bool hides =
-      block.hides_signs && square.numbers[0] - square.numbers[count - 1] > 3;
-  std::array<bool, 16> are_negative = {};
-  for (uint32_t i = 0; i < count - (hides ? 1 : 0); ++i) {
-    are_negative[i] = bits_.Bypass(*square.at[i] < 0);
-  }
+  bool hides = square.HidesSign(block);
+  uint32_t said = count - (hides ? 1 : 0);
+  uint32_t signs = PlainBits(said, square.signs >> (16 - said)) << (16 - said);
   uint32_t rice = 0;
   uint32_t sum = 0;
   for (uint32_t i = 0; i < count; ++i) {
     // As large as the decisions can say.
     uint32_t most = i >= kMostOverOne ? 1 : i == first ? 3 : 2;
     if (sizes[i] == most) {
-      sizes[i] += Rest(rice, wanted[i] - most);
+      sizes[i] += Rest(rice, square.sizes[i] - most);
       if (sizes[i] > 3U << rice) rice = std::min(rice + 1, 4U);
     }
     sum += sizes[i];
+    // One that no coefficient has stays such a one.
+    square.sizes[i] =
+        static_cast<uint16_t>(std::min(sizes[i], uint32_t{UINT16_MAX}));
   }
-  if (hides) {
-    bool is_negative = sum % 2 == 1;
-    // A slice has no way to say the other sign.
-    if (!Bits::kReads && is_negative != (*square.at[count - 1] < 0)) {
-      ok_ = false;
-    }
-    are_negative[count - 1] = is_negative;
-  }
-  for (uint32_t i = 0; i < count; ++i) {
-    auto size = static_cast<int32_t>(sizes[i]);
-    *square.at[i] = are_negative[i] ? -size : size;
-  }
+  if (hides) signs |= (sum & 1) << (16 - count);
+  // A slice has no way to say the other sign.
+  if (!Bits::kReads && signs != square.signs) ok_ = false;
+  square.signs = signs;
 }
 
+// Which context says whether a coefficient is 0 (9.3.4.2.5), less the first one
+// of the block's kind: by scan, by H265SquarePlace::near and by the spot.
+inline constexpr std::array<std::array<std::array<uint8_t, 16>, 4>, 3>
+    kH265SignificantContexts = [] {
+      std::array<std::array<std::array<uint8_t, 16>, 4>, 3> contexts = {};
+      for (uint32_t scan = 0; scan < 3; ++scan) {
+        for (uint32_t spot = 0; spot < 16; ++spot) {
+          uint32_t x = kH265Scans[scan][2].columns[spot];
+          uint32_t y = kH265Scans[scan][2].rows[spot];
+          contexts[scan][0][spot] = x + y == 0 ? 2 : x + y < 3 ? 1 : 0;
+          contexts[scan][1][spot] = y == 0 ? 2 : y == 1 ? 1 : 0;
+          contexts[scan][2][spot] = x == 0 ? 2 : x == 1 ? 1 : 0;
+          contexts[scan][3][spot] = 2;
+        }
+      }
+      return contexts;
+    }();
+// Those of a block of 4x4 (ctxIdxMap).
+inline constexpr std::array<std::array<uint8_t, 16>, 3>
+    kH265SmallSignificantContexts = [] {
+      constexpr std::array<uint8_t, 16> kMap = {0, 1, 4, 5, 2, 3, 4, 5,
+                                                6, 6, 8, 8, 7, 7, 8, 8};
+      std::array<std::array<uint8_t, 16>, 3> contexts = {};
+      for (uint32_t scan = 0; scan < 3; ++scan) {
+        for (uint32_t spot = 0; spot < 16; ++spot) {
+          contexts[scan][spot] = kMap[kH265Scans[scan][2].rows[spot] * 4U +
+                                      kH265Scans[scan][2].columns[spot]];
+        }
+      }
+      return contexts;
+    }();
+
 template <class Bits>
-template <class Place>
-void H265Syntax<Bits>::Coefficients(const Place &, H265Block &block,
-                                    std::span<int32_t> values) {
+void H265Syntax<Bits>::Coefficients(const H265Block &block,
+                                    const H265SquarePlace &at,
+                                    H265Square &square) {
   bool is_chroma = block.plane != 0;
-  uint32_t size = block.size;
-  if (block.may_skip_transform) {
-    block.skips_transform = Decision(kH265SkipsTransform + (is_chroma ? 1 : 0),
-                                     block.skips_transform);
-  }
-  H265Spot last;
-  if constexpr (!Bits::kReads) last = LastOfH265Block(block, values);
-  last = Last(block, last);
-  const H265Scan &squares = kH265Scans[block.scan][size - 2];
-  const H265Scan &spots = kH265Scans[block.scan][2];
-  // Which squares have any, with one more to the right and below.
-  std::array<std::array<bool, 9>, 9> has = {};
-  uint32_t top = last.number / 16;
-  uint32_t over_one = 1;
-  for (uint32_t i = top + 1; i-- > 0;) {
-    uint32_t column = squares.columns[i];
-    uint32_t row = squares.rows[i];
-    uint32_t near =
-        (has[row][column + 1] ? 1U : 0U) + (has[row + 1][column] ? 2U : 0U);
-    auto value_at = [&](uint32_t spot) -> int32_t & {
-      return values[((row * 4 + spots.rows[spot]) << size) + column * 4 +
-                    spots.columns[spot]];
-    };
-    bool is_coded = true;
-    // Whether one of them must be, since the square says that it has any.
-    bool has_none = false;
-    if (i < top && i > 0) {
-      if constexpr (!Bits::kReads) {
-        is_coded = false;
-        for (uint32_t j = 0; j < 16; ++j) is_coded |= value_at(j) != 0;
-      }
-      is_coded = Decision(
-          kH265HasSquare + (near != 0 ? 1 : 0) + (is_chroma ? 2 : 0), is_coded);
-      has_none = true;
+  // The context of the block's first coefficient, and that of the others where
+  // the table has 0.
+  uint32_t corner = kH265Significant + (is_chroma ? 27 : 0);
+  uint32_t context = corner;
+  const std::array<uint8_t, 16> *contexts =
+      &kH265SmallSignificantContexts[block.scan];
+  if (block.size > 2) {
+    contexts = &kH265SignificantContexts[block.scan][at.near];
+    if (is_chroma) {
+      context += block.size == 3 ? 9 : 12;
+    } else {
+      context += block.size > 3 ? 21 : block.scan == 0 ? 9 : 15;
+      if (at.number > 0) context += 3;
     }
-    has[row][column] = is_coded;
-    if (!is_coded) continue;
-    Square square;
-    for (uint32_t j = i == top ? last.number % 16 + 1 : 16; j-- > 0;) {
-      int32_t &value = value_at(j);
-      bool is_last = i == top && j == last.number % 16;
-      if (!is_last && (j > 0 || !has_none) &&
-          !Decision(SignificantContext(block, column * 4 + spots.columns[j],
-                                       row * 4 + spots.rows[j], near),
-                    value != 0)) {
-        continue;
-      }
-      has_none = false;
-      square.at[square.count] = &value;
-      square.numbers[square.count] = static_cast<uint8_t>(j);
-      ++square.count;
-    }
-    if (square.count == 0) continue;
-    uint32_t set = i == 0 || is_chroma ? 0 : 2;
-    if (i != top && over_one == 0) ++set;
-    Levels(block, square, set, over_one);
   }
+  // A bit for each spot that has any.
+  uint32_t wanted = 0;
+  for (uint32_t i = 0; i < square.count; ++i) wanted |= 1U << square.spots[i];
+  uint32_t count = 0;
+  auto add = [&](uint32_t spot, bool has) {
+    square.spots[count] = static_cast<uint8_t>(spot);
+    count += has ? 1 : 0;
+  };
+  uint32_t spot = at.first + 1;
+  if (at.has_first) add(--spot, true);
+  while (spot > 1) {
+    --spot;
+    add(spot, Decision(context + (*contexts)[spot], (wanted >> spot & 1) != 0));
+  }
+  if (spot == 1) {
+    // The only one left of which it is known that there is one.
+    bool must = at.has_any && count == 0;
+    uint32_t last = at.number == 0 ? corner : context + (*contexts)[0];
+    add(0, must || Decision(last, (wanted & 1) != 0));
+  }
+  square.count = count;
+  if (count > 0) Levels(block, at, square);
 }
 
 }  // namespace refold

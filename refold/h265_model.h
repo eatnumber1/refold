@@ -14,11 +14,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <initializer_list>
 #include <span>
 #include <vector>
 
+#include "refold/h265_around.h"
 #include "refold/h265_headers.h"
 #include "refold/h265_picture.h"
 #include "refold/h265_slice.h"
@@ -40,7 +40,7 @@ class H265Model {
   // was not the last one, or if no walk over it can be done.
   bool Begin(const H265ParameterSets::Slice &slice);
   // The one of the slice, for the walk.
-  H265Picture &picture() { return picture_; }
+  H265Picture &picture() { return pictures_.last(); }
 
   // Those of H265Syntax. Anything may be read, also what no stream has.
   bool ok() const { return true; }
@@ -96,21 +96,12 @@ class H265Model {
   bool ChangesChromaQuantizer(const H265Place &place, bool value);
   uint32_t ChromaQuantizer(const H265Place &place, uint32_t most,
                            uint32_t value);
-  void Coefficients(const H265Place &place, H265Block &block,
-                    std::span<int32_t> values);
+  void Block(const H265Place &place, H265Block &block,
+             std::span<int32_t> values);
 
  private:
+  const H265Picture &picture() const { return pictures_.last(); }
   using Contexts = std::initializer_list<uint32_t>;
-
-  // The cells around a block: to the left of its first sample, above it, above
-  // and to the right of it, and in the same place of a picture before. nullptr
-  // for one that is not there.
-  struct Around {
-    const H265Cell *left = nullptr;
-    const H265Cell *above = nullptr;
-    const H265Cell *right = nullptr;
-    const H265Cell *before = nullptr;
-  };
 
   // A block of coefficients that later ones are foreseen from.
   struct Kept {
@@ -166,10 +157,7 @@ class H265Model {
   uint32_t Tree(uint32_t value, uint32_t bits, uint32_t kind, uint32_t set,
                 Contexts contexts);
 
-  const H265Cell *Before(uint32_t x, uint32_t y) const;
-  Around AroundOf(uint32_t x, uint32_t y, uint32_t width) const;
-  uint32_t OffsetsNear(const H265Place &place, uint32_t plane) const;
-  uint32_t MotionSize(const H265Part &part, const Around &around,
+  uint32_t MotionSize(const H265Part &part, const H265Around &around,
                       uint32_t coordinate, const H265Place &place,
                       uint32_t value);
 
@@ -200,10 +188,7 @@ class H265Model {
   int32_t last_change_ = 0;
   uint32_t last_skips_ = 0;
 
-  H265Picture picture_;
-  // The last ones, and the one of them that is closest in the order of showing.
-  std::deque<H265Picture> before_;
-  const H265Picture *closest_ = nullptr;
+  H265Pictures pictures_;
 
   // The coefficients of the picture, each at most 127, and its blocks. For each
   // cell the number of its block, of luma and both chroma planes, if the cell

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 load("@bedrock//checks:linked_licenses.bzl", "licenses")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":changed_code.bzl", "changed_code")
 load(":for_the_build.bzl", "for_the_build")
@@ -442,3 +444,6 @@ licenses(
         "@@zstd+": "BSD-3-Clause",
     },
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

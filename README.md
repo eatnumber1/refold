@@ -572,6 +572,14 @@ The presubmit also reads the commits of a pull request. It refuses a message
 that breaks [the rules for one](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-other-checks-of-a-range),
 and one that adds to a list that only shrinks without a line `Grows: PATH REASON`.
 
+The shared C++ lint reads each C++ target, as
+[dircachefs](https://github.com/eatnumber1/dircachefs) does. The test
+`//:style_checks_test` is its verdict. `lint/style_checks_allow.txt` lists what
+was there before the lint came, by file, function and check. It only shrinks:
+who mends such a place lowers the count or deletes the line, as the test says,
+and new code is mended or carries a `NOLINT` with its reason. A new package with
+C++ ends with `style_findings_here()` and is named in `BUILD.bazel`.
+
 ### The Weakens check
 
 A commit that takes something from a test needs a line `Weakens: REASON` among the

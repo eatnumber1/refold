@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(
@@ -28,3 +29,6 @@ cc_library(
         "@bedrock//bedrock:status",
     ],
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

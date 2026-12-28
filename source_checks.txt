@@ -4,7 +4,6 @@
 DESIGN.md | wrapped before the check came | long_lines | 104
 DESIGN.md | written before the check came | ascii_only | 2
 README.md | wrapped before the check came | long_lines | 94
-refold/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/BUILD.bazel | wrapped before the check came | long_lines | 1
 refold/archive_7z.cc | sized before the check came | fixed_arrays | 2
 refold/archive_functions.cc | sized before the check came | fixed_arrays | 1
@@ -14,12 +13,10 @@ refold/chd_reader.cc | sized before the check came | fixed_arrays | 1
 refold/chd_test.cc | written before the check came | errno_outside_wrappers | 1
 refold/checked_bytes.cc | sized before the check came | fixed_arrays | 1
 refold/choice_coder.h | written before the check came | long_comment_blocks | 1
-refold/core/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/core/hash_tree.cc | sized before the check came | fixed_arrays | 1
 refold/core/hash_tree.h | written before the check came | long_comment_blocks | 1
 refold/core/manifest.cc | sized before the check came | fixed_arrays | 2
 refold/core/manifest.h | written before the check came | long_comment_blocks | 1
-refold/core/proof/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/core/proof/BUILD.bazel | wrapped before the check came | long_lines | 1
 refold/core/proof/cabac_step_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/cd_runs_proof.cc | written before the check came | long_comment_blocks | 1
@@ -47,7 +44,6 @@ refold/core/proof/sensor_step_proof.cc | written before the check came | long_co
 refold/core/proof/sound_split_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/sound_step_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/subchannel_sector_proof.cc | written before the check came | long_comment_blocks | 1
-refold/core/testonly/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/deep_coder.h | written before the check came | long_comment_blocks | 1
 refold/deflate_pack.cc | sized before the check came | fixed_arrays | 1
 refold/directory.cc | sized before the check came | fixed_arrays | 1
@@ -115,7 +111,6 @@ refold/store_sample_test.cc | written before the check came | long_comment_block
 refold/stream_parts.cc | sized before the check came | fixed_arrays | 1
 refold/subchannel_codec.h | written before the check came | long_comment_blocks | 1
 refold/survey_disc.cc | sized before the check came | fixed_arrays | 4
-refold/testonly/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/testonly/BUILD.bazel | wrapped before the check came | long_lines | 2
 refold/testonly/archives.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/disk_recorder.cc | written before the check came | errno_outside_wrappers | 1
@@ -126,7 +121,6 @@ refold/testonly/pc/guest/dos.sh | it runs in a guest, whose DOS programs it star
 refold/testonly/pc/guest/windows.sh | it runs in a guest, whose Windows programs it starts | shell_in_the_tree | 1
 refold/testonly/pc/guest/windows.sh | wrapped before the check came | long_lines | 1
 refold/testonly/pc/pc.bzl | wrapped before the check came | long_lines | 1
-refold/testonly/rar/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 refold/testonly/rar/make_rar_main.cc | written before the check came | errno_outside_wrappers | 1
 refold/testonly/rar/rar.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/video.bzl | wrapped before the check came | long_lines | 3
@@ -134,8 +128,6 @@ refold/thin.bzl | wrapped before the check came | long_lines | 3
 refold/tiff.cc | sized before the check came | fixed_arrays | 3
 refold/transport_pack.h | written before the check came | long_comment_blocks | 1
 refold/upgrade.h | written before the check came | long_comment_blocks | 1
-third_party/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
-tools/BUILD.bazel | the shared C++ lint comes to refold in a change of its own | style_findings_last | 1
 tools/changed_code.bzl | wrapped before the check came | long_lines | 5
 tools/changed_code.h | written before the check came | long_comment_blocks | 1
 tools/make_archive.sh | it runs Bazel, and is run by hand for a release | shell_in_the_tree | 1

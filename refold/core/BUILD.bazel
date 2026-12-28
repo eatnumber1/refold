@@ -2,6 +2,7 @@
 # The pure core of librefold (DESIGN.md, "The core library, librefold"): it
 # opens no file, starts no thread and reads no clock. New code here comes with
 # its proof in proof/, or with the reason why it has none.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_visibility = ["//refold:__subpackages__"])
@@ -376,3 +377,6 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+# The lint of every C++ target above (//:style_checks_test).
+style_findings_here()

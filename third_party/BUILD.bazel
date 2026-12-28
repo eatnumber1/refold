@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 # For a program that ends without giving back all of its memory, which is no
@@ -9,3 +10,6 @@ cc_library(
     visibility = ["//visibility:public"],
     alwayslink = True,
 )
+
+# Last: it takes the targets declared above it.
+style_findings_here()

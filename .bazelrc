@@ -158,3 +158,6 @@ build:asan --linkopt=-fsanitize=address
 build:asan --linkopt=-fsanitize-link-c++-runtime
 build:asan --features=-fully_static_link
 build:asan --@bedrock//tools/build_settings:sanitizer=asan
+
+# The lint: the namespace that the code of this project is in.
+build --@bedrock//tools/style_matchers:namespaces=refold

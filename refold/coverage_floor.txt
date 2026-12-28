@@ -1,0 +1,22 @@
+# What the tests run of refold/ (`bazel coverage //refold/...`), which no change
+# may lower (README.md, "Submitting a change"). The program that compares the
+# report with it refuses that.
+# shrink-only: no
+refold/ lines 95.90 branches 89.70
+# The models whose loops counters make too slow for the tests (.bazelrc).
+unmeasured refold/adpcm_model.cc
+unmeasured refold/adx_model.cc
+unmeasured refold/jpeg_coder.cc
+unmeasured refold/jpeg_model.cc
+unmeasured refold/mixing_coder.cc
+unmeasured refold/sound_deep_model.cc
+unmeasured refold/sound_model.cc
+# The proof engine reads these and nothing runs them.
+unmeasured refold/core/proof/
+# It writes the sample of a store that a person adds to the tests by hand.
+unmeasured refold/store_sample_main.cc
+# Its main is empty: a test reads what it is linked with and never starts it.
+unmeasured refold/thick_main.cc
+# Threads share the counters of its loops, and atomic counters would make some
+# tests too slow. So a count may be a little wrong.
+racy refold/

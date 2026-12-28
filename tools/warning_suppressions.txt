@@ -20,6 +20,7 @@
 .bazelrc | -Wno-lifetime-safety-invalidation | every compile of ours | New in clang 23, and still wrong about a parameter that is a reference to a container, as bedrock found too. The suggestions only ask for more attributes
 .bazelrc | -Wno-lifetime-safety-suggestions | every compile of ours | as -Wlifetime-safety
 .bazelrc | -Wno-thread-safety-negative | every compile of ours | It wants !mutex_ in the attribute, and absl::Mutex has no operator!
+.bazelrc | -Wno-pass-failed | mixing_step_test.cc while it is measured | A loop that has a counter in it cannot be vectorized as its pragma asks
 .bazelrc | -Wno-global-constructors | tests and the mains of programs | TEST() and ABSL_FLAG expand to a global constructor
 refold/packing_ways.cc | #pragma clang diagnostic push | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
 refold/packing_ways.cc | #pragma clang diagnostic ignored "-Wmissing-noreturn" | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns

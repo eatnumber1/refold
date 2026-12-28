@@ -533,6 +533,10 @@ submits pull requests to `master`. When one is reviewed and its check
 rebase: each keeps its message, but its id changes. So each has to be fit for `master`,
 and none may be another pull request's.
 
+One step measures with `bazel coverage //refold/...` how many of the lines and
+branches of `refold/` the tests run. It fails below `refold/coverage_floor.txt`,
+and for a change that lowers that floor. When the tests run more, raise it.
+
 - A push takes the label off, and so does reopening the pull request
   (`.github/workflows/submit-label.yml`). Set it again once the new commit is
   reviewed and that run has ended.

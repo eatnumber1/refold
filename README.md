@@ -533,8 +533,12 @@ what it does not see:
 - a function that says less: `Check` itself, or one that a `Check` calls;
 - a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
   that expects less;
-- a line of `refold/frozen_sources.txt` that is gone or has another hash
-  ([Freezing](#freezing)).
+- a line of `refold/frozen_sources.txt` that is gone or has another hash, a name
+  that is gone from `_FROZEN_FUNCTIONS` in `refold/BUILD.bazel`, a library that is
+  gone from `_FUNCTION_LIBRARIES` there, another `before` of `function_code`, a
+  change of `frozen_refold` in `MODULE.bazel` or of one of its patches, or a change
+  of `_OUTSIDE` or `_FLAGS` in `tools/changed_code.bzl` or
+  `tools/source_hashes.bzl` ([Freezing](#freezing)).
 
 ## Freezing
 
@@ -543,16 +547,14 @@ What rebuilds a file whose original is gone may never change
 may be deleted yet. To freeze all functions and the form of the store as they
 are, just before the first such file is stored:
 
-1. A library is frozen whole, also what in it only looks for a small form. Move
-   out of it what should stay free.
-2. Freeze the functions:
+1. Freeze the borrowed libraries:
 
    ```bash
    bazel build //refold:function_sources --remote_download_outputs=toplevel
    cp bazel-bin/refold/function_sources.txt refold/frozen_sources.txt
    ```
 
-3. Freeze the form of the store, with a small store of made-up data that later
+2. Freeze the form of the store, with a small store of made-up data that later
    refolds have to read. The next form is `2.txt`:
 
    ```bash
@@ -563,39 +565,79 @@ are, just before the first such file is stored:
    Add its name to `kSamples` in `refold/store_sample_test.cc`. Its bytes are in
    hexadecimal, which counts as a binary file, so the commit needs the approval
    of russ.
-4. Once both are on `master`, [archive](#the-archive) that commit.
+3. Once both are on `master`, freeze refold's own code as that COMMIT has it. In
+   `MODULE.bazel`, with the `sha256` of that file:
 
-From then on `//refold:frozen_sources_test` fails if a C++ library that a
-function is made of changes, refold's own or a borrowed one: its files, even in
-a comment, its patches, the commands that compile it or what it depends on. It
-says which, and prints the new line of each. Then undo the change, and
+   ```starlark
+   # What is frozen (README.md, "Freezing").
+   http_archive(
+       name = "frozen_refold",
+       sha256 = "SHA256",
+       strip_prefix = "refold-COMMIT",
+       urls = ["https://github.com/eatnumber1/refold/archive/COMMIT.tar.gz"],
+   )
+   ```
 
-- for another output, add a function, or a version of one, that has code and
-  libraries of its own;
-- for other code with the same output, keep the old code in the repository,
-  prove that both give the same bytes and refuse the same input, for every
-  input, and only then put the printed lines, and no others, in
-  `refold/frozen_sources.txt`, without the lines of libraries that are gone.
-  The commit names the proof, and the reviewer looks for it.
+   In `refold/BUILD.bazel`, name in `_FROZEN_FUNCTIONS` what `functions.cc` calls
+   each function, such as `"GczFunction"`, and give `function_code` what follows.
+   The test fails for a function that is neither there nor in
+   `_NOT_FROZEN_FUNCTIONS`.
 
-To freeze a new function, add the lines of its library and of all that this one
-is made of; the test prints those that are missing.
+   ```starlark
+       before = "@frozen_refold//refold:functions",
+   ```
 
-The test does not see the compiler, its C++ library, Abseil and bedrock, nor
-`isolated` and `store`, which run the functions and check what they give. It does
-not see either which code `refold/functions.cc` takes for a name and version: a
-reviewer asks for the proof when that changes. Before
-one of those that build moves, `refold verify` reads the stores with the new
-program. If the commands of all libraries then change with it, that stands in
-place of the proof.
+4. Once that is on `master`, make a [release](#releases) of it.
 
-## The archive
+From then on `//refold:frozen_sources_test` fails in two cases.
+
+**The code of a frozen function changed.** The test compiles the frozen commit and
+today's with the same compiler and options, and compares all that each function
+reaches, before any optimization (`tools/changed_code.bzl`). A comment, another
+name, a moved line or a change of what only writes is no difference. A type that
+gets a member is one, and so is code that does the same in another way. The test
+says which parts changed and which functions reach them. Then undo the change, or
+
+- for another output, add a function, or a version of one, that has code of its
+  own;
+- for other code with the same output, keep the old code in the repository, prove
+  that both give the same bytes and refuse the same input, for every input, and
+  only then make the same change in the frozen copy, with a file in the `patches`
+  of `frozen_refold`. The commit names the proof, and the reviewer looks for it.
+
+To freeze a new function, take for `frozen_refold` a later commit of `master` that
+has it, without the patches, and add its name. That commit passed the test, so all
+that was frozen is the same in it. The line of each library that it borrows has to be
+in `refold/frozen_sources.txt`: once one library is frozen, the test prints those
+that are missing, also of a function that is not frozen yet.
+
+**A borrowed library changed**: its files, even in a comment, its patches, the
+commands that compile it or what it depends on. Both sides of the comparison above
+are made with today's, so these are compared by their sources. The test prints the
+new line of each. Then undo the change, give what wants the newer one a copy of its
+own, or prove it as above and put the printed lines, and no others, in
+`refold/frozen_sources.txt`, without the lines of libraries that are gone.
+
+The test does not see the compiler, its options, its C++ library, Abseil and
+bedrock, nor `isolated` and `store`, which run the functions and check what they
+give. `function_outputs_test` fails if two functions have one name and version.
+How `AllFunctions` calls a frozen function, or wraps it, a reviewer has to see.
+Before one of those that build moves, `refold verify` reads the stores with
+the new program. An option for all code changes the lines of all borrowed libraries:
+that check then stands in place of the proof.
+
+On 2026-12-28 the test was tried on 81 commits of refold, as if each had been frozen
+when the next was made. It failed for 17, and one that compares the sources of all
+libraries for 22. The other 5 changed only what writes, or what no function used.
+
+## Releases
 
 What builds a refold may stop being downloadable, and a frozen function has to
-be built for as long as its data is there. So each freeze is archived: on
-GitHub, as the release `archive-DATE`, and in a copy that lies next to each
-store. To keep that copy, download all files of the release into one directory
-of the disk that has the store. To build refold from them, without a network:
+be built for as long as its data is there. So each release has an archive of
+refold's history, Bazel, the compiler and every other download that building
+`refold` takes. It has none that only tests use. Keep a copy next to each store:
+download all files of the release into one directory of the disk that has the
+store. To build refold from them, without a network:
 
 ```bash
 sha256sum --check SHA256SUMS
@@ -609,32 +651,19 @@ cd refold
 
 It needs Linux on x86-64, git and Java 21 or later (`JAVA_HOME`).
 
-To make one, in a clean checkout of the commit that is frozen:
+To make a release of `master`, run the
+[Release workflow](https://github.com/eatnumber1/refold/actions/workflows/release.yml)
+on GitHub with the name of the new tag. It makes the archive
+(`tools/make_archive.sh`), builds refold from it on a machine without a network,
+compares the program with the usual one, and leaves a draft of the release. A pull
+request that changes the workflow or the script does the same, without the draft.
 
-1. Fetch what is downloaded for `refold` itself, which has no program that only
-   tests use. Both directories have to be new: what Bazel has already, it does
-   not put in the cache.
-
-   ```bash
-   bazel --output_base=NEW fetch --config=local \
-     --repository_cache=ARCHIVE/cache --repo_contents_cache= //refold
-   git bundle create ARCHIVE/refold.bundle HEAD
-   ```
-
-2. Add as `bazel` the release `bazel_nojdk` of the version in `.bazelversion`:
-   the usual one has a Java in it, whose source we would then have to publish
-   too.
-3. Some of the downloads are packages of Debian's under the GPL or the LGPL,
-   which may be published only with their source. Add the source packages, in
-   the same versions, from snapshot.debian.org as `debian-sources/`. Read the
-   licence of each download that the last archive did not have, and add as
-   `licenses/` the text of one that lacks it, as rules_kotlin's does (Apache
-   2.0).
-4. Pack it with `tar`, `split` it in parts of less than 2 GiB, the most that
-   GitHub takes, and write their `SHA256SUMS`.
-5. Build from the parts as above, with a dead proxy in `HTTPS_PROXY` and an
-   `--output_base` that is new, and compare the program with the usual one's:
-   both have the same bytes.
+Before you publish the draft, compare its `CONTENTS.txt`, which lists the files of
+the archive, with that of the last release. Read the license of each download that
+is new: everything in the archive is published again. Its text has to go along if
+the license asks for that, and the source if it is the GPL or the LGPL. The script
+adds the sources of Debian's packages by itself. If a download lacks the text of its
+license, add it to this repository, as `third_party/rules_kotlin/LICENSE`.
 
 ## The bedrock pin
 

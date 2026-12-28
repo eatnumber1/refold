@@ -38,8 +38,8 @@ std::string FormatHashes(const SourceHashes &hashes);
 absl::StatusOr<SourceHashes> ParseHashes(std::string_view text);
 
 // What is wrong with `frozen`, a line for each library: one that has another
-// hash in `now`, or none, and one that a frozen one depends on and that is not
-// frozen. It has the line of `now` that `frozen` lacks.
+// hash in `now`, or none, and one of `now` that is not frozen. It has the line
+// of `now` that `frozen` lacks. Nothing is wrong if nothing is frozen.
 std::string ChangedSources(const SourceHashes &frozen, const SourceHashes &now);
 
 }  // namespace refold

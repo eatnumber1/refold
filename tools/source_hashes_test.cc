@@ -92,15 +92,18 @@ TEST(SourceHashesTest, ReadsWhatItWrote) {
 TEST(SourceHashesTest, WhatIsFrozenMustStay) {
   EXPECT_EQ(
       ChangedSources({{"//a:a", {"1"}}, {"//a:b", {"2"}}, {"//a:c", {"3"}}},
-                     {{"//a:a", {"1"}}, {"//a:b", {"4"}}, {"//a:d", {"5"}}}),
+                     {{"//a:a", {"1"}}, {"//a:b", {"4"}}}),
       "//a:b changed: 4 //a:b\n//a:c is gone\n");
   EXPECT_EQ(ChangedSources({}, {{"//a:a", {"1"}}}), "");
 }
 
-TEST(SourceHashesTest, WhatAFrozenOneNeedsMustBeFrozen) {
+// Also one that no frozen library needs: refold's own are not among them.
+TEST(SourceHashesTest, AllMustBeFrozenOnceOneIs) {
   SourceHashes now = {{"//a:a", {"1", {"//a:b"}}}, {"//a:b", {"2"}}};
   EXPECT_EQ(ChangedSources({{"//a:a", {"1", {"//a:b"}}}}, now),
-            "//a:b is not frozen, but what needs it is: 2 //a:b\n");
+            "//a:b is not frozen: 2 //a:b\n");
+  EXPECT_EQ(ChangedSources({{"//a:b", {"2"}}}, now),
+            "//a:a is not frozen: 1 //a:a //a:b\n");
   EXPECT_EQ(ChangedSources(now, now), "");
 }
 
@@ -150,6 +153,15 @@ TEST(SourceHashesTest, TheRuleHashesWhatItGathers) {
                                   Key("@@//tools:hashed_below")));
   EXPECT_THAT(hashes["@@//tools:hashed"].deps,
               ElementsAre("@@//tools:hashed_below"));
+}
+
+TEST(SourceHashesTest, TheRuleLeavesOutWhatIsNotBorrowed) {
+  EXPECT_THAT(bedrock::ReadFileToString("tools/hashed_borrowed.txt"),
+              IsOkAndHolds(""));
+  ASSERT_OK_AND_ASSIGN(std::string text, bedrock::ReadFileToString(
+                                             "tools/hashed_with_borrowed.txt"));
+  ASSERT_OK_AND_ASSIGN(SourceHashes hashes, ParseHashes(text));
+  EXPECT_THAT(hashes, ElementsAre(Key("@@zlib+//:z")));
 }
 
 }  // namespace

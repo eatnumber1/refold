@@ -1,2 +1,2 @@
-# The hash of each library that a released function is made of (README.md,
-# "Freezing"). Nothing is frozen yet.
+# The hash of each borrowed library that a released function is made of
+# (README.md, "Freezing"). Nothing is frozen yet.

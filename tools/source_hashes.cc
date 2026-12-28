@@ -115,26 +115,21 @@ absl::StatusOr<SourceHashes> ParseHashes(std::string_view text) {
 std::string ChangedSources(const SourceHashes &frozen,
                            const SourceHashes &now) {
   std::string wrong;
-  std::set<std::string> missing;
+  if (frozen.empty()) return wrong;
   for (const auto &[library, hash] : frozen) {
     auto found = now.find(library);
     if (found == now.end()) {
       absl::StrAppend(&wrong, library, " is gone\n");
-      continue;
-    }
-    if (found->second != hash) {
+    } else if (found->second != hash) {
       absl::StrAppend(&wrong, library,
                       " changed: ", FormatLine(library, found->second));
     }
-    for (const std::string &dep : found->second.deps) {
-      if (!frozen.contains(dep)) missing.insert(dep);
-    }
   }
-  for (const std::string &library : missing) {
-    auto found = now.find(library);
-    absl::StrAppend(&wrong, library, " is not frozen, but what needs it is: ",
-                    found == now.end() ? "it has no hash\n"
-                                       : FormatLine(library, found->second));
+  for (const auto &[library, hash] : now) {
+    if (!frozen.contains(library)) {
+      absl::StrAppend(&wrong, library,
+                      " is not frozen: ", FormatLine(library, hash));
+    }
   }
   return wrong;
 }

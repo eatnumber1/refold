@@ -13,9 +13,9 @@
 #include <string_view>
 #include <vector>
 
-#include "absl/container/flat_hash_map.h"
 #include "lzma_sdk/7zTypes.h"
 #include "lzma_sdk/Ppmd7.h"
+#include "refold/testonly/rar_bit_writer.h"
 
 namespace refold {
 
@@ -71,7 +71,7 @@ struct Rar3Block {
   std::vector<Rar3FilterCall> calls = {};
 };
 
-class Rar3Encoder {
+class Rar3Encoder : private RarBitWriter {
  public:
   explicit Rar3Encoder(uint32_t seed);
   ~Rar3Encoder();
@@ -85,17 +85,6 @@ class Rar3Encoder {
   std::string End();
 
  private:
-  // One of the four codes' symbols, or bits.
-  struct Item {
-    static constexpr size_t kBits = 4;
-    size_t code = kBits;
-    uint32_t value = 0;
-    uint32_t bits = 0;
-  };
-  struct Code {
-    std::vector<uint8_t> lengths;
-    std::vector<uint32_t> words;
-  };
   struct Output {
     // First, so that the SDK's pointer to it is a pointer to the whole.
     IByteOut interface;
@@ -104,10 +93,6 @@ class Rar3Encoder {
 
   static void WriteByte(IByteOutPtr interface, Byte byte);
 
-  uint32_t Random(uint32_t below);
-  Code RandomCode(const std::vector<bool> &used);
-  void Bits(uint32_t value, uint32_t count);
-  void SkipToByte();
   void EndBlock();
   Rar3FilterCall FilterCall(const Rar3Block &block, size_t length);
   void AddLz(std::string_view bytes, const std::vector<std::string> &filters);
@@ -115,30 +100,14 @@ class Rar3Encoder {
                const std::vector<std::string> &filters);
   void PpmdSymbol(uint8_t symbol);
   void WriteCodes(const std::vector<Item> &items);
-  void WriteItems(const std::vector<Item> &items);
-  // The last place with the three bytes at `place`, and how much is the same.
-  struct Match {
-    size_t distance = 0;
-    size_t length = 0;
-  };
-  Match Find(size_t place);
-  size_t LengthAt(size_t place, size_t distance, size_t most) const;
 
-  uint32_t state_;
-  std::string packed_;
-  uint32_t bit_count_ = 0;
-
-  // All bytes since the last file that was not solid, as the decoder has them.
-  std::string history_;
   size_t file_begin_ = 0;
-  absl::flat_hash_map<uint32_t, size_t> places_;
 
   enum class Last : uint8_t { kNone, kLz, kPpmd };
   Last last_ = Last::kNone;
   // Whether the next file can go on with the codes of the last.
   bool codes_stay_ = false;
   bool codes_have_all_ = false;
-  std::array<Code, 4> codes_;
   std::vector<uint8_t> lengths_;
   std::array<size_t, 4> distances_ = {};
   size_t length_ = 0;

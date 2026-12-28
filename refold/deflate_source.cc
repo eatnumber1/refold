@@ -272,7 +272,7 @@ absl::Status DeflateSource::Restore(Decoder &state, Decoder &needed) {
     RETURN_IF_ERROR(literals_.Restore(state));
     RETURN_IF_ERROR(distances_.Restore(state));
   }
-  return RestoreWindow(needed, position_, window_);
+  return RestoreWindow(needed, position_, window_.size(), window_);
 }
 
 absl::StatusOr<size_t> DeflateSource::Read(std::span<uint8_t> out) {

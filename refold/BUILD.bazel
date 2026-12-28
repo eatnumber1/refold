@@ -3648,6 +3648,37 @@ cc_library(
 )
 
 cc_library(
+    name = "rar_bits",
+    srcs = ["rar_bits.cc"],
+    hdrs = ["rar_bits.h"],
+    deps = [
+        ":byte_source",
+        "//refold/core:encoding",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar_decoder",
+    srcs = ["rar_decoder.cc"],
+    hdrs = ["rar_decoder.h"],
+    deps = [
+        ":byte_source",
+        ":rar_bits",
+        ":window_reads",
+        "//refold/core:encoding",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "rar3_decoder",
     srcs = ["rar3_decoder.cc"],
     hdrs = ["rar3_decoder.h"],
@@ -3658,6 +3689,8 @@ cc_library(
         ":rar3_filters",
         ":rar3_format",
         ":rar3_steps",
+        ":rar_bits",
+        ":rar_decoder",
         ":sdk",
         ":window_reads",
         "//refold/core:encoding",

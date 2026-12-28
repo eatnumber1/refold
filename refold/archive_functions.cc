@@ -345,20 +345,6 @@ struct Rar4Member {
   std::shared_ptr<const Bytes> packed;
 };
 
-// Of the bytes, PPMd took `ppmd_packed` and made `ppmd_unpacked`.
-double Rar4Seconds(uint64_t packed, uint64_t unpacked, uint64_t ppmd_packed,
-                   uint64_t ppmd_unpacked) {
-  // For each byte, as in DecodeSeconds.
-  constexpr double kLzPacked = 20e-9;
-  constexpr double kLzUnpacked = 5e-9;
-  constexpr double kPpmdPacked = 1000e-9;
-  constexpr double kPpmdUnpacked = 60e-9;
-  return kLzPacked * static_cast<double>(packed) +
-         kLzUnpacked * static_cast<double>(unpacked) +
-         kPpmdPacked * static_cast<double>(ppmd_packed) +
-         kPpmdUnpacked * static_cast<double>(ppmd_unpacked);
-}
-
 // The contents of the members, one after another.
 class Rar4Source : public ByteSource {
  public:
@@ -425,8 +411,7 @@ class Rar4Source : public ByteSource {
 
   // About how long a processor core took to make `unpacked` bytes of `packed`.
   double Seconds(uint64_t packed, uint64_t unpacked) const {
-    return Rar4Seconds(packed, unpacked, decoder_.ppmd_packed(),
-                       decoder_.ppmd_unpacked());
+    return decoder_.Seconds(packed, unpacked);
   }
 
  private:
@@ -658,7 +643,7 @@ absl::StatusOr<std::vector<uint64_t>> WriteUnrar4Checkpoints(
 }
 
 double MostUnrar4Seconds(uint64_t packed, uint64_t unpacked) {
-  return Rar4Seconds(packed, unpacked, packed, unpacked);
+  return Rar3Seconds(packed, unpacked, packed, unpacked);
 }
 
 std::string Unrar4Parameters(uint64_t size,

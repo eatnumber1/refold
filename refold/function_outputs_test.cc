@@ -174,7 +174,19 @@ absl::StatusOr<std::vector<Use>> UsesOfSubchannel() {
 absl::StatusOr<std::vector<Use>> UsesOfUnxz() {
   std::string content;
   for (uint64_t i = 0; i < 100'000; ++i) absl::StrAppend(&content, i * i, " ");
-  const std::array<uint64_t, 2> kGroups = {300'000, content.size() - 300'000};
+  uint64_t numbers = content.size();
+  // Machine code of x86: calls of a few functions, and a number after each.
+  for (uint32_t i = 0; i < 20'000; ++i) {
+    uint32_t distance = i * 7 % 16 * 4096 - (i * 8 + 5);
+    content.push_back('\xE8');
+    for (int shift = 0; shift < 32; shift += 8) {
+      content.push_back(static_cast<char>(distance >> shift & 0xFF));
+    }
+    content.append({'\x90', '\x6A', static_cast<char>(i * i % 15)});
+  }
+  // Each of the ways of WriteXzBlocks makes one of them the smallest.
+  const std::array<uint64_t, 3> kGroups = {300'000, numbers - 300'000,
+                                           content.size() - numbers};
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
   RETURN_IF_ERROR(WriteXzBlocks(*InMemory(content), kGroups, out).status());
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
@@ -760,8 +772,8 @@ constexpr Pin kPins[] = {
      "aea10ef9a7ce738116f0206e7f1f09e96d7f1b46040a0b4db092f954a71e21f4",
      "bb9b23d70b18ed9b232cabe6e21da2b0258d8c0c5dd47ab89b5726dfdc7b5806"},
     {"unxz 1",
-     "60758b1ea4d99c1655187aab3f97422e38ab381ff663d2abeabfdc873dba182b",
-     "ad5fc51f412bf3da91649fea392acbee39d3fec972cfb4074111a9ca4267db9b"},
+     "8575152df4485819780517705392cdb6f867ce82291893f98d04bf35abebbc42",
+     "4a7e3fa554953ae64b931299e3faf76f2b77112f0a012ea7489ada65d280db9c"},
 };
 
 TEST(FunctionOutputsTest, NeverChange) {

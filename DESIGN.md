@@ -796,7 +796,24 @@ planned by what they are: a disc image among them becomes a CHD, an
 archive among them is planned in the same way, and all the rest is packed
 together as an `.xz` file in blocks of 64 MiB: in the order of the archive,
 and within a block like beside like, so that who reads the archive from
-front to back decodes each block once.
+front to back decodes each block once. The files of a GameCube disc are packed
+in the same way. Each block is packed by LZMA in three ways, and the smallest is
+kept: with xz's own settings, with those and the filter for x86 code, and with
+settings for data of 8-byte units (lc=1, lp=3, pb=3).
+
+These were chosen by measurement (2026-12-28), on 3,030 MiB of files of four
+real GameCube discs. Samples of each kind of file were packed with nine
+compressors or settings (`refold/packing_ways.h`):
+
+| Way | Packed to |
+|---|---|
+| xz's own settings | 48.10% |
+| lc=1, lp=3, pb=3 | 47.03% |
+| The best of eight xz settings for each kind of file | 46.95% |
+| zpaq at its strongest | 44.81% |
+
+zpaq takes 11 times as long to pack, and as long again to read. It is not used.
+The filters for PowerPC code and for differences saved nothing on these discs.
 A file of 4 MiB or more is an `.xz` file of its own, so that the store has
 it once however many archives have it, unless those of one block take over
 1% less together: then some are nearly the same. An archive with such a file

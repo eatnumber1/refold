@@ -19,7 +19,7 @@ namespace refold {
 inline constexpr uint64_t kXzBlockBytes = uint64_t{1} << 26;
 
 // Writes `bytes` to the empty file `out`, and returns how many bytes that took.
-// Each block is packed with several filters, and the smallest is kept. A block
+// Each block is packed in several ways, and the smallest is kept. A block
 // ends after each of the `groups`, which are sizes that add up to that of
 // `bytes`, and in a longer one after every kXzBlockBytes.
 absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,

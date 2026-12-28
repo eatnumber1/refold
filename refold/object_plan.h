@@ -66,12 +66,15 @@ class ObjectPlan {
     ObjectId id;
     // Whether it is made by a recipe, and not kept as it is.
     bool is_made = false;
+    // Whether that is by a function of the deep archive.
+    bool is_made_deep = false;
     uint64_t size = 0;
     // What the store would have for it alone, with its hashes.
     uint64_t stored_bytes = 0;
     std::vector<ObjectId> inputs;
   };
-  // All objects of the plan, in no order.
+  // All objects of the plan: in no order those that are kept, and then the
+  // others, each after what it is made from.
   std::vector<Part> Parts() const;
 
   // Makes every object that has a recipe from the objects before it, and

@@ -118,11 +118,17 @@ cc_library(
 )
 
 cc_library(
+    name = "mode",
+    hdrs = ["mode.h"],
+)
+
+cc_library(
     name = "note",
     srcs = ["note.cc"],
     hdrs = ["note.h"],
     deps = [
         ":encoding",
+        ":mode",
         ":recipe",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -211,6 +217,7 @@ cc_test(
     timeout = "short",
     srcs = ["note_test.cc"],
     deps = [
+        ":mode",
         ":note",
         ":recipe",
         "//refold:hash",

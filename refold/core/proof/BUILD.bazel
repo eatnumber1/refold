@@ -84,6 +84,7 @@ core_proof(
             "count > left.size() + 1",
         ),
     ],
+    run_to_the_end = ["one_byte_too_many"],
     source = "any_bytes_proof.cc",
 )
 
@@ -156,6 +157,7 @@ core_proof(
             "absl::c_copy(std::span(address).first<2>(), ",
         ),
     ],
+    run_to_the_end = ["an_ecc_over_the_header"],
     source = "cd_sector_proof.cc",
     stand_ins = [
         ":any_cd_codes",
@@ -321,6 +323,7 @@ core_proof(
             "(low >> 24)",
         ),
     ],
+    run_to_the_end = ["a_byte_that_differs"],
     source = "coder_range_proof.cc",
 )
 
@@ -484,6 +487,10 @@ core_proof(
             "places[i] += (count | 1) * sector[i]",
         ),
     ],
+    run_to_the_end = [
+        "a_count_cut_short",
+        "a_place_from_the_start",
+    ],
     source = "cd_runs_proof.cc",
     deps = ["//refold/core:encoding"],
 )
@@ -505,6 +512,10 @@ core_proof(
             ".size = coded.size_and_kind >> kKindBits",
             ".size = (coded.size_and_kind & 0xFFFFFFFFFF) >> kKindBits",
         ),
+    ],
+    run_to_the_end = [
+        "a_place_from_the_start",
+        "a_size_cut_short",
     ],
     source = "gamecube_map_proof.cc",
     deps = ["//refold/core:encoding"],
@@ -612,6 +623,7 @@ core_proof(
             "false",
         ),
     ],
+    run_to_the_end = ["a_long_block_cut_short"],
     source = "gcz_table_proof.cc",
 )
 
@@ -865,6 +877,7 @@ core_proof(
             "nodes.Add(id); nodes.LookAtLater(id);",
         ),
     ],
+    run_to_the_end = ["a_new_object_not_looked_at"],
     source = "reach_proof.cc",
 )
 
@@ -1083,6 +1096,10 @@ core_proof(
             "? 60 : 63)",
         ),
     ],
+    run_to_the_end = [
+        "a_sample_on_the_other_side",
+        "a_step_as_large_as_the_rest",
+    ],
     source = "sound_split_proof.cc",
     deps = ["//refold:sound_step"],
 )
@@ -1156,6 +1173,7 @@ core_proof(
             "(1U << bits) + more - (bits == 2);",
         ),
     ],
+    run_to_the_end = ["a_negative_number_rounded"],
     source = "jpeg_part_step_proof.cc",
     deps = ["//refold:jpeg_blocks"],
 )
@@ -1223,6 +1241,7 @@ core_proof(
             "blocks.restart_interval > 2",
         ),
     ],
+    run_to_the_end = ["the_block_with_too_many_bits_left"],
     source = "jpeg_run_ends_proof.cc",
 )
 
@@ -1252,6 +1271,7 @@ core_proof(
             "(1U << bits) - 1 - size + (bits == 2)",
         ),
     ],
+    run_to_the_end = ["the_bits_of_another_distance"],
     source = "lossless_jpeg_step_proof.cc",
 )
 
@@ -1445,5 +1465,6 @@ core_proof(
             "after_escape_ && byte > 4",
         ),
     ],
+    run_to_the_end = ["a_three_of_the_payload_taken_out"],
     source = "nal_proof.cc",
 )

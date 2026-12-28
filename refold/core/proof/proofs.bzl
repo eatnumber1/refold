@@ -14,7 +14,8 @@ def _run(
         stand_ins,
         defines = [],
         plants = [],
-        header = None):
+        header = None,
+        stop_at_first = False):
     """`header` is the planted one that the harness reads for the real one."""
     if header:
         defines = defines + ["PROVED_HEADER=\\\"%s/%s.h\\\"" %
@@ -37,7 +38,11 @@ def _run(
         plants = plants,
     )
     crux_module(name + "_module", ":" + name + "_bc", extract = False)
-    crux_run(name + "_crux", ":" + name + "_module")
+    crux_run(
+        name + "_crux",
+        ":" + name + "_module",
+        stop_at_first = stop_at_first,
+    )
 
 def core_proof(
         name,
@@ -46,6 +51,7 @@ def core_proof(
         src,
         plants,
         parts = [],
+        run_to_the_end = [],
         stand_ins = [],
         deps = []):
     """The proof of `source` over `lib`, for every input that `source` allows.
@@ -55,7 +61,9 @@ def core_proof(
     reaches says nothing; the same for each of `parts`, which the harness names
     where it calls ReachedPart; and `NAME_plant_PLANT_canary_test` for each of
     `plants`, a break in `src` that crux has to find: its name, what the
-    disproved check is named, the text, and what is put in its place.
+    disproved check is named, the text, and what is put in its place. Crux ends
+    at the first check that it disproves, which must then be the one named; a
+    plant in `run_to_the_end` breaks another check before the one named.
 
     If `src` is a header, `source` includes it as PROVED_HEADER where that is
     defined.
@@ -63,6 +71,10 @@ def core_proof(
     `stand_ins` are libraries whose functions take the place of those that `lib`
     calls, and `deps` are those whose headers `source` or `src` includes too.
     """
+    names = [plant for plant, _, _, _ in plants]
+    for plant in run_to_the_end:
+        if plant not in names:
+            fail("%s: no plant is named %s" % (name, plant))
     deps = [lib] + deps
     _run(name, source, deps, stand_ins)
     verdict_test(
@@ -71,7 +83,15 @@ def core_proof(
         ["valid"],
     )
     vacuity = name + "_vacuity"
-    _run(vacuity, source, deps, stand_ins, ["VACUITY"])
+    _run(
+        vacuity,
+        source,
+        deps,
+        stand_ins,
+        ["VACUITY"],
+        # Each of `parts` is a find of its own.
+        stop_at_first = not parts,
+    )
     verdict_test(vacuity + "_test", vacuity, ["found", "vacuity"])
     for part in parts:
         verdict_test("%s_%s_test" % (vacuity, part), vacuity, ["found", part])
@@ -90,7 +110,14 @@ def core_proof(
                 # Without this it runs cp.
                 allow_symlink = True,
             )
-            _run(run, source, deps, stand_ins, header = run)
+            _run(
+                run,
+                source,
+                deps,
+                stand_ins,
+                header = run,
+                stop_at_first = plant not in run_to_the_end,
+            )
             verdict_test(run + "_canary_test", run, ["found", what])
             continue
         cc_library(
@@ -104,5 +131,6 @@ def core_proof(
             deps,
             stand_ins,
             plants = [":" + run + "_plant_lib"],
+            stop_at_first = plant not in run_to_the_end,
         )
         verdict_test(run + "_canary_test", run, ["found", what])

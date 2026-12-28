@@ -27,6 +27,8 @@ struct FakeJpeg {
   // Codes that are made for this picture.
   bool has_own_codes = false;
   bool is_progressive = false;
+  // A scan for each component, with all of its numbers.
+  bool has_scan_each = false;
   // Is in the file, before its tables.
   std::string comment = {};
 };

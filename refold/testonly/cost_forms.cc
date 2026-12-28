@@ -49,6 +49,7 @@
 #include "refold/gcz_table.h"
 #include "refold/h264_pack.h"
 #include "refold/h265_pack.h"
+#include "refold/jpeg_scans_writer.h"
 #include "refold/jpeg_writer.h"
 #include "refold/lossless_jpeg.h"
 #include "refold/lossless_tiles.h"
@@ -698,6 +699,35 @@ absl::StatusOr<Made> MakeWholeJpegPack() {
   return JpegPackOf({.width = 2400, .height = 1600, .quality = 95}, 1, {});
 }
 
+absl::StatusOr<Made> JpegScansOf(const FakeJpeg &picture, size_t times,
+                                 const JpegPackOptions &options) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(
+      JpegScansFacts facts,
+      WriteJpegScans({.pack = options},
+                     *InMemory(Times(MakeJpeg(picture), times)), rest, record));
+  if (facts.pictures != times) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+absl::StatusOr<Made> MakeJpegScans(size_t times) {
+  // Every row that a scan has of a small picture is a chunk.
+  return JpegScansOf({.width = 640,
+                      .height = 128,
+                      .quality = 98,
+                      .noise = 30,
+                      .is_progressive = true},
+                     times, {.usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeWholeJpegScans() {
+  return JpegScansOf(
+      {.width = 2400, .height = 1600, .quality = 95, .is_progressive = true}, 1,
+      {});
+}
+
 struct Picture {
   bool has_lenses = false;
   size_t width = 200;
@@ -1083,6 +1113,12 @@ constexpr Form kForms[] = {
      .make_whole = MakeWholeJpegPack,
      .search = kChunkSearch,
      .most_million_steps = 560},
+    {.name = "JpegScans",
+     .function = "jpeg-scans 1",
+     .make = MakeJpegScans,
+     .make_whole = MakeWholeJpegScans,
+     .search = kChunkSearch,
+     .most_million_steps = 35},
     {.name = "SensorPicture",
      .function = "sensor-picture 2",
      .make = MakeSensor,
@@ -1147,6 +1183,26 @@ absl::StatusOr<Made> InRar4(std::string_view contents) {
   return WholeRar4PackOf(RarKind::kLz, contents);
 }
 
+// The one plain scan of a progressive picture.
+absl::StatusOr<Made> MakePlainScan() {
+  ASSIGN_OR_RETURN(Made scans, MakeWholeJpegScans());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(JpegPackFacts facts,
+                   WriteJpegPack({}, *InMemory(scans.inputs[0]), rest, record));
+  if (facts.pictures != 1) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+// `contents` is what MakePlainScan packed.
+absl::StatusOr<Made> ScansOfPlainScan(std::string_view contents) {
+  ASSIGN_OR_RETURN(Made made, MakeWholeJpegScans());
+  if (made.inputs[0] != contents) return absl::InternalError("other contents");
+  return made;
+}
+
 constexpr FormOnForm kFormsOnForms[] = {
     {.name = "SoundInDeflate",
      .below = "sound 2",
@@ -1172,6 +1228,12 @@ constexpr FormOnForm kFormsOnForms[] = {
      .function = "rar4-pack 3",
      .make = InRar4,
      .most_million_steps = 6000},
+    {.name = "ProgressivePhoto",
+     .below = "jpeg-pack 2",
+     .make_below = MakePlainScan,
+     .function = "jpeg-scans 1",
+     .make = ScansOfPlainScan,
+     .most_million_steps = 600},
 };
 
 }  // namespace

@@ -90,7 +90,9 @@ struct Sums {
 template <bool kHasLenses>
 void See(const SensorPlace &place, Sums<kHasLenses> &sums) {
   // In samples.
-  double scale = std::max(place.scale / 4.0, 0.25);
+  // A scale far less than the noise of the light is one that was badly fitted,
+  // and its samples would count for more than all others.
+  double scale = std::max({place.scale / 4.0, 0.25, place.noise / 32.0});
   double error = place.error / 4.0;
   {
     std::array<double, Sums<kHasLenses>::kTerms> terms;

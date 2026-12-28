@@ -290,6 +290,7 @@ cc_library(
     hdrs = ["container_plan.h"],
     deps = [
         ":adpcm_find",
+        ":adx_find",
         ":cd_image_plan",
         ":contents",
         ":gamecube_plan",
@@ -319,6 +320,8 @@ cc_library(
     deps = [
         ":adpcm_find",
         ":adpcm_pack",
+        ":adx_find",
+        ":adx_model",
         ":archive_functions",
         ":disc_forms",
         ":member_name",
@@ -2965,9 +2968,31 @@ cc_library(
 cc_library(
     name = "adpcm_model",
     srcs = ["adpcm_model.cc"],
-    hdrs = ["adpcm_model.h"],
+    hdrs = [
+        "adpcm_channel.h",
+        "adpcm_model.h",
+    ],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        ":exact_float",
+        ":mixing_coder",
+        ":sound_model",
+        ":sound_step",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "adx_model",
+    srcs = ["adx_model.cc"],
+    hdrs = ["adx_model.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":adpcm_model",
         ":exact_float",
         ":mixing_coder",
         ":sound_model",
@@ -2994,15 +3019,32 @@ cc_library(
 )
 
 cc_library(
+    name = "adx_find",
+    srcs = ["adx_find.cc"],
+    hdrs = ["adx_find.h"],
+    deps = [
+        ":adx_model",
+        ":sound_model",
+        "//refold/core:bytes",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "adpcm_pack",
     srcs = ["adpcm_pack.cc"],
     hdrs = ["adpcm_pack.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":adpcm_model",
+        ":adx_model",
         ":chunk_table",
         ":shared_blocks",
+        ":sound_model",
         "//refold/core:bytes",
+        "//refold/core:encoding",
         "//refold/core:join",
         "//refold/core:pieces",
         "@absl//absl/status",
@@ -3050,16 +3092,57 @@ cc_test(
     srcs = ["adpcm_pack_test.cc"],
     deps = [
         ":adpcm_pack",
+        ":adx_model",
+        ":chunk_table",
         ":file_bytes",
         "//refold/core:bytes",
+        "//refold/core:encoding",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_sound",
         "//refold/testonly:fake_zip",
+        "//refold/testonly:test_sounds",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "adx_model_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["adx_model_test.cc"],
+    deps = [
+        ":adx_model",
+        ":sound_model",
+        "//refold/testonly:test_sounds",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "adx_find_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["adx_find_test.cc"],
+    deps = [
+        ":adx_find",
+        ":adx_model",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:test_sounds",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
@@ -3360,9 +3443,11 @@ cc_test(
         "//refold/testonly:fake_sound",
         "//refold/testonly:real_rar",
         "//refold/testonly:real_zip",
+        "//refold/testonly:test_sounds",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
@@ -6534,7 +6619,7 @@ counted_test(
     name = "read_cost_test",
     size = "medium",
     srcs = ["read_cost_test.cc"],
-    shard_count = 30,
+    shard_count = 31,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -6552,7 +6637,7 @@ counted_test(
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
     srcs = ["read_work_test.cc"],
-    shard_count = 35,
+    shard_count = 36,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",

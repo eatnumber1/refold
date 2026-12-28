@@ -4569,6 +4569,8 @@ cc_test(
     timeout = "short",
     srcs = ["xz_blocks_test.cc"],
     deps = [
+        ":packing_ways",
+        "@bedrock//bedrock:span_of",
         ":file_bytes",
         ":xz_blocks",
         "//refold/core:bytes",

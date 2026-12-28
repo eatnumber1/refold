@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // A file with JPEG pictures, made again from the rest of the file and a record
-// of the scans in less than they take (refold/jpeg_model.h), which
-// refold/jpeg_writer.h writes. What the file is does not matter here.
+// of the scans in less than they take, which refold/jpeg_writer.h writes. What
+// the file is does not matter here.
 #ifndef REFOLD_JPEG_PACK_H_
 #define REFOLD_JPEG_PACK_H_
 
@@ -29,23 +29,36 @@ namespace refold {
 inline constexpr uint64_t kMostJpegChunk = uint64_t{1} << 22;
 inline constexpr uint64_t kMostJpegChunkBlocks = uint64_t{1} << 18;
 
-// What a record begins with. What JpegModel wrote follows.
+// What the numbers of the pictures are stored with.
+enum class JpegLevel : uint8_t {
+  // JpegQuickModel, which takes a fifth of the time.
+  kQuick,
+  // JpegModel, which takes about 3% less space.
+  kSmall,
+};
+
+// What a record begins with. What the model wrote follows.
 struct JpegRows {
   uint32_t first_row = 0;
   uint32_t rows = 0;
   // Before the first row.
   JpegScanState state;
-  // As JpegModel takes it.
+  // As the model takes it.
   uint32_t table_bits = 0;
 
   void AppendTo(const JpegLayout &layout, std::string &record) const;
   // nullopt if the record is damaged, or says what is too much.
-  static std::optional<JpegRows> TakeFrom(const JpegLayout &layout,
+  static std::optional<JpegRows> TakeFrom(JpegLevel level,
+                                          const JpegLayout &layout,
                                           Decoder &record);
 };
 
-// "jpeg-pack": the file, from the rest and the record. It has no parameters.
+// "jpeg-pack": the file, from the rest and the record, and has no parameters.
+// Version 2 is that of JpegLevel::kSmall, and 3 that of kQuick.
 std::unique_ptr<const Function> JpegPackFunction();
+std::unique_ptr<const Function> QuickJpegPackFunction();
+// The one of these for records of `level`.
+std::unique_ptr<const Function> JpegPackFunctionOf(JpegLevel level);
 
 }  // namespace refold
 

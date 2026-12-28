@@ -70,6 +70,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
                 }));
   bool has_scans = several.pictures != 0;
   const Bytes &plain = has_scans ? *scans.rest : file;
+  JpegPackOptions options;
   JpegPackFacts packed;
   ASSIGN_OR_RETURN(
       Parts parts,
@@ -77,7 +78,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
                 [&](const bedrock::FileDescriptor &rest,
                     const bedrock::FileDescriptor &record) -> absl::Status {
                   ASSIGN_OR_RETURN(packed,
-                                   WriteJpegPack({}, plain, rest, record));
+                                   WriteJpegPack(options, plain, rest, record));
                   return absl::OkStatus();
                 }));
   uint64_t record_bytes =
@@ -96,11 +97,12 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
   ASSIGN_OR_RETURN(ObjectId rest_id,
                    PlanContents(plan, std::span(&content, 1), plan_inner));
   ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(*parts.record));
-  ASSIGN_OR_RETURN(ObjectId plain_id,
-                   plan.Make({.function = scratch.Keep(JpegPackFunction()),
-                              .parameters = "",
-                              .inputs = {rest_id, record_id}},
-                             plain));
+  ASSIGN_OR_RETURN(
+      ObjectId plain_id,
+      plan.Make({.function = scratch.Keep(JpegPackFunctionOf(options.level)),
+                 .parameters = "",
+                 .inputs = {rest_id, record_id}},
+                plain));
   if (!has_scans) return plan;
   ASSIGN_OR_RETURN(ObjectId scans_id, plan.Keep(*scans.record));
   RETURN_IF_ERROR(plan.Make({.function = scratch.Keep(JpegScansFunction()),

@@ -516,12 +516,13 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `lossless-tiles` | 0.7 | 380 |
 | `unpack` with checkpoints: LZMA that hardly shrinks | 2.7 | 830 |
 | `unrar` with checkpoints: RAR 5 that does not shrink | 1.4 to 1.6 | 1,090 |
-| `jpeg-pack`; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
+| `jpeg-pack`, small level; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
 | `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
 | `h264-pack` | 0.5 | 220 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
-| `jpeg-scans` over `jpeg-pack`: a photo of 18 megapixels | 5 to 13 | 520 |
+| `jpeg-pack`, quick level | 0.6 | 115 |
+| `jpeg-scans` over `jpeg-pack`, small level: 18 megapixels | 5 to 13 | 520 |
 | `deflate-pack` over `sound`: a WAVE file in a zip | 2.4 to 2.5 | 1,210 |
 | `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 10 to 12.4 | 5,900 |
@@ -531,11 +532,12 @@ Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
 and `adx` 370 million.
 A 7z of PPMD at its strongest setting that hardly shrinks takes 12 s
 (section 6.3), as shorter reads would need checkpoints larger than it. A
-whole photo of 12 megapixels takes 8 to 15 s to open, as its chunks are
-made one after another; russ chose so (2026-12-28).
-A progressive photo is over the 5 s where its scans are coarse, as the
-store reads 256 KiB at once and that is much of the picture; the steps
-are those for one byte. An archive over sound or video can be over it
+whole photo of 18 megapixels, of 8.8 MB, opens in 8 s on one core and in
+2.2 s on four; with the small level it took 28 s and 8.5 s. A progressive
+one of 4 MB takes 7.6 s and 2.4 s; with the small level a read at a new
+place was over the 5 s where its scans are coarse, as the store reads 256
+KiB at once and that is much of the picture; the steps are those for one
+byte. An archive over sound or video can be over it
 too: one chunk of the zip lies on some chunks of what it holds, and one
 of the RAR needs up to 8 MB of it. Archives in archives multiply this
 once more for each layer, up to 8 deep, and are not measured. All this
@@ -1272,7 +1274,7 @@ sample per pixel, strips of lossless JPEG, a row of
 tiles of more than 33 million samples and samples of 16 bits are not known yet and
 stay as they are.
 
-**JPEG pictures** are stored in about 27% less, and come back byte for byte.
+**JPEG pictures** are stored in about 25% less, and come back byte for byte.
 Containers are not parsed: refold looks through the whole file for the tables
 that a scan needs, and so finds a photo, its thumbnails and the pictures in a
 PDF, a camera's file or a damaged one. Zips and rars are taken apart first.
@@ -1293,27 +1295,41 @@ repositories, most of them test pictures of decoders, 26 were damaged or too
 small to gain. The other 53 took 68% of their size, and half of them less than
 71% (2026-12-28).
 
-The model (`refold/jpeg_model.h`) foresees each coefficient of a block from
-those of its neighbours, the other components and what is known of the block,
-by least squares that learn as they go, and codes it bit by bit with nine
-contexts that a small network mixes (`refold/jpeg_coder.h`). It computes with
-the processor's floating point, and with integers where that is not exact. It
-was tuned on other pictures than the 106 public ones it was measured on: those
-of 34 cameras took 71% of their size, of a phone 74%, of the web 78%. JPEG
-XL's transcoder took 81%, 80% and 85% of the same (2026-12-28).
+Each coefficient of a block is foreseen from those of its neighbours, the other
+components and what is known of the block, by least squares that learn as they
+go (`refold/jpeg_around.h`). It is then coded bit by bit with a few contexts
+that a small network mixes. That computes with the processor's floating point,
+and with integers where that is not exact. There are two levels, each a
+version of `jpeg-pack`:
+
+| Level | Seconds of a core for each MB, to pack or read | Of the size |
+|---|---|---|
+| quick, version 3, what refold writes (`refold/jpeg_quick_model.h`) | 0.7 to 0.9 | 75% |
+| small, version 2 (`refold/jpeg_model.h`) | 3.8 to 4.3 | 72.5% |
+
+The seconds are those of a core of a cloud machine, for photos of 7 MB. The
+small level works out the chance of each bit from what is foreseen; the quick
+one only chooses contexts by it, and mixes 6 of them instead of 9. Packing is
+done twice, as each record is read again before it is trusted, so the small one
+is far from the second for each MB that new files may take
+(`docs/performance.md`). Both were tuned on other pictures than the 106 public
+ones they were measured on: with the quick level those of 34 cameras took 74%
+of their size, of a phone 76%, of the web 82%. JPEG XL's transcoder took 81%,
+80% and 85% of the same (2026-12-28).
 
 A chunk is whole rows of MCUs, about 750 kB of the scan, and a read makes only
 those that it touches, each from its own record and the scan's headers. That
-takes 2 to 3 s on one core. Chunks of 250 kB would take 0.4% more, and one for
-the whole photo 0.2% less. The reader refuses chunks of more than 4 MiB or
-2^18 blocks. A file of which less than a thousandth would be saved is left, as
-a film with a picture of its cover: each read would go through one layer more.
+takes about 0.6 s on one core, and 2 to 3 s with the small level. Chunks of
+250 kB would take 0.4% more, and one for the whole photo 0.2% less. The reader
+refuses chunks of more than 4 MiB or 2^18 blocks. A file of which less than a
+thousandth would be saved is left, as a film with a picture of its cover: each
+read would go through one layer more.
 
 The chunks of a progressive picture's scans are cut at the same rows as those
 of its plain scan, so each takes one of them. But the store reads 256 KiB at
 once, and coarse scans have only some kB of each chunk, so a read near them
-makes most of the plain scan. For a picture of 18 megapixels that takes 13 s,
-and all of it 14 s, as the plain scan is kept in memory. There is a limit:
+makes most of the plain scan. For a picture of 18 megapixels and 4 MB, all of
+it takes 7.6 s on one core. There is a limit:
 pictures with more than 2^21 blocks, some 90 megapixels, stay as they are.
 
 Ingest reports per archive which path each stream took and what is
@@ -1849,9 +1865,11 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    bit (`cabac_step_proof.cc`, `cabac_ahead_proof.cc` and
    `cabac_byte_proof.cc`), and the bytes that keep a payload from looking like
    the start of a unit are taken out and put back (`nal_proof.cc`).
-   So do the numbers that a progressive JPEG sends bit by bit
-   (`jpeg_part_step_proof.cc`), and where a run of its empty blocks ends is
-   found as its library counts it (`jpeg_run_ends_proof.cc`, for 3 blocks).
+   The bits that the quick level of `jpeg-pack` makes of a number give that
+   number again (`jpeg_quick_number_proof.cc`). So do those that a progressive
+   JPEG sends (`jpeg_part_step_proof.cc`), and where a run of its empty blocks
+   ends is found as its library counts it (`jpeg_run_ends_proof.cc`, for 3
+   blocks).
    Of the coder for data that has to be read fast (`fast_coder.h`), the range
    is the same one as above, and what one context learns
    (`fast_step_count_proof.cc`, `fast_step_one_proof.cc` and

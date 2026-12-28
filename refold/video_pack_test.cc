@@ -158,12 +158,15 @@ TEST(VideoPackTest, FindsWhatDamageLeaves) {
   }
 }
 
-std::string UnitWithLength(std::span<const uint8_t> unit, size_t length_bytes) {
+// With so many zeros behind it.
+std::string UnitWithLength(std::span<const uint8_t> unit, size_t length_bytes,
+                           size_t padding = 0) {
   std::string bytes;
   for (size_t i = length_bytes; i > 0; --i) {
-    bytes += static_cast<char>(unit.size() >> (8 * (i - 1)));
+    bytes += static_cast<char>((unit.size() + padding) >> (8 * (i - 1)));
   }
   bytes.append(unit.begin(), unit.end());
+  bytes.append(padding, '\0');
   return bytes;
 }
 
@@ -197,13 +200,14 @@ TEST(VideoPackTest, TakesSetsAmongTheUnits) {
 
 // A decoder configuration record with the sets of a stream (ISO/IEC 14496-15,
 // 5.3.3.1).
-std::string ConfigurationOf(std::span<const uint8_t> stream) {
+std::string ConfigurationOf(std::span<const uint8_t> stream,
+                            size_t padding = 0) {
   std::string sequence;
   std::string picture;
   for (std::span<const uint8_t> unit : UnitsOf(stream)) {
     uint32_t type = unit[0] & 31U;
-    if (type == 7) sequence = UnitWithLength(unit, 2);
-    if (type == 8) picture = UnitWithLength(unit, 2);
+    if (type == 7) sequence = UnitWithLength(unit, 2, padding);
+    if (type == 8) picture = UnitWithLength(unit, 2, padding);
   }
   return absl::StrCat("\1", sequence.substr(3, 3), "\xFF\xE1", sequence, "\1",
                       picture);
@@ -238,6 +242,18 @@ TEST(VideoPackTest, FindsTheSlicesOfTwoTracks) {
     }
   }
   EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices));
+}
+
+// Some encoders fill them up with zeros. nal_padding_proof.cc proves what is
+// taken off; that the sets are found then hangs on the reading of a whole file,
+// which is too much for crux-llvm.
+TEST(VideoPackTest, TakesSetsWithZerosBehindThem) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("high"));
+  std::string file = ConfigurationOf(stream, /*padding=*/64);
+  ASSERT_OK_AND_ASSIGN(std::vector<std::string> slices, SliceUnits("high"));
+  for (const std::string &slice : slices) file += slice;
+  EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(true));
+  EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices.size()));
 }
 
 // The sets among the units of one track must not hide those of another.
@@ -431,7 +447,8 @@ uint32_t H265TypeOf(std::span<const uint8_t> unit) {
 // A decoder configuration record with the sets of an H.265 stream (ISO/IEC
 // 14496-15, 8.3.3.1), with those of the types `types` in this order.
 std::string H265ConfigurationOf(std::span<const uint8_t> stream,
-                                std::initializer_list<uint32_t> types) {
+                                std::initializer_list<uint32_t> types,
+                                size_t padding = 0) {
   std::string arrays;
   char profile = 1;
   for (uint32_t type : types) {
@@ -439,7 +456,7 @@ std::string H265ConfigurationOf(std::span<const uint8_t> stream,
     uint8_t count = 0;
     for (std::span<const uint8_t> unit : UnitsOf(stream)) {
       if (H265TypeOf(unit) != type) continue;
-      units += UnitWithLength(unit, 2);
+      units += UnitWithLength(unit, 2, padding);
       ++count;
       if (type == kH265SequenceSet) profile = static_cast<char>(unit[3]);
     }
@@ -479,6 +496,8 @@ TEST(VideoPackTest, ReadsConfigurationsOfH265) {
   const std::string whole = H265ConfigurationOf(stream, {32, 33, 34});
   EXPECT_TRUE(found(whole));
   EXPECT_TRUE(found(H265ConfigurationOf(stream, {34, 33})));
+  // Some encoders fill the sets up with zeros (TakesSetsWithZerosBehindThem).
+  EXPECT_TRUE(found(H265ConfigurationOf(stream, {32, 33, 34}, /*padding=*/64)));
   // Without one of the sets there is nothing to read slices with.
   EXPECT_FALSE(found(H265ConfigurationOf(stream, {32, 33})));
   EXPECT_FALSE(found(H265ConfigurationOf(stream, {32, 34})));

@@ -31,8 +31,6 @@ cc_binary(
         ".",
         "unix",
     ],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
     # What unix/configure finds on Linux, without bzip2.
     local_defines = [
         "UNIX",
@@ -44,4 +42,5 @@ cc_binary(
         "ZIP64_SUPPORT",
     ],
     visibility = ["//visibility:public"],
+    deps = ["@@//third_party:leaks_allowed"],
 )

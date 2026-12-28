@@ -1313,11 +1313,14 @@ cc_library(
     deps = [
         ":contents",
         ":jpeg_pack",
+        ":jpeg_scans",
+        ":jpeg_scans_writer",
         ":jpeg_writer",
         ":object_plan",
         ":scratch",
         "//refold/core:bytes",
         "//refold/core:recipe",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -1381,7 +1384,7 @@ cc_test(
     name = "recompress_jpeg_test",
     size = "medium",
     srcs = ["recompress_jpeg_test.cc"],
-    shard_count = 6,
+    shard_count = 7,
     deps = [
         ":functions",
         ":recompress",

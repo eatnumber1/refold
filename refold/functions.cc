@@ -32,7 +32,7 @@ namespace refold {
 
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
-  constexpr size_t kMostWaiting = 32;
+  constexpr size_t kMostWaiting = 31;
   Functions functions = Isolated(DecodingFunctions(scratch), kMostWaiting);
   for (const auto &function : OrderingFunctions()) {
     functions.push_back(function);

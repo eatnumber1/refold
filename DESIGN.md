@@ -1837,15 +1837,18 @@ conversion skip its round trip.**
 over other memory could change what the gate compares or what `gc` holds
 for needed, and no check in the same memory is safe from that. So every
 function that unpacks or packs runs in another process
-(`refold/isolated.h`). Before the function starts, that process gives up,
-through seccomp, every file of refold, every name on every disk, the
-network, and the right to signal, start or change a process. It asks for its
-inputs, and refold reads and checks them. It gives bytes back, and refold
-hashes and compares those itself, in memory that the library never had. All
-that a fault can do then is to give wrong bytes, which the hash finds, or
-no bytes. This holds for a library of any size and for faults that nobody
-thought of, which a bounded proof of the library would not; such a proof is
-still what shows that every sound input converts.
+(`refold/isolated.h`). Before the function starts, that process gives
+up, through seccomp, every file of refold, every name on every disk, the
+network, and the right to signal, start or change a process. It asks for
+its inputs, and refold reads and checks them. It gives bytes back, and
+refold hashes and compares those itself, in memory that the library
+never had. One more process, which has a single thread and does nothing
+else, starts them all (`refold/starter.h`): so refold itself may have
+several threads, as the daemon has to. All that a fault can do then is
+to give wrong bytes, which the hash finds, or no bytes. This holds for a
+library of any size and for faults that nobody thought of, which a
+bounded proof of the library would not; such a proof is still what shows
+that every sound input converts.
 
 What decides about deleting has to be sound itself. `gc` is a run of its own
 that never calls a borrowed codec in its own process, and it reads the

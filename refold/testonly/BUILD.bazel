@@ -5,7 +5,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
-load(":video.bzl", "h264_of", "pictures_of", "stream_of")
+load(":video.bzl", "h264_of", "h265_of", "pictures_of", "stream_of")
 
 package(
     default_testonly = True,
@@ -1434,6 +1434,212 @@ cc_library(
     deps = ["//refold:h264_headers"],
 )
 
+# The chroma, the format of the samples and the switches of each.
+H265_STREAMS = {
+    "h265_cautious": (
+        "420",
+        "yuv420p",
+        [
+            "cu-lossless=1",
+            "aq-mode=3",
+            "cbqpoffs=3",
+            "tskip=1",
+            "rd=4",
+            "crf=18",
+            "constrained-intra=1",
+        ],
+    ),
+    "h265_chroma_422": (
+        "422",
+        "yuv422p12le",
+        ["crf=12"],
+    ),
+    "h265_chroma_444": (
+        "420",
+        "yuv444p10le",
+        [
+            "crf=20",
+            "weightb=1",
+            "hrd=1",
+            "vbv-maxrate=4000",
+            "vbv-bufsize=4000",
+            "aud=1",
+        ],
+    ),
+    "h265_fine": (
+        "420",
+        "yuv420p",
+        [
+            "qp=2",
+            "tskip=1",
+            "rd=4",
+        ],
+    ),
+    # Its blocks are not transformed.
+    "h265_lossless": (
+        "420",
+        "yuv420p",
+        ["lossless=1"],
+    ),
+    "h265_mono": (
+        "mono",
+        "gray",
+        ["crf=20"],
+    ),
+    "h265_slices": (
+        "420",
+        "yuv420p",
+        [
+            "slices=3",
+            "ctu=16",
+            "crf=16",
+            "keyint=8",
+        ],
+    ),
+    "h265_slow": (
+        "420",
+        "yuv420p",
+        [
+            "rect=1",
+            "amp=1",
+            "ref=5",
+            "bframes=8",
+            "b-adapt=2",
+            "rd=6",
+            "tu-intra-depth=3",
+            "tu-inter-depth=3",
+            "max-merge=5",
+            "crf=20",
+        ],
+    ),
+    "h265_usual": (
+        "420",
+        "yuv420p",
+        ["crf=20"],
+    ),
+}
+
+[
+    h265_of(
+        name = name,
+        out = name + ".265",
+        pixels = pixels,
+        switches = switches,
+        video = "video_%s.y4m" % chroma,
+    )
+    for name, (chroma, pixels, switches) in H265_STREAMS.items()
+]
+
+[
+    h265_of(
+        name = "h265_in_" + container,
+        out = "h265_usual." + container,
+        pixels = "yuv420p",
+        switches = H265_STREAMS["h265_usual"][2],
+        video = "video_420.y4m",
+    )
+    for container in [
+        "mkv",
+        "mp4",
+        "ts",
+    ]
+]
+
+H265_RANDOM_STREAMS = [
+    "full",
+    "plain",
+    "tiles",
+    "wavefronts",
+    "wide",
+]
+
+[
+    run_binary(
+        name = "h265_" + name,
+        outs = ["h265_%s.265" % name],
+        args = [
+            name,
+            "$(execpath h265_%s.265)" % name,
+        ],
+        tool = ":make_h265",
+    )
+    for name in H265_RANDOM_STREAMS
+]
+
+[
+    pictures_of(
+        name = "h265_pictures_" + name,
+        out = "h265_%s.yuv" % name,
+        format = "hevc",
+        stream = "h265_%s.265" % name,
+    )
+    for name in H265_RANDOM_STREAMS
+]
+
+cc_library(
+    name = "h265_test_slices",
+    srcs = ["h265_test_slices.cc"],
+    hdrs = ["h265_test_slices.h"],
+    deps = [
+        ":test_videos",
+        "//refold:h264_nal",
+        "//refold:h265_headers",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "h265_payloads",
+    srcs = ["h265_payloads.cc"],
+    hdrs = ["h265_payloads.h"],
+    deps = [
+        ":h264_payloads",
+        "//refold:h264_nal",
+        "//refold:h265_headers",
+    ],
+)
+
+cc_library(
+    name = "h265_random_elements",
+    hdrs = ["h265_random_elements.h"],
+    deps = [
+        "//refold:h265_headers",
+        "//refold:h265_slice",
+        "//refold:h265_syntax",
+    ],
+)
+
+cc_library(
+    name = "h265_random_slices",
+    srcs = ["h265_random_slices.cc"],
+    hdrs = ["h265_random_slices.h"],
+    deps = [
+        ":h265_payloads",
+        "//refold:h265_headers",
+    ],
+)
+
+cc_binary(
+    name = "make_h265",
+    srcs = ["make_h265_main.cc"],
+    # Static, so that it loads nothing of the machine that it runs on.
+    linkopts = ["-static"],
+    deps = [
+        ":h265_payloads",
+        ":h265_random_elements",
+        "//refold:h264_syntax",
+        "//refold:h265_headers",
+        "//refold:h265_picture",
+        "//refold:h265_slice",
+        "//refold:h265_syntax",
+        "@absl//absl/log:absl_check",
+        "@absl//absl/status",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
 cc_library(
     name = "test_videos",
     srcs = ["test_videos.cc"],
@@ -1446,6 +1652,16 @@ cc_library(
             ".yuv",
         ]
     ] + [
+        "h265_%s%s" % (name, extension)
+        for name in H265_RANDOM_STREAMS
+        for extension in [
+            ".265",
+            ".yuv",
+        ]
+    ] + [name + ".265" for name in H265_STREAMS] + [
+        "h265_usual.mkv",
+        "h265_usual.mp4",
+        "h265_usual.ts",
         "high.flv",
         "high.m2ts",
         "high.mkv",

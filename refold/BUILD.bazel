@@ -753,6 +753,60 @@ cc_library(
 )
 
 cc_library(
+    name = "h265_contexts",
+    srcs = ["h265_contexts.cc"],
+    hdrs = ["h265_contexts.h"],
+    deps = [":h264_cabac"],
+)
+
+cc_library(
+    name = "h265_headers",
+    srcs = ["h265_headers.cc"],
+    hdrs = ["h265_headers.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":h264_headers",
+        "@absl//absl/container:flat_hash_map",
+    ],
+)
+
+cc_library(
+    name = "h265_picture",
+    srcs = ["h265_picture.cc"],
+    hdrs = ["h265_picture.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [":h265_headers"],
+)
+
+cc_library(
+    name = "h265_slice",
+    srcs = ["h265_slice.cc"],
+    hdrs = ["h265_slice.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":h264_nal",
+        ":h264_syntax",
+        ":h265_headers",
+        ":h265_picture",
+        ":h265_syntax",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/types:span",
+    ],
+)
+
+cc_library(
+    name = "h265_syntax",
+    hdrs = ["h265_syntax.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":h264_cabac",
+        ":h264_syntax",
+        ":h265_contexts",
+        ":h265_headers",
+    ],
+)
+
+cc_library(
     name = "slice_chunks",
     srcs = ["slice_chunks.cc"],
     hdrs = ["slice_chunks.h"],
@@ -4283,6 +4337,19 @@ cc_test(
 )
 
 cc_test(
+    name = "h265_headers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h265_headers_test.cc"],
+    deps = [
+        ":h265_headers",
+        "//refold/testonly:h265_payloads",
+        "//refold/testonly:h265_random_slices",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "slice_chunks_test",
     size = "small",
     srcs = ["slice_chunks_test.cc"],
@@ -4295,6 +4362,30 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h265_slice_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h265_slice_test.cc"],
+    deps = [
+        ":h264_nal",
+        ":h264_syntax",
+        ":h265_headers",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+        "//refold/testonly:h265_random_elements",
+        "//refold/testonly:h265_random_slices",
+        "//refold/testonly:h265_test_slices",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],

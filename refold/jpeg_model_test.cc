@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 #include "refold/exact_float.h"
 #include "refold/jpeg_blocks.h"
+#include "refold/jpeg_quick_model.h"
 
 namespace refold {
 namespace {
@@ -61,17 +62,17 @@ Picture RandomPicture(std::vector<JpegComponent> components, int32_t most,
   return picture;
 }
 
-template <class Float>
+template <class Model>
 std::vector<uint8_t> Write(const Picture &picture) {
-  JpegModel<Float> model(picture.layout, kTableBits);
+  Model model(picture.layout, kTableBits);
   for (JpegMcuRow row : picture.rows) model.Code(row);
   return model.Finish();
 }
 
-template <class Float>
+template <class Model>
 std::vector<std::vector<std::vector<JpegBlock>>> Read(
     const JpegLayout &layout, std::span<const uint8_t> bytes) {
-  JpegModel<Float> model(layout, kTableBits, bytes);
+  Model model(layout, kTableBits, bytes);
   std::vector<std::vector<std::vector<JpegBlock>>> rows;
   JpegMcuRow row(layout);
   for (uint32_t i = 0; i < layout.mcu_rows; ++i) {
@@ -111,7 +112,25 @@ std::vector<std::vector<JpegComponent>> AnyComponents(uint16_t quantizer) {
   };
 }
 
-TEST(JpegModelTest, AnyNumbersComeBack) {
+// The models with each kind of floating point. What the quick one makes of a
+// number is proved to come back (refold/core/proof/jpeg_quick_number_proof.cc).
+// That whole pictures do is tested, as a proof of a single bit through
+// JpegQuickCoder stopped where that allocates its megabytes of memory, for
+// which crux has no operator new.
+struct Best {
+  using Exact = JpegModel<ExactFloat>;
+  using Soft = JpegModel<SoftFloat>;
+};
+struct Quick {
+  using Exact = JpegQuickModel<ExactFloat>;
+  using Soft = JpegQuickModel<SoftFloat>;
+};
+template <class Model>
+class JpegModelTest : public testing::Test {};
+using Models = testing::Types<Best, Quick>;
+TYPED_TEST_SUITE(JpegModelTest, Models);
+
+TYPED_TEST(JpegModelTest, AnyNumbersComeBack) {
   uint32_t seed = 0;
   // As a table may have them. 0 is in no table that makes sense.
   for (int quantizer : {0, 1, 20, 255, 0xFFFF}) {
@@ -120,8 +139,8 @@ TEST(JpegModelTest, AnyNumbersComeBack) {
            AnyComponents(static_cast<uint16_t>(quantizer))) {
         SCOPED_TRACE(++seed);
         Picture picture = RandomPicture(components, most, seed);
-        std::vector<uint8_t> bytes = Write<ExactFloat>(picture);
-        ASSERT_TRUE(Read<ExactFloat>(picture.layout, bytes) ==
+        std::vector<uint8_t> bytes = Write<typename TypeParam::Exact>(picture);
+        ASSERT_TRUE(Read<typename TypeParam::Exact>(picture.layout, bytes) ==
                     BlocksOf(picture));
       }
     }
@@ -130,7 +149,7 @@ TEST(JpegModelTest, AnyNumbersComeBack) {
 
 // Also where numbers are as large as they can be, so that nothing in between
 // is no number, whose bits may differ.
-TEST(JpegModelTest, IntegersAloneMakeTheSame) {
+TYPED_TEST(JpegModelTest, IntegersAloneMakeTheSame) {
   uint32_t seed = 0;
   for (int number : {1, 0xFFFF}) {
     auto quantizer = static_cast<uint16_t>(number);
@@ -140,21 +159,22 @@ TEST(JpegModelTest, IntegersAloneMakeTheSame) {
           RandomPicture({Component(2, 1, quantizer), Component(1, 1, quantizer),
                          Component(1, 1, 1)},
                         most, seed);
-      std::vector<uint8_t> bytes = Write<ExactFloat>(picture);
-      EXPECT_THAT(Write<SoftFloat>(picture), Eq(bytes));
-      EXPECT_TRUE(Read<SoftFloat>(picture.layout, bytes) == BlocksOf(picture));
+      std::vector<uint8_t> bytes = Write<typename TypeParam::Exact>(picture);
+      EXPECT_THAT(Write<typename TypeParam::Soft>(picture), Eq(bytes));
+      EXPECT_TRUE(Read<typename TypeParam::Soft>(picture.layout, bytes) ==
+                  BlocksOf(picture));
     }
   }
 }
 
-TEST(JpegModelTest, DamagedBytesGiveNumbersInTheirLimits) {
+TYPED_TEST(JpegModelTest, DamagedBytesGiveNumbersInTheirLimits) {
   std::mt19937 random(1);
   for (const std::vector<JpegComponent> &components : AnyComponents(3)) {
     std::vector<uint8_t> bytes(random() % 5000);
     for (uint8_t &byte : bytes) byte = static_cast<uint8_t>(random());
     JpegLayout layout = {
         .mcus_across = 7, .mcu_rows = 2, .components = components};
-    for (const auto &row : Read<ExactFloat>(layout, bytes)) {
+    for (const auto &row : Read<typename TypeParam::Exact>(layout, bytes)) {
       for (const std::vector<JpegBlock> &blocks : row) {
         for (const JpegBlock &block : blocks) {
           for (int16_t value : block) {
@@ -168,7 +188,7 @@ TEST(JpegModelTest, DamagedBytesGiveNumbersInTheirLimits) {
 
 // What a smooth picture has: each block is as the one before it, and nearly
 // all that is written is that.
-TEST(JpegModelTest, WhatIsForeseenTakesLittle) {
+TYPED_TEST(JpegModelTest, WhatIsForeseenTakesLittle) {
   Picture picture;
   picture.layout = {
       .mcus_across = 64, .mcu_rows = 16, .components = {Component(1, 1, 8)}};
@@ -180,7 +200,7 @@ TEST(JpegModelTest, WhatIsForeseenTakesLittle) {
     }
   }
   // 1,024 blocks.
-  EXPECT_THAT(Write<ExactFloat>(picture), SizeIs(Lt(150U)));
+  EXPECT_THAT(Write<typename TypeParam::Exact>(picture), SizeIs(Lt(150U)));
 }
 
 }  // namespace

@@ -1161,6 +1161,39 @@ core_proof(
 )
 
 core_proof(
+    name = "jpeg_quick_number",
+    src = "//refold:jpeg_quick_number.h",
+    lib = "//refold:jpeg_quick_number",
+    plants = [
+        (
+            "a_sign_forgotten",
+            "written",
+            "is_foreseen == is_negative ? -number",
+            "is_foreseen == is_negative && number != 5 ? -number",
+        ),
+        (
+            "a_reader_that_uses_the_number",
+            "context",
+            "i == count - 2 ? result & 1 : 2",
+            "i == count - 2 ? size >> i >> 1 & 1 : 2",
+        ),
+        (
+            "too_few_digits",
+            "written",
+            "count < kMostJpegDigits &&",
+            "count < kMostJpegDigits - 1 &&",
+        ),
+        (
+            "a_context_that_there_is_not",
+            "digit",
+            "count << 8 | i << 4",
+            "(count + (i == 9)) << 8 | i << 4",
+        ),
+    ],
+    source = "jpeg_quick_number_proof.cc",
+)
+
+core_proof(
     name = "jpeg_run_ends",
     src = "//refold:jpeg_run_ends.h",
     lib = "//refold:jpeg_run_ends",

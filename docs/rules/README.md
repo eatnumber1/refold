@@ -13,7 +13,8 @@ bazel build //:agents && install -m 644 bazel-bin/agents.md AGENTS.md
 ```
 
 `//:agents_current_test` fails until that is done. To take newer rules, put the
-new commit of groundrules in both `MODULE.bazel` and the root `BUILD.bazel`.
+new commit of groundrules in both `MODULE.bazel`, with the new `sha256`, and the
+root `BUILD.bazel`.
 
 After the build, the shared rules at the pinned commit are on disk, with their
 reasons, in `$(bazel info output_base)/external/groundrules+/docs/rules/`.

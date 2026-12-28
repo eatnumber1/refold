@@ -903,6 +903,33 @@ core_proof(
 )
 
 core_proof(
+    name = "nal_padding",
+    src = "//refold:nal_padding.h",
+    lib = "//refold:nal_padding",
+    plants = [
+        (
+            "a_byte_that_is_no_zero_gone",
+            "zeros",
+            "unit.back() == 0",
+            "unit.back() <= 1",
+        ),
+        (
+            "the_first_byte_gone",
+            "first",
+            "unit.size() > 1",
+            "!unit.empty()",
+        ),
+        (
+            "a_zero_left",
+            "all",
+            "unit.size() > 1",
+            "unit.size() > 2",
+        ),
+    ],
+    source = "nal_padding_proof.cc",
+)
+
+core_proof(
     name = "ten_bits",
     src = "//refold:ten_bits.h",
     lib = "//refold:ten_bits",

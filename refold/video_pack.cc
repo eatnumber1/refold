@@ -18,6 +18,7 @@
 #include "refold/h264_pack.h"
 #include "refold/h265_headers.h"
 #include "refold/h265_pack.h"
+#include "refold/nal_padding.h"
 
 namespace refold {
 namespace {
@@ -90,7 +91,7 @@ std::optional<size_t> ShowSets(std::span<const uint8_t> bytes, size_t count,
     size_t size = NumberAt(bytes.subspan(at), 2);
     at += 2;
     if (size == 0 || size > bytes.size() - at) return std::nullopt;
-    std::span<const uint8_t> set = bytes.subspan(at, size);
+    std::span<const uint8_t> set = WithoutPadding(bytes.subspan(at, size));
     if (Codec::KindOf(set) != kind ||
         (kind == UnitKind::kSequenceSet && !Codec::IsSequenceSet(set)) ||
         !stream.Show(set)) {

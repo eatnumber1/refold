@@ -6343,8 +6343,8 @@ refold/video_pack.cc|NumberAt|cppcoreguidelines-avoid-magic-numbers|1
 refold/video_pack.cc|PackUnits|cppcoreguidelines-avoid-magic-numbers|9
 refold/video_pack.cc|PackUnits|readability-function-cognitive-complexity|35
 refold/video_pack.cc|ReadConfiguration|bedrock-constant-comment|1
-refold/video_pack.cc|ReadConfiguration|cppcoreguidelines-avoid-magic-numbers|18
-refold/video_pack.cc|ReadConfiguration|readability-function-cognitive-complexity|32
+refold/video_pack.cc|ReadConfiguration|cppcoreguidelines-avoid-magic-numbers|17
+refold/video_pack.cc|ReadConfiguration|readability-function-cognitive-complexity|30
 refold/video_pack.cc|StreamUnit|google-readability-braces-around-statements|1
 refold/video_pack.cc|TakeOf|cppcoreguidelines-avoid-magic-numbers|1
 refold/video_pack.cc|TakeOf|readability-math-missing-parentheses|1

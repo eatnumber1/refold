@@ -89,6 +89,17 @@ class ChunkedBytes : public Bytes {
     return absl::OkStatus();
   }
 
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    RETURN_IF_ERROR(CheckRange(size(), offset, 1));
+    size_t index = FindPart(ends_, offset);
+    std::vector<uint64_t> parts = {index == 0 ? 0 : ends_[index - 1]};
+    for (; index < ends_.size() && parts.size() <= most; ++index) {
+      parts.push_back(ends_[index]);
+    }
+    return parts;
+  }
+
  private:
   // Two readers of one chunk wait for the one that makes it.
   absl::StatusOr<SharedBlocks::Block> Get(size_t index) const {

@@ -21,11 +21,13 @@
 // An archive's input may also change where its members get other names or other
 // permissions, as when testonly/archives.bzl makes it in another way.
 #include <fcntl.h>
-#include <sys/wait.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -39,7 +41,9 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -1291,13 +1295,39 @@ constexpr Pin kPins[] = {
      "4a7e3fa554953ae64b931299e3faf76f2b77112f0a012ea7489ada65d280db9c"},
 };
 
+// Of all processes, those whose parent is `parent`.
+std::vector<pid_t> ChildrenOf(pid_t parent) {
+  std::vector<pid_t> children;
+  for (const auto &entry : std::filesystem::directory_iterator("/proc")) {
+    pid_t process = 0;
+    if (!absl::SimpleAtoi(entry.path().filename().string(), &process)) continue;
+    // Its number, its name in brackets, its state and its parent. It may be
+    // gone by now.
+    std::string stat =
+        bedrock::ReadFileToString((entry.path() / "stat").string())
+            .value_or("");
+    std::vector<std::string_view> fields =
+        absl::StrSplit(std::string_view(stat).substr(stat.rfind(')') + 1), ' ');
+    int its_parent = 0;
+    if (fields.size() > 2 && absl::SimpleAtoi(fields[2], &its_parent) &&
+        its_parent == parent) {
+      children.push_back(process);
+    }
+  }
+  return children;
+}
+
 TEST(FunctionOutputsTest, NeverChange) {
   ASSERT_OK_AND_ASSIGN(auto uses, AllUses());
   const std::set<std::string_view> kInThisProcess = {"gather", "join", "slice"};
   const std::set<std::string_view> kDeep = {"general-deep-pack",
                                             "h264-deep-pack", "sound-deep"};
   std::set<std::string> found;
-  for (const auto &function : AllFunctions(testing::TempDir())) {
+  Functions functions = AllFunctions(testing::TempDir());
+  // Which starts the others.
+  std::vector<pid_t> starter = ChildrenOf(::getpid());
+  ASSERT_EQ(starter.size(), 1);
+  for (const auto &function : functions) {
     std::string name = absl::StrCat(function->name(), " ", function->version());
     SCOPED_TRACE(name);
     EXPECT_TRUE(found.insert(name).second)
@@ -1316,7 +1346,7 @@ TEST(FunctionOutputsTest, NeverChange) {
       ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
                            function->Open(use.parameters, std::move(opened)));
       // Those that only put bytes in another order need no process.
-      bool has_process = ::waitpid(-1, nullptr, WNOHANG) == 0;
+      bool has_process = !ChildrenOf(starter[0]).empty();
       EXPECT_EQ(has_process, !kInThisProcess.contains(function->name()));
       ASSERT_OK_AND_ASSIGN(std::string output, ReadAll(*bytes));
       EXPECT_FALSE(output.empty());

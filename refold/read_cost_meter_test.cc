@@ -178,7 +178,7 @@ void ExpectGrowing(Flaw flaw, const Growing &expected) {
   EXPECT_EQ(found.open, expected.open);
   EXPECT_EQ(found.read, expected.read);
   // In a process of its own, as those of refold run.
-  ASSERT_OK_AND_ASSIGN(found, GrowingPartsOf(*Isolated({function}, 1)[0]));
+  ASSERT_OK_AND_ASSIGN(found, GrowingPartsOf(*Isolated({function}, 1, 0)[0]));
   EXPECT_EQ(found.read.empty(), expected.read.empty()) << found.read;
   // What is read of an input comes in pieces, which may add steps.
   EXPECT_TRUE(absl::EndsWith(found.read, expected.read)) << found.read;

@@ -21,14 +21,17 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/synchronization/mutex.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -70,24 +73,33 @@ class Does : public Function {
 
 Opened OpenIsolated(std::function<Opened(std::string_view, Inputs)> open,
                     Inputs inputs = {}, std::string_view parameters = "") {
-  return Isolated({std::make_shared<Does>(std::move(open))}, 1)[0]->Open(
+  return Isolated({std::make_shared<Does>(std::move(open))}, 1, 0)[0]->Open(
       parameters, std::move(inputs));
 }
+
+using Parts = absl::StatusOr<std::vector<uint64_t>>;
 
 // Bytes that do something at each read.
 class ReadDoes : public Bytes {
  public:
-  ReadDoes(uint64_t size,
-           std::function<absl::Status(uint64_t, std::span<uint8_t>)> read)
-      : size_(size), read_(std::move(read)) {}
+  ReadDoes(
+      uint64_t size,
+      std::function<absl::Status(uint64_t, std::span<uint8_t>)> read,
+      std::function<Parts(uint64_t, size_t)> parts =
+          [](uint64_t, size_t) { return std::vector<uint64_t>(); })
+      : size_(size), read_(std::move(read)), parts_(std::move(parts)) {}
   uint64_t size() const override { return size_; }
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     return read_(offset, out);
+  }
+  Parts PartsFrom(uint64_t offset, size_t most) const override {
+    return parts_(offset, most);
   }
 
  private:
   uint64_t size_;
   std::function<absl::Status(uint64_t, std::span<uint8_t>)> read_;
+  std::function<Parts(uint64_t, size_t)> parts_;
 };
 
 TEST(IsolatedTest, GivesWhatTheFunctionGives) {
@@ -95,7 +107,7 @@ TEST(IsolatedTest, GivesWhatTheFunctionGives) {
       Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
                  return Join(std::move(inputs));
                })},
-               1)[0];
+               1, 0)[0];
   EXPECT_EQ(function->name(), "does");
   EXPECT_EQ(function->version(), 7);
   EXPECT_TRUE(function->keeps_work());
@@ -150,7 +162,7 @@ TEST(IsolatedTest, OneMayReadAnother) {
       Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
                  return Join(std::move(inputs));
                })},
-               1)[0];
+               1, 0)[0];
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> inner,
                        join->Open("", {InMemory("a"), InMemory("b")}));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> outer,
@@ -300,7 +312,7 @@ TEST(IsolatedTest, BelievesNoAnswer) {
   constexpr int kSocket = 3;
   constexpr uint64_t kHuge = ~uint64_t{0};
   std::vector<Message> messages;
-  for (uint32_t kind = 0; kind < 7; ++kind) {
+  for (uint32_t kind = 0; kind < 9; ++kind) {
     for (uint32_t number : {0U, 1U, 2U, ~0U}) {
       for (uint64_t offset : {uint64_t{0}, uint64_t{3}, kHuge}) {
         for (uint64_t size : {uint64_t{0}, uint64_t{1}, uint64_t{2},
@@ -341,9 +353,115 @@ TEST(IsolatedTest, BelievesNoAnswer) {
     // Nothing beside what was asked for is written.
     EXPECT_EQ(out[2], 9);
     EXPECT_EQ(out[3], 9);
+
+    // It has parts, but does not say which when it is asked again.
+    int asked = 0;
+    ASSERT_OK_AND_ASSIGN(bytes, OpenIsolated(
+                                    [&](std::string_view, Inputs) -> Opened {
+                                      return std::make_shared<ReadDoes>(
+                                          2,
+                                          [&](uint64_t, std::span<uint8_t>) {
+                                            return absl::OkStatus();
+                                          },
+                                          [&](uint64_t, size_t) -> Parts {
+                                            if (++asked > 1) lie(message);
+                                            return std::vector<uint64_t>{0, 2};
+                                          });
+                                    },
+                                    {InMemory("abc")}));
+    EXPECT_FALSE(bytes->ReadAt(0, std::span(out).first(2)).ok());
     ++errors;
   }
   EXPECT_EQ(errors, static_cast<int>(messages.size()));
+}
+
+TEST(IsolatedTest, PartsAreMadeAtTheSameTime) {
+  // An input that answers only once four processes ask for it.
+  absl::Mutex mutex;
+  int asking = 0;
+  auto meets = std::make_shared<ReadDoes>(
+      8, [&](uint64_t offset, std::span<uint8_t> out) {
+        absl::MutexLock lock(mutex);
+        ++asking;
+        auto all = [&] { return asking >= 4; };
+        mutex.Await(absl::Condition(&all));
+        absl::c_fill(out, static_cast<uint8_t>('a' + offset));
+        return absl::OkStatus();
+      });
+  auto function = Isolated(
+      {std::make_shared<Does>([](std::string_view, Inputs inputs) {
+        // Parts of two bytes, each of which makes one read.
+        return std::make_shared<ReadDoes>(
+            8,
+            [input = inputs[0]](uint64_t offset, std::span<uint8_t> out) {
+              return input->ReadAt(offset, out);
+            },
+            [](uint64_t offset, size_t) -> Parts {
+              std::vector<uint64_t> parts;
+              for (uint64_t at = offset / 2 * 2; at <= 8; at += 2) {
+                parts.push_back(at);
+              }
+              return parts;
+            });
+      })},
+      4, 3)[0];
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       function->Open("", {meets}));
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("aacceegg"));
+}
+
+// Where the parts of half a MiB begin that an object of 8 MiB has.
+constexpr uint64_t kHalf = uint64_t{1} << 19;
+Parts Halves(uint64_t offset, size_t /*most*/) {
+  std::vector<uint64_t> parts;
+  for (uint64_t at = offset / kHalf * kHalf; at <= 16 * kHalf; at += kHalf) {
+    parts.push_back(at);
+  }
+  return parts;
+}
+
+TEST(IsolatedTest, TheEndStopsWhatIsReadAhead) {
+  absl::Mutex mutex;
+  int opened = 0;
+  int endless = 0;
+  // Byte 0 is read when it is opened, and byte 1 before a part without an end.
+  auto counts =
+      std::make_shared<ReadDoes>(2, [&](uint64_t offset, std::span<uint8_t>) {
+        absl::MutexLock lock(mutex);
+        ++(offset == 0 ? opened : endless);
+        return absl::OkStatus();
+      });
+  auto function = Isolated(
+      {std::make_shared<Does>([](std::string_view, Inputs inputs) -> Opened {
+        std::array<uint8_t, 1> one = {};
+        RETURN_IF_ERROR(inputs[0]->ReadAt(0, one));
+        return std::make_shared<ReadDoes>(
+            16 * kHalf,
+            [input = inputs[0]](uint64_t offset,
+                                std::span<uint8_t> out) -> absl::Status {
+              absl::c_fill(out, uint8_t{'a'});
+              if (offset < 3 * kHalf) return absl::OkStatus();
+              RETURN_IF_ERROR(input->ReadAt(1, out.first(1)));
+              for (volatile int i = 0; true; i = i + 0) {
+              }
+            },
+            Halves);
+      })},
+      4, 2)[0];
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       function->Open("", {counts}));
+  std::vector<uint8_t> out(3 * kHalf);
+  ASSERT_THAT(bytes->ReadAt(0, out), IsOk());
+  int opened_before = 0;
+  {
+    absl::MutexLock lock(mutex);
+    auto both = [&] { return endless == 2; };
+    mutex.Await(absl::Condition(&both));
+    opened_before = opened;
+  }
+  bytes = nullptr;
+  absl::MutexLock lock(mutex);
+  EXPECT_EQ(opened, opened_before);
 }
 
 // How many times a function was opened, counted here by the reads of its input.
@@ -361,7 +479,7 @@ TEST(IsolatedTest, FewProcessesWait) {
                      ASSIGN_OR_RETURN(std::string text, ReadAll(*inputs[0]));
                      return InMemory(absl::StrCat(name, text));
                    })},
-               2)[0];
+               2, 0)[0];
   Inputs all;
   for (std::string_view name : {"a", "b", "c"}) {
     ASSERT_OK_AND_ASSIGN(all.emplace_back(), function->Open(name, {counts}));
@@ -395,7 +513,7 @@ TEST(IsolatedTest, OneThatIsOpenedAgainMustBeAsLong) {
                      RETURN_IF_ERROR(inputs[0]->ReadAt(0, count));
                      return InMemory(std::string(count[0], 'a'));
                    })},
-               0)[0]
+               0, 0)[0]
           ->Open("", {counts}));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kInternal,
                                         "does gave 1 bytes, and then 2"));
@@ -419,12 +537,31 @@ TEST(IsolatedTest, OneThatDiedWhileItWaitedIsStartedAgain) {
 // Else the number of a process that died may be another's when it is stopped.
 TEST(IsolatedTest, KeepsTheNumbersOfTheDead) {
   ASSERT_NE(std::signal(SIGCHLD, SIG_IGN), SIG_ERR);
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
-      OpenIsolated([](std::string_view, Inputs) -> Opened {
-        return InMemory(absl::StrCat(::getpid() + 1'000'000'000));
-      }));
-  EXPECT_EQ(std::signal(SIGCHLD, SIG_DFL), SIG_DFL);
+  Opened opened = OpenIsolated(
+      [](std::string_view, Inputs) -> Opened { __builtin_trap(); });
+  EXPECT_EQ(std::signal(SIGCHLD, SIG_DFL), SIG_IGN);
+  // One whose number is gone has ended in no way that is known.
+  EXPECT_THAT(opened, StatusIs(absl::StatusCode::kInternal,
+                               HasSubstr("crashed with signal")));
+}
+
+// It would be held for good in a process that is a copy of this one.
+TEST(IsolatedTest, ALockOfAnotherThreadIsNotHeldThere) {
+  absl::Mutex lock;
+  auto function =
+      Isolated({std::make_shared<Does>([&](std::string_view, Inputs) -> Opened {
+                 if (!lock.try_lock()) return InMemory("held");
+                 lock.unlock();
+                 return InMemory("free");
+               })},
+               1, 0)[0];
+  absl::MutexLock held(lock);
+  absl::StatusOr<std::string> found;
+  std::jthread([&] {
+    Opened opened = function->Open("", {});
+    found = opened.ok() ? ReadAll(**opened) : opened.status();
+  }).join();
+  EXPECT_THAT(found, IsOkAndHolds("free"));
 }
 
 TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
@@ -452,13 +589,18 @@ TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
   }
   char ready = 0;
   ASSERT_EQ(::read(pipe[0], &ready, 1), 1);
-  // It has the process that `starts` started for a child, once that is gone.
+  // It has those that `starts` started for children, once that is gone: the one
+  // of the function, and the one that started it.
   ASSERT_EQ(::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
   ASSERT_EQ(::kill(starts, SIGKILL), 0);
   ASSERT_EQ(::waitpid(starts, nullptr, 0), starts);
-  int status = 0;
-  EXPECT_GT(::waitpid(-1, &status, 0), 0);
-  EXPECT_TRUE(WIFSIGNALED(status));
+  int stopped = 0;
+  for (int i = 0; i < 2; ++i) {
+    int status = 0;
+    EXPECT_GT(::waitpid(-1, &status, 0), 0);
+    if (WIFSIGNALED(status)) ++stopped;
+  }
+  EXPECT_EQ(stopped, 1);
   EXPECT_EQ(::close(pipe[0]), 0);
   EXPECT_EQ(::close(pipe[1]), 0);
 }

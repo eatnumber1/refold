@@ -4347,7 +4347,6 @@ refold/read_ahead.cc|ReadAt|misc-include-cleaner|2
 refold/read_ahead.cc|class ReadAheadBytes : public Bytes {|cppcoreguidelines-special-member-functions|1
 refold/read_ahead.h|<file scope>|banned_std|1
 refold/read_ahead.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|1
-refold/read_ahead.h|<file scope>|cppcoreguidelines-special-member-functions|2
 refold/read_ahead.h|<file scope>|pointer_without_nullability|3
 refold/read_ahead_test.cc|<file scope>|banned_std|1
 refold/read_ahead_test.cc|<file scope>|misc-include-cleaner|1

@@ -7,18 +7,20 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
-#include "bedrock/thread.h"
+#include "bedrock/blocking_pool.h"
+#include "bedrock/compute_queue.h"
 #include "refold/core/bytes.h"
 #include "refold/shared_blocks.h"
 
@@ -34,22 +36,27 @@ class PartThreads {
   // on end, as a program does that looks at the beginning of each file.
   explicit PartThreads(size_t count, uint64_t begins_after = uint64_t{1} << 20);
   // After all objects that use it.
-  ~PartThreads();
+  ~PartThreads() = default;
   PartThreads(const PartThreads &) = delete;
   PartThreads &operator=(const PartThreads &) = delete;
+  PartThreads(PartThreads &&) = delete;
+  PartThreads &operator=(PartThreads &&) = delete;
 
  private:
   friend class ReadAheadBytes;
 
-  // It belongs to its owner, which keeps it while it waits or runs and while a
+  // It belongs to its object, which keeps it while it waits or runs and while a
   // read takes its bytes.
   struct Part {
-    const ReadAheadBytes *owner = nullptr;
     uint64_t begin = 0;
     size_t size = 0;
     // Whether a read waits for it. The others may be given up.
     bool is_needed = false;
-    enum class State : uint8_t { kWaits, kRuns, kDone } state = State::kWaits;
+    // At first nobody is to make it. Then it is in the queue, where its task
+    // may be about to run.
+    enum class State : uint8_t { kNew, kWaits, kRuns, kDone };
+    State state = State::kNew;
+    std::optional<bedrock::ComputeQueue::Task> task;
     // How many reads take its bytes from here once it is done.
     size_t readers = 0;
     // Once it is done.
@@ -57,24 +64,23 @@ class PartThreads {
     std::vector<uint8_t> data;
   };
 
-  // It no longer waits, if it did.
-  void Forget(const Part &part) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
-  void Run();
+  // Null if there are no threads. The first part that is for the queue makes
+  // it, as the other processes have to be begun while there is one thread.
+  bedrock::ComputeQueue *absl_nullable Queue()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  // Whether nobody makes `part`, nor will.
+  bool TakeBack(Part &part) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   const size_t count_;
   const uint64_t begins_after_;
   // The parts that were read last.
   SharedBlocks kept_;
   absl::Mutex mutex_;
-  bool ends_ ABSL_GUARDED_BY(mutex_) = false;
-  // The first is made next.
-  std::deque<Part *> waiting_ ABSL_GUARDED_BY(mutex_);
-  // Something waits, or all is over.
-  absl::CondVar has_work_;
   // A part is done.
   absl::CondVar has_part_;
-  // They start with the first part that is for them.
-  std::vector<bedrock::Thread> threads_ ABSL_GUARDED_BY(mutex_);
+  std::unique_ptr<bedrock::BlockingPool> pool_ ABSL_GUARDED_BY(mutex_);
+  // Its end waits for the tasks, which use the others here.
+  std::optional<bedrock::ComputeQueue> queue_ ABSL_GUARDED_BY(mutex_);
 };
 
 // Several threads may read `source` at once, and it takes no thread of

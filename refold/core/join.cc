@@ -120,10 +120,4 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Join(
   return JoinParts(borrowed, std::move(parts));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Join(
-    std::vector<std::shared_ptr<const Bytes>> parts) {
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> joined, Join(Borrowed(parts)));
-  return Keeping(std::move(joined), std::move(parts));
-}
-
 }  // namespace refold

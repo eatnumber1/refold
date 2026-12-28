@@ -121,7 +121,7 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnpack() {
         "ppc", "ppmd", "riscv", "sparc"}) {
     ASSIGN_OR_RETURN(std::string archive,
                      ReadTestFile(absl::StrCat(name, ".7z")));
-    std::shared_ptr<const Bytes> bytes = InMemory(archive);
+    std::unique_ptr<const Bytes> bytes = InMemory(archive);
     ASSIGN_OR_RETURN(Archive7z read, ReadArchive7z(*bytes));
     for (const absl::StatusOr<Block> &block : read.blocks) {
       RETURN_IF_ERROR(block.status());
@@ -131,9 +131,9 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnpack() {
           bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                     O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
       std::string parameters = UnpackParameters(*block, size);
-      RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters,
-                                             Borrowed(std::array{bytes}),
-                                             kSpacing, file)
+      RETURN_IF_ERROR(WriteUnpackCheckpoints(
+                          parameters, std::array<const Bytes *, 1>{bytes.get()},
+                          kSpacing, file)
                           .status());
       ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
       ASSIGN_OR_RETURN(std::string checkpoints, ReadAll(*written));
@@ -248,7 +248,7 @@ absl::StatusOr<std::vector<Use>> UsesOfChdImage() {
     ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
     RETURN_IF_ERROR(
         WriteChd(disc.tracks, source, /*subchannel=*/nullptr, out).status());
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> chd, BytesOf(out));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> chd, BytesOf(out));
     ASSIGN_OR_RETURN(std::string input, ReadAll(*chd));
     uses.push_back(
         {.parameters = ChdImageParameters(0, image.size()), .inputs = {input}});
@@ -264,7 +264,7 @@ absl::StatusOr<std::vector<Use>> UsesOfSubchannel() {
   BytesSource source(original);
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
   RETURN_IF_ERROR(WriteSubchannel(source, original.size(), out).status());
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   ASSIGN_OR_RETURN(std::string input, ReadAll(*packed));
   return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
 }
@@ -287,7 +287,7 @@ absl::StatusOr<std::vector<Use>> UsesOfUnxz() {
                                            content.size() - numbers};
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
   RETURN_IF_ERROR(WriteXzBlocks(*InMemory(content), kGroups, out).status());
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   ASSIGN_OR_RETURN(std::string input, ReadAll(*packed));
   return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};
 }

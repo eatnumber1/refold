@@ -75,7 +75,7 @@ class RecompressTest : public testing::Test {
           std::string original,
           bedrock::ReadFileToString(absl::StrCat(root_, "/disc/", file.name)));
       EXPECT_EQ(file.size, original.size());
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                            store_->Get(file.id));
       ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*bytes));
       EXPECT_TRUE(read == original) << file.name;
@@ -90,7 +90,7 @@ class RecompressTest : public testing::Test {
     for (const ObjectId &id : ids) {
       ASSIGN_OR_RETURN(bool is_stored, store_->IsStored(id));
       if (!is_stored) continue;
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object, store_->Get(id));
+      ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> object, store_->Get(id));
       bytes += object->size();
     }
     return bytes;

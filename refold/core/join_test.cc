@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/core/join.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -8,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -64,33 +66,38 @@ TEST(JoinTest, ReadsEveryRangeAcrossPartsAndEmptyOnes) {
 }
 
 TEST(JoinTest, NoPartsAreAnEmptyObject) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> joined,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> joined,
                        Join(std::vector<std::unique_ptr<const Bytes>>()));
   EXPECT_THAT(ReadAll(*joined), IsOkAndHolds(""));
 }
 
 TEST(JoinTest, AFailedPartFailsOnlyTheReadsThatNeedIt) {
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> joined,
-      Join({InMemory("ab"), std::make_shared<MemoryBytes>("cd", 0)}));
+  std::vector<std::unique_ptr<const Bytes>> parts;
+  parts.push_back(InMemory("ab"));
+  parts.push_back(std::make_unique<MemoryBytes>("cd", 0));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> joined,
+                       Join(std::move(parts)));
   EXPECT_THAT(ReadText(*joined, 1, 2),
               StatusIs(absl::StatusCode::kUnavailable));
   EXPECT_THAT(ReadText(*joined, 0, 2), IsOkAndHolds("ab"));
 }
 
 TEST(JoinTest, AnEmptyPartIsNeverRead) {
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> joined,
-      Join({InMemory("ab"), std::make_shared<SizeOnly>(0), InMemory("cd")}));
+  std::vector<std::unique_ptr<const Bytes>> parts;
+  parts.push_back(InMemory("ab"));
+  parts.push_back(std::make_unique<SizeOnly>(0));
+  parts.push_back(InMemory("cd"));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> joined,
+                       Join(std::move(parts)));
   EXPECT_THAT(ReadAll(*joined), IsOkAndHolds("abcd"));
 }
 
 TEST(JoinTest, RefusesPartsThatAreTooLongTogether) {
-  auto longest =
-      std::make_shared<SizeOnly>(std::numeric_limits<uint64_t>::max());
-  EXPECT_THAT(Join({longest, InMemory("a")}),
+  const SizeOnly longest(std::numeric_limits<uint64_t>::max());
+  EXPECT_THAT(Join(std::array<const Bytes *, 2>{&longest, InMemory("a").get()}),
               StatusIs(absl::StatusCode::kOutOfRange));
-  EXPECT_THAT(Join({longest, InMemory("")}), absl_testing::IsOk());
+  EXPECT_THAT(Join(std::array<const Bytes *, 2>{&longest, InMemory("").get()}),
+              absl_testing::IsOk());
 }
 
 }  // namespace

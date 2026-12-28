@@ -60,10 +60,6 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Join(
 absl::StatusOr<std::unique_ptr<const Bytes>> Join(
     std::span<const Bytes *absl_nonnull const> parts);
 
-// For those that still share them.
-absl::StatusOr<std::shared_ptr<const Bytes>> Join(
-    std::vector<std::shared_ptr<const Bytes>> parts);
-
 }  // namespace refold
 
 #endif  // REFOLD_CORE_JOIN_H_

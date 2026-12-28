@@ -420,7 +420,7 @@ class RestoredTest : public testing::Test {
   }
 
   std::string contents_;
-  std::shared_ptr<const Bytes> packed_;
+  std::unique_ptr<const Bytes> packed_;
   std::string state_;
   std::string needed_;
 };

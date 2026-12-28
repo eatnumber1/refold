@@ -32,6 +32,7 @@
 #include "refold/file_bytes.h"
 #include "refold/packing_ways.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -54,8 +55,8 @@ absl::StatusOr<std::string> Pack(std::string_view content,
   return ReadAll(*file);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Unpack(std::string_view packed) {
-  return OpenKeeping(UnxzFunction(), "", {InMemory(packed)});
+absl::StatusOr<std::unique_ptr<const Bytes>> Unpack(std::string_view packed) {
+  return OpenOwning(UnxzFunction(), "", Own(InMemory(packed)));
 }
 
 std::string Lines(size_t count) {
@@ -70,7 +71,7 @@ TEST(XzBlocksTest, WhatWasPackedComesBack) {
   for (const std::string &content :
        {std::string(), std::string("a"), Lines(50000)}) {
     ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(packed));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Unpack(packed));
     EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
   }
 }
@@ -120,7 +121,7 @@ absl::StatusOr<std::string> ManyBlocks(size_t count) {
 // To open it, its whole index is read. No proof: that is a loop of liblzma.
 TEST(XzBlocksTest, TakesALargestNumberOfBlocks) {
   ASSERT_OK_AND_ASSIGN(std::string most, ManyBlocks(kMostXzBlocks));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(most));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Unpack(most));
   EXPECT_EQ(bytes->size(), kMostXzBlocks);
   EXPECT_THAT(ReadText(*bytes, kMostXzBlocks - 1, 1), IsOkAndHolds("a"));
   ASSERT_OK_AND_ASSIGN(std::string more, ManyBlocks(kMostXzBlocks + 1));
@@ -134,7 +135,7 @@ TEST(XzBlocksTest, LongBytesAreInBlocks) {
   content += Lines(20000);
   ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content));
   EXPECT_THAT(packed.size(), Lt(content.size() / 100));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(packed));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Unpack(packed));
   ASSERT_EQ(bytes->size(), content.size());
   // Over the end of the first block, and then in the first one again.
   EXPECT_THAT(ReadText(*bytes, kXzBlockBytes - 100, 200),
@@ -161,7 +162,7 @@ TEST(XzBlocksTest, ABlockEndsWithEachGroup) {
   EXPECT_NE(one, two);
   EXPECT_EQ(two.substr(0, first.size() - 100),
             first.substr(0, first.size() - 100));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(two));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Unpack(two));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
 }
 
@@ -187,7 +188,7 @@ TEST(XzBlocksTest, FramesOfEightBytesArePackedAsSuch) {
   ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content));
   // The headers, the check and the index.
   EXPECT_LT(packed.size(), frames + 200);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> unpacked, Unpack(packed));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> unpacked, Unpack(packed));
   EXPECT_THAT(ReadAll(*unpacked), IsOkAndHolds(content));
 }
 
@@ -264,7 +265,7 @@ class CountedBytes : public Bytes {
   int reads() const { return reads_; }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   mutable int reads_ = 0;
 };
 
@@ -274,16 +275,16 @@ TEST(XzBlocksTest, WhoeverGoesBackAndForthDecodesEachBlockOnce) {
   ASSERT_OK_AND_ASSIGN(
       std::string packed,
       Pack(content, {third, third, content.size() - 2 * third}));
-  auto file = std::make_shared<CountedBytes>(packed);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       OpenKeeping(UnxzFunction(), "", {file}));
+  const CountedBytes file(packed);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                       OpenOwning(UnxzFunction(), "", Own(View(file))));
   ASSERT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
-  int reads = file->reads();
+  int reads = file.reads();
   for (uint64_t offset : {uint64_t{0}, 2 * third, third, uint64_t{5}}) {
     EXPECT_THAT(ReadText(*bytes, offset, 10),
                 IsOkAndHolds(content.substr(offset, 10)));
   }
-  EXPECT_EQ(file->reads(), reads);
+  EXPECT_EQ(file.reads(), reads);
 }
 
 TEST(XzBlocksTest, XzCanReadIt) {
@@ -308,7 +309,7 @@ TEST(XzBlocksTest, DamageIsAnErrorAndNeverOtherBytes) {
     for (int bit : {0, 5}) {
       std::string bad = packed;
       bad[at] = static_cast<char>(bad[at] ^ 1 << bit);
-      absl::StatusOr<std::shared_ptr<const Bytes>> bytes = Unpack(bad);
+      absl::StatusOr<std::unique_ptr<const Bytes>> bytes = Unpack(bad);
       if (!bytes.ok()) {
         EXPECT_THAT(bytes, StatusIs(absl::StatusCode::kDataLoss)) << at;
         continue;
@@ -316,7 +317,7 @@ TEST(XzBlocksTest, DamageIsAnErrorAndNeverOtherBytes) {
       absl::StatusOr<std::string> read = ReadAll(**bytes);
       EXPECT_FALSE(read.ok()) << at;
     }
-    absl::StatusOr<std::shared_ptr<const Bytes>> cut =
+    absl::StatusOr<std::unique_ptr<const Bytes>> cut =
         Unpack(std::string_view(packed).substr(0, at));
     EXPECT_FALSE(cut.ok()) << at;
   }

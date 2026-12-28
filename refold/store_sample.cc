@@ -76,7 +76,7 @@ absl::StatusOr<std::string> Pack(const std::string &contents,
                                 O_TMPFILE | O_RDWR | O_CLOEXEC, 0600));
   const std::array<uint64_t, 1> kGroups = {contents.size()};
   RETURN_IF_ERROR(WriteXzBlocks(*InMemory(contents), kGroups, out).status());
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   return ReadAll(*packed);
 }
 
@@ -305,7 +305,7 @@ std::string Describe(const Inode &inode) {
   return text;
 }
 
-absl::Status DescribeManifest(std::shared_ptr<const Bytes> bytes,
+absl::Status DescribeManifest(std::unique_ptr<const Bytes> bytes,
                               const std::string &hex,
                               std::vector<std::string> &lines) {
   ASSIGN_OR_RETURN(std::unique_ptr<Manifest> manifest,
@@ -354,7 +354,7 @@ absl::Status DescribeObject(Store &store, const ObjectId &id,
     lines.push_back(absl::StrCat("recipe ", Describe(*recipe)));
   }
   if (is_stored || recipe.has_value()) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store.Get(id));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, store.Get(id));
     RETURN_IF_ERROR(ReadWhole(
         *bytes, id,
         [](uint64_t, std::span<const uint8_t>) { return absl::OkStatus(); }));
@@ -401,7 +401,7 @@ absl::StatusOr<std::vector<std::string>> DescribeStore(
                                  root.is_manifest ? " manifest " : " file ",
                                  NameOf(root.mode)));
     if (!root.is_manifest) continue;
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      store->Get(root.object));
     RETURN_IF_ERROR(
         DescribeManifest(std::move(bytes), root.object.Hex(), lines));

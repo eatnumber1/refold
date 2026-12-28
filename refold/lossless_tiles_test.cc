@@ -25,6 +25,7 @@
 #include "refold/lossless_jpeg.h"
 #include "refold/testonly/fake_photo.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -95,7 +96,7 @@ struct Written {
 
 absl::StatusOr<Written> Write(Tiles tiles) {
   Written written;
-  std::shared_ptr<const Bytes> samples = InMemory(SensorBytes(Samples()));
+  std::unique_ptr<const Bytes> samples = InMemory(SensorBytes(Samples()));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
   LosslessTilesWriter writer(kPicture, *samples, file);
@@ -115,9 +116,9 @@ absl::StatusOr<Written> Write(Tiles tiles) {
 
 absl::StatusOr<std::string> Rebuild(std::string_view record) {
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> tiles,
-      OpenKeeping(LosslessTilesFunction(), "",
-                  {InMemory(SensorBytes(Samples())), InMemory(record)}));
+      std::unique_ptr<const Bytes> tiles,
+      OpenOwning(LosslessTilesFunction(), "",
+                 Own(InMemory(SensorBytes(Samples())), InMemory(record))));
   return ReadAll(*tiles);
 }
 
@@ -216,12 +217,12 @@ TEST(LosslessTilesTest, RecordsThatNobodyWritesAreRefused) {
 
 TEST(LosslessTilesTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(Written written, Write({}));
-  std::shared_ptr<const Bytes> samples = InMemory(SensorBytes(Samples()));
-  std::shared_ptr<const Bytes> record = InMemory(written.record);
-  std::shared_ptr<const Function> function = LosslessTilesFunction();
-  EXPECT_THAT(OpenKeeping(function, "x", {samples, record}),
+  std::unique_ptr<const Bytes> samples = InMemory(SensorBytes(Samples()));
+  std::unique_ptr<const Bytes> record = InMemory(written.record);
+  std::unique_ptr<const Function> function = LosslessTilesFunction();
+  EXPECT_THAT(OpenOwning(*function, "x", Own(View(*samples), View(*record))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(function, "", {record}),
+  EXPECT_THAT(OpenOwning(*function, "", Own(View(*record))),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

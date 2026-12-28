@@ -25,6 +25,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -70,14 +71,14 @@ absl::StatusOr<Parts> TakeApart(std::string_view file,
   return parts;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Parts &parts) {
-  return OpenKeeping(
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(const Parts &parts) {
+  return OpenOwning(
       ProgramStreamFunction(), "",
-      {InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)});
+      Own(InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)));
 }
 
 absl::StatusOr<std::string> PutTogether(const Parts &parts) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file, Open(parts));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file, Open(parts));
   return ReadAll(*file);
 }
 
@@ -170,7 +171,7 @@ TEST(ProgramStreamPackTest, AnyPartCanBeReadAlone) {
   ASSERT_OK_AND_ASSIGN(std::string file, Video("high.vob"));
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(file, 3000));
   for (size_t offset = 0; offset < file.size(); offset += 5003) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(parts));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened, Open(parts));
     size_t size = std::min<size_t>(file.size() - offset, 7000);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(file.substr(offset, size)));
@@ -189,7 +190,7 @@ class CountedBytes final : public Bytes {
   }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   uint64_t &read_;
 };
 
@@ -205,10 +206,10 @@ TEST(ProgramStreamPackTest, AReadAsksForLittleOfTheVideo) {
                        TakeApart(file, ProgramStreamPackOptions{}.usual_chunk));
   uint64_t read = 0;
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> opened,
-      OpenKeeping(ProgramStreamFunction(), "",
-                  {std::make_shared<CountedBytes>(parts.video, read),
-                   InMemory(parts.rest), InMemory(parts.record)}));
+      std::unique_ptr<const Bytes> opened,
+      OpenOwning(ProgramStreamFunction(), "",
+                 Own(std::make_unique<CountedBytes>(parts.video, read),
+                     InMemory(parts.rest), InMemory(parts.record))));
   EXPECT_THAT(ReadText(*opened, file.size() / 2, 100),
               IsOkAndHolds(file.substr(file.size() / 2, 100)));
   EXPECT_THAT(read, Lt(300'000U));
@@ -415,14 +416,14 @@ TEST(ProgramStreamPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 
 TEST(ProgramStreamPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(Begin()));
-  std::shared_ptr<const Function> function = ProgramStreamFunction();
-  EXPECT_THAT(OpenKeeping(function, "x",
-                          {InMemory(parts.video), InMemory(parts.rest),
-                           InMemory(parts.record)}),
+  std::unique_ptr<const Function> function = ProgramStreamFunction();
+  EXPECT_THAT(OpenOwning(*function, "x",
+                         Own(InMemory(parts.video), InMemory(parts.rest),
+                             InMemory(parts.record))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(function, "", {InMemory(parts.video)}),
+  EXPECT_THAT(OpenOwning(*function, "", Own(InMemory(parts.video))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(function, "", {}), Not(absl_testing::IsOk()));
+  EXPECT_THAT(OpenOwning(*function, "", {}), Not(absl_testing::IsOk()));
 }
 
 }  // namespace

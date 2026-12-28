@@ -33,6 +33,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/opened_objects.h"
 #include "refold/sdk.h"
 #include "refold/shared_blocks.h"
 #include "refold/testonly/fake_zip.h"
@@ -120,23 +121,27 @@ TEST(ChunkTableTest, AnyByteComesBackAndTheLastChunksAreKept) {
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenPacked(
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenPacked(
     std::string_view contents, std::string_view record,
     std::vector<size_t> &made) {
-  std::shared_ptr<const Bytes> contents_bytes = InMemory(contents);
-  std::shared_ptr<const Bytes> record_bytes = InMemory(record);
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(contents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(record);
   ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
                    ChunkTable::Open(contents_bytes.get(), *record_bytes));
   static absl::NoDestructor<SharedBlocks> kept(0);
   auto rebuilder = std::make_unique<Rebuilder>(*table, made);
-  return Keeping(RebuiltChunks(std::move(table), std::move(rebuilder), *kept),
-                 {std::move(contents_bytes), std::move(record_bytes)});
+  OpenedObjects inputs;
+  inputs.Add(std::move(contents_bytes));
+  inputs.Add(std::move(record_bytes));
+  return OpenedObjects::Join(
+      RebuiltChunks(std::move(table), std::move(rebuilder), *kept),
+      std::move(inputs));
 }
 
 TEST(ChunkTableTest, EachChunkIsAPart) {
   ASSERT_OK_AND_ASSIGN(std::string record, WriteRecord());
   std::vector<size_t> made;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                        OpenPacked(kContents, record, made));
   // Of kPacked.
   const std::vector<uint64_t> ends = {0, 2, 5, 7, 9, 10, 17};
@@ -176,7 +181,7 @@ TEST(ChunkTableTest, EachByteIsFoundInATableOfAnyLength) {
     for (size_t i = 0; i < expected.size(); ++i) {
       // Nothing at hand.
       std::vector<size_t> made;
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                            OpenPacked(kContents, record, made));
       ASSERT_EQ(packed->size(), expected.size());
       EXPECT_THAT(ReadText(*packed, i, 1),
@@ -184,7 +189,7 @@ TEST(ChunkTableTest, EachByteIsFoundInATableOfAnyLength) {
       EXPECT_THAT(made, SizeIs(1));
     }
     std::vector<size_t> made;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                          OpenPacked(kContents, record, made));
     EXPECT_THAT(ReadAll(*packed), IsOkAndHolds(expected));
     EXPECT_THAT(made, SizeIs(count));
@@ -198,7 +203,7 @@ TEST(ChunkTableTest, NoDamageIsMissed) {
   for (size_t i = 0; i < whole.size(); ++i) {
     std::string record = whole;
     record[i] = static_cast<char>(record[i] ^ 1);
-    absl::StatusOr<std::shared_ptr<const Bytes>> packed =
+    absl::StatusOr<std::unique_ptr<const Bytes>> packed =
         OpenPacked(kContents, record, made);
     if (!packed.ok()) {
       EXPECT_THAT(packed, StatusIs(absl::StatusCode::kDataLoss));
@@ -218,7 +223,7 @@ TEST(ChunkTableTest, NoDamageIsMissed) {
                 StatusIs(absl::StatusCode::kDataLoss));
   }
   // The contents of another file.
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                        OpenPacked("abc", whole, made));
   EXPECT_THAT(ReadAll(*packed), StatusIs(absl::StatusCode::kDataLoss));
 }
@@ -334,7 +339,7 @@ TEST(ChunkTableTest, WrongNumbersNeverGiveOtherBytes) {
          {right + 1, right - 1, right + 8, right + 512, uint64_t{1} << 32,
           uint64_t{1} << 61, uint64_t{1} << 63, ~uint64_t{0}}) {
       *number = wrong;
-      absl::StatusOr<std::shared_ptr<const Bytes>> packed =
+      absl::StatusOr<std::unique_ptr<const Bytes>> packed =
           OpenPacked(kContents, form.Bytes(), made);
       if (!packed.ok()) {
         EXPECT_THAT(packed, StatusIs(absl::StatusCode::kDataLoss));
@@ -365,7 +370,7 @@ TEST(ChunkTableTest, DamageIsOnlyForThoseThatNeedIt) {
   // Behind the records of the chunks is the first group.
   record[form.records.size()] ^= 1;
   std::vector<size_t> made;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                        OpenPacked(kContents, record, made));
   const auto kDamage = StatusIs(absl::StatusCode::kDataLoss);
   EXPECT_THAT(packed->PartsFrom(0, 1), kDamage);
@@ -389,7 +394,7 @@ TEST(ChunkTableTest, AGroupInThePlaceOfAnotherIsDamage) {
   // It has as many packed bytes, but other ones.
   form.groups[1] = form.groups[4];
   std::vector<size_t> made;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                        OpenPacked(kContents, form.Bytes(), made));
   EXPECT_THAT(ReadText(*packed, form.list[0][0], 1),
               StatusIs(absl::StatusCode::kDataLoss));
@@ -401,7 +406,7 @@ TEST(ChunkTableTest, AGroupOfAnyOtherLengthIsDamage) {
   for (uint64_t more = 1; more < 300; ++more) {
     // The second group begins later, up to behind the end of it.
     form.list[0][1] = more;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                          OpenPacked(kContents, form.Bytes(), made));
     EXPECT_THAT(ReadText(*packed, form.list[0][0], 1),
                 StatusIs(absl::StatusCode::kDataLoss));

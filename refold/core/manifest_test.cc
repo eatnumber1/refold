@@ -198,7 +198,7 @@ TEST(ManifestTest, FindsANameInALargeDirectoryWithFewReads) {
   uint64_t read = 0;
   ASSERT_OK_AND_ASSIGN(
       std::unique_ptr<Manifest> manifest,
-      Manifest::Open(std::make_shared<Metered>(std::move(bytes), read)));
+      Manifest::Open(std::make_unique<Metered>(std::move(bytes), read)));
   ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
   EXPECT_THAT(manifest->Find(root, "file 112345"), IsOkAndHolds(12'347));
   EXPECT_LT(read, 2'000);
@@ -460,7 +460,7 @@ TEST(ManifestTest, ReadsNoMoreThanANameForAName) {
   add(kNamesSizeAt);
   add(names - kEntries);
   uint64_t read = 0;
-  ASSERT_OK_AND_ASSIGN(manifest, Manifest::Open(std::make_shared<Metered>(
+  ASSERT_OK_AND_ASSIGN(manifest, Manifest::Open(std::make_unique<Metered>(
                                      Rehashed(bytes), read)));
   EXPECT_THAT(manifest->GetEntry(root, 0),
               StatusIs(absl::StatusCode::kDataLoss));

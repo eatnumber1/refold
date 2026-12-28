@@ -832,7 +832,7 @@ absl::StatusOr<Made> LosslessTilesOf(const Tiles &tiles) {
         tiles.across);
   }
   std::string samples = Times(band, tiles.down);
-  std::shared_ptr<const Bytes> bytes = InMemory(samples);
+  std::unique_ptr<const Bytes> bytes = InMemory(samples);
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
   LosslessTilesWriter writer({.stride = tiles.width * tiles.across,
                               .width = tiles.width * tiles.across,

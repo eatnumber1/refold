@@ -82,7 +82,7 @@ class RecompressZipTest : public testing::Test {
   void StoreAndRead(std::string_view bytes, StoredContainer &stored) {
     ASSERT_OK_AND_ASSIGN(stored, Recompress(bytes));
     EXPECT_EQ(stored.size, bytes.size());
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     ASSERT_OK_AND_ASSIGN(std::string whole, ReadAll(*read));
     EXPECT_TRUE(whole == bytes);

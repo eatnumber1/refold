@@ -211,13 +211,13 @@ TEST(ReadAheadTest, ManyMayReadAtOnce) {
   constexpr uint64_t kSize = 50'003;
   PartThreads threads(4, 0);
   // One is read through another, so that all threads may wait for others.
-  std::shared_ptr<const Bytes> inner =
+  std::unique_ptr<const Bytes> inner =
       ReadAhead(std::make_unique<Source>(kSize), threads, [] {});
   auto outer = std::make_unique<Source>(kSize, [&](uint64_t part) {
     std::vector<uint8_t> out(35);
     return inner->ReadAt(part * 9, out);
   });
-  std::shared_ptr<const Bytes> bytes =
+  std::unique_ptr<const Bytes> bytes =
       ReadAhead(std::move(outer), threads, [] {});
   std::vector<std::jthread> readers;
   for (uint32_t seed = 0; seed < 6; ++seed) {

@@ -109,7 +109,7 @@ class RecompressDeflateTest : public testing::Test {
   absl::StatusOr<uint64_t> StoredBytes(
       std::string_view bytes, std::optional<uint64_t> most_unpacked = {}) {
     ASSIGN_OR_RETURN(StoredContainer stored, Recompress(bytes, most_unpacked));
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> read, store_->Get(stored.id));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> read, store_->Get(stored.id));
     ASSIGN_OR_RETURN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == bytes);
     // From the middle, of a new reader, which has nothing at hand.
@@ -281,7 +281,7 @@ TEST_F(RecompressDeflateTest, AnUpgradeFindsWhatIsStoredWhole) {
               }),
       IsOk());
   EXPECT_THAT(saved, Gt(file.size() / 5));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(file));
 }
 

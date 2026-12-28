@@ -50,17 +50,11 @@ class Function {
   virtual bool is_deep() const { return false; }
 };
 
-// Opens it, and keeps the function and the inputs as long as what was opened.
-// For those that still share them too.
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenKeeping(
-    std::shared_ptr<const Function> function, std::string_view parameters,
-    std::vector<std::shared_ptr<const Bytes>> inputs);
-
 // How a piece is made: `function` of the parameters and the inputs.
 struct Derivation {
-  std::shared_ptr<const Function> function;
+  std::unique_ptr<const Function> function;
   std::string parameters;
-  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<std::unique_ptr<const Bytes>> inputs;
 };
 
 struct Piece {
@@ -89,12 +83,12 @@ class Splitter {
   Splitter(const Splitter &) = delete;
   Splitter &operator=(const Splitter &) = delete;
 
-  // Pieces for `container`, in its order from its first byte on, none empty and
-  // none beyond its end. A derived one may turn out wrong and pieces at the end
-  // may be missing: CheckPieces makes those parts raw. So damage is no error,
-  // only a container that cannot be read is.
+  // Pieces for `container`, which must outlive them, in its order from its
+  // first byte on, none empty and none beyond its end. A derived one may turn
+  // out wrong and pieces at the end may be missing: CheckPieces makes those
+  // parts raw. So damage is no error, only a container that cannot be read is.
   virtual absl::StatusOr<std::vector<Piece>> Split(
-      std::shared_ptr<const Bytes> container) const = 0;
+      const Bytes &container) const = 0;
 };
 
 // Makes of `proposed`, what a Splitter answered, pieces that cover `container`
@@ -102,9 +96,9 @@ class Splitter {
 // container's own bytes. The others are raw, and raw neighbours with one reason
 // are one piece. kInternal for a piece that is empty or beyond the end. `room`
 // is as in Compare.
-absl::StatusOr<std::vector<Piece>> CheckPieces(
-    const std::shared_ptr<const Bytes> &container, std::vector<Piece> proposed,
-    std::span<uint8_t> room);
+absl::StatusOr<std::vector<Piece>> CheckPieces(const Bytes &container,
+                                               std::vector<Piece> proposed,
+                                               std::span<uint8_t> room);
 
 }  // namespace refold
 

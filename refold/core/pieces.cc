@@ -31,8 +31,10 @@ void AppendRaw(std::vector<Piece> &pieces, uint64_t size, absl::Status reason) {
 
 Comparison CompareDerived(const Bytes &expected, const Derivation &derivation,
                           std::span<uint8_t> room) {
-  absl::StatusOr<std::shared_ptr<const Bytes>> rebuilt = OpenKeeping(
-      derivation.function, derivation.parameters, derivation.inputs);
+  std::vector<const Bytes *absl_nonnull> inputs;
+  for (const auto &input : derivation.inputs) inputs.push_back(input.get());
+  absl::StatusOr<std::unique_ptr<const Bytes>> rebuilt =
+      derivation.function->Open(derivation.parameters, inputs);
   if (!rebuilt.ok()) {
     return {.same = std::nullopt,
             .original = absl::OkStatus(),
@@ -46,28 +48,17 @@ Comparison CompareDerived(const Bytes &expected, const Derivation &derivation,
 Function::~Function() = default;
 Splitter::~Splitter() = default;
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenKeeping(
-    std::shared_ptr<const Function> function, std::string_view parameters,
-    std::vector<std::shared_ptr<const Bytes>> inputs) {
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> opened,
-                   function->Open(parameters, Borrowed(inputs)));
-  // What was opened goes before what it reads.
-  return std::shared_ptr<const Bytes>(
-      opened.release(), [kept = std::move(inputs), maker = std::move(function)](
-                            const Bytes *made) { delete made; });
-}
-
 bool Coverage::Step(uint64_t piece) {
   if (piece == 0 || piece > size - covered) return false;
   covered += piece;
   return true;
 }
 
-absl::StatusOr<std::vector<Piece>> CheckPieces(
-    const std::shared_ptr<const Bytes> &container, std::vector<Piece> proposed,
-    std::span<uint8_t> room) {
+absl::StatusOr<std::vector<Piece>> CheckPieces(const Bytes &container,
+                                               std::vector<Piece> proposed,
+                                               std::span<uint8_t> room) {
   std::vector<Piece> pieces;
-  Coverage coverage = {.size = container->size(), .covered = 0};
+  Coverage coverage = {.size = container.size(), .covered = 0};
   for (Piece &piece : proposed) {
     uint64_t offset = coverage.covered;
     if (!coverage.Step(piece.size)) {
@@ -79,7 +70,7 @@ absl::StatusOr<std::vector<Piece>> CheckPieces(
       AppendRaw(pieces, piece.size, std::move(piece.reason));
       continue;
     }
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> expected,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> expected,
                      Slice(container, offset, piece.size));
     Comparison comparison = CompareDerived(*expected, *piece.derivation, room);
     RETURN_IF_ERROR(comparison.original);

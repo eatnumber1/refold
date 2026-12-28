@@ -78,7 +78,7 @@ TEST_F(RecompressPhotoTest, AnUncompressedPhotoIsStoredInLess) {
   EXPECT_THAT(stored.facts.photos.pictures, Eq(1U));
   EXPECT_THAT(stored.facts.photos.picture_bytes,
               Eq(kSensor.width * kSensor.rows * 2));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
   EXPECT_TRUE(all == photo);
@@ -94,7 +94,7 @@ TEST_F(RecompressPhotoTest, APhotoOfALytroCameraIsStoredInLess) {
   EXPECT_THAT(stored.facts.photos.files, Eq(1U));
   EXPECT_THAT(stored.facts.photos.picture_bytes,
               Eq(kLenses.width * kLenses.rows / 4 * 5));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
   EXPECT_TRUE(all == photo);
@@ -117,7 +117,7 @@ TEST_F(RecompressPhotoTest, DamageInTheDirectoriesLosesNothing) {
     }
     // The others are stored as they are.
     if (stored->stored_bytes < photo.size() * 8 / 10) ++stored_photos;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored->id));
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == damaged) << i;
@@ -147,7 +147,7 @@ TEST_F(RecompressPhotoTest, ADngIsStoredAsTheFileInside) {
   EXPECT_THAT(facts.kept_tiles, Eq(0U));
   EXPECT_THAT(stored.kept, IsSupersetOf(original.kept));
   EXPECT_THAT(stored.stored_bytes, Lt(original.stored_bytes * 105 / 100));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
   EXPECT_TRUE(all == dng);
@@ -163,7 +163,7 @@ TEST_F(RecompressPhotoTest, ADngWithoutAnOriginalIsStoredInLess) {
   EXPECT_THAT(facts.pictures_of_original, Eq(0U));
   EXPECT_THAT(facts.kept_tiles, Eq(0U));
   EXPECT_THAT(stored.stored_bytes, Lt(dng.size() * 95 / 100));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
   EXPECT_TRUE(all == dng);
@@ -182,7 +182,7 @@ TEST_F(RecompressPhotoTest, ADamagedDngComesBack) {
                          Recompress(damaged, /*dry_run=*/false));
     kept_tiles += stored.facts.photos.kept_tiles;
     other_originals += stored.facts.photos.other_originals;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == damaged) << i;

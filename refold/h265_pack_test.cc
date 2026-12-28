@@ -42,6 +42,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h265_payloads.h"
 #include "refold/testonly/h265_random_elements.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -167,9 +168,9 @@ void AddElements(const H265ParameterSets::Slice &slice, std::mt19937 &random,
 
 absl::StatusOr<std::string> Rebuild(std::string_view rest,
                                     std::string_view record) {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> file,
-      OpenKeeping(H265PackAt(kLevel), "", {InMemory(rest), InMemory(record)}));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
+                   OpenOwning(H265PackAt(kLevel), "",
+                              Own(InMemory(rest), InMemory(record))));
   return ReadAll(*file);
 }
 
@@ -488,9 +489,10 @@ TEST(H265PackTest, SlicesWithTheSetsOfOthersStayAsTheyAre) {
 
 TEST(H265PackTest, AReadNeedsOnlyItsChunk) {
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("fine", {.usual_chunk = 30'000}));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
-                       OpenKeeping(H265PackAt(kLevel), "",
-                                   {InMemory(all.rest), InMemory(all.record)}));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<const Bytes> file,
+      OpenOwning(H265PackAt(kLevel), "",
+                 Own(InMemory(all.rest), InMemory(all.record))));
   std::mt19937 random(1);
   for (int i = 0; i < 20; ++i) {
     size_t offset = random() % (all.file.size() - 100);
@@ -553,10 +555,10 @@ TEST(H265PackTest, RefusesWhatDoesNotAddUp) {
             all, [&](Chunk &, std::string &all_sets) { all_sets = sets; }),
         IsDamaged());
   }
-  EXPECT_THAT(OpenKeeping(H265PackAt(kLevel), "a",
-                          {InMemory(all.rest), InMemory(all.record)}),
+  EXPECT_THAT(OpenOwning(H265PackAt(kLevel), "a",
+                         Own(InMemory(all.rest), InMemory(all.record))),
               IsDamaged());
-  EXPECT_THAT(OpenKeeping(H265PackAt(kLevel), "", {InMemory(all.rest)}),
+  EXPECT_THAT(OpenOwning(H265PackAt(kLevel), "", Own(InMemory(all.rest))),
               IsDamaged());
 }
 

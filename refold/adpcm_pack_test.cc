@@ -26,6 +26,7 @@
 #include "refold/file_bytes.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_sounds.h"
 
 namespace refold {
@@ -48,15 +49,15 @@ absl::StatusOr<std::string> RecordOf(std::string_view sound,
   return ReadAll(*bytes);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record) {
-  return OpenKeeping(AdpcmFunction(), "", {InMemory(record)});
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(std::string_view record) {
+  return OpenOwning(AdpcmFunction(), "", Own(InMemory(record)));
 }
 
 TEST(AdpcmPackTest, AnyPartCanBeReadAlone) {
   std::string sound = Sound(100);
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 30));
   for (size_t offset = 0; offset < sound.size(); offset += 331) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(record));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened, Open(record));
     size_t size = std::min<size_t>(sound.size() - offset, 700);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(sound.substr(offset, size)));
@@ -79,7 +80,7 @@ TEST(AdpcmPackTest, DamageIsAnErrorAndNeverOtherBytes) {
   for (size_t i = 0; i < record.size(); ++i) {
     std::string damaged = record;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x10);
-    absl::StatusOr<std::shared_ptr<const Bytes>> opened = Open(damaged);
+    absl::StatusOr<std::unique_ptr<const Bytes>> opened = Open(damaged);
     absl::StatusOr<std::string> read =
         opened.ok() ? ReadAll(**opened) : opened.status();
     if (read.ok()) {
@@ -95,12 +96,13 @@ TEST(AdpcmPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 
 TEST(AdpcmPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Sound(4), 8));
-  std::shared_ptr<const Function> function = AdpcmFunction();
+  std::unique_ptr<const Function> function = AdpcmFunction();
   auto refuses = StatusIs(absl::StatusCode::kDataLoss);
-  EXPECT_THAT(OpenKeeping(function, "x", {InMemory(record)}), refuses);
-  EXPECT_THAT(OpenKeeping(function, "", {}), refuses);
-  EXPECT_THAT(OpenKeeping(function, "", {InMemory(record), InMemory(record)}),
-              refuses);
+  EXPECT_THAT(OpenOwning(*function, "x", Own(InMemory(record))), refuses);
+  EXPECT_THAT(OpenOwning(*function, "", {}), refuses);
+  EXPECT_THAT(
+      OpenOwning(*function, "", Own(InMemory(record), InMemory(record))),
+      refuses);
 }
 
 absl::StatusOr<std::string> AdxRecordOf(const AdxFormat &format,
@@ -121,8 +123,8 @@ TEST(AdxPackTest, AnyPartCanBeReadAlone) {
   std::string sound = file.substr(kTestAdxHeaderBytes, 18 * size_t{200});
   ASSERT_OK_AND_ASSIGN(std::string record, AdxRecordOf(kFormat, sound, 60));
   for (size_t offset = 0; offset < sound.size(); offset += 331) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
-                         OpenKeeping(AdxFunction(), "", {InMemory(record)}));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened,
+                         OpenOwning(AdxFunction(), "", Own(InMemory(record))));
     size_t size = std::min<size_t>(sound.size() - offset, 700);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(sound.substr(offset, size)));
@@ -131,7 +133,7 @@ TEST(AdxPackTest, AnyPartCanBeReadAlone) {
   auto refuses = StatusIs(absl::StatusCode::kDataLoss);
   EXPECT_THAT(Open(record), refuses);
   ASSERT_OK_AND_ASSIGN(std::string other, RecordOf(Sound(4), 8));
-  EXPECT_THAT(OpenKeeping(AdxFunction(), "", {InMemory(other)}), refuses);
+  EXPECT_THAT(OpenOwning(AdxFunction(), "", Own(InMemory(other))), refuses);
 }
 
 // A record that nobody writes, with one chunk of so many bytes.
@@ -162,13 +164,13 @@ TEST(AdxPackTest, ARecordThatNobodyWritesIsDamaged) {
         FormatRecord(1, 1 << 16, 1), FormatRecord(1, 1, 1 << 16),
         FormatRecord(1, 1, 1) + "x", std::string("a")}) {
     ASSERT_OK_AND_ASSIGN(std::string record, OddRecord(format, 36));
-    EXPECT_THAT(OpenKeeping(AdxFunction(), "", {InMemory(record)}), refuses);
+    EXPECT_THAT(OpenOwning(AdxFunction(), "", Own(InMemory(record))), refuses);
   }
   // Three frames of two channels.
   ASSERT_OK_AND_ASSIGN(std::string record,
                        OddRecord(FormatRecord(2, 1, 1), 54));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
-                       OpenKeeping(AdxFunction(), "", {InMemory(record)}));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened,
+                       OpenOwning(AdxFunction(), "", Own(InMemory(record))));
   EXPECT_THAT(ReadAll(*opened), refuses);
 }
 

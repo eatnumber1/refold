@@ -173,7 +173,7 @@ class Manifest {
 
   // It reads the beginning alone: whether the rest is whole, CheckWhole says.
   static absl::StatusOr<std::unique_ptr<Manifest>> Open(
-      std::shared_ptr<const Bytes> bytes);
+      std::unique_ptr<const Bytes> bytes);
 
   // Reads all of it. kDataLoss unless it is as it was written.
   absl::Status CheckWhole() const;
@@ -197,7 +197,7 @@ class Manifest {
                                                std::string_view name) const;
 
  private:
-  explicit Manifest(std::shared_ptr<const Bytes> bytes)
+  explicit Manifest(std::unique_ptr<const Bytes> bytes)
       : bytes_(std::move(bytes)) {}
 
   // One of the parts that lie one after another, whose ends are elsewhere.
@@ -216,7 +216,7 @@ class Manifest {
   absl::StatusOr<std::string> ReadPart(const Parts &parts,
                                        uint64_t index) const;
 
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   ManifestInfo info_;
   uint64_t inodes_ = 0;
   uint64_t entries_ = 0;

@@ -50,7 +50,7 @@ std::vector<std::string> VolumesOfRealRar(std::string_view name) {
 
 absl::StatusOr<std::vector<Rar3File>> FilesOfRealRar(std::string_view name) {
   std::vector<std::string> volumes;
-  std::vector<std::shared_ptr<const Bytes>> bytes;
+  std::vector<std::unique_ptr<const Bytes>> bytes;
   std::vector<const Bytes *> pointers;
   for (const std::string &path : VolumesOfRealRar(name)) {
     ASSIGN_OR_RETURN(std::string volume, bedrock::ReadFileToString(path));

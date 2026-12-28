@@ -71,7 +71,7 @@ absl::StatusOr<Tree> ReadTree(const Manifest &manifest) {
 
 // The bytes of a regular file, as many as were recorded. Whether they are those
 // of its id, ReadWhole says.
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenContent(const Store &store,
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenContent(const Store &store,
                                                          const Inode &inode) {
   if (!inode.not_kept.empty()) {
     return absl::FailedPreconditionError(
@@ -80,7 +80,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenContent(const Store &store,
   if (!inode.content.has_value()) {
     return absl::DataLossError("The manifest does not say which they are");
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                    store.Get(*inode.content));
   if (bytes->size() != inode.size) {
     return absl::DataLossError(absl::StrCat("There are ", bytes->size(),
@@ -318,7 +318,7 @@ class Materializer {
     // The manifest says which files share extents and not where.
     sharer_.Start(file, inode, node);
 
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
         OpenContent(store_, inode);
     if (!bytes.ok()) return bytes.status();
     // First, because a file system may keep space behind the end of a file that
@@ -495,7 +495,7 @@ absl::StatusOr<MaterializedTree> MaterializeTree(const Store &store,
                                                  const ObjectId &manifest,
                                                  const std::string &path,
                                                  bool dry_run) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store.Get(manifest));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, store.Get(manifest));
   ASSIGN_OR_RETURN(std::unique_ptr<Manifest> opened,
                    Manifest::Open(std::move(bytes)));
   ASSIGN_OR_RETURN(Tree tree, ReadTree(*opened));
@@ -513,7 +513,7 @@ absl::StatusOr<MaterializedTree> MaterializeTree(const Store &store,
     if (!S_ISREG(inode.mode)) continue;
     result.bytes += inode.size;
     if (!dry_run) continue;
-    absl::StatusOr<std::shared_ptr<const Bytes>> stored =
+    absl::StatusOr<std::unique_ptr<const Bytes>> stored =
         OpenContent(store, inode);
     absl::Status content = stored.status();
     if (content.ok()) {

@@ -455,7 +455,7 @@ absl::StatusOr<std::string> Manifest::Read(uint64_t offset,
 }
 
 absl::StatusOr<std::unique_ptr<Manifest>> Manifest::Open(
-    std::shared_ptr<const Bytes> bytes) {
+    std::unique_ptr<const Bytes> bytes) {
   auto manifest = std::unique_ptr<Manifest>(new Manifest(std::move(bytes)));
   if (manifest->bytes_->size() < kMagic.size() + kHeader) {
     return Damaged("its first bytes are not those of one");

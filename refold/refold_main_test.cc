@@ -154,9 +154,9 @@ TEST_F(RefoldTest, IngestsATree) {
   ASSERT_TRUE(id.has_value());
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
                        Store::Open(root_ + "/store", AllFunctions(root_)));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store->Get(*id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, store->Get(*id));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
-                       Manifest::Open(bytes));
+                       Manifest::Open(std::move(bytes)));
   ASSERT_THAT(manifest->CheckWhole(), IsOk());
   ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
   ASSERT_OK_AND_ASSIGN(std::optional<uint64_t> file,

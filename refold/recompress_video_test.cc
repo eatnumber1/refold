@@ -83,7 +83,7 @@ class RecompressVideoTest : public testing::Test {
     EXPECT_THAT(stored.facts.videos.slices, Eq(30U));
     EXPECT_THAT(stored.facts.videos.record_bytes,
                 Lt(stored.facts.videos.slice_bytes));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == bytes);
@@ -156,7 +156,7 @@ TEST_F(RecompressVideoTest, AFileMayHaveBothFormats) {
   }
   // The table of the chunks is a little longer.
   EXPECT_THAT(both.stored_bytes, Lt(least + 200));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(both.id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(both.id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(h264 + h265));
 }
 
@@ -182,7 +182,7 @@ TEST_F(RecompressVideoTest, SoIsAnyOtherVideoInAProgramStream) {
                        Recompress(video, /*dry_run=*/false));
   EXPECT_THAT(stored.facts.program_streams.files, Eq(1U));
   EXPECT_THAT(stored.facts.videos.slices, Eq(60U));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
 }
@@ -202,7 +202,7 @@ TEST_F(RecompressVideoTest, OtherStreamsArePacked) {
                        Recompress(video, /*dry_run=*/false));
   EXPECT_THAT(stored.facts.program_streams.files, Eq(1U));
   EXPECT_THAT(stored.stored_bytes, Lt(1000U));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
 }
@@ -221,7 +221,7 @@ TEST_F(RecompressVideoTest, SoIsATransportStreamWithoutH264) {
   EXPECT_THAT(stored.facts.videos.files, Eq(0U));
   const TransportFacts &facts = stored.facts.transports;
   EXPECT_THAT(stored.stored_bytes, Lt(video.size() - facts.header_bytes / 2));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
 }

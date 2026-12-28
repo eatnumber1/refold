@@ -60,7 +60,9 @@ class Named : public Bytes {
  private:
   std::string Text() const {
     if (input_ == nullptr) return name_;
-    return absl::StrCat(name_, ReadAll(*input_).value_or("?"));
+    absl::StatusOr<std::string> text = ReadAll(*input_);
+    if (!text.ok()) return absl::StrCat(name_, text.status().ToString());
+    return absl::StrCat(name_, *text);
   }
 
   std::string name_;

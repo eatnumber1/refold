@@ -69,7 +69,7 @@ class RecompressGameCubeTest : public testing::Test {
   void StoreAndRead(std::string_view bytes, StoredContainer &stored) {
     ASSERT_OK_AND_ASSIGN(stored, Recompress(bytes));
     EXPECT_EQ(stored.size, bytes.size());
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     ASSERT_OK_AND_ASSIGN(std::string text, ReadAll(*read));
     EXPECT_TRUE(text == bytes);
@@ -212,7 +212,7 @@ TEST_F(RecompressGameCubeTest, AnUpgradeFindsADiscThatIsStoredWhole) {
       IsOk());
   // The padding cannot be packed.
   EXPECT_GT(saved + 800'000, iso.size());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   EXPECT_THAT(ReadAll(*read), absl_testing::IsOkAndHolds(iso));
 }
 

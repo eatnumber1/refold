@@ -27,6 +27,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
@@ -57,8 +58,8 @@ absl::StatusOr<std::string> Pack(std::string_view content,
   });
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view packed) {
-  return OpenKeeping(GeneralDeepPackFunction(), "", {InMemory(packed)});
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(std::string_view packed) {
+  return OpenOwning(GeneralDeepPackFunction(), "", Own(InMemory(packed)));
 }
 
 std::string Text(size_t size) {
@@ -142,7 +143,7 @@ TEST(GeneralPackTest, WhatWasPackedComesBack) {
       GeneralPackOptions options = Small();
       options.settings = UsualGeneralSettings(code, content.size(), 12);
       ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content, options));
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Open(packed));
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Open(packed));
       EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
     }
   }
@@ -163,7 +164,7 @@ TEST(GeneralPackTest, CallsInCallsComeBack) {
     options.settings = UsualGeneralSettings(code, content.size(), 10);
     options.settings->contexts = 0b111;
     ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content, options));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Open(packed));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Open(packed));
     ASSERT_OK_AND_ASSIGN(std::string back, ReadAll(*bytes));
     EXPECT_TRUE(back == content);
   }
@@ -172,7 +173,7 @@ TEST(GeneralPackTest, CallsInCallsComeBack) {
 // Counts how often more than a header is read of it.
 class CountedBytes : public Bytes {
  public:
-  CountedBytes(std::shared_ptr<const Bytes> bytes, int &reads)
+  CountedBytes(std::unique_ptr<const Bytes> bytes, int &reads)
       : bytes_(std::move(bytes)), reads_(reads) {}
   uint64_t size() const override { return bytes_->size(); }
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
@@ -181,22 +182,22 @@ class CountedBytes : public Bytes {
   }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   int &reads_;
 };
 
 // As the kinds of sectors of a disc are.
 TEST(GeneralPackTest, ObjectsThatAreReadInTurnAreUnpackedOnce) {
   const std::string text = Text(2'000);
-  std::shared_ptr<const Function> function = GeneralDeepPackFunction();
+  std::unique_ptr<const Function> function = GeneralDeepPackFunction();
   int reads = 0;
-  std::vector<std::shared_ptr<const Bytes>> objects;
+  std::vector<std::unique_ptr<const Bytes>> objects;
   for (size_t i = 0; i < 3; ++i) {
     ASSERT_OK_AND_ASSIGN(std::string packed, Pack(text.substr(i), Small()));
-    ASSERT_OK_AND_ASSIGN(
-        objects.emplace_back(),
-        OpenKeeping(function, "",
-                    {std::make_shared<CountedBytes>(InMemory(packed), reads)}));
+    ASSERT_OK_AND_ASSIGN(objects.emplace_back(),
+                         OpenOwning(*function, "",
+                                    Own(std::make_unique<CountedBytes>(
+                                        InMemory(packed), reads))));
   }
   for (uint64_t at = 0; at < 1'000; at += 100) {
     for (size_t i = 0; i < objects.size(); ++i) {
@@ -257,7 +258,7 @@ TEST(GeneralPackTest, AnyPartOfAnyChunkCanBeRead) {
   GeneralPackOptions options = Small();
   options.chunk = 3'000;
   ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content, options));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Open(packed));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Open(packed));
   ASSERT_EQ(bytes->size(), content.size());
   EXPECT_THAT(ReadText(*bytes, 9'500, 500),
               IsOkAndHolds(content.substr(9'500, 500)));
@@ -286,7 +287,7 @@ TEST(GeneralPackTest, ADamagedFileNeverHarms) {
     std::string damaged = packed;
     damaged[i] = static_cast<char>(static_cast<uint8_t>(damaged[i]) ^
                                    (1 + random() % 255));
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes = Open(damaged);
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes = Open(damaged);
     if (!bytes.ok()) {
       EXPECT_THAT(bytes, StatusIs(absl::StatusCode::kDataLoss));
       continue;
@@ -296,7 +297,7 @@ TEST(GeneralPackTest, ADamagedFileNeverHarms) {
     EXPECT_THAT(ReadAll(**bytes), IsOk()) << i;
   }
   for (size_t size = 1; size < packed.size(); ++size) {
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
         Open(packed.substr(0, size));
     // It may end with the first chunk.
     if (bytes.ok()) {
@@ -328,9 +329,9 @@ TEST(GeneralPackTest, WhatIsNotAllowedIsRefused) {
   // Without any context.
   std::fill_n(packed.begin() + 18, kHeader - 18, '\0');
   EXPECT_THAT(Open(packed), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(GeneralDeepPackFunction(), "x", {InMemory("")}),
+  EXPECT_THAT(OpenOwning(GeneralDeepPackFunction(), "x", Own(InMemory(""))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(GeneralDeepPackFunction(), "", {}),
+  EXPECT_THAT(OpenOwning(GeneralDeepPackFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

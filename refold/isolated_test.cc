@@ -249,7 +249,7 @@ TEST(IsolatedTest, OneThatEndsSaysWhatFailed) {
       OpenIsolated([](std::string_view, Inputs) -> Opened { ::_exit(0); }),
       StatusIs(absl::StatusCode::kInternal, HasSubstr(kWhy)));
   auto ends = [](uint64_t, std::span<uint8_t>) -> absl::Status { ::_exit(0); };
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        OpenIsolated([&](std::string_view, Inputs) -> Opened {
                          return std::make_unique<ReadDoes>(1, ends);
                        }));

@@ -24,6 +24,8 @@ std::vector<std::unique_ptr<const Bytes>> Own(std::unique_ptr<B>... bytes) {
   return all;
 }
 
+// `bytes`, which must outlive it, for who takes an owned one.
+std::unique_ptr<const Bytes> View(const Bytes &bytes);
 // To give them to a function.
 std::vector<const Bytes *> Borrow(
     std::span<const std::unique_ptr<const Bytes>> bytes);
@@ -32,7 +34,11 @@ std::vector<const Bytes *> Borrow(
 absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(
     const Function &function, std::string_view parameters,
     std::vector<std::unique_ptr<const Bytes>> inputs);
-// What the first of `functions` makes. It owns them, too.
+// It owns the function too.
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(
+    std::unique_ptr<const Function> function, std::string_view parameters,
+    std::vector<std::unique_ptr<const Bytes>> inputs);
+// What the first of `functions` makes. It owns them all.
 absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(
     Functions functions, std::string_view parameters,
     std::vector<std::unique_ptr<const Bytes>> inputs);

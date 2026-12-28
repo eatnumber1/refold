@@ -33,7 +33,10 @@ absl::StatusOr<std::unique_ptr<const Bytes>> FindNothing(std::string_view,
 }
 
 std::string TextOf(const Bytes *absl_nullable bytes) {
-  return bytes == nullptr ? "nothing" : ReadAll(*bytes).value_or("an error");
+  if (bytes == nullptr) return "nothing";
+  absl::StatusOr<std::string> text = ReadAll(*bytes);
+  if (!text.ok()) return text.status().ToString();
+  return *text;
 }
 
 TEST(PackedObjectsTest, KnowsOnlyWhatTheFileBeforeUsed) {

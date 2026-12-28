@@ -79,7 +79,7 @@ class RecompressRarTest : public testing::Test {
                            bedrock::ReadFileToString(paths[i]));
       EXPECT_EQ(volume.size, bytes.size());
       size += bytes.size();
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                            store_->Get(volume.id));
       ASSERT_OK_AND_ASSIGN(std::string whole, ReadAll(*read));
       // Not EXPECT_EQ, which would print megabytes.
@@ -119,7 +119,7 @@ class RecompressRarTest : public testing::Test {
       EXPECT_THAT(store_->Verify(id), IsOk());
       ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*volume));
       // From the middle, of a new reader, which has nothing at hand.
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
       ASSERT_OK_AND_ASSIGN(std::string middle,
                            ReadText(*read, bytes.size() / 2, bytes.size() / 4));
       EXPECT_TRUE(middle == bytes.substr(bytes.size() / 2, bytes.size() / 4));
@@ -229,7 +229,7 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
     EXPECT_EQ(stored.facts.rars.archives, 1);
     EXPECT_EQ(stored.facts.rars.rebuilt_members, loose.rars.rebuilt_members);
     EXPECT_LT(stored.stored_bytes, plan->stored_bytes() + 2'000);
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     EXPECT_THAT(ReadAll(*read), IsOkAndHolds(zip));
   }
@@ -306,7 +306,7 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveMayBeMissing) {
                        RecompressContainer(*store_, path, {.scratch = root_}));
   EXPECT_EQ(stored.facts.rars.archives, 2);
   EXPECT_EQ(stored.facts.rars.unreadable_archives, 0);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                        store_->Get(stored.id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(zip));
 }

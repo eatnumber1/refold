@@ -72,7 +72,7 @@ class RecompressWaveTest : public testing::Test {
     return RecompressContainer(*store_, path, {.scratch = root_});
   }
   void ExpectHas(const ObjectId &id, std::string_view bytes) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
     ASSERT_OK_AND_ASSIGN(std::string text, ReadAll(*read));
     EXPECT_TRUE(text == bytes);
   }

@@ -203,7 +203,7 @@ class UpgradeTest : public testing::Test {
     return *id;
   }
   std::string Read(const ObjectId &id) {
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes = store_->Get(id);
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes = store_->Get(id);
     if (!bytes.ok()) return bytes.status().ToString();
     absl::StatusOr<std::string> text = ReadAll(**bytes);
     return text.ok() ? *text : text.status().ToString();

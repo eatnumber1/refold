@@ -77,7 +77,7 @@ absl::StatusOr<std::vector<std::string>> Restore(const DiscPlan &plan,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
   RETURN_IF_ERROR(WriteDisc(plan, files.of_sheet, out).status());
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> written, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BytesOf(out));
   ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(*written));
   std::vector<std::string> restored;
   for (size_t i = 0; i < plan.files.size(); ++i) {

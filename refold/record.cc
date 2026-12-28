@@ -309,7 +309,7 @@ class Recorder {
         from = ReadFrom::kDisk;
       }
     }
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      BytesOfFile(std::move(opened), from));
     if (bytes->size() != inode.size) return Changed();
     ASSIGN_OR_RETURN(inode.content, keep_(*bytes));

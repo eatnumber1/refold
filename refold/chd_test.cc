@@ -61,17 +61,17 @@ using Image = std::vector<uint8_t>;
 using TrackType = CdSheet::TrackType;
 
 struct ReadFile {
-  std::shared_ptr<const Bytes> bytes;
+  std::unique_ptr<const Bytes> bytes;
 };
 // A reader, and before it the file that it reads.
 class OpenedChd : private ReadFile, public ChdReader {
  public:
-  OpenedChd(std::shared_ptr<const Bytes> file, ChdReader reader)
+  OpenedChd(std::unique_ptr<const Bytes> file, ChdReader reader)
       : ReadFile{std::move(file)}, ChdReader(std::move(reader)) {}
 };
 
 absl::StatusOr<OpenedChd> OpenChd(const bedrock::FileDescriptor &file) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, BytesOf(file));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BytesOf(file));
   ASSIGN_OR_RETURN(ChdReader reader, ChdReader::Open(*bytes));
   return OpenedChd(std::move(bytes), std::move(reader));
 }

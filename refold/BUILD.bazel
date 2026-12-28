@@ -1125,6 +1125,38 @@ cc_library(
 )
 
 cc_library(
+    name = "jpeg_quick_coder",
+    srcs = ["jpeg_quick_coder.cc"],
+    hdrs = ["jpeg_quick_coder.h"],
+    deps = [
+        ":bit_coder",
+        ":logits",
+    ],
+)
+
+cc_library(
+    name = "jpeg_quick_number",
+    hdrs = ["jpeg_quick_number.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = [":jpeg_blocks"],
+)
+
+cc_library(
+    name = "jpeg_quick_model",
+    srcs = ["jpeg_quick_model.cc"],
+    hdrs = ["jpeg_quick_model.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+        ":jpeg_around",
+        ":jpeg_blocks",
+        ":jpeg_quick_coder",
+        ":jpeg_quick_number",
+        ":jpeg_solver",
+    ],
+)
+
+cc_library(
     name = "jpeg_headers",
     srcs = ["jpeg_headers.cc"],
     hdrs = ["jpeg_headers.h"],
@@ -1374,6 +1406,7 @@ cc_test(
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_model",
+        ":jpeg_quick_model",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -3321,6 +3354,7 @@ exports_files(
         "h264_transform_step.h",
         "mixing_step.h",
         "jpeg_part_step.h",
+        "jpeg_quick_number.h",
         "jpeg_run_ends.h",
         "lossless_jpeg_step.h",
         "nal_padding.h",

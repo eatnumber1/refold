@@ -68,8 +68,6 @@ constexpr std::string_view kMarker = "refold-store";
 // The number is that of the form of the whole store.
 constexpr std::string_view kMarkerText = "refold store 4\n";
 constexpr size_t kBlock = size_t{1} << 20;
-// Far below 1024, what a process may usually have.
-constexpr size_t kOpenFiles = 128;
 constexpr mode_t kDirectoryMode = 0777;
 constexpr mode_t kFileMode = 0444;
 // Written again after a crash.
@@ -328,9 +326,9 @@ absl::StatusOr<std::unique_ptr<Store>> Store::Open(const std::string &path,
   RETURN_IF_ERROR(SyncDirectory(directory, ".."));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor of_files,
                    bedrock::syscalls::dup(directory));
-  return std::unique_ptr<Store>(new Store(
-      std::move(directory), FilePool::Create(std::move(of_files), kOpenFiles),
-      std::move(functions), version));
+  return std::unique_ptr<Store>(new Store(std::move(directory),
+                                          std::move(of_files),
+                                          std::move(functions), version));
 }
 
 absl::StatusOr<TreeHasher::Tree> Store::WriteNew(const Bytes &bytes) {
@@ -489,9 +487,9 @@ absl::StatusOr<bool> Store::IsStored(const ObjectId &id) const {
 absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenNamed(
     std::string_view kind, const ObjectId &id, Care care) const {
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
-                   files_->Open(PathOf(kind, id), care == Care::kProve
-                                                      ? ReadFrom::kDisk
-                                                      : ReadFrom::kAnywhere));
+                   files_.Open(PathOf(kind, id), care == Care::kProve
+                                                     ? ReadFrom::kDisk
+                                                     : ReadFrom::kAnywhere));
   // A process that was stopped right after it gave the name did not sync it.
   if (care == Care::kProve) {
     RETURN_IF_ERROR(SyncDirectory(directory_, DirectoryOf(kind, id)));
@@ -541,7 +539,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenLocated(
   RETURN_IF_ERROR(CheckPlace(*place));
   // A path from the root on is opened from there. The check comes after each
   // time that it is, so what was opened is what was checked.
-  return files_->Open(
+  return files_.Open(
       place->path, care == Care::kProve ? ReadFrom::kDisk : ReadFrom::kAnywhere,
       [expected = *place] { return CheckPlace(expected); });
 }
@@ -1017,7 +1015,7 @@ absl::Status Store::CompareStored(const ObjectId &id,
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
                    MakeAgain(id, Care::kProve, proved, places));
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
-                   files_->Open(PathOf(kObjects, id), ReadFrom::kDisk));
+                   files_.Open(PathOf(kObjects, id), ReadFrom::kDisk));
   return CheckSame(*stored, *rebuilt);
 }
 

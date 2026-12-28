@@ -95,19 +95,19 @@ class FileBytes : public Bytes {
   bool direct_;
 };
 
-absl::StatusOr<std::shared_ptr<const Bytes>> MakeFileBytes(
+absl::StatusOr<std::unique_ptr<const Bytes>> MakeFileBytes(
     bedrock::FileDescriptor file, bool direct) {
   ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
   if (!S_ISREG(stat.st_mode)) {
     return absl::InvalidArgumentError("Not a regular file");
   }
-  return std::make_shared<FileBytes>(
+  return std::make_unique<FileBytes>(
       std::move(file), static_cast<uint64_t>(stat.st_size), direct);
 }
 
 }  // namespace
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
                                                       std::string_view path,
                                                       ReadFrom from) {
   // O_NONBLOCK: a FIFO is refused below, not waited for.
@@ -123,7 +123,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(bedrock::DirFd directory,
   return MakeFileBytes(*std::move(file), direct);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+absl::StatusOr<std::unique_ptr<const Bytes>> BytesOfFile(
     bedrock::FileDescriptor file, ReadFrom from) {
   return MakeFileBytes(std::move(file), from == ReadFrom::kDisk);
 }

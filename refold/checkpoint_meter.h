@@ -14,17 +14,10 @@
 #include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/status/statusor.h"
+#include "refold/window_reads.h"
 #include "zstd.h"
 
 namespace refold {
-
-// The bytes [begin, end) of a stream's output.
-struct ByteRange {
-  uint64_t begin = 0;
-  uint64_t end = 0;
-
-  friend bool operator==(const ByteRange &, const ByteRange &) = default;
-};
 
 // What the checkpoints of a stream, or of many, take together.
 struct IndexSize {
@@ -137,27 +130,18 @@ class CheckpointMeter {
 
  private:
   CheckpointMeter(uint64_t spacing, uint64_t window, uint64_t size,
-                  std::unique_ptr<uint64_t[]> needed, size_t words,
-                  NeededByteStore *absl_nullable store,
+                  WindowReads reads, NeededByteStore *absl_nullable store,
                   CheckpointCallback on_checkpoint);
-
-  // A stretch of kept bytes: where it begins in the window, and in `kept_`.
-  // It ends where the next one begins there.
-  struct Piece {
-    uint32_t window;
-    uint32_t kept;
-  };
 
   // Completes the checkpoints whose stretch of output ends before `position`.
   void Advance(uint64_t position);
-  // `bytes` lie from `position` on.
-  void Need(uint64_t position, std::span<const uint8_t> bytes);
-  void Keep(uint32_t window, std::span<const uint8_t> bytes);
+  // Asks the store for room for what was kept, and gives it up if there is
+  // none.
+  void TakeRoom();
   void ForgetKept();
   // The compressed size of the range table and the kept bytes.
   uint64_t CompressKept(std::span<const uint8_t> table);
   void CompleteSegment();
-  std::vector<ByteRange> TakeNeeded();
 
   uint64_t spacing_;
   uint64_t window_;
@@ -166,12 +150,9 @@ class CheckpointMeter {
   // The output [segment_begin_, segment_begin_ + spacing_) is being decoded,
   // from a checkpoint at its start.
   uint64_t segment_begin_ = 0;
-  // Position of the bitmap's first bit: the start of the window at the
-  // checkpoint.
-  uint64_t window_begin_ = 0;
-  // A bit for each byte of the window: whether the segment has read it.
-  std::unique_ptr<uint64_t[]> needed_storage_;
-  std::span<uint64_t> needed_;
+  // What the segment reads from before it. The bytes are kept until they are
+  // too many for the store.
+  WindowReads reads_;
   // The size of the decoder's state at the checkpoint, and now.
   uint64_t checkpoint_state_ = 0;
   uint64_t state_ = 0;
@@ -182,11 +163,7 @@ class CheckpointMeter {
   uint64_t reset_ = 0;
   uint64_t reset_state_ = 0;
   NeededByteStore *absl_nullable store_;
-  // The needed bytes in the order that they were first read in, until they are
-  // too many for the store.
   bool keeping_;
-  std::vector<uint8_t> kept_;
-  std::vector<Piece> pieces_;
   uint64_t taken_ = 0;
   IndexSize index_size_;
 };

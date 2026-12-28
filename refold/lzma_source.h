@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Decodes an LZMA or LZMA2 stream with the LZMA SDK's decoder, and reports
-// each read of the dictionary to checkpoint meters.
+// Decodes an LZMA or LZMA2 stream with the LZMA SDK's decoder, notes each read
+// of the dictionary for checkpoints, and reports it to checkpoint meters.
 #ifndef REFOLD_LZMA_SOURCE_H_
 #define REFOLD_LZMA_SOURCE_H_
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "lzma_sdk/7zTypes.h"
@@ -17,6 +21,8 @@
 #include "lzma_sdk/LzmaDec.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/core/encoding.h"
+#include "refold/window_reads.h"
 
 namespace refold {
 
@@ -39,7 +45,8 @@ struct Lzma2Resets {
 class LzmaSource : public ByteSource {
  public:
   // Decodes `size` bytes from `packed`. With `meters`, which must outlive the
-  // source, it goes symbol by symbol and is several times slower.
+  // source, and from the first Save on, it goes symbol by symbol and is several
+  // times slower.
   static absl::StatusOr<std::unique_ptr<LzmaSource>> Create(
       LzmaFormat format, std::span<const uint8_t> props, uint64_t size,
       std::unique_ptr<ByteSource> packed,
@@ -47,11 +54,18 @@ class LzmaSource : public ByteSource {
   ~LzmaSource() override;
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override;
+  absl::Status Save(std::string &state, size_t &unread) override;
+  absl::Status SaveNeeded(std::string &needed) override;
+  absl::Status Restore(Decoder &state, Decoder &needed) override;
 
   // What has been seen so far; complete at the end of the stream.
   Lzma2Resets resets() const;
 
  private:
+  struct FreeWindow {
+    void operator()(uint8_t *absl_nonnull window) const { std::free(window); }
+  };
+
   LzmaSource(LzmaFormat format, uint64_t size, size_t window,
              std::unique_ptr<ByteSource> packed,
              std::span<CheckpointMeter> meters);
@@ -61,6 +75,12 @@ class LzmaSource : public ByteSource {
   absl::StatusOr<bool> Step(size_t limit);
   // The most bytes the next step may make, so that they are all of one kind.
   size_t StepLimit() const;
+  // Whether each read of the dictionary has to be told.
+  bool TellsReads() const { return !meters_.empty() || reads_.has_value(); }
+  // How many probabilities the literal settings use.
+  size_t ProbabilityCount() const;
+  absl::Status RestoreRegisters(Decoder &state);
+  absl::Status RestoreLzma2(Decoder &state);
   // The size of a decoder state saved from here on: the registers and, if what
   // follows may go on from them, the probabilities that the literal settings
   // use.
@@ -83,10 +103,11 @@ class LzmaSource : public ByteSource {
   std::span<CheckpointMeter> meters_;
   // The LZMA decoder is the one inside the LZMA2 decoder, for both formats.
   CLzma2Dec decoder_{};
-  // Not zeroed: the pages of a dictionary that a stream never fills stay
-  // untouched. Read before written only by a stream that the SDK refuses.
+  // Zeroed, so that a byte that a checkpoint should have had is always wrong in
+  // the same way. By calloc: the pages of a dictionary that a stream never
+  // fills stay untouched.
   size_t window_size_;
-  std::unique_ptr<uint8_t[]> window_;
+  std::unique_ptr<uint8_t[], FreeWindow> window_;
   std::vector<uint8_t> input_;
   size_t input_begin_ = 0;
   size_t input_end_ = 0;
@@ -98,6 +119,8 @@ class LzmaSource : public ByteSource {
   bool state_resets_ = true;
   Lzma2Resets resets_;
   uint64_t run_begin_ = 0;
+  // From the first Save on.
+  std::optional<WindowReads> reads_;
 };
 
 }  // namespace refold

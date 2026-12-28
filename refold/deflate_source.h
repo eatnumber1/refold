@@ -7,13 +7,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/byte_source.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/core/encoding.h"
+#include "refold/window_reads.h"
 
 namespace refold {
 
@@ -31,8 +35,8 @@ inline constexpr uint64_t kDeflateStateBytes = 8 + 8 + 4 + 4;
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenWithZlib(
     std::unique_ptr<ByteSource> packed);
 
-// Decodes either format, and tells the meters of the reads of the window, which
-// zlib does not.
+// Decodes either format, has checkpoints, and tells the meters of the reads of
+// the window, which zlib does not.
 class DeflateSource : public ByteSource {
  public:
   // Of `size` bytes. `meters` must outlive the source.
@@ -41,6 +45,9 @@ class DeflateSource : public ByteSource {
                 std::span<CheckpointMeter> meters = {});
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override;
+  absl::Status Save(std::string &state, size_t &unread) override;
+  absl::Status SaveNeeded(std::string &needed) override;
+  absl::Status Restore(Decoder &state, Decoder &needed) override;
 
  private:
   // A canonical Huffman code.
@@ -48,6 +55,9 @@ class DeflateSource : public ByteSource {
    public:
     // From the length of each symbol's code, 0 for one that has none.
     absl::Status Build(std::span<const uint8_t> lengths);
+    // Such lengths, and the code from them.
+    void Save(std::string &state) const;
+    absl::Status Restore(Decoder &state);
 
     static constexpr unsigned kMostBits = 15;
     static constexpr unsigned kFastBits = 10;
@@ -101,6 +111,8 @@ class DeflateSource : public ByteSource {
   uint32_t match_distance_ = 0;
   Code literals_;
   Code distances_;
+  // From the first Save on.
+  std::optional<WindowReads> reads_;
 };
 
 }  // namespace refold

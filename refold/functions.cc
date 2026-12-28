@@ -41,6 +41,7 @@ Functions AllFunctions(const std::string &scratch) {
 Functions DecodingFunctions(const std::string &scratch) {
   return {ChdImageFunction(),
           UnpackFunction(scratch),
+          CheckpointedUnpackFunction(scratch),
           UnrarFunction(scratch),
           Unrar4Function(scratch),
           UnxzFunction(),

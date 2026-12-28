@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "absl/base/thread_annotations.h"
+#include "absl/container/fixed_array.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -27,8 +28,6 @@
 
 namespace refold {
 namespace {
-
-constexpr size_t kBuffer = size_t{1} << 20;
 
 absl::Status Write(const bedrock::FileDescriptor &file, uint64_t offset,
                    std::span<const uint8_t> data) {
@@ -71,9 +70,10 @@ class SpooledBytes : public Bytes {
   absl::Status Decode(uint64_t end) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
     if (end >= damaged_) return damage_;
-    std::vector<uint8_t> buffer(std::min(kBuffer, static_cast<size_t>(size_)));
+    absl::FixedArray<uint8_t> buffer(
+        std::min(kSpoolBuffer, static_cast<size_t>(size_)));
     while (written_.load(std::memory_order_relaxed) < end) {
-      absl::Status status = DecodeSome(end, buffer);
+      absl::Status status = DecodeSome(end, std::span<uint8_t>(buffer));
       if (!status.ok()) {
         // A decoder that failed is of no more use.
         source_ = nullptr;

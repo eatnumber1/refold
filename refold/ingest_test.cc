@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -139,6 +140,37 @@ TEST_F(IngestTest, MakesFilesFromTheArchivesThatHaveThem) {
   EXPECT_EQ(IsStored(Text("lzma.7z")), false);
   EXPECT_EQ(IsStored("edited after it was unpacked"), true);
   EXPECT_EQ(IsStored(Text("arm.7z")), std::nullopt);
+}
+
+TEST_F(IngestTest, StoresTheCheckpointsOfLongBlocks) {
+  Write("archives/solid.7z", Text("lzma.7z"));
+  Write("tree/text", Text("text.txt"));
+  IngestOptions options = {.store_path = root_ + "/store",
+                           .archives = {root_ + "/archives"},
+                           .dry_run = true,
+                           .checkpoint_spacing = {.bytes = 100'000}};
+  ASSERT_OK_AND_ASSIGN(IngestedTree tried,
+                       IngestTree(*store_, root_ + "/tree", options));
+  EXPECT_GT(tried.checkpoint_bytes, 0);
+  EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
+  options.dry_run = false;
+  ASSERT_OK_AND_ASSIGN(IngestedTree tree,
+                       IngestTree(*store_, root_ + "/tree", options));
+  EXPECT_EQ(tree.checkpoint_bytes, tried.checkpoint_bytes);
+  EXPECT_EQ(IsStored(Text("text.txt")), false);
+  // The archive is short enough without any.
+  options.checkpoint_spacing.bytes = 1'000'000;
+  ASSERT_OK_AND_ASSIGN(tree, IngestTree(*store_, root_ + "/tree", options));
+  EXPECT_EQ(tree.checkpoint_bytes, 0);
+
+  for (double seconds : {0.0, -1.0, std::nan("")}) {
+    options.checkpoint_spacing.seconds = seconds;
+    EXPECT_THAT(IngestTree(*store_, root_ + "/tree", options),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  options.checkpoint_spacing = {.bytes = 0};
+  EXPECT_THAT(IngestTree(*store_, root_ + "/tree", options),
+              absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST_F(IngestTest, NeedsEachVolumeThatHasSomeOfAFile) {

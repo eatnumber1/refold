@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/archive_index.h"
 
+#include <fcntl.h>
+#include <sys/types.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -26,16 +29,23 @@
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
+#include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
 #include "refold/archive_functions.h"
+#include "refold/block_decoder.h"
+#include "refold/byte_source.h"
+#include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/file_bytes.h"
 #include "refold/hash.h"
 #include "refold/member_name.h"
 #include "refold/rar_archive.h"
+#include "refold/scratch.h"
 #include "refold/sdk.h"
 #include "refold/store.h"
+#include "refold/xz_blocks.h"
 #include "refold/zip_archive.h"
 
 namespace refold {
@@ -136,9 +146,13 @@ absl::Status WhyNotToUnpack(const RarMember &member) {
 
 }  // namespace
 
-ArchiveIndex::ArchiveIndex(const std::string &scratch)
-    : slice_(SliceFunction()),
+ArchiveIndex::ArchiveIndex(const std::string &scratch,
+                           const CheckpointSpacing &spacing)
+    : directory_(scratch),
+      spacing_(spacing),
+      slice_(SliceFunction()),
       unpack_(UnpackFunction(scratch)),
+      checkpointed_unpack_(CheckpointedUnpackFunction(scratch)),
       gather_(GatherFunction()),
       unrar_(UnrarFunction(scratch)),
       unrar4_(Unrar4Function(scratch)) {}
@@ -148,21 +162,18 @@ absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
   return format != Format::kNone;
 }
 
-void ArchiveIndex::AddObject(const ObjectId &id, uint64_t size,
-                             const std::shared_ptr<const Function> &function,
-                             std::string parameters,
-                             std::vector<ObjectId> inputs) {
+void ArchiveIndex::AddObject(const ObjectId &id, uint64_t size, Way way) {
   // The archive being read may itself be made from an earlier one.
-  size_t archive = function == nullptr ? archives_.size() - 1
-                                       : objects_.at(inputs.at(0)).archive;
-  bool is_new = objects_
-                    .try_emplace(id, Object{.archive = archive,
-                                            .size = size,
-                                            .function = function,
-                                            .parameters = std::move(parameters),
-                                            .inputs = std::move(inputs)})
-                    .second;
-  if (is_new) order_.push_back(id);
+  size_t archive = objects_.at(way.inputs.at(0)).archive;
+  AddNew(id, {.archive = archive,
+              .size = size,
+              .function = std::move(way.function),
+              .parameters = std::move(way.parameters),
+              .inputs = std::move(way.inputs)});
+}
+
+void ArchiveIndex::AddNew(const ObjectId &id, Object object) {
+  if (objects_.try_emplace(id, std::move(object)).second) order_.push_back(id);
 }
 
 void ArchiveIndex::AddProblem(const Place &place, const std::string &where,
@@ -192,7 +203,11 @@ absl::Status ArchiveIndex::Add(std::string name,
                        .id = id,
                        .problems = {}});
   // One that is in another is still made from that.
-  AddObject(id, size, nullptr, "", {});
+  AddNew(id, {.archive = archives_.size() - 1,
+              .size = size,
+              .function = nullptr,
+              .parameters = "",
+              .inputs = {}});
   Place place = {.name = "",
                  .id = id,
                  .bytes = archives_.back().bytes,
@@ -301,11 +316,56 @@ absl::Status ArchiveIndex::ReadBlock(const Place &place, const Block &block,
   return ReadMembers(
       place,
       {.bytes = *std::move(bytes),
-       .function = unpack_,
-       .parameters =
-           [&block](uint64_t size) { return UnpackParameters(block, size); },
-       .inputs = {place.id}},
+       .way = [&](uint64_t size) { return WayOf(place, block, size); },
+       .is_spool = true},
       block.members, where, waiting);
+}
+
+absl::StatusOr<ArchiveIndex::Way> ArchiveIndex::WayOf(const Place &place,
+                                                      const Block &block,
+                                                      uint64_t size) {
+  if (size <= spacing_.bytes &&
+      DecodeSeconds(block, block.packed_size, size) <= spacing_.seconds) {
+    return Way{.function = unpack_,
+               .parameters = UnpackParameters(block, size),
+               .inputs = {place.id}};
+  }
+  if (scratch_ == nullptr) {
+    // Nothing takes its room for archives.
+    ASSIGN_OR_RETURN(scratch_, Scratch::Make(directory_, /*most_unpacked=*/0));
+  }
+  ObjectId checkpoints;
+  uint64_t checkpoints_size = 0;
+  auto write = [&](const bedrock::FileDescriptor &out) -> absl::Status {
+    constexpr mode_t kOwnerOnly = 0600;
+    ASSIGN_OR_RETURN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(bedrock::DirFd::kCwd, directory_,
+                                  O_RDWR | O_TMPFILE | O_CLOEXEC, kOwnerOnly));
+    ASSIGN_OR_RETURN(
+        std::vector<uint64_t> parts,
+        WriteBlockCheckpoints(*place.bytes, block, size, spacing_, file));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+    ASSIGN_OR_RETURN(checkpoints, IdOf(*bytes));
+    checkpoints_size = bytes->size();
+    // Each part in blocks of its own, so that a read unpacks no other.
+    return WriteXzBlocks(*bytes, parts, out).status();
+  };
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
+                   scratch_->MakeFile(write));
+  ASSIGN_OR_RETURN(ObjectId packed_id, IdOf(*packed));
+  AddNew(packed_id, {.archive = objects_.at(place.id).archive,
+                     .size = packed->size(),
+                     .function = nullptr,
+                     .parameters = "",
+                     .inputs = {},
+                     .kept = packed});
+  AddObject(
+      checkpoints, checkpoints_size,
+      {.function = scratch_->unxz(), .parameters = "", .inputs = {packed_id}});
+  return Way{.function = checkpointed_unpack_,
+             .parameters = UnpackParameters(block, size),
+             .inputs = {place.id, checkpoints}};
 }
 
 void ArchiveIndex::ReadSets(const Volumes &waiting) {
@@ -443,13 +503,14 @@ absl::Status ArchiveIndex::ReadRarMember(const std::vector<Place> &volumes,
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
                    gather_->Open(parameters, std::move(inputs)));
   const std::array kMembers = {MemberOf(member)};
-  return ReadMembers(
-      volumes[0],
-      {.bytes = std::move(bytes),
-       .function = gather_,
-       .parameters = [&parameters](uint64_t /*size*/) { return parameters; },
-       .inputs = std::move(ids)},
-      kMembers, where, waiting);
+  return ReadMembers(volumes[0],
+                     {.bytes = std::move(bytes),
+                      .way = [&](uint64_t /*size*/) -> absl::StatusOr<Way> {
+                        return Way{.function = gather_,
+                                   .parameters = parameters,
+                                   .inputs = ids};
+                      }},
+                     kMembers, where, waiting);
 }
 
 absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
@@ -523,9 +584,12 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
                    function->Open(parameters(size), std::move(inputs)));
   return ReadMembers(volumes[0],
                      {.bytes = std::move(bytes),
-                      .function = function,
-                      .parameters = parameters,
-                      .inputs = std::move(ids)},
+                      .way = [&](uint64_t part) -> absl::StatusOr<Way> {
+                        return Way{.function = function,
+                                   .parameters = parameters(part),
+                                   .inputs = ids};
+                      },
+                      .is_spool = true},
                      members, where, waiting);
 }
 
@@ -580,24 +644,28 @@ absl::Status ArchiveIndex::ReadMembers(const Place &place,
   }
 
   ObjectId from = place.id;
-  if (unpacked.function != nullptr && !found.empty()) {
+  if (unpacked.way != nullptr && !found.empty()) {
     // As much as can be unpacked.
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> whole,
                      Slice(unpacked.bytes, 0, end));
     ASSIGN_OR_RETURN(from, IdOf(*whole));
-    AddObject(from, end, unpacked.function, unpacked.parameters(end),
-              unpacked.inputs);
+    // It may be known already, and to find the way may take long.
+    if (!Has(from)) {
+      ASSIGN_OR_RETURN(Way way, unpacked.way(end));
+      AddObject(from, end, std::move(way));
+    }
   }
   // All of them before what is in them, so that a file that is there twice is
   // made by the shorter way.
   for (const Found &member : found) {
-    AddObject(member.id, member.bytes->size(), slice_,
-              SliceParameters(member.offset, member.bytes->size()), {from});
+    AddObject(
+        member.id, member.bytes->size(),
+        {.function = slice_,
+         .parameters = SliceParameters(member.offset, member.bytes->size()),
+         .inputs = {from}});
   }
   // Those of the other functions lie in their inputs.
-  bool is_spool = unpacked.function == unpack_ || unpacked.function == unrar_ ||
-                  unpacked.function == unrar4_;
-  const Bytes *spool = is_spool ? unpacked.bytes.get() : place.spool;
+  const Bytes *spool = unpacked.is_spool ? unpacked.bytes.get() : place.spool;
   for (const Found &member : found) {
     std::string name = absl::StrCat(where, ", member ", member.index);
     absl::Status inner = ReadArchive({.name = absl::StrCat(name, ", "),
@@ -639,6 +707,10 @@ absl::StatusOr<ArchiveIndex::Plan> ArchiveIndex::PlanOf(
   for (const ObjectId &id : order_) {
     if (!needed.contains(id)) continue;
     const Object &object = objects_.at(id);
+    if (object.kept != nullptr) {
+      plan.kept.push_back(object.kept);
+      continue;
+    }
     if (object.function == nullptr) {
       plan.archives.push_back(object.archive);
       continue;

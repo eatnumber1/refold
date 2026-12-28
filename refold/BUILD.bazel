@@ -163,6 +163,8 @@ cc_library(
     deps = [
         ":byte_source",
         ":checkpoint_meter",
+        ":window_reads",
+        "//refold/core:encoding",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -465,9 +467,12 @@ cc_library(
         ":byte_source",
         ":deflate_source",
         ":lzma_source",
+        ":ppmd_state",
         ":sdk",
         "//refold/core:bytes",
+        "//refold/core:encoding",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/functional:any_invocable",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
@@ -487,6 +492,7 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "//refold/core:bytes",
+        "//refold/core:encoding",
         "@absl//absl/base:core_headers",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -1016,17 +1022,70 @@ cc_library(
 )
 
 cc_library(
+    name = "window_reads",
+    srcs = ["window_reads.cc"],
+    hdrs = ["window_reads.h"],
+    deps = [
+        "//refold/core:encoding",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+cc_library(
+    name = "ppmd_state",
+    srcs = ["ppmd_state.cc"],
+    hdrs = ["ppmd_state.h"],
+    deps = [
+        "//refold/core:encoding",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@bedrock//bedrock:span_of",
+        "@lzma_sdk",
+    ],
+)
+
+cc_library(
+    name = "checkpoints",
+    srcs = ["checkpoints.cc"],
+    hdrs = ["checkpoints.h"],
+    deps = [
+        ":byte_source",
+        ":file_bytes",
+        ":sdk",
+        ":spool",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "checkpoint_meter",
     srcs = ["checkpoint_meter.cc"],
     hdrs = ["checkpoint_meter.h"],
     deps = [
+        ":window_reads",
         "@absl//absl/base:nullability",
         "@absl//absl/functional:any_invocable",
         "@absl//absl/log:check",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
         "@zstd",
     ],
 )
@@ -1039,7 +1098,10 @@ cc_library(
         ":byte_source",
         ":checkpoint_meter",
         ":sdk",
+        ":window_reads",
+        "//refold/core:encoding",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -1483,6 +1545,7 @@ cc_library(
         ":byte_source",
         "//refold/core:bytes",
         "@absl//absl/base:core_headers",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/functional:any_invocable",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -1501,6 +1564,7 @@ cc_library(
         ":archive_7z",
         ":block_decoder",
         ":byte_source",
+        ":checkpoints",
         ":libarchive_reader",
         ":rar3_decoder",
         ":spool",
@@ -1513,6 +1577,7 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
     ],
 )
@@ -1851,11 +1916,17 @@ cc_library(
     deps = [
         ":archive_7z",
         ":archive_functions",
+        ":block_decoder",
+        ":byte_source",
+        ":checkpoints",
+        ":file_bytes",
         ":hash",
         ":member_name",
         ":rar_archive",
+        ":scratch",
         ":sdk",
         ":store",
+        ":xz_blocks",
         ":zip_archive",
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -1870,6 +1941,7 @@ cc_library(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -1879,6 +1951,7 @@ cc_library(
     hdrs = ["ingest.h"],
     deps = [
         ":archive_index",
+        ":checkpoints",
         ":directory",
         ":file_pool",
         ":record",
@@ -5648,6 +5721,32 @@ cc_test(
 )
 
 cc_test(
+    name = "checkpoints_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["checkpoints_test.cc"],
+    deps = [
+        ":archive_7z",
+        ":block_decoder",
+        ":byte_source",
+        ":checkpoints",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:test_archives",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "archive_functions_test",
     size = "small",
     timeout = "short",
@@ -5773,9 +5872,11 @@ cc_test(
         ":byte_source",
         ":cd_image_split",
         ":chd_writer",
+        ":checkpoints",
         ":chunk_table",
         ":deflate_pack",
         ":disc_functions",
+        ":file_bytes",
         ":functions",
         ":gamecube_disc",
         ":gcz",

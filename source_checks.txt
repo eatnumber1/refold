@@ -100,7 +100,6 @@ refold/sound_matches.cc | sized before the check came | fixed_arrays | 2
 refold/sound_model.cc | sized before the check came | fixed_arrays | 1
 refold/sound_model.h | written before the check came | long_comment_blocks | 1
 refold/sound_writer.cc | sized before the check came | fixed_arrays | 3
-refold/spool.cc | sized before the check came | fixed_arrays | 1
 refold/store.cc | sized before the check came | fixed_arrays | 3
 refold/store.h | written before the check came | long_comment_blocks | 2
 refold/store_sample_test.cc | written before the check came | long_comment_blocks | 1

@@ -178,6 +178,8 @@ void Rar3ChunkBuilder::Close() {
     start.order = start.mebibytes = start.learned = 0;
   }
   Add({.kind = EventKind::kStop});
+  now_.is_alone = piece_.begin == 0 && HardlyMatches();
+  piece_ = {};
   file_size_ += writer_.out().size();
   now_.packed = std::exchange(writer_.out(), {});
   if (now_.symbols != 0) replayed_ += now_.size;
@@ -193,6 +195,23 @@ void Rar3ChunkBuilder::Cut() {
   start.writer = writer_.state();
   start.reach = static_cast<uint32_t>(std::min<uint64_t>(place_, kRar3Window));
   if (start.writer.block == Block::kPpmd) UseModel();
+}
+
+bool Rar3ChunkBuilder::HardlyMatches() {
+  // Without the bytes that it matches, a match takes some 3 or 4 bytes more.
+  // One reaches so far for each 250 packed bytes of sound, or for each 1,000 to
+  // 100,000 if rar used its filter for it or if the bytes were packed before.
+  // In text and programs there is one for each 10 to 30.
+  constexpr uint64_t kPackedForEach = 128;
+  return now_.symbols == 0 && !uses_model_ &&
+         piece_.far_matches * kPackedForEach <=
+             writer_.out().size() - piece_.packed_begin;
+}
+
+void Rar3ChunkBuilder::EndPieceAfter(size_t least) {
+  if (now_.size - piece_.begin < least) return;
+  if (HardlyMatches()) return Cut();
+  piece_ = {.begin = now_.size, .packed_begin = writer_.out().size()};
 }
 
 void Rar3ChunkBuilder::CutAfter(size_t most) {
@@ -264,6 +283,7 @@ uint64_t Rar3ChunkBuilder::file_size() {
 }
 
 void Rar3ChunkBuilder::OnLzBlock(const Rar3LzHeader &header) {
+  EndPieceAfter(limits_.alone_size);
   CutAfter(limits_.usual_size);
   Check(writer_.PutLzBlock(header));
   Add({.kind = EventKind::kLzHeader});
@@ -287,6 +307,7 @@ void Rar3ChunkBuilder::OnPpmdBlock(const Rar3PpmdHeader &header) {
 
 void Rar3ChunkBuilder::OnStep(const Rar3Step &step) {
   bool is_ppmd = writer_.state().block == Block::kPpmd;
+  if (!is_ppmd) EndPieceAfter(limits_.alone_size + limits_.alone_size / 2);
   CutAfter(is_ppmd ? limits_.usual_size : kRar3MostChunk - kRoom);
   uint64_t written = writer_.ppmd().written();
   uint64_t learned = writer_.ppmd().learned();
@@ -330,6 +351,7 @@ void Rar3ChunkBuilder::OnStep(const Rar3Step &step) {
            .distance = step.distance});
       Extend(EventKind::kLz, step.length);
       if (step.kind == StepKind::kLiteral) break;
+      if (step.distance > now_.size - piece_.begin) ++piece_.far_matches;
       if (step.kind != StepKind::kRepeat) {
         size_t last = step.kind == StepKind::kOldDistance ? step.value : 3;
         for (; last > 0; --last) {

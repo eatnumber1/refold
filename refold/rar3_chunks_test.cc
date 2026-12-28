@@ -124,7 +124,8 @@ absl::StatusOr<Recorded> Record(std::span<const Rar3File> files,
 }
 
 // Stores each chunk, and makes the packed bytes from that alone, each with a
-// writer that knows nothing yet.
+// writer that knows nothing yet. A chunk without PPMd is also stored without
+// the bytes before it.
 void ExpectRebuilt(const Recorded &recorded, uint64_t &stored_bytes) {
   size_t place = 0;
   size_t packed_place = 0;
@@ -149,6 +150,16 @@ void ExpectRebuilt(const Recorded &recorded, uint64_t &stored_bytes) {
     // Not EXPECT_EQ, which would print megabytes.
     EXPECT_TRUE(packed == recorded.packed.substr(packed_place, packed.size()))
         << "from " << place;
+
+    if (built.symbols == 0 && chunk->start.order == 0) {
+      Rar3Raw alone = {.bytes = raw.bytes.subspan(reach), .begin = 0};
+      chunk = DecodeRar3Chunk(EncodeRar3Chunk(built.chunk, alone), alone);
+      ASSERT_THAT(chunk, IsOk()) << "alone from " << place;
+      ASSERT_THAT(StartRar3Writer(chunk->start, symbols, writer), IsOk());
+      ASSERT_THAT(WriteRar3Chunk(*chunk, alone, built.filters, writer), IsOk());
+      EXPECT_TRUE(std::ranges::equal(writer.out(), bedrock::BlobOf(packed)))
+          << "alone from " << place;
+    }
 
     absl::StatusOr<Rar3Chunk> outline = DecodeRar3Outline(stored, raw);
     ASSERT_THAT(outline, IsOk());
@@ -208,6 +219,8 @@ TEST_P(RealRarTest, IsMadeAgainFromItsChunks) {
 // the old one stays.
 TEST(Rar3ChunksTest, StoresTheSameBytesForGood) {
   absl::crc32c_t crc = {};
+  // Without the bytes before them.
+  absl::crc32c_t alone_crc = {};
   for (std::string_view rar : {"rar_4_20_m3", "rar_3_93_m5_solid"}) {
     absl::StatusOr<std::vector<Rar3File>> files = FilesOfRealRar(rar);
     ASSERT_THAT(files, IsOk());
@@ -222,10 +235,19 @@ TEST(Rar3ChunksTest, StoresTheSameBytesForGood) {
                         .subspan(place - reach, reach + built.size),
            .begin = reach});
       crc = absl::ExtendCrc32c(crc, std::string(stored.begin(), stored.end()));
+      if (built.symbols == 0 && built.chunk.start.order == 0) {
+        stored = EncodeRar3Chunk(
+            built.chunk,
+            {.bytes = std::span(recorded->raw).subspan(place, built.size),
+             .begin = 0});
+        alone_crc = absl::ExtendCrc32c(
+            alone_crc, std::string(stored.begin(), stored.end()));
+      }
       place += built.size;
     }
   }
   EXPECT_EQ(static_cast<uint32_t>(crc), 0xB718'D101U);
+  EXPECT_EQ(static_cast<uint32_t>(alone_crc), 0xE953'48E6U);
 }
 
 // A chunk may be damaged. Then it is an error, or gives other bytes.
@@ -351,7 +373,8 @@ TEST(Rar3ChunksTest, CutsALongBlockWhereItsBytesAreMany) {
 }
 
 TEST(Rar3ChunksTest, CutsALongBlockWhereItsPackedBytesAreMany) {
-  const Rar3ChunkLimits limits = {.most_packed = size_t{1} << 20};
+  const Rar3ChunkLimits limits = {.alone_size = kRar3MostChunk,
+                                  .most_packed = size_t{1} << 20};
   SaidFile file(limits);
   file.Block(PlainHeader());
   std::mt19937 random(1);
@@ -361,6 +384,74 @@ TEST(Rar3ChunksTest, CutsALongBlockWhereItsPackedBytesAreMany) {
   std::vector<Rar3ChunkBuilder::Built> chunks = file.Finish();
   EXPECT_EQ(chunks.size(), 3);
   EXPECT_EQ(chunks[0].packed.size(), limits.most_packed);
+}
+
+// Appends a block of `size` bytes that match nothing, but `matches` times what
+// is `distance` before.
+void PutBlock(SaidFile &file, std::mt19937 &random, size_t size, size_t matches,
+              uint32_t distance) {
+  constexpr uint32_t kLength = 20;
+  file.Block(PlainHeader());
+  size_t literals = size - matches * kLength;
+  for (size_t i = 0; i < literals; ++i) {
+    file.Step({.value = static_cast<uint8_t>(random()), .length = 1});
+    if (matches > 0 && i % (literals / matches) == 0) {
+      file.Step(
+          {.kind = Kind::kMatch, .length = kLength, .distance = distance});
+    }
+  }
+  file.Step({.kind = Kind::kLzEnd, .value = 1});
+}
+
+// A read of a chunk needs the bytes before it, and of sound and video these are
+// slow to make. No proof: it is about which chunks a file of megabytes is cut
+// into.
+TEST(Rar3ChunksTest, WhatHardlyMatchesIsCutIntoShortChunksThatStandAlone) {
+  constexpr size_t kBlock = size_t{50} << 10;
+  constexpr uint32_t kFar = 200'000;
+  const Rar3ChunkLimits limits = {.usual_size = size_t{1} << 20,
+                                  .alone_size = size_t{100} << 10};
+  std::mt19937 random(1);
+  SaidFile file(limits);
+  // Most of its chunks have some matches that reach before them.
+  for (int i = 0; i < 40; ++i) {
+    PutBlock(file, random, kBlock, i < 10 ? 0 : 10, kFar);
+  }
+  for (const Rar3ChunkBuilder::Built &built : file.Finish()) {
+    EXPECT_TRUE(built.is_alone);
+    EXPECT_LE(built.size, limits.alone_size + kBlock);
+  }
+
+  // Many matches keep it long, but only where they are.
+  SaidFile mixed(limits);
+  for (int i = 0; i < 80; ++i) {
+    PutBlock(mixed, random, kBlock, i >= 20 && i < 60 ? 400 : 0, kFar);
+  }
+  std::vector<Rar3ChunkBuilder::Built> chunks = mixed.Finish();
+  size_t place = 0;
+  size_t longest = 0;
+  for (const Rar3ChunkBuilder::Built &built : chunks) {
+    longest = std::max(longest, built.size);
+    if (place + built.size <= 20 * kBlock || place >= 63 * kBlock) {
+      EXPECT_TRUE(built.is_alone) << place;
+      EXPECT_LE(built.size, limits.alone_size + kBlock) << place;
+    } else if (place >= 20 * kBlock && place + built.size <= 60 * kBlock) {
+      EXPECT_FALSE(built.is_alone) << place;
+    }
+    place += built.size;
+  }
+  EXPECT_GE(longest, limits.usual_size);
+}
+
+// A block may be as long as the file.
+TEST(Rar3ChunksTest, ALongBlockThatHardlyMatchesIsCutToo) {
+  const Rar3ChunkLimits limits = {.alone_size = size_t{100} << 10};
+  std::mt19937 random(1);
+  SaidFile file(limits);
+  PutBlock(file, random, size_t{1} << 20, 0, 0);
+  for (const Rar3ChunkBuilder::Built &built : file.Finish()) {
+    EXPECT_LE(built.size, limits.alone_size * 3 / 2);
+  }
 }
 
 TEST(Rar3ChunksTest, CutsWhereEventsAreMany) {

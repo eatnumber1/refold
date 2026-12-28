@@ -71,9 +71,13 @@ struct Rar3Block {
   std::vector<Rar3FilterCall> calls = {};
 };
 
+// Which matches it takes: any that it finds, or as RAR does none that take more
+// bits than their bytes would.
+enum class Rar3Matches : uint8_t { kAny, kThatPay };
+
 class Rar3Encoder : private RarBitWriter {
  public:
-  explicit Rar3Encoder(uint32_t seed);
+  explicit Rar3Encoder(uint32_t seed, Rar3Matches matches = Rar3Matches::kAny);
   ~Rar3Encoder();
   Rar3Encoder(const Rar3Encoder &) = delete;
   Rar3Encoder &operator=(const Rar3Encoder &) = delete;
@@ -101,6 +105,9 @@ class Rar3Encoder : private RarBitWriter {
   void PpmdSymbol(uint8_t symbol);
   void WriteCodes(const std::vector<Item> &items);
 
+  bool Takes(size_t length, size_t distance) const;
+
+  const Rar3Matches matches_;
   size_t file_begin_ = 0;
 
   enum class Last : uint8_t { kNone, kLz, kPpmd };

@@ -523,8 +523,7 @@ another, and parts of more than 16 MiB, wait for each other.
 If a read would take too long, layers of it are packed in the general way,
 in blocks of 8 MiB, or kept as they are if that was not enough: any that
 alone takes too long, and then as many as it needs of those that take the
-most, the lowest first. A video in a RAR is so no longer stored as a video,
-but the RAR is still made from it.
+most, the lowest first.
 
 **Each store may have limits of its own** (russ, 2026-12-28: "Like an
 administrator sets the time bounds themselves"). `refold limits` shows and
@@ -583,9 +582,9 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `deflate-pack` over `sound`: a WAVE file in a zip | 2.4 to 2.5 | 1,210 |
 | `deflate-pack` over `h264-fast-pack`: a video in one | 1.3 to 2.1 | 480 |
 | `deflate-pack` over `h264-pack` | 3.1 to 4.5 | 2,200 |
-| `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 10 to 12.4 | 5,900 |
-| `rar4-pack` over `h264-fast-pack`: a video in one | 2.9 to 5.0 | 2,400 |
-| `rar4-pack` over `h264-pack` | 12 to 23 | 5,500 |
+| `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 1.5 to 3.7 | 1,250 |
+| `rar4-pack` over `h264-fast-pack`: a video in one | 0.4 to 1.1 | 1,450 |
+| `rar4-pack` over `h264-pack` | not measured | 4,420 |
 
 Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
 and `adx` 370 million.
@@ -596,12 +595,11 @@ whole photo of 18 megapixels, of 8.8 MB, opens in 8 s on one core and in
 one of 4 MB takes 7.6 s and 2.4 s; with the small level a read at a new
 place was over the 5 s where its scans are coarse, as the store reads 256
 KiB at once and that is much of the picture; the steps are those for one
-byte. An archive over sound or video can be over it
-too: one chunk of the zip lies on some chunks of what it holds, and one
-of the RAR needs up to 8 MB of it. Archives in archives multiply this
-once more for each layer, up to 8 deep. Such a plan is changed as above.
-The chunks that one read needs are made on several processors at once,
-which the times in this table are without.
+byte. An archive over sound or video can be over it too: one chunk of an
+archive lies on some chunks of what it holds. Archives in archives
+multiply this once more for each layer, up to 8 deep. Such a plan is
+changed as above. The chunks that one read needs are made on several
+processors at once, which the times in this table are without.
 
 ### 6.1 Layers
 
@@ -1168,22 +1166,35 @@ in a `.tar.gz` of pictures of flat colours. Of public files (2026-12-28):
 A read at a new place took 0.2 to 0.8 s, and up to 3 s in pictures of flat
 colours, as one block of zlib's can have 4 MB of them.
 
-**A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
-its volumes from one contents object, inside another archive too. No free program packs as RAR does,
-so refold has its own record: which matches, codes, filters and models the
-packer chose, each foreseen as well as possible and written by an
-arithmetic coder. On 32 public archives of 203 MB it takes 2.4% of the
-packed bytes. Files are cut into **chunks** of about 4 MiB of contents,
-each a whole number of blocks, or cut anywhere within PPMd. A chunk is
-made from its record, its contents and at most 4 MiB before them. One that
-goes on with a model of PPMd also needs the symbols that the model has
-learned from: these are found from the chunks before it, at most 32 Mi of
-them in 128 MiB. That is the worst case of a read, and a file that would
-need more stays packed. A first read in a new place took at most 2.8 s in
-two archives that were measured (2026-12-27). What the filters cannot give again is stored as
-patches. Before a plan is made, each chunk that goes on with a model is
-made by itself and compared, as a read in the middle does it: a read from
-front to back would not show that. A run of solid files is kept up to the
+**A rar archive** that RAR 3 or 4 packed is stored in the same way, all of its
+volumes from one contents object, inside another archive too. No free program
+packs as RAR does, so refold has its own record: which matches, codes, filters
+and models the packer chose, each foreseen as well as possible and written by
+an arithmetic coder. On 32 public archives of 203 MB it takes 2.4% of the
+packed bytes. Files are cut into **chunks** of about 4 MiB of contents, each a
+whole number of blocks, or cut anywhere within PPMd. A chunk is made from its
+record, its contents and at most 4 MiB before them.
+
+In sound, video and what was packed before, hardly any match reaches far, and
+the contents are slow to make. There a chunk ends after 512 KiB, or 768 KiB
+within a block, and is made without anything before it: a match that reaches
+there is written with its length, which takes 3 to 4 bytes more. A chunk is of
+this kind if there are at most one for each 128 of its packed bytes
+(`refold/rar3_chunks.cc`). A WAVE file in a rar took 0.1% more so, and 1.6% if
+rar had not used its filter for sound. Four public archives of programs,
+source and git's packs took 0.02% to 0.3% more. Source without the bytes
+before would take 10% to 19% more, so it keeps its long chunks. Small files
+that are not solid share chunks of 512 KiB if none has PPMd: 1,275 files of
+source took 0.3% more so.
+
+A chunk that goes on with a model of PPMd also needs the symbols that the
+model has learned from: these are found from the chunks before it, at most 32
+Mi of them in 128 MiB. That is the worst case of a read, and a file that would
+need more stays packed. A first read in a new place took at most 2.8 s in two
+archives that were measured (2026-12-27). What the filters cannot give again
+is stored as patches. Before a plan is made, each chunk that goes on with a
+model is made by itself and compared, as a read in the middle does it: a read
+from front to back would not show that. A run of solid files is kept up to the
 first one that does not come back.
 
 **H.264 video** is stored in 3% to 5% less, as its slices' syntax elements
@@ -2232,9 +2243,7 @@ Interactions, each **to verify** by test before relying on it:
   for all objects. A part of more than 16 MiB, as a block of an .xz may be, is
   made by itself, and stays with the process that made it. Measured on 4 cores
   (2026-12-28), with one core before: 24 seconds of 1080p at 4 Mbit/s took 15
-  seconds instead of 54, and at 11 Mbit/s 27 instead of 99. A read at a new
-  place of a RAR 4 with sound took 9 seconds instead of 16: most of the rest is
-  packing the one chunk of the archive.
+  seconds instead of 54, and at 11 Mbit/s 27 instead of 99.
 - Memory: metadata from the manifest by lookup, not loaded; decoder
   dictionaries are the unavoidable cost (up to the archive's dictionary
   size per active decode: 305 MiB for one archive here). Limit

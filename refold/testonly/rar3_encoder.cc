@@ -361,8 +361,9 @@ std::string ApplyRar3Filter(Rar3Filter filter, std::string_view bytes,
   }
 }
 
-Rar3Encoder::Rar3Encoder(uint32_t seed)
+Rar3Encoder::Rar3Encoder(uint32_t seed, Rar3Matches matches)
     : RarBitWriter(seed, kSymbols.size(), kWindow),
+      matches_(matches),
       lengths_(kAllSymbols),
       output_({.interface = {.Write = &WriteByte}, .bytes = &packed_}) {
   Ppmd7_Construct(&model_);
@@ -455,6 +456,10 @@ Rar3FilterCall Rar3Encoder::FilterCall(const Rar3Block &block, size_t length) {
   return call;
 }
 
+bool Rar3Encoder::Takes(size_t length, size_t distance) const {
+  return matches_ == Rar3Matches::kAny || distance < 0x2000 || length >= 6;
+}
+
 void Rar3Encoder::AddLz(std::string_view bytes,
                         const std::vector<std::string> &filters) {
   bool goes_on = last_ == Last::kNone && codes_stay_ && Random(4) > 0;
@@ -477,7 +482,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
   while (place < history_.size()) {
     Match match = Find(place, kLongestMatch);
     bool is_literal = Random(16) == 0;
-    if (!is_literal && length_ > 0 &&
+    if (!is_literal && length_ > 0 && Takes(length_, distances_[0]) &&
         LengthAt(place, distances_[0], length_) == length_) {
       items.push_back({.code = 0, .value = 258});
       place += length_;
@@ -487,7 +492,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
     size_t old_length = 0;
     for (size_t i = 0; i < distances_.size(); ++i) {
       size_t length = LengthAt(place, distances_[i], 257);
-      if (length > old_length) {
+      if (length > old_length && Takes(length, distances_[i])) {
         old = i;
         old_length = length;
       }
@@ -504,7 +509,8 @@ void Rar3Encoder::AddLz(std::string_view bytes,
     }
     size_t shortest = 3 + (match.distance >= 0x2000 ? size_t{1} : size_t{0}) +
                       (match.distance >= 0x40000 ? size_t{1} : size_t{0});
-    if (!is_literal && match.length >= shortest) {
+    if (!is_literal && match.length >= shortest &&
+        Takes(match.length, match.distance)) {
       RarCoded length =
           EncodeLength(std::min(match.length - shortest, size_t{255}));
       RarCoded distance = EncodeRarValue(match.distance - 1, DistanceBits);

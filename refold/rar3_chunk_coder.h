@@ -2,7 +2,9 @@
 // Stores the choices that a packer for RAR 3 or 4 made for a stretch of files
 // (rar3_steps.h), in as little as it takes to tell them from those that can be
 // foreseen. Both directions need the unpacked bytes, before a filter was
-// undone, of the stretch and of the window before it.
+// undone, of the stretch, and the same ones of the window before it: all of
+// them, or only the last ones or none. Each match with one that is not there
+// takes some bytes more.
 //
 // A chunk is stored as
 //   8 bytes   how long the first of the two parts after them is

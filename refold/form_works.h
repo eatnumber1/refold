@@ -39,6 +39,9 @@ struct FormWork {
   int map = -1;
   // How much before its contents a chunk may need, as they were packed with it.
   uint64_t window = 0;
+  // Whether the record of each chunk begins with how much it needs, as a short
+  // number.
+  bool has_window_in_record = false;
   // For each byte of a part or chunk that comes out.
   double steps_per_packed = 0;
   // For each byte of its contents, without the window, and of its record.

@@ -178,7 +178,6 @@ Questions that are open for the design of the file system:
 | .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |
 | Small PNG of flat colours, shrinking | 74 s for each MB (cloud) | 1 s, and 10 s at most | 74 |
 | H.265, a jump | 7.8 s, 9.0 s at worst (reference) | 5 s | 1.6 to 1.8 |
-| WAVE in a RAR 4, if stored as sound: it is not since 2026-12-28 | 7 to 13 s (cloud) | 5 s | 1.4 to 2.6 |
 | PPMd in a 7z that hardly shrinks | 12 s (cloud) | 10 s | 1.2 |
 
 Not measured on the reference machine yet: H.264, and raw photos as whole files.
@@ -187,6 +186,7 @@ H.264 has a form that is much simpler, and not just better written, since
 2026-12-28 ([DESIGN.md](/DESIGN.md), 6.5). It saves 3% to 5%, and the one
 before saved 5% to 6%. Reading takes 0.35 to 0.48 s of one core for each MB
 (cloud), the most at 4 Mbit/s, where a film needs a tenth of what one of 40
-Mbit/s does. A video in a RAR 4 is read at a new place in 2.9 to 5.0 s. H.265
-has to follow. What shrinking takes is the sum of what was measured apart:
-trying whether a slice comes back, storing it and reading it once more.
+Mbit/s does. A video in a RAR 4 is read at a new place in 0.4 to 1.1 s, and a
+WAVE file in one in 1.5 to 3.7 s. H.265 has to follow. What shrinking takes is
+the sum of what was measured apart: trying whether a slice comes back, storing
+it and reading it once more.

@@ -275,6 +275,15 @@ TEST(Rar3PackTest, SmallFilesShareAChunk) {
   // 200,000 bytes in chunks of at most 50,000.
   ASSERT_OK_AND_ASSIGN(packed, Pack(files, {.usual_size = 50'100}));
   EXPECT_EQ(ChunksOf(packed), 4);
+  ASSERT_NO_FATAL_FAILURE(ExpectPacked(packed, files));
+
+  // Without PPMd each could be sound, which is slow to make.
+  files.clear();
+  for (int i = 0; i < 10; ++i) {
+    files.push_back(SmallFiles(2, 5'000, encoder).back());
+  }
+  ASSERT_OK_AND_ASSIGN(packed, Pack(files, {.alone_size = 20'100}));
+  EXPECT_EQ(ChunksOf(packed), 3);
   ExpectPacked(packed, files);
 }
 

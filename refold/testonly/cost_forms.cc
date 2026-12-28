@@ -288,11 +288,12 @@ absl::StatusOr<Made> MakeRar4PackWithFilters(size_t times) {
 }
 
 absl::StatusOr<Made> WholeRar4PackOf(RarKind kind, std::string_view text,
-                                     size_t block_bytes = 100'000) {
+                                     size_t block_bytes = 100'000,
+                                     Rar3Matches matches = Rar3Matches::kAny) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor contents, EmptyFile());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
   Rar3PackWriter writer(contents, record);
-  Rar3Encoder encoder(1);
+  Rar3Encoder encoder(1, matches);
   encoder.Begin(false);
   for (size_t at = 0; at < text.size(); at += block_bytes) {
     Rar3Block block = {.contents = text.substr(at, block_bytes),
@@ -314,9 +315,23 @@ absl::StatusOr<Made> WholeRar4PackOf(RarKind kind, std::string_view text,
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
   return made;
 }
+// Text in which each 700,000 bytes come some bytes again, `size` of them at a
+// time. So a chunk needs those before it, and is as long as any.
+std::string TextWithFarMatches(size_t size) {
+  constexpr size_t kPeriod = 700'000;
+  std::string text = Text(size_t{16} << 20);
+  std::mt19937 random(2);
+  std::string far(kPeriod, '\0');
+  for (char &byte : far) byte = static_cast<char>(random());
+  size_t every = size * 10;
+  for (size_t at = 0; at + every <= text.size(); at += every) {
+    text.replace(at, size, far, at % kPeriod, size);
+  }
+  return text;
+}
 absl::StatusOr<Made> MakeWholeRar4Pack() {
   // A chunk can only end where a block does, or at its largest size.
-  std::string text = Text(size_t{16} << 20);
+  std::string text = TextWithFarMatches(14);
   return WholeRar4PackOf(RarKind::kLz, text, text.size());
 }
 absl::StatusOr<Made> MakeWholeRar4PackWithPpmd() {
@@ -324,7 +339,7 @@ absl::StatusOr<Made> MakeWholeRar4PackWithPpmd() {
   return WholeRar4PackOf(RarKind::kPpmd, Text(size_t{34} << 20));
 }
 absl::StatusOr<Made> MakeWholeRar4PackWithFilters() {
-  return WholeRar4PackOf(RarKind::kFilters, Text(size_t{16} << 20));
+  return WholeRar4PackOf(RarKind::kFilters, TextWithFarMatches(280));
 }
 
 absl::StatusOr<Made> MakeUnrar4(size_t times) {
@@ -1045,7 +1060,7 @@ constexpr Form kForms[] = {
      .make = MakeRar4Pack,
      .make_whole = MakeWholeRar4Pack,
      .search = kChunkSearch,
-     .most_million_steps = 750,
+     .most_million_steps = 700,
      .reference_seconds = 5.18},
     {.name = "Rar4PackWithPpmd",
      .function = "rar4-pack 3",
@@ -1263,7 +1278,34 @@ absl::StatusOr<Made> InDeflate(std::string_view contents) {
   return DeflatePackOf(contents, ZlibDeflate(contents, 6), 1);
 }
 absl::StatusOr<Made> InRar4(std::string_view contents) {
-  return WholeRar4PackOf(RarKind::kLz, contents);
+  // Which matches there are says how long the chunks are.
+  return WholeRar4PackOf(RarKind::kLz, contents, 100'000,
+                         Rar3Matches::kThatPay);
+}
+
+// In many small files, each packed by itself.
+absl::StatusOr<Made> SmallFilesInRar4(std::string_view contents) {
+  constexpr size_t kFile = 200'000;
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor unpacked, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  Rar3PackWriter writer(unpacked, record);
+  Rar3Encoder encoder(1, Rar3Matches::kThatPay);
+  for (size_t at = 0; at < contents.size(); at += kFile) {
+    std::string_view file = contents.substr(at, kFile);
+    encoder.Begin(false);
+    encoder.Add({.contents = file});
+    std::unique_ptr<const Bytes> packed = InMemory(encoder.End());
+    std::vector<Rar3PackedFile> run = {
+        {.packed = packed.get(), .size = file.size(), .solid = false}};
+    ASSIGN_OR_RETURN(Rar3PackWriter::Added added,
+                     writer.Add(run, [](uint64_t) { return true; }));
+    RETURN_IF_ERROR(added.why);
+  }
+  RETURN_IF_ERROR(writer.Finish().status());
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(unpacked));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
 }
 
 // The one plain scan of a progressive picture.
@@ -1300,7 +1342,13 @@ constexpr FormOnForm kFormsOnForms[] = {
      .make_below = MakeMuchSound,
      .function = "rar4-pack 3",
      .make = InRar4,
-     .most_million_steps = 6700},
+     .most_million_steps = 1450},
+    {.name = "SmallSoundsInRar4",
+     .below = "sound 2",
+     .make_below = MakeMuchSound,
+     .function = "rar4-pack 3",
+     .make = SmallFilesInRar4,
+     .most_million_steps = 1450},
     {.name = "FastVideoInDeflate",
      .below = "h264-fast-pack 1",
      .make_below = MakeMuchFastVideo,
@@ -1312,7 +1360,7 @@ constexpr FormOnForm kFormsOnForms[] = {
      .make_below = MakeMuchFastVideo,
      .function = "rar4-pack 3",
      .make = InRar4,
-     .most_million_steps = 2750},
+     .most_million_steps = 1700},
     {.name = "VideoInDeflate",
      .below = "h264-pack 3",
      .make_below = MakeMuchVideo,
@@ -1324,7 +1372,7 @@ constexpr FormOnForm kFormsOnForms[] = {
      .make_below = MakeMuchVideo,
      .function = "rar4-pack 3",
      .make = InRar4,
-     .most_million_steps = 6000},
+     .most_million_steps = 5100},
     {.name = "ProgressivePhoto",
      .below = "jpeg-pack 2",
      .make_below = MakePlainScan,

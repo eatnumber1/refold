@@ -53,8 +53,9 @@ absl::Status Damaged() {
   return absl::DataLossError("A damaged record of what RAR 3 or 4 packed");
 }
 
-// How many bytes before a chunk it is stored with: as many as a match may
-// reach. `solid_begin` is where the last file began that is not solid.
+// How many bytes before a chunk it is stored with if it does not stand alone:
+// as many as a match may reach. `solid_begin` is where the last file began that
+// is not solid.
 size_t WindowOf(uint64_t offset, uint64_t solid_begin) {
   return static_cast<size_t>(
       std::min<uint64_t>(kRar3Window, offset - solid_begin));
@@ -232,7 +233,10 @@ absl::Status NoWay() {
 // False if they would be too large together.
 bool JoinChunks(Built &to, Built &from, const Rar3ChunkLimits &limits) {
   Rar3Chunk &chunk = to.chunk;
-  if (to.size + from.size > limits.usual_size ||
+  // The contents may be slow to make, if they are sound or video.
+  size_t most_size =
+      to.is_alone && from.is_alone ? limits.alone_size : limits.usual_size;
+  if (to.size + from.size > most_size ||
       to.packed.size() + from.packed.size() > limits.most_packed ||
       chunk.events.size() + from.chunk.events.size() > kRar3MostEvents ||
       chunk.lz_headers.size() + from.chunk.lz_headers.size() >
@@ -258,6 +262,7 @@ bool JoinChunks(Built &to, Built &from, const Rar3ChunkLimits &limits) {
   append(to.filters, from.filters);
   to.size += from.size;
   to.symbols += from.symbols;
+  to.is_alone = to.is_alone && from.is_alone;
   return true;
 }
 
@@ -346,7 +351,7 @@ absl::Status Rar3PackWriter::Run::TakeChunks() {
     }
     last_packed_ = packed_place_;
     packed_place_ += built.packed.size();
-    size_t window = WindowOf(chunk_begin_, begin_);
+    size_t window = built.is_alone ? 0 : WindowOf(chunk_begin_, begin_);
     std::span<const uint8_t> bytes =
         raw.From(chunk_begin_ - window).first(window + built.size);
     uint64_t offset = chunk_begin_;

@@ -1211,10 +1211,15 @@ distance, of which only some cases were run, and six planted bugs were found.
 zlib's fast loop and the making of its tables, and most of preflate, were not
 tried.
 
-`//refold:frozen_sources_test` fails if a released function or its library
-changed ([README.md](/README.md#freezing)). The archive is part of every release
-on GitHub, and a copy of it lies next to each store (russ, 2026-12-27: "a tarball
-that's part of every release") ([README.md](/README.md#releases)).
+`//refold:frozen_sources_test` fails if what a released function reads with
+changed ([README.md](/README.md#freezing)). Of refold's own code it compares what
+clang makes of the released version and of today's, not the text, so that a comment
+or a better encoder does not fail it (russ, 2026-12-27: "we do need a test to say
+that the code involved in reconstruction is unchanged, but how do you do that in a
+way that's not going to get a huge number of false positives?"). The archive is
+part of every release on GitHub, and a copy of it lies next to each store (russ,
+2026-12-27: "a tarball that's part of every release")
+([README.md](/README.md#releases)).
 
 **What is free** is everything that looks for a small form: match
 finders, parameters, models of cost, the choice between forms. It may

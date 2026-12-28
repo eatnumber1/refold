@@ -1049,7 +1049,8 @@ TEST(FunctionOutputsTest, NeverChange) {
   for (const auto &function : AllFunctions(testing::TempDir())) {
     std::string name = absl::StrCat(function->name(), " ", function->version());
     SCOPED_TRACE(name);
-    found.insert(name);
+    EXPECT_TRUE(found.insert(name).second)
+        << "The store takes the first of two, whatever it makes";
     // The store has to know those that are slow to read.
     EXPECT_EQ(function->is_deep(), kDeep.contains(function->name()));
     Blake3 inputs;

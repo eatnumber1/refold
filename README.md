@@ -366,6 +366,9 @@ them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
+With `--mode=deep` too it says that for the deep archive, whose forms take the least room
+and are very slow to make and to read: of a video some 10 kB a second. So far that is
+only for a dry run, and only videos have such a form.
 Of those, `shared_size` counts what the archives and GameCube discs named before it
 on the same command line are made from too. `packed_size` is how many bytes had to be
 packed, which takes most of the time: what the store has packed already is taken from

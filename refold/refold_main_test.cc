@@ -22,6 +22,7 @@
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "nlohmann/json.hpp"
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
@@ -382,6 +383,27 @@ TEST_F(RefoldTest, RecompressesAVideoAndGivesItBack) {
   }
   ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
   EXPECT_TRUE(cat.output == video);
+}
+
+TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {
+  const std::string kVideo = "refold/testonly/high.mkv";
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kVideo}));
+  EXPECT_EQ(result.status, 0);
+  auto stored_size = [](const Result &of) {
+    return nlohmann::json::parse(of.output).at("stored_size").get<uint64_t>();
+  };
+  ASSERT_OK_AND_ASSIGN(
+      Result deep, Refold({"--dry_run", "--mode=deep", "recompress", kVideo}));
+  EXPECT_EQ(deep.status, 0);
+  EXPECT_LT(stored_size(deep), stored_size(result));
+  // It is not stored, as nothing would say that it is slow to read.
+  ASSERT_OK_AND_ASSIGN(deep, Refold({"--mode=deep", "recompress", kVideo}));
+  EXPECT_EQ(deep.status, 1);
+  EXPECT_THAT(deep.output, HasSubstr("only be tried with a dry run"));
+  ASSERT_OK_AND_ASSIGN(deep, Refold({"--mode=deep", "recompress",
+                                     "refold/testonly/discs/full.cue"}));
+  EXPECT_EQ(deep.status, 1);
+  EXPECT_THAT(deep.output, HasSubstr("only be tried with a dry run"));
 }
 
 TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {

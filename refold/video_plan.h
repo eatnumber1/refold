@@ -10,6 +10,7 @@
 
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
 
@@ -25,10 +26,11 @@ struct VideoFacts {
 };
 
 // The plan makes the object that has the bytes of `file`. Whether that is any
-// smaller is for the caller to look at. nullopt if no H.264 is found in it that
-// a record can have. `scratch` is as in ObjectPlan.
+// smaller is for the caller to look at. For the deep archive it is the smaller
+// one of the two that H264PackWriter can write. nullopt if no H.264 is found in
+// it that a record can have. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
-    const std::shared_ptr<const Bytes> &file,
+    const std::shared_ptr<const Bytes> &file, Mode mode,
     const std::shared_ptr<Scratch> &scratch, VideoFacts &facts);
 
 }  // namespace refold

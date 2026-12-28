@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,10 +16,13 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
+#include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/recompress.h"
 #include "refold/store.h"
+#include "refold/testonly/real_rar.h"
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 #include "refold/testonly/test_videos.h"
@@ -26,8 +30,11 @@
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
 using ::testing::Eq;
+using ::testing::Gt;
+using ::testing::Le;
 using ::testing::Lt;
 
 class RecompressVideoTest : public testing::Test {
@@ -40,11 +47,23 @@ class RecompressVideoTest : public testing::Test {
   }
 
   absl::StatusOr<StoredContainer> Recompress(std::string_view bytes,
-                                             bool dry_run) {
+                                             bool dry_run, Mode mode = {}) {
     std::string path = root_ + "/video";
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
-    return RecompressContainer(*store_, path,
-                               {.scratch = root_, .dry_run = dry_run});
+    return RecompressContainer(
+        *store_, path, {.scratch = root_, .dry_run = dry_run, .mode = mode});
+  }
+
+  // How much less the deep archive takes for a file of so many slices.
+  void TryDeep(std::string_view bytes, uint64_t slices, uint64_t &saved) {
+    ASSERT_OK_AND_ASSIGN(StoredContainer normal,
+                         Recompress(bytes, /*dry_run=*/true));
+    ASSERT_OK_AND_ASSIGN(StoredContainer deep,
+                         Recompress(bytes, /*dry_run=*/true, Mode::kDeep));
+    EXPECT_THAT(deep.facts.videos.files, Eq(1U));
+    EXPECT_THAT(deep.facts.videos.slices, Eq(slices));
+    ASSERT_THAT(deep.stored_bytes, Le(normal.stored_bytes));
+    saved = normal.stored_bytes - deep.stored_bytes;
   }
 
   // Stores `bytes`, which have the 30 slices of a video, and reads them back.
@@ -86,6 +105,61 @@ TEST_F(RecompressVideoTest, SoIsOneInAZip) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
   StoreAndRead(Zip(std::array{ZippedFile{.name = "a.mkv", .contents = video}},
                    ZipProgram::kInfoZip, {"-X"}));
+}
+
+TEST_F(RecompressVideoTest, TheDeepArchiveTakesLess) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  std::string zip =
+      Zip(std::array{ZippedFile{.name = "a.mkv", .contents = video}},
+          ZipProgram::kInfoZip, {"-X"});
+  for (std::string_view bytes : {video, zip}) {
+    uint64_t saved = 0;
+    ASSERT_NO_FATAL_FAILURE(TryDeep(bytes, 30, saved));
+    EXPECT_THAT(saved, Gt(0U));
+  }
+}
+
+TEST_F(RecompressVideoTest, SoItDoesInARar) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  std::string path = root_ + "/a.rar";
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(
+          path, Rar(std::array{RarredFile{.name = "a.mkv", .contents = video}},
+                    /*format=*/5)),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      StoredRar normal,
+      RecompressRar(*store_, path, {.scratch = root_, .dry_run = true}));
+  ASSERT_OK_AND_ASSIGN(
+      StoredRar deep,
+      RecompressRar(*store_, path,
+                    {.scratch = root_, .dry_run = true, .mode = Mode::kDeep}));
+  EXPECT_THAT(deep.facts.videos.slices, Eq(30U));
+  EXPECT_THAT(deep.stored_bytes, Lt(normal.stored_bytes));
+}
+
+// Its model does not know streams that may have fields.
+TEST_F(RecompressVideoTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("fake_interlaced"));
+  uint64_t saved = 0;
+  ASSERT_NO_FATAL_FAILURE(TryDeep(video, 30, saved));
+  EXPECT_THAT(saved, Eq(0U));
+}
+
+TEST_F(RecompressVideoTest, OnlyADryRunIsForTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  EXPECT_THAT(Recompress(video, /*dry_run=*/false, Mode::kDeep),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
+                       store_->FindRecipe(stored.id));
+  ASSERT_TRUE(recipe.has_value());
+  EXPECT_THAT(recipe->function, Eq("h264-pack"));
 }
 
 TEST_F(RecompressVideoTest, OthersAreRefused) {

@@ -282,6 +282,7 @@ cc_library(
     srcs = ["container_plan.cc"],
     hdrs = ["container_plan.h"],
     deps = [
+        "//refold/core:mode",
         ":cd_image_plan",
         ":contents",
         ":gamecube_plan",
@@ -855,6 +856,7 @@ cc_library(
     srcs = ["video_plan.cc"],
     hdrs = ["video_plan.h"],
     deps = [
+        "//refold/core:mode",
         ":h264_pack",
         ":object_plan",
         ":scratch",
@@ -1846,6 +1848,7 @@ cc_library(
     srcs = ["upgrade.cc"],
     hdrs = ["upgrade.h"],
     deps = [
+        "//refold/core:mode",
         ":container_plan",
         ":contents",
         ":object_plan",
@@ -1853,7 +1856,6 @@ cc_library(
         ":store",
         "//refold/core:bytes",
         "//refold/core:hash_tree",
-        "//refold/core:mode",
         "//refold/core:note",
         "//refold/core:place",
         "//refold/core:recipe",
@@ -1901,6 +1903,7 @@ cc_library(
     srcs = ["recompress.cc"],
     hdrs = ["recompress.h"],
     deps = [
+        "//refold/core:mode",
         ":packed_objects",
         ":xz_blocks",
         ":scratch",
@@ -2793,6 +2796,7 @@ cc_test(
     ],
     shard_count = 8,
     deps = [
+        "//refold/core:mode",
         ":archive_functions",
         "@bedrock//bedrock:syscalls",
         ":xz_blocks",
@@ -2973,6 +2977,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@nlohmann_json//:json",
         "@googletest//:gtest_main",
     ],
 )
@@ -3369,6 +3374,9 @@ cc_test(
     timeout = "short",
     srcs = ["recompress_video_test.cc"],
     deps = [
+        "//refold/core:recipe",
+        "//refold/testonly:real_rar",
+        "//refold/core:mode",
         ":functions",
         ":recompress",
         ":store",
@@ -4221,6 +4229,7 @@ cc_test(
     ],
     shard_count = 8,
     deps = [
+        "//refold/core:mode",
         ":container_plan",
         ":functions",
         ":object_plan",

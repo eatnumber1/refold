@@ -387,6 +387,58 @@ absl::StatusOr<std::vector<Use>> UsesOfH264Pack() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// The same file for the deep archive (2026-12-28).
+absl::StatusOr<std::vector<Use>> UsesOfH264DeepPack() {
+  ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfH264Pack());
+  std::string &record = uses[0].inputs[1];
+  if (!absl::HexStringToBytes(
+          "14451716df7445563d0bd5ef79ee7b710f928a27dc5d620c7aa19a0f868b476f"
+          "b9aeba8a722930cfcd83252b64960aa4c720f72379600030aa6f096a58f360a2"
+          "d004c1cbca05779572781214127f08a12a89ce5a3e04985bdcd9fca47efdcb56"
+          "205924a537365e87e1833dc599970a14153775e49be1fb7cf1fa075e14d6647b"
+          "2a0a3ac20e5cbf5c5a32d55c6e047c2f38ff23f4ab73f578ae6331c5dba8bfc4"
+          "87e9dee276208d2ed5f6455be34893f21050fbb7ce2bbc2a58206d6eceb79ea0"
+          "75948f01089320bd1cba1c133ff13a9aa93701b13a9fe6122a90abe64792220d"
+          "40ccf78f859a028f5647e4aa95f83aadf4212d9f04301769cf5d2e1f281a781c"
+          "047b07a1a6f58eb1a64fc4d2167a5fa11bb167c7e00ee216a67ed0bccd8284a9"
+          "a94e5de687df7c673078f3cfd0a1b7af7c05c07179b993528ca063ee06859cf8"
+          "4f20da15602e71250312af38f2e75f84d980b2ac178ce8b8517241f679250bb8"
+          "1b3182cb444414464702cc41a5914644108706084ac0dfcdc53b0764f23f3e6a"
+          "b10e0ec3adc0c44432e03e5eae4659fad9093e855e7ff66cd2b7087c096a21af"
+          "5d3bba6f1c17f2fa4de1cdc09317b36eb61a6668a3c823b075c856c8883674c3"
+          "cda86ab6d752bce76a48c047887f2998a2d65c87f2a3f1d5588bee439a637ab5"
+          "6e624bea3fcd9c6f375f9bfe88525a42f3fe0b2a91aa5f79579105e45b414c53"
+          "9b0aa37fd032f97f7312d7fa2611e00dd339e5d1aca4f0aa5685ea04f2684e15"
+          "afc4980d78c8733083fda910d3b33cad7f385934e3e46cf7094f7b3cefef5920"
+          "c3319590f3b0e0fab68a9b1c0db65f704402e1d85917a427794035f6b0140d2f"
+          "d9f49f6c3a4ec0ff3a36d386e61d30138b72747d80df132a98681c693bb95fdf"
+          "0abc9b933bb001b9489e54e749eaa1f09ce2b7e0cd06bb6b58bf09667b6a0510"
+          "a460c385eecd6fbd2051bc2539a6225211c031370d776aa3090b8c8fe26ef20b"
+          "6e73f7fb2ec4dcec6b75659fba8acaa8a9326530ff5f5f354e34100d5dde9531"
+          "c875c71389415e774df47c793f59171a80d757ea9ad93f01e7b0bf0dc4150f07"
+          "b8bb2bc9578e3ad4d1f382bd96c14086bf5e16bd703f66076afe49767b2b44d5"
+          "bbd81407e4697911dfc94a51ff25ec3bf20d0f8dcca324f628cfb14f22d27e75"
+          "26bee50c3f2f51d31e95b3422e07071e96b958c583c1ebc9a84a23aedc03b385"
+          "566037a606a8daa7464017ed7af35bd96fdf62131bb73900f1dfd03721c38b2b"
+          "1090995b6918229400e20173cacce234f90d5d89fc72c4b71c3a66fece08359d"
+          "7cabd428ad40bf444ae4639ed27176d988829733c574bacd13bf0ed58691678f"
+          "e9a7c7926368750473d3b1f1d32938ef1e8d5982d62a1cf4be826b93ee905d5d"
+          "df7b941b5a3a61b159d4c09f03bfb1771e8240f1fa8d9e11cfb498512ef7306e"
+          "1aac1a06d9abb44c86739e4c189697ee216e93f6c71d4b3c85485a76dc064ba5"
+          "2e314e4a0cf520cf3daadfd46cafbff11c9ce31112e58064ccb6177b7cc116f0"
+          "8e7f82613946d8e663e585b3087170320bd3ba45e0b393ad98c5be551495be16"
+          "b843db262a90f27280dea38a3cf5d987383a0fd57a2d8d12b3a7c8823f5ca21a"
+          "832c27e399faf363c48f516825c5f60168f4ce4fb6b3155265a52fbb8cedb5c2"
+          "9d5cfc61a5004c80ca1d00000000000000070800000000000000640028ac1b94"
+          "d640080300000000000000ee38b00029a50ca909c9bcf1ae0530000000000000"
+          "00feb03621a315e5f9404841d19b167c8be18fd26e8b6e1726ec0681f5bc03b7"
+          "3b",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return uses;
+}
+
 // The record is what refold wrote on 2026-12-27 of 24 rows of 40 samples: soft
 // light with little noise, and then with much noise in steps of 4. Some samples
 // are the least and the most that there are.
@@ -480,9 +532,9 @@ absl::StatusOr<std::vector<Use>> UsesOfSensorPicture() {
   return std::vector<Use>{{.parameters = "", .inputs = {record}}};
 }
 
-// The record is what refold wrote on 2026-12-27 of a picture of 30 by 14 samples
-// in four tiles. The first two have zeros past its edges, and one of them is
-// stored as it is; the others repeat the picture there.
+// The record is what refold wrote on 2026-12-27 of a picture of 30 by 14
+// samples in four tiles. The first two have zeros past its edges, and one of
+// them is stored as it is; the others repeat the picture there.
 absl::StatusOr<std::vector<Use>> UsesOfLosslessTiles() {
   std::string record;
   if (!absl::HexStringToBytes(
@@ -523,6 +575,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
   ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
+  ASSIGN_OR_RETURN(uses["h264-deep-pack 1"], UsesOfH264DeepPack());
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
@@ -570,6 +623,9 @@ constexpr Pin kPins[] = {
     {"gcz 1",
      "03509e996acca267f31560e36cc78487d0947bcd11d70e6769a8a513e7ac8728",
      "1511f3cdb7082b2a7d8e22c90cdc710498a7729c274e432b1d4e8c361b310c00"},
+    {"h264-deep-pack 1",
+     "43bea3f5fa45fdbdbc1cf26deca3ddfb4a044d29ca54b0e613d00b02e9c7d083",
+     "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
     {"h264-pack 2",
      "b1ccf4d5de0d46fe94ac4c1547ac34254fbf695c470a82b97f869625865f3c34",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
@@ -613,6 +669,8 @@ TEST(FunctionOutputsTest, NeverChange) {
     std::string name = absl::StrCat(function->name(), " ", function->version());
     SCOPED_TRACE(name);
     found.insert(name);
+    // The store has to know those that are slow to read.
+    EXPECT_EQ(function->is_deep(), function->name() == "h264-deep-pack");
     Blake3 inputs;
     Blake3 outputs;
     for (const Use &use : uses[name]) {

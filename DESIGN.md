@@ -842,6 +842,18 @@ in one line of the processor's cache. Version 1 took 0.04% of the video less and
 1.7 times as long. No store has it, so it was taken out (russ, 2026-12-27,
 asked whether to replace it or to keep both for good: "Replace it").
 
+For the deep archive (section 6.7) `h264-deep-pack` stores the same two objects
+with another model (`refold/h264_deep_model.h`), which makes the pictures and
+foresees each element from them. On the first pictures of 12 real clips it took
+83.8% to 92.6% of the slices' bytes (2026-12-28). It makes and reads some 10 kB a
+second. Its chunks are about 64 MB, as beginning anew costs some 30 kB. Whoever reads
+one has all of it in memory, and also its coder's memory, of 64 to 128 bytes for each byte of the chunk but at most
+1 GiB, and the pictures. An 8 MB clip took 0.04% more with 256 MiB than with 1 GiB. How long a chunk takes has no limit, as a few bytes may begin a picture.
+It computes with the processor's floating point, and does a chunk that comes out
+wrong again with integers. It does not know streams that may have fields, nor those
+that may store samples as they are: `recompress` makes both forms and
+takes the smaller one.
+
 Sound has many bytes that could be the start of a slice, most with a length of
 megabytes. Such a one is followed only until it shows that it is none, which takes a
 few kilobytes, and how much may be read in vain grows with how far the search is.

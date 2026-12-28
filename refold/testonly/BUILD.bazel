@@ -832,6 +832,9 @@ H264_STREAMS = {
     "cautious": ("420", ["--constrained-intra", "--crf", "24", "--weightb", "--weightp", "2", "--no-deblock"]),
     "cavlc": ("420", ["--no-cabac"]),
     "chroma_422": ("422", ["--output-csp", "i422", "--crf", "20"]),
+    # Pictures without fields, in a stream that may have some, as on many Blu-ray
+    # discs.
+    "fake_interlaced": ("420", ["--fake-interlaced"]),
     "field_pairs": ("420", ["--tff"]),
     # Its noise is stored as samples.
     "fine": ("420", ["--qp", "1", "--preset", "slower", "--no-psy"]),

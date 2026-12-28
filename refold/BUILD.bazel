@@ -330,6 +330,7 @@ cc_library(
 cc_test(
     name = "gamecube_plan_test",
     size = "small",
+    timeout = "short",
     srcs = ["gamecube_plan_test.cc"],
     deps = [
         ":gamecube_plan",
@@ -464,6 +465,7 @@ cc_library(
 cc_test(
     name = "packed_objects_test",
     size = "small",
+    timeout = "short",
     srcs = ["packed_objects_test.cc"],
     deps = [
         ":packed_objects",
@@ -1509,6 +1511,7 @@ cc_library(
 cc_test(
     name = "deflate_find_test",
     size = "small",
+    timeout = "short",
     srcs = ["deflate_find_test.cc"],
     data = ["//refold/testonly:png"],
     deps = [
@@ -1530,6 +1533,7 @@ cc_test(
 cc_test(
     name = "recompress_deflate_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["recompress_deflate_test.cc"],
     data = ["//refold/testonly:png"],
     shard_count = 14,
@@ -1561,6 +1565,7 @@ cc_test(
 cc_test(
     name = "recompress_jpeg_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["recompress_jpeg_test.cc"],
     shard_count = 7,
     deps = [
@@ -2079,6 +2084,7 @@ cc_library(
 cc_test(
     name = "packing_ways_test",
     size = "small",
+    timeout = "short",
     srcs = ["packing_ways_test.cc"],
     deps = [
         ":packing_ways",
@@ -2109,6 +2115,7 @@ cc_library(
 cc_test(
     name = "gamecube_files_test",
     size = "small",
+    timeout = "short",
     srcs = ["gamecube_files_test.cc"],
     deps = [
         ":gamecube_files",
@@ -2451,6 +2458,7 @@ cc_library(
 cc_test(
     name = "read_order_test",
     size = "small",
+    timeout = "short",
     srcs = ["read_order_test.cc"],
     deps = [
         ":read_order",
@@ -2611,6 +2619,7 @@ cc_library(
 cc_test(
     name = "read_ahead_test",
     size = "small",
+    timeout = "short",
     srcs = ["read_ahead_test.cc"],
     deps = [
         ":read_ahead",
@@ -2697,6 +2706,7 @@ cc_library(
 cc_test(
     name = "isolated_test",
     size = "small",
+    timeout = "short",
     srcs = ["isolated_test.cc"],
     deps = [
         ":byte_source",
@@ -2771,6 +2781,7 @@ changed_code(
 cc_test(
     name = "frozen_sources_test",
     size = "small",
+    timeout = "short",
     srcs = ["frozen_sources_test.cc"],
     data = [
         "frozen_sources.txt",
@@ -3175,6 +3186,8 @@ cc_library(
 
 cc_test(
     name = "upgrade_test",
+    size = "medium",
+    timeout = "moderate",
     srcs = ["upgrade_test.cc"],
     deps = [
         ":archive_functions",
@@ -3335,6 +3348,7 @@ cc_binary(
 cc_test(
     name = "benchmark_test",
     size = "small",
+    timeout = "short",
     srcs = ["benchmark_test.cc"],
     deps = [
         ":read_limits",
@@ -3351,6 +3365,7 @@ cc_test(
 thin_test(
     name = "refold_goes_through_the_core_test",
     size = "small",
+    timeout = "short",
     program = ":refold",
 )
 
@@ -3370,6 +3385,7 @@ cc_binary(
 thin_test(
     name = "a_program_that_uses_a_codec_is_found_test",
     size = "small",
+    timeout = "short",
     finds = [
         ":chd_reader",
         "@zlib",
@@ -4199,6 +4215,7 @@ cc_library(
 cc_test(
     name = "iso_image_test",
     size = "small",
+    timeout = "short",
     srcs = ["iso_image_test.cc"],
     deps = [
         ":iso_image",
@@ -4215,6 +4232,7 @@ cc_test(
 cc_test(
     name = "recompress_iso_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["recompress_iso_test.cc"],
     deps = [
         ":cd_sector",
@@ -4277,6 +4295,7 @@ cc_library(
 cc_test(
     name = "recompress_wave_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["recompress_wave_test.cc"],
     shard_count = 6,
     deps = [
@@ -5292,6 +5311,7 @@ cc_test(
 cc_test(
     name = "store_life_test",
     size = "large",
+    timeout = "long",
     srcs = ["store_life_test.cc"],
     shard_count = 12,
     deps = [
@@ -5476,6 +5496,7 @@ cc_test(
 cc_test(
     name = "h264_deep_model_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["h264_deep_model_test.cc"],
     shard_count = 8,
     deps = [
@@ -5524,6 +5545,7 @@ cc_test(
 cc_test(
     name = "h264_pack_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["h264_pack_test.cc"],
     shard_count = 8,
     deps = [
@@ -5845,6 +5867,7 @@ cc_test(
     cc_test(
         name = name,
         size = "medium",
+        timeout = "moderate",
         srcs = ["h265_pack_test.cc"],
         local_defines = ["IS_FAST=" + is_fast],
         shard_count = 4,
@@ -5921,6 +5944,7 @@ cc_test(
 cc_test(
     name = "slice_chunks_test",
     size = "small",
+    timeout = "short",
     srcs = ["slice_chunks_test.cc"],
     deps = [
         ":chunk_table",
@@ -6657,6 +6681,7 @@ cc_test(
 cc_test(
     name = "fast_step_test",
     size = "small",
+    timeout = "short",
     srcs = ["fast_step_test.cc"],
     deps = [
         ":fast_step",
@@ -6812,6 +6837,7 @@ cc_test(
 cc_test(
     name = "rar3_raw_test",
     size = "small",
+    timeout = "short",
     srcs = ["rar3_raw_test.cc"],
     deps = [
         ":rar3_filters",
@@ -6848,6 +6874,7 @@ cc_test(
 cc_test(
     name = "rar3_pack_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["rar3_pack_test.cc"],
     shard_count = 8,
     deps = [
@@ -6883,6 +6910,7 @@ cc_test(
 cc_test(
     name = "recompress_rar_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["recompress_rar_test.cc"],
     data = [
         "//refold/testonly:discs",
@@ -6934,6 +6962,7 @@ cc_test(
 cc_test(
     name = "rar3_chunks_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["rar3_chunks_test.cc"],
     shard_count = 8,
     deps = [
@@ -6988,6 +7017,7 @@ cc_test(
 cc_test(
     name = "rar3_writer_test",
     size = "small",
+    timeout = "short",
     srcs = ["rar3_writer_test.cc"],
     shard_count = 4,
     deps = [
@@ -7013,6 +7043,7 @@ cc_test(
 cc_test(
     name = "rar5_decoder_test",
     size = "small",
+    timeout = "short",
     srcs = ["rar5_decoder_test.cc"],
     shard_count = 4,
     deps = [
@@ -7038,6 +7069,7 @@ cc_test(
 cc_test(
     name = "rar3_decoder_test",
     size = "small",
+    timeout = "short",
     srcs = ["rar3_decoder_test.cc"],
     shard_count = 4,
     deps = [
@@ -7836,6 +7868,7 @@ cc_test(
 counted_test(
     name = "read_cost_meter_test",
     size = "small",
+    timeout = "short",
     srcs = ["read_cost_meter_test.cc"],
     deps = [
         ":function_set",
@@ -7879,6 +7912,7 @@ counted_test(
     name = "read_work_test",
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
+    timeout = "long",
     srcs = ["read_work_test.cc"],
     shard_count = 45,
     deps = [
@@ -7900,6 +7934,7 @@ counted_test(
 counted_test(
     name = "shrink_work_test",
     size = "medium",
+    timeout = "moderate",
     srcs = ["shrink_work_test.cc"],
     shard_count = 3,
     deps = [
@@ -7943,6 +7978,7 @@ cc_library(
 cc_test(
     name = "read_limits_test",
     size = "small",
+    timeout = "short",
     srcs = ["read_limits_test.cc"],
     deps = [
         ":read_limits",
@@ -7989,6 +8025,7 @@ counted_test(
     name = "read_time_test",
     # As read_work_test.
     size = "large",
+    timeout = "long",
     srcs = ["read_time_test.cc"],
     shard_count = 42,
     deps = [

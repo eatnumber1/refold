@@ -104,6 +104,7 @@ def shared_names_test(name):
     cc_test(
         name = name,
         size = "small",
+        timeout = "short",
         srcs = ["//tools:shared_names_main.cc"],
         args = ["$(rootpaths :%s_types)" % name],
         data = [":%s_types" % name],

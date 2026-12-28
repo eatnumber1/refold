@@ -7,7 +7,6 @@ def built_test(name, targets, **kwargs):
     """Passes if `targets` build. bazel_skylib's build_test needs a shell."""
     cc_test(
         name = name,
-        size = "small",
         data = targets,
         deps = ["//tools:built_main"],
         **kwargs

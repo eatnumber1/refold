@@ -45,11 +45,11 @@ class Mixer : public Reader {
 
 Reader::~Reader() = default;
 
-std::shared_ptr<const Reader> MixFunction() {
-  return std::make_shared<Mixer>();
+std::unique_ptr<const Reader> MixFunction() {
+  return std::make_unique<Mixer>();
 }
 
-std::shared_ptr<const Reader> AllFunctions() { return MixFunction(); }
+std::unique_ptr<const Reader> AllFunctions() { return MixFunction(); }
 
 #ifdef OTHER
 uint32_t Write(uint32_t number) { return Guess(number); }

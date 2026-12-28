@@ -71,5 +71,7 @@ def lean_proof(name, deps = [], data = []):
     )
     built_test(
         name = name + "_proof_test",
+        size = "small",
+        timeout = "short",
         targets = [":" + name],
     )

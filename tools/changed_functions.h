@@ -17,8 +17,8 @@ class Reader {
   virtual uint32_t Read(uint32_t number) const = 0;
 };
 
-std::shared_ptr<const Reader> MixFunction();
-std::shared_ptr<const Reader> AllFunctions();
+std::unique_ptr<const Reader> MixFunction();
+std::unique_ptr<const Reader> AllFunctions();
 #ifdef OTHER
 uint32_t Write(uint32_t number);
 #endif

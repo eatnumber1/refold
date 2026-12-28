@@ -146,6 +146,7 @@ type_lists(
 cc_test(
     name = "type_names_test",
     size = "small",
+    timeout = "short",
     srcs = ["type_names_test.cc"],
     data = [
         ":above_shared_names_types",
@@ -243,6 +244,7 @@ changed_code(
 cc_test(
     name = "changed_code_test",
     size = "small",
+    timeout = "short",
     srcs = ["changed_code_test.cc"],
     data = [
         ":code_changed",
@@ -346,6 +348,7 @@ filegroup(
 cc_test(
     name = "source_hashes_test",
     size = "small",
+    timeout = "short",
     srcs = ["source_hashes_test.cc"],
     data = [
         ":hashed_borrowed",
@@ -374,6 +377,7 @@ for_the_build(
 cc_test(
     name = "interpreter_test",
     size = "small",
+    timeout = "short",
     srcs = ["interpreter_test.cc"],
     data = [
         ":run_in_directory_of_the_build",
@@ -395,6 +399,7 @@ cc_test(
 cc_test(
     name = "run_in_directory_test",
     size = "small",
+    timeout = "short",
     srcs = ["run_in_directory_test.cc"],
     data = [
         ":run_in_directory",

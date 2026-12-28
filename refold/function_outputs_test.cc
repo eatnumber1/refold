@@ -124,12 +124,13 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnpack() {
           bedrock::FileDescriptor file,
           bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                     O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
+      std::string parameters = UnpackParameters(*block, size);
       RETURN_IF_ERROR(
-          WriteBlockCheckpoints(*bytes, *block, size, kSpacing, file).status());
+          WriteUnpackCheckpoints(parameters, {bytes}, kSpacing, file).status());
       ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
       ASSIGN_OR_RETURN(std::string checkpoints, ReadAll(*written));
-      uses.push_back({.parameters = UnpackParameters(*block, size),
-                      .inputs = {archive, checkpoints}});
+      uses.push_back(
+          {.parameters = parameters, .inputs = {archive, checkpoints}});
     }
   }
   return uses;
@@ -152,12 +153,12 @@ absl::StatusOr<std::vector<Use>> UsesOfUnrar() {
   return uses;
 }
 
-std::vector<Use> UsesOfUnrar4() {
+std::vector<Use> UsesOfUnrar4(uint32_t seed) {
   Use use;
   uint64_t size = 0;
   std::string volume;
   std::vector<PackedRarMember> members;
-  for (const Rar3File &file : RandomRar3Files(0)) {
+  for (const Rar3File &file : RandomRar3Files(seed)) {
     members.push_back(
         {.size = file.contents.size(),
          .is_stored = false,
@@ -167,6 +168,25 @@ std::vector<Use> UsesOfUnrar4() {
     size += file.contents.size();
   }
   return {{.parameters = Unrar4Parameters(size, members), .inputs = {volume}}};
+}
+
+absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnrar4() {
+  constexpr CheckpointSpacing kSpacing = {.bytes = 50'000};
+  // Of several files.
+  std::vector<Use> uses = {UsesOfUnrar4(3).at(0), UsesOfUnrar4(7).at(0)};
+  for (Use &use : uses) {
+    ASSIGN_OR_RETURN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
+                                  O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
+    RETURN_IF_ERROR(WriteUnrar4Checkpoints(use.parameters,
+                                           {InMemory(use.inputs.at(0))},
+                                           kSpacing, file)
+                        .status());
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*written));
+  }
+  return uses;
 }
 
 absl::StatusOr<bedrock::FileDescriptor> EmptyFile() {
@@ -1088,7 +1108,8 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unpack 2"], UsesOfCheckpointedUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
-  uses["unrar4 1"] = UsesOfUnrar4();
+  uses["unrar4 1"] = UsesOfUnrar4(0);
+  ASSIGN_OR_RETURN(uses["unrar4 2"], UsesOfCheckpointedUnrar4());
   ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
   ASSIGN_OR_RETURN(uses["subchannel 1"], UsesOfSubchannel());
   ASSIGN_OR_RETURN(uses["cd-image 1"], UsesOfCdImage());
@@ -1191,6 +1212,9 @@ constexpr Pin kPins[] = {
     {"unrar4 1",
      "aea10ef9a7ce738116f0206e7f1f09e96d7f1b46040a0b4db092f954a71e21f4",
      "bb9b23d70b18ed9b232cabe6e21da2b0258d8c0c5dd47ab89b5726dfdc7b5806"},
+    {"unrar4 2",
+     "82eaa205a22466d14891f68367c2f700ff5cde1a1878cbfe7fff90beb5e77bc5",
+     "d5c891eccb80d3c2023ed5fcfad9cbae080dc8e8d87a153fd6097d86563838bd"},
     {"unxz 1",
      "8575152df4485819780517705392cdb6f867ce82291893f98d04bf35abebbc42",
      "4a7e3fa554953ae64b931299e3faf76f2b77112f0a012ea7489ada65d280db9c"},

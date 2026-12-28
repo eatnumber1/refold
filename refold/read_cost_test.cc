@@ -282,6 +282,19 @@ absl::StatusOr<Made> MakeUnrar4(size_t times) {
               .inputs = {volume}};
 }
 
+absl::StatusOr<Made> MakeUnrar4WithCheckpoints(size_t times) {
+  ASSIGN_OR_RETURN(Made made, MakeUnrar4(times));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  // Two files, so that there is one between those that need each other.
+  constexpr CheckpointSpacing kSpacing = {.bytes = 80'000};
+  RETURN_IF_ERROR(WriteUnrar4Checkpoints(made.parameters,
+                                         {InMemory(made.inputs.at(0))},
+                                         kSpacing, out)
+                      .status());
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+
 absl::StatusOr<Made> MakeUnrar(size_t times) {
   std::string contents = Times(Text(100'000), 25 * times);
   std::string file = Rar(
@@ -319,14 +332,14 @@ absl::StatusOr<Made> MakeUnpack(size_t times) {
 
 absl::StatusOr<Made> MakeUnpackWithCheckpoints(size_t times) {
   ASSIGN_OR_RETURN(PackedBlock made, MakeBlock(times));
-  uint64_t size = made.block.unpacked_size();
+  std::string parameters =
+      UnpackParameters(made.block, made.block.unpacked_size());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  RETURN_IF_ERROR(WriteBlockCheckpoints(*InMemory(made.packed), made.block,
-                                        size, {.bytes = 100'000}, out)
+  RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters, {InMemory(made.packed)},
+                                         {.bytes = 100'000}, out)
                       .status());
   ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
-  return Made{.parameters = UnpackParameters(made.block, size),
-              .inputs = {made.packed, checkpoints}};
+  return Made{.parameters = parameters, .inputs = {made.packed, checkpoints}};
 }
 
 absl::StatusOr<Made> ChdOf(CdSheet::TrackType type, const std::string &image) {
@@ -667,6 +680,12 @@ constexpr Form kForms[] = {
     {"Rar4PackWithFilters", "rar4-pack 1", MakeRar4PackWithFilters,
      Known::kOpenGrows},
     {"Unrar4", "unrar4 1", MakeUnrar4, Known::kBothGrow},
+    {"Unrar4WithCheckpoints",
+     "unrar4 2",
+     MakeUnrar4WithCheckpoints,
+     Known::kOpenGrows,
+     // As that of "unpack".
+     {.steps = 60, .copied = 48, .input_bytes = 48}},
     {"Unrar", "unrar 1", MakeUnrar, Known::kReadGrows},
     {"Unpack", "unpack 1", MakeUnpack, Known::kReadGrows},
     {"UnpackWithCheckpoints",

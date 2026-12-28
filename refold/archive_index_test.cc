@@ -187,12 +187,15 @@ TEST_F(ArchiveIndexTest, LongBlocksGetCheckpoints) {
     ASSERT_NO_FATAL_FAILURE(AddBytes("again.7z", Text(name) + "x"));
     Make({Text("noise.bin"), Text("text.txt")}, 4);
   }
-  // One that is slow to unpack.
-  index_ = std::make_unique<ArchiveIndex>(
-      root_, CheckpointSpacing{.bytes = 1'000'000, .seconds = 0.05});
-  ASSERT_NO_FATAL_FAILURE(Add("ppmd.7z"));
-  ASSERT_NO_FATAL_FAILURE(Add("lzma.7z"));
-  Make({Text("noise.bin"), Text("text.txt")}, 4);
+  // One that is slow to unpack, and one of which only the attempt shows that it
+  // is not slow enough.
+  for (auto [seconds, recipes] : {std::pair(0.03, 4), std::pair(0.1, 3)}) {
+    index_ = std::make_unique<ArchiveIndex>(
+        root_, CheckpointSpacing{.bytes = 1'000'000, .seconds = seconds});
+    ASSERT_NO_FATAL_FAILURE(Add("ppmd.7z"));
+    ASSERT_NO_FATAL_FAILURE(Add("lzma.7z"));
+    Make({Text("noise.bin"), Text("text.txt")}, static_cast<size_t>(recipes));
+  }
   // A member of a zip, one too short to need any, and an archive in an archive.
   std::string text = Text("text.txt");
   std::vector<ZippedFile> members = {
@@ -206,6 +209,41 @@ TEST_F(ArchiveIndexTest, LongBlocksGetCheckpoints) {
   EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
   // One slice for the archive inside, and one of it.
   Make({Text("noise.bin")}, 4);
+}
+
+TEST_F(ArchiveIndexTest, LongBlocksOfRar4GetCheckpoints) {
+  std::vector<RarredFile> files = {{.name = "a", .contents = Text("noise.bin")},
+                                   {.name = "b", .contents = Text("text.txt")}};
+  std::string archive = Rar(files, 4, {"-s", "-m3"});
+  index_ = std::make_unique<ArchiveIndex>(root_,
+                                          CheckpointSpacing{.bytes = 100'000});
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.rar", archive));
+  Make({files[0].contents, files[1].contents}, 4);
+  // One that has it as a member, of which there are checkpoints too.
+  files = {{.name = "before", .contents = Text("text.txt")},
+           {.name = "a.rar", .contents = archive}};
+  index_ = std::make_unique<ArchiveIndex>(root_,
+                                          CheckpointSpacing{.bytes = 100'000});
+  ASSERT_NO_FATAL_FAILURE(AddBytes("b.rar", Rar(files, 4, {"-s", "-m3"})));
+  Make({Text("noise.bin")}, 6);
+}
+
+TEST_F(ArchiveIndexTest, OnlyBlocksThatAreMadeGetCheckpoints) {
+  index_ = std::make_unique<ArchiveIndex>(root_,
+                                          CheckpointSpacing{.bytes = 100'000});
+  ASSERT_NO_FATAL_FAILURE(Add("lzma.7z"));
+  ASSERT_NO_FATAL_FAILURE(Add("deflate64.7z"));
+  ObjectId text = Id(Text("text.txt"));
+  ASSERT_OK_AND_ASSIGN(ArchiveIndex::Plan plan, PlanOf({text}));
+  EXPECT_THAT(plan.kept, SizeIs(1));
+  // The store has the block.
+  ObjectId block = plan.conversions.back().recipe.inputs.at(0);
+  ASSERT_OK_AND_ASSIGN(plan,
+                       index_->PlanOf({text}, [&](const ArchiveIndex::IdSet &) {
+                         return ArchiveIndex::IdSet({block});
+                       }));
+  EXPECT_THAT(plan.kept, IsEmpty());
+  EXPECT_THAT(plan.conversions, SizeIs(1));
 }
 
 TEST_F(ArchiveIndexTest, FindsWhatIsInArchivesInArchives) {
@@ -456,7 +494,8 @@ TEST_F(ArchiveIndexTest, UnpacksRarArchives) {
            {{"test_read_format_rar5_compressed.rar"}, 1},
            {{"test_read_format_rar5_multiple_files_solid.rar"}, 5},
            {{"test_read_format_rar_compress_best.rar"}, 3},
-           {{"test_read_format_rar_ppmd_lzss_conversion.rar"}, 1},
+           // So long that it has checkpoints.
+           {{"test_read_format_rar_ppmd_lzss_conversion.rar"}, 2},
            {many, 1},
            {solid, 10}}) {
     index_ = std::make_unique<ArchiveIndex>(root_);

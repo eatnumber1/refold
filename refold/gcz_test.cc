@@ -27,6 +27,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "zlib.h"
 
@@ -59,10 +60,8 @@ constexpr std::string_view kOldGcz =
 
 // Made by nod's own program, from the .iso of the same name.
 std::string ReadDisc(std::string_view name) {
-  absl::StatusOr<std::string> file = bedrock::ReadFileToString(
-      absl::StrCat("refold/testonly/gamecube/", name));
-  EXPECT_TRUE(file.ok()) << file.status();
-  return file.value_or("");
+  return ValueOrFailure(bedrock::ReadFileToString(
+      absl::StrCat("refold/testonly/gamecube/", name)));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(

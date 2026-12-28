@@ -10,6 +10,7 @@
 
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 
 namespace refold {
 namespace {
@@ -35,7 +36,7 @@ TEST(PackingWaysTest, EachPacksWhatCanBePacked) {
 
 uint64_t SizeBy(std::string_view name, std::span<const uint8_t> data) {
   for (const PackingWay &way : PackingWays()) {
-    if (way.name == name) return way.packed_size(data).value_or(0);
+    if (way.name == name) return ValueOrFailure(way.packed_size(data));
   }
   ADD_FAILURE() << "no way " << name;
   return 0;

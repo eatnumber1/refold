@@ -25,6 +25,7 @@
 #include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/rar_archive.h"
@@ -59,19 +60,14 @@ class ArchiveIndexTest : public testing::Test {
   }
 
   static std::string Text(std::string_view name) {
-    absl::StatusOr<std::string> text =
-        bedrock::ReadFileToString(TestFilePath(name));
-    EXPECT_THAT(text, IsOk());
-    return text.value_or("");
+    return ValueOrFailure(bedrock::ReadFileToString(TestFilePath(name)));
   }
   void Add(std::string_view name) { AddBytes(name, Text(name)); }
   void AddBytes(std::string_view name, std::string_view bytes) {
     ASSERT_THAT(index_->Add(std::string(name), InMemory(bytes)), IsOk());
   }
   static ObjectId Id(std::string_view bytes) {
-    absl::StatusOr<ObjectId> id = IdOf(*InMemory(bytes));
-    EXPECT_THAT(id, IsOk());
-    return id.value_or(ObjectId());
+    return ValueOrFailure(IdOf(*InMemory(bytes)));
   }
 
   absl::StatusOr<ArchiveIndex::Plan> PlanOf(

@@ -616,14 +616,15 @@ TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
           EXPECT_EQ(::write(pipe[1], &ready, 1), 1);
           return absl::OkStatus();
         });
-    static_cast<void>(OpenIsolated(
+    absl::StatusOr<std::shared_ptr<const Bytes>> opened = OpenIsolated(
         [](std::string_view, Inputs inputs) -> Opened {
           std::array<uint8_t, 1> one = {};
           EXPECT_THAT(inputs[0]->ReadAt(0, one), IsOk());
           for (volatile int i = 0; true; i = i + 0) {
           }
         },
-        {tells}));
+        {tells});
+    ADD_FAILURE() << opened.status();
     ::_exit(1);
   }
   char ready = 0;

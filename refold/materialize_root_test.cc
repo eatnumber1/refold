@@ -107,7 +107,7 @@ class MaterializeRootTest : public testing::Test {
     for (const std::string &name : locked_) {
       EXPECT_THAT(Unlock(At(name)), IsOk());
       // It is not there if the test failed before.
-      Unlock(Copy(name)).IgnoreError();
+      EXPECT_THAT(bedrock::OkIfErrno(Unlock(Copy(name)), ENOENT), IsOk());
     }
     bedrock::RemoveAll(root_);
   }

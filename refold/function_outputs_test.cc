@@ -1489,9 +1489,10 @@ std::vector<pid_t> ChildrenOf(pid_t parent) {
     if (!absl::SimpleAtoi(entry.path().filename().string(), &process)) continue;
     // Its number, its name in brackets, its state and its parent. It may be
     // gone by now.
-    std::string stat =
-        bedrock::ReadFileToString((entry.path() / "stat").string())
-            .value_or("");
+    absl::StatusOr<std::string> read =
+        bedrock::ReadFileToString((entry.path() / "stat").string());
+    bedrock::LogIfFailed(read.status(), "the parent of a process that ended");
+    std::string stat = read.value_or("");
     std::vector<std::string_view> fields =
         absl::StrSplit(std::string_view(stat).substr(stat.rfind(')') + 1), ' ');
     int its_parent = 0;

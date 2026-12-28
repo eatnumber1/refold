@@ -43,6 +43,7 @@
 #include "refold/core/manifest.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/ingest.h"
@@ -168,9 +169,7 @@ class MaterializeTest : public testing::Test {
     file.group = ::getegid();
     file.links = 1;
     file.size = text.size();
-    absl::StatusOr<ObjectId> id = store_->Put(*InMemory(text));
-    EXPECT_THAT(id, IsOk());
-    file.content = id.value_or(ObjectId());
+    file.content = ValueOrFailure(store_->Put(*InMemory(text)));
     return file;
   }
   // A tree that has only `file`, as "file" and, for two names, "file2".

@@ -22,6 +22,7 @@
 #include "refold/byte_source.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/rar5_encoder.h"
 #include "refold/testonly/rar5_files.h"
@@ -261,8 +262,8 @@ TEST(Rar5DecoderTest, SurvivesAnyDamagedByte) {
   for (size_t i = 0; i < file.packed.size(); i += i < 200 ? 1 : step) {
     std::string damaged = file.packed;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x55);
-    // Any answer will do.
-    UnpackAlone(damaged, file.contents.size()).IgnoreError();
+    EXPECT_THAT(UnpackAlone(damaged, file.contents.size()).status(),
+                IsOkOrDamage());
   }
 }
 
@@ -339,7 +340,7 @@ TEST(Rar5DecoderTest, SurvivesADamagedState) {
       ASSIGN_OR_RETURN(
           size_t count,
           decoder.Read(std::span(buffer).first(size - bytes.size())));
-      if (count == 0) return absl::OutOfRangeError("The end");
+      if (count == 0) return absl::DataLossError("It is too short");
       bytes.append(buffer.begin(),
                    buffer.begin() + static_cast<ptrdiff_t>(count));
     }
@@ -373,15 +374,14 @@ TEST(Rar5DecoderTest, SurvivesADamagedState) {
     for (int bits : {1, 0x80, 0xFF}) {
       std::string damaged = state;
       damaged[i] = static_cast<char>(damaged[i] ^ bits);
-      // Any answer will do.
-      go_on(damaged, needed).IgnoreError();
+      EXPECT_THAT(go_on(damaged, needed).status(), IsOkOrDamage());
     }
   }
   for (size_t i = 0; i < std::min<size_t>(needed.size(), 600); ++i) {
     std::string damaged = needed;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x81);
-    go_on(state, damaged).IgnoreError();
-    go_on(state, needed.substr(0, i)).IgnoreError();
+    EXPECT_THAT(go_on(state, damaged).status(), IsOkOrDamage());
+    EXPECT_THAT(go_on(state, needed.substr(0, i)).status(), IsOkOrDamage());
   }
   for (size_t size = 0; size < state.size(); size += step) {
     EXPECT_THAT(go_on(state.substr(0, size), needed), Not(IsOk())) << size;

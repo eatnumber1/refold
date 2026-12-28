@@ -23,6 +23,7 @@
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/packed_objects.h"
@@ -42,10 +43,8 @@ using ::testing::IsEmpty;
 // One made-up disc: as it is, with zeros for padding, with its files moved
 // together by NKit's own program, and each as a GCZ of nod's own program.
 std::string ReadDisc(std::string_view name) {
-  absl::StatusOr<std::string> file = bedrock::ReadFileToString(
-      absl::StrCat("refold/testonly/gamecube/", name));
-  EXPECT_TRUE(file.ok()) << file.status();
-  return file.value_or("");
+  return ValueOrFailure(bedrock::ReadFileToString(
+      absl::StrCat("refold/testonly/gamecube/", name)));
 }
 
 class RecompressGameCubeTest : public testing::Test {

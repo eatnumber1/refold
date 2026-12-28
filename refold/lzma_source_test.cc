@@ -107,7 +107,10 @@ absl::StatusOr<std::string> ReadMembers(
     while (true) {
       // The end of the file is a read that finds fewer bytes than it was told.
       absl::StatusOr<size_t> count = source.Read(buffer);
-      if (!count.ok()) break;
+      if (!count.ok()) {
+        EXPECT_THAT(count, StatusIs(absl::StatusCode::kDataLoss));
+        break;
+      }
       members.append(buffer.begin(),
                      buffer.begin() + static_cast<ptrdiff_t>(*count));
     }

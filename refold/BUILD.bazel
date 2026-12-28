@@ -3074,6 +3074,7 @@ cc_library(
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -3252,15 +3253,22 @@ commit_header(
             "@bedrock//bedrock:status",
             "@bedrock//bedrock:syscalls",
             "@nlohmann_json//:json",
-        ],
+        ] + more,
     )
-    for name, testonly, link in [
+    for name, testonly, link, more in [
         (
             "refold",
             False,
             ["-fully_static_link"],
+            [],
         ),
-        ("refold_for_tests", True, []),
+        ("refold_for_tests", True, [], []),
+        (
+            "refold_with_a_fault",
+            True,
+            [],
+            ["//refold/testonly:faulty_functions"],
+        ),
     ]
 ]
 
@@ -5143,6 +5151,7 @@ cc_test(
     srcs = ["refold_main_test.cc"],
     data = [
         ":refold_for_tests",
+        ":refold_with_a_fault",
         "//refold/testonly:archives",
         "//refold/testonly:discs",
         "//refold/testonly:gamecube_discs",
@@ -5155,6 +5164,7 @@ cc_test(
         "//refold/testonly/rar:old_names",
         "//refold/testonly/rar:track",
     ],
+    shard_count = 4,
     deps = [
         ":functions",
         ":planner",

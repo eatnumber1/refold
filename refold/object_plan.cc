@@ -17,6 +17,7 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/archive_functions.h"
@@ -271,6 +272,18 @@ absl::Status ObjectPlan::Commit(Store &store) const {
     conversions.push_back(made.conversion);
   }
   return store.Commit(conversions);
+}
+
+absl::Status ObjectPlan::CommitOr(const ObjectPlan &instead, Store &store,
+                                  absl::Status &fault) const {
+  absl::Status status = Commit(store);
+  // Without the store, a plan that is right comes out right.
+  if (status.ok() || Try().ok()) return status;
+  fault = absl::DataLossError(absl::StrCat(
+      "It is stored as it is, since refold could not make it again from what "
+      "it packed. That is a fault in refold, please report it: ",
+      status.ToString()));
+  return instead.Commit(store);
 }
 
 }  // namespace refold

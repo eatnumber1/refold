@@ -232,6 +232,14 @@ absl::Status Materialize(Store &store, std::string_view text,
           : "The tree is made, but not everything is as it was recorded");
 }
 
+// The last line of what is stored. After a fault it is stored as it is, but the
+// command fails.
+absl::Status WriteStored(Json line, const absl::Status &fault) {
+  if (!fault.ok()) line["fault"] = bedrock::EscapeBytes(fault.ToString());
+  RETURN_IF_ERROR(WriteLine(line));
+  return fault;
+}
+
 absl::Status RecompressSheet(Store &store, std::string_view path) {
   ASSIGN_OR_RETURN(Mode mode, ModeToPlanFor());
   absl::StatusOr<StoredDisc> disc =
@@ -263,7 +271,7 @@ absl::Status RecompressSheet(Store &store, std::string_view path) {
   for (const std::string &name : disc->missing) {
     line["missing"].push_back(bedrock::EscapeBytes(name));
   }
-  return WriteLine(line);
+  return WriteStored(std::move(line), disc->fault);
 }
 
 void AddZipFacts(const ZipFacts &facts, Json &line) {
@@ -438,7 +446,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   AddWaveFacts(facts.waves, line);
   AddIsoFacts(facts.isos, line);
   line["packed_size"] = stored->packed_bytes;
-  return WriteLine(line);
+  return WriteStored(std::move(line), stored->fault);
 }
 
 absl::Status RecompressRarFile(Store &store, std::string_view path) {
@@ -472,7 +480,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddWaveFacts(rar->facts.waves, line);
   AddIsoFacts(rar->facts.isos, line);
   line["packed_size"] = rar->packed_bytes;
-  return WriteLine(line);
+  return WriteStored(std::move(line), rar->fault);
 }
 
 // A disc is named by its sheet, and a rar archive by any of its volumes.

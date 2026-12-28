@@ -102,6 +102,10 @@ class ObjectPlan {
   // none. Before that, the objects of MadeFromPlanned lose their recipes in the
   // store. After an error what was kept is left over.
   absl::Status Commit(Store &store) const;
+  // The same, but if what fails is the plan and not the store, the store gets
+  // `instead`, and `fault` says what was wrong: a function of refold is.
+  absl::Status CommitOr(const ObjectPlan &instead, Store &store,
+                        absl::Status &fault) const;
 
  private:
   // What `write` packs the object to for this function, unless it is known.

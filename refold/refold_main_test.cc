@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status_matchers.h"
@@ -54,12 +55,14 @@ class RefoldTest : public testing::Test {
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "refold"));
   }
 
-  absl::StatusOr<Result> Refold(std::vector<std::string> arguments) {
+  absl::StatusOr<Result> Refold(
+      std::vector<std::string> arguments,
+      const std::string &program = "refold/refold_for_tests") {
     arguments.insert(arguments.begin(),
                      {"refold", absl::StrCat("--store=", root_, "/store")});
-    ASSIGN_OR_RETURN(bedrock::ProgramRun run,
-                     bedrock::RunProgram("refold/refold_for_tests", arguments,
-                                         bedrock::Capture::kStdout));
+    ASSIGN_OR_RETURN(
+        bedrock::ProgramRun run,
+        bedrock::RunProgram(program, arguments, bedrock::Capture::kStdout));
     return Result{.status = WEXITSTATUS(run.wait_status), .output = run.output};
   }
 
@@ -481,6 +484,33 @@ TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {
               AllOf(HasSubstr("{\"cd_image\":\"refold/testonly/track.bin\","),
                     HasSubstr(kCounts)));
   EXPECT_THAT(result.output.substr(rar), HasSubstr(kCounts));
+}
+
+// A fault in refold costs space and no file, and the command says so.
+TEST_F(RefoldTest, StoresAsItIsWhatAFaultWouldNotGiveBack) {
+  const std::string kFaulty = "refold/refold_with_a_fault";
+  const std::string kDiscs = "refold/testonly/discs/";
+  for (const auto &[named, file] :
+       {std::pair<std::string, std::string>("refold/testonly/track.bin",
+                                            "refold/testonly/track.bin"),
+        {"refold/testonly/rar/track/track.rar",
+         "refold/testonly/rar/track/track.rar"},
+        {kDiscs + "clone.ccd", kDiscs + "clone.img"}}) {
+    // A store of its own, since some have the same bytes.
+    ASSERT_OK_AND_ASSIGN(
+        root_, bedrock::MakeTempDirectory(testing::TempDir(), "refold"));
+    ASSERT_OK_AND_ASSIGN(std::string bytes, bedrock::ReadFileToString(file));
+    ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(bytes)));
+    ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", named}, kFaulty));
+    EXPECT_EQ(result.status, 1) << named;
+    EXPECT_THAT(
+        result.output,
+        AllOf(HasSubstr("\"ok\":true"),
+              HasSubstr("\"fault\":\"DATA_LOSS: It is stored as it is")));
+    ASSERT_OK_AND_ASSIGN(Result cat, Refold({"cat", id.Hex()}));
+    EXPECT_EQ(cat.status, 0);
+    EXPECT_TRUE(cat.output == bytes) << named;
+  }
 }
 
 // A disc is one also if there is a zip archive on it.

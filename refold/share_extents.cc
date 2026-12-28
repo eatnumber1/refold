@@ -176,6 +176,8 @@ absl::Status ExtentSharer::Share(const bedrock::FileDescriptor &file,
       opened = match.from.node;
     }
     while (match.size != 0) {
+      // It was opened for the first match at the latest.
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
       Shared shared = ShareRange(file, match.offset, *other, match.from.offset,
                                  std::min(match.size, kLargest));
       if (IsUnknownRequest(shared.error)) {

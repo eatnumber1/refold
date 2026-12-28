@@ -108,7 +108,7 @@ absl::StatusOr<std::optional<StreamEntry>> Rar4Reader::Next() {
 
 absl::StatusOr<size_t> Rar4Reader::Read(std::span<uint8_t> out) {
   constexpr int kVersion = 29;
-  if (member_ == nullptr || ended_) return 0;
+  if (member_ == nullptr || !packed_.has_value() || ended_) return 0;
   if (member_->encrypted) return absl::UnimplementedError("Encrypted");
   if (member_->split_before) {
     return absl::DataLossError("A member has no beginning");

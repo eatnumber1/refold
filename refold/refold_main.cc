@@ -696,7 +696,7 @@ absl::Status UpgradeRoots(Store &store, std::span<const std::string> texts) {
   uint64_t failed = 0;
   uint64_t saved = 0;
   uint64_t added = 0;
-  absl::Status not_noted;
+  absl::Status not_noted = absl::OkStatus();
   RETURN_IF_ERROR(Upgrade(
       store, kCandidates, options,
       [&](const ObjectId &id, const absl::StatusOr<Upgraded> &result) {

@@ -108,7 +108,7 @@ class RarDecoder {
   // Fills filtered_ with those that the first filter is for.
   absl::Status Filter(const ByteRange &range);
   // Notes that a copy is about to read what lies before a checkpoint.
-  void Note(uint64_t distance, uint64_t length);
+  void Note(WindowReads &reads, uint64_t distance, uint64_t length);
 
   std::unique_ptr<RarInput> input_;
 

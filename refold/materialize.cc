@@ -247,7 +247,7 @@ class Materializer {
     // first: these are in the order of names, as the numbers are.
     for (const Entry &entry : tree_.nodes[directory].entries) {
       size_t node = static_cast<size_t>(entry.inode - 1);
-      absl::Status status;
+      absl::Status status = absl::OkStatus();
       if (node == made_) {
         paths_.Add(directory, entry.name);
         ++made_;
@@ -326,8 +326,10 @@ class Materializer {
     RETURN_IF_ERROR(
         bedrock::syscalls::ftruncate(file, static_cast<off_t>(inode.size)));
     HoleWriter writer(file, inode);
-    absl::Status written;
+    absl::Status written = absl::OkStatus();
     absl::Status content =
+        // OpenContent refuses an inode without it.
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         ReadWhole(**bytes, *inode.content,
                   [&](uint64_t offset, std::span<const uint8_t> block) {
                     sharer_.Add(offset, block);
@@ -518,6 +520,8 @@ absl::StatusOr<MaterializedTree> MaterializeTree(const Store &store,
     absl::Status content = stored.status();
     if (content.ok()) {
       content = ReadWhole(
+          // OpenContent refuses an inode without it.
+          // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
           **stored, *inode.content,
           [](uint64_t, std::span<const uint8_t>) { return absl::OkStatus(); });
     }

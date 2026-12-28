@@ -116,7 +116,6 @@ refold/adx_model_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|1
 refold/archive_7z.cc|<file scope>|bedrock-constant-comment|2
 refold/archive_7z.cc|<file scope>|misc-include-cleaner|2
 refold/archive_7z.cc|<file scope>|pointer_without_nullability|2
-refold/archive_7z.cc|AllCodersReached|bugprone-unchecked-optional-access|1
 refold/archive_7z.cc|BlockOf|misc-include-cleaner|1
 refold/archive_7z.cc|BlockOf|status_without_builder|1
 refold/archive_7z.cc|CountBits|cppcoreguidelines-avoid-magic-numbers|5
@@ -143,7 +142,6 @@ refold/archive_functions.cc|<file scope>|misc-include-cleaner|1
 refold/archive_functions.cc|<file scope>|pointer_without_nullability|2
 refold/archive_functions.cc|AppendCoder|misc-no-recursion|1
 refold/archive_functions.cc|AppendRarMembers|readability-avoid-nested-conditional-operator|1
-refold/archive_functions.cc|Begin|bugprone-unchecked-optional-access|1
 refold/archive_functions.cc|Begin|status_without_builder|1
 refold/archive_functions.cc|CheckpointedUnpackFunction|pointer_without_nullability|1
 refold/archive_functions.cc|CheckpointedUnrar4Function|pointer_without_nullability|1
@@ -152,11 +150,9 @@ refold/archive_functions.cc|Damaged|status_without_builder|1
 refold/archive_functions.cc|GatherFunction|pointer_without_nullability|1
 refold/archive_functions.cc|MembersSource|pointer_without_nullability|1
 refold/archive_functions.cc|Open|pointer_without_nullability|1
-refold/archive_functions.cc|Read|bugprone-unchecked-optional-access|1
 refold/archive_functions.cc|Read|misc-include-cleaner|1
 refold/archive_functions.cc|Read|performance-inefficient-vector-operation|1
 refold/archive_functions.cc|Read|status_without_builder|2
-refold/archive_functions.cc|Restore|bugprone-unchecked-optional-access|2
 refold/archive_functions.cc|ShortGatherFunction|pointer_without_nullability|1
 refold/archive_functions.cc|SliceFunction|pointer_without_nullability|1
 refold/archive_functions.cc|TakeCoder|misc-include-cleaner|1
@@ -205,11 +201,9 @@ refold/archive_index.cc|ArchiveIndex::ReadBlock|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadMembers|const_local_value|1
 refold/archive_index.cc|ArchiveIndex::ReadMembers|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadMembers|readability-function-cognitive-complexity|19
-refold/archive_index.cc|ArchiveIndex::ReadMembers|status_uninitialized|1
 refold/archive_index.cc|ArchiveIndex::ReadRarGroup|cppcoreguidelines-avoid-magic-numbers|2
 refold/archive_index.cc|ArchiveIndex::ReadRarGroup|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadRarGroup|readability-function-cognitive-complexity|48
-refold/archive_index.cc|ArchiveIndex::ReadRarGroup|status_uninitialized|1
 refold/archive_index.cc|ArchiveIndex::ReadRarMember|const_local_value|1
 refold/archive_index.cc|ArchiveIndex::ReadRarMember|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadRarStretch|misc-no-recursion|1
@@ -218,7 +212,6 @@ refold/archive_index.cc|ArchiveIndex::ReadRarStretch|readability-function-cognit
 refold/archive_index.cc|ArchiveIndex::ReadRar|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadRar|performance-inefficient-vector-operation|1
 refold/archive_index.cc|ArchiveIndex::ReadRar|readability-function-cognitive-complexity|17
-refold/archive_index.cc|ArchiveIndex::ReadRar|status_uninitialized|1
 refold/archive_index.cc|ArchiveIndex::ReadRar|status_without_builder|1
 refold/archive_index.cc|ArchiveIndex::ReadSets|misc-no-recursion|1
 refold/archive_index.cc|ArchiveIndex::ReadZipMember|misc-no-recursion|1
@@ -252,7 +245,6 @@ refold/archive_index_test.cc|TEST_P|performance-inefficient-vector-operation|1
 refold/archive_paths.cc|<file scope>|misc-include-cleaner|1
 refold/archive_paths.cc|ListDirectory|cppcoreguidelines-avoid-magic-numbers|2
 refold/archive_paths.cc|ListDirectory|misc-include-cleaner|3
-refold/archive_paths.cc|ListDirectory|status_uninitialized|1
 refold/archive_paths_test.cc|TEST|performance-for-range-copy|1
 refold/benchmark_main.cc|<file scope>|misc-include-cleaner|2
 refold/benchmark_main.cc|Run|misc-include-cleaner|1
@@ -505,7 +497,6 @@ refold/chd_test.cc|operator()|cert-err33-c|1
 refold/chd_test.cc|operator()|pointer_without_nullability|2
 refold/chd_track.cc|<file scope>|misc-include-cleaner|2
 refold/chd_track.cc|<file scope>|modernize-use-designated-initializers|18
-refold/chd_track.cc|ChdTracksOf|bugprone-unchecked-optional-access|1
 refold/chd_track.cc|ChdTracksOf|capturing_mutating_lambda|1
 refold/chd_track.cc|ChdTracksOf|readability-avoid-nested-conditional-operator|1
 refold/chd_track.cc|ChdTracksOf|readability-function-cognitive-complexity|61
@@ -706,7 +697,6 @@ refold/contents.cc|<file scope>|optional_ref_argument|2
 refold/contents.cc|<file scope>|pointer_without_nullability|3
 refold/contents.cc|ContentsPlanner::AddWaves|cppcoreguidelines-avoid-magic-numbers|2
 refold/contents.cc|ContentsPlanner::AddWaves|readability-container-data-pointer|1
-refold/contents.cc|ContentsPlanner::Finish|bugprone-unchecked-optional-access|2
 refold/contents.cc|ContentsPlanner::IsBetterThanPacking|cppcoreguidelines-avoid-magic-numbers|2
 refold/contents.cc|ContentsPlanner::PackLarge|cppcoreguidelines-avoid-magic-numbers|2
 refold/contents.cc|ContentsPlanner::PackLoose|performance-inefficient-vector-operation|1
@@ -1170,7 +1160,6 @@ refold/deflate_source.cc|DeflateSource::ReadCodes|cppcoreguidelines-avoid-magic-
 refold/deflate_source.cc|DeflateSource::ReadCodes|status_without_builder|3
 refold/deflate_source.cc|DeflateSource::ReadHeader|cppcoreguidelines-avoid-magic-numbers|11
 refold/deflate_source.cc|DeflateSource::ReadHeader|status_without_builder|2
-refold/deflate_source.cc|DeflateSource::SaveNeeded|bugprone-unchecked-optional-access|1
 refold/deflate_source.cc|DeflateSource::Step|status_without_builder|1
 refold/deflate_source.cc|DeflateSource::Symbol|status_without_builder|1
 refold/deflate_source.cc|DeflateWindow|cppcoreguidelines-avoid-magic-numbers|3
@@ -1215,11 +1204,9 @@ refold/directory.cc|<file scope>|misc-include-cleaner|1
 refold/directory.cc|NamesIn|bedrock-constant-comment|1
 refold/directory.cc|NamesIn|misc-include-cleaner|4
 refold/disc_forms.cc|<file scope>|misc-include-cleaner|2
-refold/disc_forms.cc|MakeDiscForms|bugprone-unchecked-optional-access|4
 refold/disc_forms.cc|MakeDiscForms|misc-include-cleaner|2
 refold/disc_forms.cc|MakeDiscForms|readability-function-cognitive-complexity|38
 refold/disc_forms.cc|MakeDiscForms|status_without_builder|1
-refold/disc_forms.cc|MakingOf|bugprone-unchecked-optional-access|3
 refold/disc_forms.cc|Open|misc-include-cleaner|1
 refold/disc_forms.cc|Open|performance-move-const-arg|1
 refold/disc_forms.h|struct DiscFile {|cppcoreguidelines-pro-type-member-init|1
@@ -1718,7 +1705,6 @@ refold/general_step.h|<file scope>|bedrock-constant-comment|5
 refold/general_step.h|<file scope>|bugprone-implicit-widening-of-multiplication-result|1
 refold/general_step.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|6
 refold/general_step.h|<file scope>|readability-math-missing-parentheses|1
-refold/general_step.h|ChanceOfLogit|bugprone-misplaced-widening-cast|1
 refold/general_step.h|FirstChanceOfKind|cppcoreguidelines-avoid-magic-numbers|5
 refold/general_step.h|FirstChanceOfKind|readability-math-missing-parentheses|1
 refold/general_step.h|FirstChanceOfKind|readability-redundant-casting|1
@@ -3118,7 +3104,6 @@ refold/isolated.cc|<file scope>|readability-use-concise-preprocessor-directives|
 refold/isolated.cc|Add|pointer_without_nullability|2
 refold/isolated.cc|Broken|misc-include-cleaner|3
 refold/isolated.cc|Broken|status_without_builder|1
-refold/isolated.cc|Failure|status_uninitialized|1
 refold/isolated.cc|GiveUpTheRest|const_local_value|1
 refold/isolated.cc|GiveUpTheRest|cppcoreguidelines-avoid-magic-numbers|2
 refold/isolated.cc|GiveUpTheRest|misc-include-cleaner|4
@@ -3126,7 +3111,6 @@ refold/isolated.cc|GiveUpTheRest|raw_syscall|2
 refold/isolated.cc|If|misc-include-cleaner|2
 refold/isolated.cc|Load|misc-include-cleaner|3
 refold/isolated.cc|NoSense|status_without_builder|1
-refold/isolated.cc|ReadAt|status_uninitialized|1
 refold/isolated.cc|ReceiveAll|misc-include-cleaner|1
 refold/isolated.cc|ReceiveAll|status_without_builder|1
 refold/isolated.cc|Return|misc-include-cleaner|1
@@ -3327,7 +3311,6 @@ refold/jpeg_part_reader.cc|Others|cppcoreguidelines-avoid-magic-numbers|2
 refold/jpeg_part_reader.cc|Others|readability-function-cognitive-complexity|17
 refold/jpeg_part_reader.cc|ReadJpegPart|capturing_mutating_lambda|1
 refold/jpeg_part_reader.cc|ReadJpegPart|misc-include-cleaner|1
-refold/jpeg_part_reader.cc|ReadJpegPart|status_uninitialized|1
 refold/jpeg_part_scan.cc|<file scope>|bedrock-constant-comment|1
 refold/jpeg_part_scan.cc|End|cppcoreguidelines-avoid-magic-numbers|1
 refold/jpeg_part_scan.cc|Finer|cppcoreguidelines-avoid-magic-numbers|3
@@ -3608,7 +3591,6 @@ refold/lzma_source.cc|LzmaSource::NextChunk|status_without_builder|1
 refold/lzma_source.cc|LzmaSource::Read|modernize-min-max-use-initializer-list|1
 refold/lzma_source.cc|LzmaSource::Refill|status_without_builder|1
 refold/lzma_source.cc|LzmaSource::Restore|cppcoreguidelines-avoid-magic-numbers|1
-refold/lzma_source.cc|LzmaSource::SaveNeeded|bugprone-unchecked-optional-access|1
 refold/lzma_source.cc|LzmaSource::Save|cppcoreguidelines-avoid-magic-numbers|2
 refold/lzma_source.cc|LzmaSource::StateBytes|readability-math-missing-parentheses|1
 refold/lzma_source.cc|LzmaSource::Step|modernize-min-max-use-initializer-list|1
@@ -3638,12 +3620,8 @@ refold/materialize.cc|At|modernize-return-braced-init-list|1
 refold/materialize.cc|At|status_message|1
 refold/materialize.cc|IsReadable|raw_syscall|1
 refold/materialize.cc|MakeEntries|performance-prefer-single-char-overloads|1
-refold/materialize.cc|MakeEntries|status_uninitialized|1
-refold/materialize.cc|MakeFile|bugprone-unchecked-optional-access|1
 refold/materialize.cc|MakeFile|capturing_mutating_lambda|1
-refold/materialize.cc|MakeFile|status_uninitialized|1
 refold/materialize.cc|MakeNode|status_without_builder|1
-refold/materialize.cc|MaterializeTree|bugprone-unchecked-optional-access|1
 refold/materialize.cc|OpenContent|status_without_builder|3
 refold/materialize.cc|OpenEmpty|status_without_builder|1
 refold/materialize.cc|ReadTree|misc-include-cleaner|2
@@ -3685,7 +3663,6 @@ refold/measure.cc|<file scope>|misc-include-cleaner|2
 refold/measure.cc|<file scope>|modernize-deprecated-headers|1
 refold/measure.cc|<file scope>|pointer_without_nullability|2
 refold/measure.cc|CheckSize|status_without_builder|1
-refold/measure.cc|Create|bugprone-unchecked-optional-access|1
 refold/measure.cc|HashWhole|misc-include-cleaner|1
 refold/measure.cc|MeasureBlock|misc-include-cleaner|1
 refold/measure.cc|MeasureBlock|readability-function-cognitive-complexity|39
@@ -3891,8 +3868,6 @@ refold/packing_ways_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|25
 refold/packing_ways_test.cc|TEST|readability-math-missing-parentheses|2
 refold/planner.cc|<file scope>|misc-include-cleaner|2
 refold/planner.cc|CheckCoverage|status_without_builder|2
-refold/planner.cc|Planner::Add|bugprone-unchecked-optional-access|1
-refold/planner.cc|TryPieces|bugprone-unchecked-optional-access|2
 refold/planner.cc|TryPieces|cppcoreguidelines-avoid-magic-numbers|1
 refold/planner.cc|TryPieces|misc-include-cleaner|2
 refold/planner.cc|TryPieces|status_without_builder|1
@@ -4192,7 +4167,6 @@ refold/rar3_pack.cc|Rar4PackFunction|pointer_without_nullability|1
 refold/rar3_pack.cc|Run|misc-include-cleaner|1
 refold/rar3_pack.cc|SymbolsBefore|readability-math-missing-parentheses|1
 refold/rar3_pack.cc|WriteAt|misc-include-cleaner|1
-refold/rar3_pack.cc|last|bugprone-unchecked-optional-access|1
 refold/rar3_pack.cc|version|cppcoreguidelines-avoid-magic-numbers|1
 refold/rar3_pack.h|<file scope>|pointer_without_nullability|1
 refold/rar3_pack.h|struct Rar3PackedFile {|cppcoreguidelines-pro-type-member-init|1
@@ -4280,7 +4254,6 @@ refold/rar4_reader.cc|Rar4Reader::ReadTo|status_without_builder|1
 refold/rar4_reader.cc|Rar4Reader::ReadVolume|misc-include-cleaner|1
 refold/rar4_reader.cc|Rar4Reader::ReadVolume|status_without_builder|1
 refold/rar4_reader.cc|Rar4Reader::Read|bedrock-constant-comment|1
-refold/rar4_reader.cc|Rar4Reader::Read|bugprone-unchecked-optional-access|2
 refold/rar4_reader.cc|Rar4Reader::Read|status_without_builder|3
 refold/rar4_reader_test.cc|<file scope>|misc-include-cleaner|4
 refold/rar4_reader_test.cc|Contents|bugprone-unchecked-optional-access|1
@@ -4389,11 +4362,9 @@ refold/rar_decoder.cc|<file scope>|misc-include-cleaner|1
 refold/rar_decoder.cc|RarDecoder::HasMemory|status_without_builder|1
 refold/rar_decoder.cc|RarDecoder::Next|readability-function-cognitive-complexity|23
 refold/rar_decoder.cc|RarDecoder::Next|status_without_builder|1
-refold/rar_decoder.cc|RarDecoder::Note|bugprone-unchecked-optional-access|1
 refold/rar_decoder.cc|RarDecoder::Read|misc-include-cleaner|1
 refold/rar_decoder.cc|RarDecoder::Read|modernize-min-max-use-initializer-list|1
 refold/rar_decoder.cc|RarDecoder::Read|readability-function-cognitive-complexity|17
-refold/rar_decoder.cc|RarDecoder::SaveNeeded|bugprone-unchecked-optional-access|1
 refold/rar_decoder.cc|RarDecoder::Save|misc-include-cleaner|1
 refold/rar_decoder.cc|RarDecoder::Save|readability-avoid-nested-conditional-operator|1
 refold/rar_decoder.h|<file scope>|cppcoreguidelines-special-member-functions|2
@@ -4424,7 +4395,6 @@ refold/raw_photo_plan.cc|RawPhotoPlanner::Gather|const_local_value|1
 refold/raw_photo_plan.cc|RawPhotoPlanner::PlanOriginal|capturing_mutating_lambda|2
 refold/raw_photo_plan.cc|RawPhotoPlanner::PlanOriginal|misc-include-cleaner|1
 refold/raw_photo_plan.cc|RawPhotoPlanner::PlanSamples|capturing_mutating_lambda|1
-refold/raw_photo_plan.cc|RawPhotoPlanner::PlanTiledPicture|bugprone-unchecked-optional-access|2
 refold/raw_photo_plan.cc|RawPhotoPlanner::PlanTiledPicture|performance-move-const-arg|2
 refold/raw_photo_plan.cc|ReadStretch|misc-include-cleaner|1
 refold/raw_photo_plan.cc|TilesOf|readability-math-missing-parentheses|1
@@ -4556,11 +4526,8 @@ refold/read_work_test.cc|TEST_P|cppcoreguidelines-avoid-magic-numbers|1
 refold/read_work_test.cc|TEST_P|misc-override-with-different-visibility|3
 refold/read_work_test.cc|TEST_P|readability-math-missing-parentheses|3
 refold/recompress.cc|<file scope>|misc-include-cleaner|3
-refold/recompress.cc|<file scope>|pointer_without_nullability|3
-refold/recompress.cc|DiscRecompressor::PlanFile|bugprone-unchecked-optional-access|4
+refold/recompress.cc|<file scope>|pointer_without_nullability|2
 refold/recompress.cc|DiscRecompressor::PlanFile|misc-include-cleaner|1
-refold/recompress.cc|DiscRecompressor::PlanObjects|bugprone-unchecked-optional-access|3
-refold/recompress.cc|DiscRecompressor::RunOn|bugprone-unchecked-optional-access|5
 refold/recompress.cc|DiscRecompressor::RunOn|performance-inefficient-vector-operation|1
 refold/recompress.cc|DiscRecompressor::RunOn|readability-function-cognitive-complexity|16
 refold/recompress.cc|DiscRecompressor::RunOn|status_without_builder|2
@@ -4571,7 +4538,6 @@ refold/recompress.cc|NewPackedObjects|pointer_without_nullability|1
 refold/recompress.cc|RecompressContainer|status_without_builder|1
 refold/recompress.cc|StoreByPlan|readability-function-cognitive-complexity|20
 refold/recompress.cc|StoreByPlan|status_without_builder|2
-refold/recompress.cc|scratch|bugprone-unchecked-optional-access|1
 refold/recompress.h|<file scope>|pointer_without_nullability|1
 refold/recompress_cd_test.cc|<file scope>|misc-include-cleaner|2
 refold/recompress_cd_test.cc|<file scope>|pointer_without_nullability|1
@@ -4781,7 +4747,6 @@ refold/refold_main.cc|Undo|status_without_builder|1
 refold/refold_main.cc|UpgradeRoots|capturing_mutating_lambda|1
 refold/refold_main.cc|UpgradeRoots|const_local_value|1
 refold/refold_main.cc|UpgradeRoots|readability-function-cognitive-complexity|17
-refold/refold_main.cc|UpgradeRoots|status_uninitialized|1
 refold/refold_main.cc|UpgradeRoots|status_without_builder|2
 refold/refold_main.cc|Verify|capturing_mutating_lambda|1
 refold/refold_main.cc|Verify|status_without_builder|1
@@ -4911,7 +4876,6 @@ refold/set_flags.cc|TryFlags|misc-include-cleaner|1
 refold/share_extents.cc|<file scope>|misc-include-cleaner|1
 refold/share_extents.cc|ExtentSharer::Add|readability-math-missing-parentheses|1
 refold/share_extents.cc|ExtentSharer::EndBlock|cppcoreguidelines-avoid-magic-numbers|1
-refold/share_extents.cc|ExtentSharer::Share|bugprone-unchecked-optional-access|1
 refold/share_extents.cc|ExtentSharer::Share|misc-include-cleaner|1
 refold/share_extents.cc|ExtentSharer::Start|kept_element_address|1
 refold/share_extents.cc|ShareRange|raw_fd_access|1
@@ -5130,7 +5094,6 @@ refold/sound_values.cc|Code|cppcoreguidelines-avoid-magic-numbers|4
 refold/sound_values.cc|SoundValues::SoundValues|cppcoreguidelines-avoid-magic-numbers|1
 refold/sound_values.cc|SoundValues::Write|modernize-return-braced-init-list|1
 refold/sound_values.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|1
-refold/sound_values.h|PlaceOf|bugprone-misplaced-widening-cast|1
 refold/sound_values.h|PlaceOf|cppcoreguidelines-avoid-magic-numbers|1
 refold/sound_values_test.cc|ExpectComesBack|cppcoreguidelines-avoid-magic-numbers|1
 refold/sound_values_test.cc|TEST|bugprone-random-generator-seed|1
@@ -5203,7 +5166,6 @@ refold/store.cc|Store::FindPlace|status_without_builder|1
 refold/store.cc|Store::FindRecipe|status_without_builder|1
 refold/store.cc|Store::FindRoot|status_without_builder|1
 refold/store.cc|Store::FindSpare|readability-function-cognitive-complexity|18
-refold/store.cc|Store::Free|bugprone-unchecked-optional-access|1
 refold/store.cc|Store::Free|readability-function-cognitive-complexity|32
 refold/store.cc|Store::FunctionOf|status_without_builder|1
 refold/store.cc|Store::ListKind|status_without_builder|1
@@ -5225,8 +5187,6 @@ refold/store.cc|Store::Serve|misc-no-recursion|1
 refold/store.cc|Store::Undo|status_without_builder|2
 refold/store.cc|Store::VerifyEach|readability-function-cognitive-complexity|26
 refold/store.cc|Store::Verify|capturing_mutating_lambda|1
-refold/store.cc|Store::Verify|status_uninitialized|1
-refold/store.cc|Store::WriteLostHashes|status_uninitialized|1
 refold/store.cc|Store::WriteRecipe|status_without_builder|1
 refold/store.cc|SyncDirectory|misc-include-cleaner|2
 refold/store.cc|WrongId|status_without_builder|1
@@ -5423,7 +5383,6 @@ refold/survey.cc|ReadGzipHeader|bedrock-constant-comment|4
 refold/survey.cc|ReadGzipHeader|cppcoreguidelines-avoid-magic-numbers|5
 refold/survey.cc|ReadGzipHeader|readability-math-missing-parentheses|1
 refold/survey.cc|ReadGzipHeader|status_without_builder|3
-refold/survey.cc|ReadMembers|bugprone-unchecked-optional-access|7
 refold/survey.cc|ReadMembers|readability-function-cognitive-complexity|28
 refold/survey.cc|ReadMember|readability-function-cognitive-complexity|16
 refold/survey.cc|ReadMember|status_without_builder|4
@@ -5432,7 +5391,6 @@ refold/survey.cc|Read|status_without_builder|1
 refold/survey.cc|ReasonNotToUnpack|bedrock-constant-comment|2
 refold/survey.cc|Run|readability-avoid-nested-conditional-operator|1
 refold/survey.cc|Run|readability-function-cognitive-complexity|18
-refold/survey.cc|Run|status_uninitialized|1
 refold/survey.cc|SpacingJson|misc-include-cleaner|1
 refold/survey.cc|Survey7z|misc-no-recursion|2
 refold/survey.cc|Survey7z|readability-function-cognitive-complexity|26
@@ -5440,7 +5398,6 @@ refold/survey.cc|SurveyBlock|misc-include-cleaner|1
 refold/survey.cc|SurveyHeldVolumes|misc-no-recursion|1
 refold/survey.cc|SurveyNested|misc-include-cleaner|1
 refold/survey.cc|SurveyNested|misc-no-recursion|1
-refold/survey.cc|SurveyRar|status_uninitialized|1
 refold/survey.cc|SurveyZipGroup|readability-function-cognitive-complexity|28
 refold/survey.cc|SurveyZipGroup|status_without_builder|1
 refold/survey.cc|SurveyZipMember|capturing_mutating_lambda|1
@@ -5459,8 +5416,6 @@ refold/survey_disc.cc|ReadSheet|status_without_builder|1
 refold/survey_disc.cc|Read|misc-include-cleaner|1
 refold/survey_disc.cc|Read|status_without_builder|1
 refold/survey_disc.cc|Scan|readability-function-cognitive-complexity|19
-refold/survey_disc.cc|Scan|status_uninitialized|1
-refold/survey_disc.cc|SheetJson|bugprone-unchecked-optional-access|1
 refold/survey_disc.cc|SheetJson|readability-function-cognitive-complexity|23
 refold/survey_disc.cc|SheetJson|status_without_builder|1
 refold/survey_disc.cc|SubchannelJson|status_without_builder|1

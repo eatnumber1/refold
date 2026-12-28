@@ -417,7 +417,7 @@ absl::Status Store::Remove(std::string_view kind, const ObjectId &id) {
 }
 
 absl::Status Store::WriteLostHashes(Hashes &lost) {
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   for (const auto &[id, hashes] : lost) {
     status.Update(WriteHashes(id, hashes));
   }
@@ -1067,7 +1067,7 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
 }
 
 absl::Status Store::Verify(const ObjectId &id) {
-  absl::Status found;
+  absl::Status found = absl::OkStatus();
   RETURN_IF_ERROR(VerifyEach(std::span(&id, 1),
                              [&](const ObjectId &, const absl::Status &status) {
                                found = status;
@@ -1676,9 +1676,11 @@ absl::Status Store::Free(absl::FunctionRef<absl::Status(
   for (const ObjectId &id : ids) {
     // An error is found once more below, if the object is needed.
     absl::StatusOr<std::optional<Recipe>> recipe = FindRecipe(id);
-    bool has_input =
-        recipe.ok() && recipe->has_value() && !(*recipe)->inputs.empty();
-    noted.emplace_back(has_input ? (*recipe)->inputs[0] : ObjectId(), id);
+    ObjectId input;
+    if (recipe.ok() && recipe->has_value() && !(*recipe)->inputs.empty()) {
+      input = (*recipe)->inputs[0];
+    }
+    noted.emplace_back(input, id);
   }
   absl::c_sort(noted);
 

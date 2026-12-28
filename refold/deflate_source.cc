@@ -238,7 +238,7 @@ absl::Status DeflateSource::Save(std::string &state, size_t & /*unread*/) {
 
 absl::Status DeflateSource::SaveNeeded(std::string &needed) {
   RETURN_IF_ERROR(packed_->SaveNeeded(needed));
-  reads_->Save(needed);
+  if (reads_.has_value()) reads_->Save(needed);
   return absl::OkStatus();
 }
 

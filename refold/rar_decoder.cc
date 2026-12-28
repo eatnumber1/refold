@@ -174,7 +174,7 @@ absl::Status RarDecoder::Filter(const ByteRange &range) {
 }
 
 void RarDecoder::Copy(uint64_t distance, uint64_t length) {
-  if (reads_.has_value()) Note(distance, length);
+  if (reads_.has_value()) Note(*reads_, distance, length);
   // RAR's own takes zeros for what is before the first file. So does this for
   // a distance that no copy had yet, as a checkpoint has no byte for it.
   for (; length > 0 && distance > unpacked_ - solid_begin_; --length) Put(0);
@@ -189,7 +189,7 @@ void RarDecoder::Copy(uint64_t distance, uint64_t length) {
   }
 }
 
-void RarDecoder::Note(uint64_t distance, uint64_t length) {
+void RarDecoder::Note(WindowReads &reads, uint64_t distance, uint64_t length) {
   uint64_t position = unpacked_;
   // The rest is made of these again.
   uint64_t end = position + std::min(distance, length);
@@ -200,8 +200,8 @@ void RarDecoder::Note(uint64_t distance, uint64_t length) {
     auto begin = static_cast<size_t>((position - distance) % ring_.size());
     size_t count = static_cast<size_t>(
         std::min<uint64_t>(end - position, ring_.size() - begin));
-    reads_->OnRead(position, distance,
-                   std::span<const uint8_t>(ring_).subspan(begin, count));
+    reads.OnRead(position, distance,
+                 std::span<const uint8_t>(ring_).subspan(begin, count));
     position += count;
   }
 }
@@ -230,7 +230,7 @@ absl::Status RarDecoder::Save(std::string &state) {
 
 absl::Status RarDecoder::SaveNeeded(std::string &needed) {
   RETURN_IF_ERROR(status_);
-  reads_->Save(needed);
+  if (reads_.has_value()) reads_->Save(needed);
   SaveStateNeeded(needed);
   return absl::OkStatus();
 }

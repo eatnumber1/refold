@@ -65,17 +65,17 @@ absl::StatusOr<uint64_t> TryPieces(
                      Slice(file, offset, piece.size));
     offset += piece.size;
     if (!piece.making.has_value()) continue;
+    const Making &making = *piece.making;
     std::vector<const Bytes *absl_nonnull> inputs;
-    for (const ObjectId &id : piece.making->inputs) {
+    for (const ObjectId &id : making.inputs) {
       auto input = objects.find(id);
       if (input == objects.end()) {
         return absl::InvalidArgumentError("A piece needs an unknown object");
       }
       inputs.push_back(input->second);
     }
-    ASSIGN_OR_RETURN(
-        std::unique_ptr<const Bytes> rebuilt,
-        piece.making->function->Open(piece.making->parameters, inputs));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
+                     making.function->Open(making.parameters, inputs));
     Comparison comparison = Compare(*bytes, *rebuilt, room);
     if (!comparison.same.has_value()) {
       RETURN_IF_ERROR(comparison.original);
@@ -94,6 +94,8 @@ absl::StatusOr<ObjectId> Planner::Add(const Bytes &file,
   uint64_t offset = 0;
   for (const PlannedPiece &piece : pieces) {
     ASSIGN_OR_RETURN(const Bytes *bytes,
+                     // There from the start.
+                     // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                      pieces_->AddSlice(file, offset, piece.size));
     offset += piece.size;
     if (!piece.making.has_value()) {

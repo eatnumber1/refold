@@ -935,9 +935,11 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
   for (size_t i = 0; i < contents_.size(); ++i) {
     whole.push_back(contents_[i].bytes);
     for (const Stretch &stretch : stretches_[i]) {
-      auto [place, is_new] =
-          input_places.emplace(*stretch.object, inputs.size());
-      if (is_new) inputs.push_back(*stretch.object);
+      // PackLoose has given each stretch without an object one.
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+      const ObjectId &object = *stretch.object;
+      auto [place, is_new] = input_places.emplace(object, inputs.size());
+      if (is_new) inputs.push_back(object);
       gathered.push_back({.input = place->second,
                           .offset = stretch.place,
                           .size = stretch.size});

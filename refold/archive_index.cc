@@ -389,7 +389,7 @@ absl::Status ArchiveIndex::ReadRar(const std::vector<Place> &volumes) {
   }
   if (!searched_volumes_.insert(ids).second) return absl::OkStatus();
 
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   bool is_whole = stretches.size() == 1;
   for (const std::vector<Place> &stretch : stretches) {
     absl::StatusOr<RarArchive> archive = ReadRarStretch(stretch);
@@ -501,7 +501,7 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
   uint64_t size = 0;
   uint64_t dictionary = 0;
   bool has_packed = false;
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   if (archive.is_volume && !archive.is_first_volume && group.front().solid) {
     status = absl::NotFoundError("A volume before it is missing");
     AddProblem(volumes[0], where, status);
@@ -607,7 +607,7 @@ absl::Status ArchiveIndex::ReadMembers(const Place &place, Unpacked unpacked,
     const Bytes *absl_nonnull bytes;
   };
   std::vector<Found> found;
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   uint64_t end = unpacked.begin;
   for (size_t i = 0; i < members.size(); ++i) {
     const Member &member = members[i];

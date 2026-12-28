@@ -150,6 +150,8 @@ class MeteredCoder {
       metered->source_ = std::move(source);
     } else {
       metered->source_ = std::make_unique<DeflateSource>(
+          // No other coder has a window (WindowOf).
+          // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
           *DeflateFormatOf(coder), coder.unpacked_size, std::move(input),
           meters);
     }

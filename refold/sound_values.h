@@ -20,7 +20,8 @@ class SoundValues {
   // Which there are, in order, from the least.
   using Used = std::bitset<65'536>;
   static constexpr size_t PlaceOf(int16_t value) {
-    return static_cast<size_t>(int32_t{value} + 32'768);
+    int32_t place = int32_t{value} + 32'768;
+    return static_cast<size_t>(place);
   }
 
   explicit SoundValues(const Used &used);

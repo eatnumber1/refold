@@ -369,8 +369,9 @@ class MembersSource : public ByteSource {
       RETURN_IF_ERROR(Begin());
     }
     out = out.first(static_cast<size_t>(std::min<uint64_t>(out.size(), left_)));
-    ASSIGN_OR_RETURN(size_t count,
-                     is_stored_ ? packed_->Read(out) : decoder_->Read(out));
+    ASSIGN_OR_RETURN(size_t count, is_stored_ && packed_.has_value()
+                                       ? packed_->Read(out)
+                                       : decoder_->Read(out));
     // It would be taken for the next member's.
     if (count == 0) return absl::DataLossError("A rar member is too short");
     left_ -= count;
@@ -403,11 +404,9 @@ class MembersSource : public ByteSource {
     }
     next_ = static_cast<size_t>(next);
     if (has_begun) {
-      Open(members_[next_ - 1]);
-      if (is_stored_) RETURN_IF_ERROR(packed_->Restore(state, needed));
-    }
-    if (has_begun && !is_stored_) {
-      return decoder_->Restore(*packed_, state, needed);
+      BytesSource &packed = Open(members_[next_ - 1]);
+      if (!is_stored_) return decoder_->Restore(packed, state, needed);
+      RETURN_IF_ERROR(packed.Restore(state, needed));
     }
     return decoder_->Restore(nothing_, state, needed);
   }
@@ -431,9 +430,9 @@ class MembersSource : public ByteSource {
     }
     const PackedMember &member = members_[next_++];
     left_ = member.size;
-    Open(member);
+    BytesSource &packed = Open(member);
     if (!is_stored_) {
-      decoder_->Begin(*packed_, member.size, member.kind == kSolidMember);
+      decoder_->Begin(packed, member.size, member.kind == kSolidMember);
     }
     return absl::OkStatus();
   }
@@ -446,9 +445,9 @@ class MembersSource : public ByteSource {
     }
   };
 
-  void Open(const PackedMember &member) {
+  BytesSource &Open(const PackedMember &member) {
     is_stored_ = member.kind == kStoredMember;
-    packed_.emplace(*member.packed);
+    return packed_.emplace(*member.packed);
   }
 
   const std::vector<PackedMember> &members_;

@@ -4924,11 +4924,6 @@ refold/shared_stream.cc|SharedStream::NewReader|pointer_without_nullability|1
 refold/shared_stream.cc|SharedStream::SharedStream|misc-include-cleaner|1
 refold/shared_stream.cc|class SharedStream::Reader : public ByteSource {|cppcoreguidelines-special-member-functions|1
 refold/shared_stream.h|<file scope>|pointer_without_nullability|1
-refold/shrink_work_test.cc|<file scope>|misc-include-cleaner|1
-refold/shrink_work_test.cc|StepsToPack|bugprone-random-generator-seed|1
-refold/shrink_work_test.cc|StepsToPack|cert-msc32-c|1
-refold/shrink_work_test.cc|StepsToPack|cert-msc51-cpp|1
-refold/shrink_work_test.cc|StepsToPack|cppcoreguidelines-avoid-magic-numbers|1
 refold/shrink_work_test.cc|StepsToPack|misc-include-cleaner|3
 refold/shrink_work_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|8
 refold/slice_chunks.cc|<file scope>|misc-include-cleaner|1

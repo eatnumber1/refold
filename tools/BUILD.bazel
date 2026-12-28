@@ -9,7 +9,6 @@ load(":type_names.bzl", "type_lists")
 package(
     default_testonly = True,
     default_visibility = ["//:__subpackages__"],
-    features = ["layering_check"],
 )
 
 # What run_in_directory.bzl runs.

@@ -7,7 +7,14 @@ load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-def _run(name, source, lib, stand_ins, defines = [], plants = [], header = None):
+def _run(
+        name,
+        source,
+        deps,
+        stand_ins,
+        defines = [],
+        plants = [],
+        header = None):
     """`header` is the planted one that the harness reads for the real one."""
     if header:
         defines = defines + ["PROVED_HEADER=\\\"%s/%s.h\\\"" %
@@ -20,8 +27,7 @@ def _run(name, source, lib, stand_ins, defines = [], plants = [], header = None)
         deps = [
             ":any_function",
             ":harness",
-            lib,
-        ],
+        ] + deps,
     )
     bitcode(
         name = name + "_bc",
@@ -40,7 +46,8 @@ def core_proof(
         src,
         plants,
         parts = [],
-        stand_ins = []):
+        stand_ins = [],
+        deps = []):
     """The proof of `source` over `lib`, for every input that `source` allows.
 
     Tests: `NAME_proof_test`; `NAME_vacuity_test`, green only if crux gets past
@@ -54,16 +61,17 @@ def core_proof(
     defined.
 
     `stand_ins` are libraries whose functions take the place of those that `lib`
-    calls.
+    calls, and `deps` are those whose headers `source` or `src` includes too.
     """
-    _run(name, source, lib, stand_ins)
+    deps = [lib] + deps
+    _run(name, source, deps, stand_ins)
     verdict_test(
         name + "_proof_test",
         name,
         ["valid"],
     )
     vacuity = name + "_vacuity"
-    _run(vacuity, source, lib, stand_ins, ["VACUITY"])
+    _run(vacuity, source, deps, stand_ins, ["VACUITY"])
     verdict_test(vacuity + "_test", vacuity, ["found", "vacuity"])
     for part in parts:
         verdict_test("%s_%s_test" % (vacuity, part), vacuity, ["found", part])
@@ -82,18 +90,18 @@ def core_proof(
                 # Without this it runs cp.
                 allow_symlink = True,
             )
-            _run(run, source, lib, stand_ins, header = run)
+            _run(run, source, deps, stand_ins, header = run)
             verdict_test(run + "_canary_test", run, ["found", what])
             continue
         cc_library(
             name = run + "_plant_lib",
             srcs = [":" + run + "_plant"],
-            deps = [lib],
+            deps = deps,
         )
         _run(
             run,
             source,
-            lib,
+            deps,
             stand_ins,
             plants = [":" + run + "_plant_lib"],
         )

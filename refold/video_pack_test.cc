@@ -215,6 +215,9 @@ std::string ConfigurationOf(std::span<const uint8_t> stream,
                       picture);
 }
 
+// Where such a record names the level, behind the profile and its flags.
+constexpr size_t kLevelInRecord = 3;
+
 // Those of the slices, with their lengths.
 absl::StatusOr<std::vector<std::string>> SliceUnits(std::string_view name) {
   ASSIGN_OR_RETURN(std::vector<uint8_t> stream, ReadTestVideo(name));
@@ -256,6 +259,23 @@ TEST(VideoPackTest, TakesSetsWithZerosBehindThem) {
   for (const std::string &slice : slices) file += slice;
   EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(true));
   EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices.size()));
+}
+
+// Some programs write other flags or another level into the record than the
+// sequence set has.
+// No proof, and none tried: whether the slices are found then hangs on the
+// reading of a whole file, as in TakesSetsWithZerosBehindThem.
+TEST(VideoPackTest, ARecordMayNameAnotherProfile) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("cavlc"));
+  ASSERT_OK_AND_ASSIGN(std::vector<std::string> slices, SliceUnits("cavlc"));
+  std::string usual = ConfigurationOf(stream);
+  for (size_t at = 1; at <= kLevelInRecord; ++at) {
+    std::string file = usual;
+    file[at] = static_cast<char>(file[at] ^ '\x15');
+    for (const std::string &slice : slices) file += slice;
+    EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(true));
+    EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices.size()));
+  }
 }
 
 // The sets among the units of one track must not hide those of another.
@@ -414,6 +434,18 @@ TEST(VideoPackTest, AConfigurationHasSets) {
   std::string file =
       std::string("\1\0\0\0\0\0\0\0\7\0\0\0", 12) + RandomBytes(1'000, random);
   EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(false));
+
+  // A sequence set without a picture set is enough only if the record names its
+  // profile and level.
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("high"));
+  std::string record = ConfigurationOf(stream);
+  // It begins behind two bytes that say how long it is.
+  constexpr size_t kSequence = 8;
+  record.resize(kSequence + static_cast<uint8_t>(record[kSequence - 1]));
+  record += '\0';
+  EXPECT_THAT(HasH264(*InMemory(record)), IsOkAndHolds(true));
+  ++record[kLevelInRecord];
+  EXPECT_THAT(HasH264(*InMemory(record)), IsOkAndHolds(false));
 }
 
 // To look at headers takes time too.
@@ -550,11 +582,15 @@ TEST(VideoPackTest, ReadsConfigurationsOfH265) {
     for (size_t i = 1; i < sets; ++i) many += set;
     EXPECT_EQ(found(many), sets == 63);
   }
-  // Another version, profiles that there are not and that the set does not
-  // have, a unit of another type than its array says, and one that is too long.
+  // Another profile than the set has (ARecordMayNameAnotherProfile).
+  std::string other = whole;
+  other[1] = 2;
+  EXPECT_TRUE(found(other));
+  // Another version, a profile that there is not, a unit of another type than
+  // its array says, and one that is too long.
   for (auto [at, value] :
-       {std::pair(0U, 2), std::pair(1U, 0x41), std::pair(1U, 2),
-        std::pair(23U, 39), std::pair(26U, 0x7F)}) {
+       {std::pair(0U, 2), std::pair(1U, 0x41), std::pair(23U, 39),
+        std::pair(26U, 0x7F)}) {
     std::string wrong = whole;
     wrong[at] = static_cast<char>(value);
     EXPECT_FALSE(found(wrong)) << at << " " << value;

@@ -2213,8 +2213,10 @@ cc_library(
 
 exports_files(
     [
+        "branch_step.h",
         "choice_number.h",
         "coder_range.h",
+        "general_step.h",
         "h264_transform_step.h",
         "mixing_step.h",
         "lossless_jpeg_step.h",
@@ -2236,6 +2238,66 @@ cc_library(
     name = "choice_number",
     hdrs = ["choice_number.h"],
     visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "branch_step",
+    hdrs = ["branch_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "general_step",
+    hdrs = ["general_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "x86_place",
+    srcs = ["x86_place.cc"],
+    hdrs = ["x86_place.h"],
+)
+
+cc_library(
+    name = "general_history",
+    srcs = ["general_history.cc"],
+    hdrs = ["general_history.h"],
+    deps = [":x86_place"],
+)
+
+cc_library(
+    name = "general_model",
+    srcs = ["general_model.cc"],
+    hdrs = ["general_model.h"],
+    deps = [
+        ":general_history",
+        ":general_step",
+    ],
+)
+
+cc_library(
+    name = "general_pack",
+    srcs = [
+        "general_contexts.cc",
+        "general_pack.cc",
+    ],
+    hdrs = ["general_pack.h"],
+    deps = [
+        ":bit_coder",
+        ":branch_step",
+        ":general_history",
+        ":general_model",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:join",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
 )
 
 cc_library(
@@ -4485,6 +4547,65 @@ cc_test(
     deps = [
         ":logits",
         ":mixing_step",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "x86_place_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["x86_place_test.cc"],
+    deps = [
+        ":x86_place",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "general_history_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["general_history_test.cc"],
+    deps = [
+        ":general_history",
+        ":general_pack",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "general_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["general_pack_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":general_model",
+        ":general_pack",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "general_step_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["general_step_test.cc"],
+    deps = [
+        ":general_step",
         "@googletest//:gtest_main",
     ],
 )

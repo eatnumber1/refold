@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Numbers of 32 bits with a floating point, for models that stored data depends
-// on: the same operations in the same order give the same bits on every
-// machine (DESIGN.md, section 6.8).
+// Numbers with a floating point, of 32 bits and of 64, for models that stored
+// data depends on: the same operations in the same order give the same bits on
+// every machine (DESIGN.md, section 6.8).
 //
-// There are two kinds. ExactFloat uses the processor, and SoftFloat only
-// integers, so that nothing about the processor or the compiler can change it.
-// A model is a template over the kind. SoftFloat is the reference: tests
-// compare the two, and it can read what a machine with other floating point
-// cannot.
+// There are two kinds. ExactFloat and ExactDouble use the processor, and
+// SoftFloat and SoftDouble only integers, so that nothing about the processor
+// or the compiler can change it. A model is a template over the kind. SoftFloat
+// is the reference: tests compare the two, and it can read what a machine with
+// other floating point cannot.
 //
 // Only what is here may be used: +, -, *, / and SquareRoot, of which IEEE 754
 // says every bit, and what is made of them. There is no fused operation, as
@@ -90,11 +90,79 @@ class SoftFloat {
   uint32_t bits_ = 0;
 };
 
-// Whether this thread's floating point does what ExactFloat needs. Something
-// else in the process may have told the processor to round in another way, or
-// to take the smallest numbers for 0, which is faster. Or the compiler was told
-// to fuse operations. Ask before a model is
-// used, on each thread that uses it.
+// The same of 64 bits, for sums that lose too much in 32. The functions below
+// are for those of 32.
+class ExactDouble {
+ public:
+  constexpr ExactDouble() = default;
+  constexpr explicit ExactDouble(double value) : value_(value) {}
+  constexpr explicit ExactDouble(ExactFloat value)
+      : value_(static_cast<double>(std::bit_cast<float>(value.bits()))) {}
+
+  static constexpr ExactDouble FromBits(uint64_t bits) {
+    return ExactDouble(std::bit_cast<double>(bits));
+  }
+  constexpr uint64_t bits() const { return std::bit_cast<uint64_t>(value_); }
+  // The nearest of 32 bits.
+  constexpr ExactFloat Narrow() const {
+    return ExactFloat(static_cast<float>(value_));
+  }
+
+  friend constexpr ExactDouble operator+(ExactDouble one, ExactDouble other) {
+    return ExactDouble(one.value_ + other.value_);
+  }
+  friend constexpr ExactDouble operator-(ExactDouble one, ExactDouble other) {
+    return ExactDouble(one.value_ - other.value_);
+  }
+  friend constexpr ExactDouble operator*(ExactDouble one, ExactDouble other) {
+    return ExactDouble(one.value_ * other.value_);
+  }
+  friend constexpr ExactDouble operator/(ExactDouble one, ExactDouble other) {
+    return ExactDouble(one.value_ / other.value_);
+  }
+  friend constexpr bool operator<(ExactDouble one, ExactDouble other) {
+    return one.value_ < other.value_;
+  }
+  friend ExactDouble SquareRoot(ExactDouble value) {
+    return ExactDouble(__builtin_sqrt(value.value_));
+  }
+
+ private:
+  static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
+  double value_ = 0;
+};
+
+class SoftDouble {
+ public:
+  constexpr SoftDouble() = default;
+  constexpr explicit SoftDouble(double value)
+      : bits_(std::bit_cast<uint64_t>(value)) {}
+  explicit SoftDouble(SoftFloat value);
+
+  static constexpr SoftDouble FromBits(uint64_t bits) {
+    SoftDouble result;
+    result.bits_ = bits;
+    return result;
+  }
+  constexpr uint64_t bits() const { return bits_; }
+  SoftFloat Narrow() const;
+
+  friend SoftDouble operator+(SoftDouble one, SoftDouble other);
+  friend SoftDouble operator-(SoftDouble one, SoftDouble other);
+  friend SoftDouble operator*(SoftDouble one, SoftDouble other);
+  friend SoftDouble operator/(SoftDouble one, SoftDouble other);
+  friend bool operator<(SoftDouble one, SoftDouble other);
+  friend SoftDouble SquareRoot(SoftDouble value);
+
+ private:
+  uint64_t bits_ = 0;
+};
+
+// Whether this thread's floating point does what ExactFloat and ExactDouble
+// need. Something else in the process may have told the processor to round in
+// another way, or to take the smallest numbers for 0, which is faster. Or the
+// compiler was told to fuse operations. Ask before a model is used, on each
+// thread that uses it.
 bool HasExactFloats();
 
 // `value` if it is between the two, or the nearer one. Of what is no number it

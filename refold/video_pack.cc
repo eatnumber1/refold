@@ -137,12 +137,14 @@ struct H264Codec {
   // nullopt if `bytes` do not begin with one (ISO/IEC 14496-15, 5.3.3.1).
   static std::optional<Configuration<Stream>> ReadConfiguration(
       std::span<const uint8_t> bytes) {
-    // Its version, and the sequence set's profile, flags and level, which that
-    // has too.
-    if (bytes.size() < 12 || bytes[0] != 1 || (bytes[8] & 0x9F) != 7 ||
-        !std::ranges::equal(bytes.subspan(1, 3), bytes.subspan(9, 3))) {
+    // Its version, and that a sequence set comes first.
+    if (bytes.size() < 12 || bytes[0] != 1 || (bytes[8] & 0x9F) != 7) {
       return std::nullopt;
     }
+    // The profile, flags and level should be those of the set, but some
+    // programs write others. Programs and archives have such bytes too, but
+    // then hardly ever a picture set behind them.
+    bool is_same = std::ranges::equal(bytes.subspan(1, 3), bytes.subspan(9, 3));
     Configuration<Stream> configuration;
     size_t count = bytes[5] & 31U;
     if (count == 0) return std::nullopt;
@@ -151,6 +153,7 @@ struct H264Codec {
       if (kind == UnitKind::kPictureSet) {
         if (at == bytes.size()) return std::nullopt;
         count = bytes[at++];
+        if (count == 0 && !is_same) return std::nullopt;
       }
       std::optional<size_t> size = ShowSets<H264Codec>(
           bytes.subspan(at), count, kind, configuration.stream);
@@ -217,11 +220,7 @@ struct H265Codec {
             bytes.subspan(at), count,
             is_sequence ? UnitKind::kSequenceSet : UnitKind::kPictureSet,
             configuration.stream);
-        // The profile is that of the sequence set too.
-        if (!size.has_value() ||
-            (is_sequence && count > 0 && bytes[at + 2 + 3] != bytes[1])) {
-          return std::nullopt;
-        }
+        if (!size.has_value()) return std::nullopt;
         at += *size;
         (is_sequence ? has_sequence : has_picture) |= count > 0;
         continue;

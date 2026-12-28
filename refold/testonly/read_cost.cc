@@ -30,17 +30,17 @@ constexpr size_t kPlaces = 4;
 // Counts the bytes that are read of it.
 class CountedBytes : public Bytes {
  public:
-  CountedBytes(std::shared_ptr<const Bytes> bytes, uint64_t &read)
-      : bytes_(std::move(bytes)), read_(read) {}
+  CountedBytes(const Bytes &bytes, uint64_t &read)
+      : bytes_(bytes), read_(read) {}
 
-  uint64_t size() const override { return bytes_->size(); }
+  uint64_t size() const override { return bytes_.size(); }
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     read_ += out.size();
-    return bytes_->ReadAt(offset, out);
+    return bytes_.ReadAt(offset, out);
   }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  const Bytes &bytes_;
   uint64_t &read_;
 };
 
@@ -53,18 +53,20 @@ void TakeLarger(Cost &cost, const Cost &other) {
 
 }  // namespace
 
-absl::StatusOr<ReadCost> MeasureRead(
-    const Function &function, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs, double place) {
+absl::StatusOr<ReadCost> MeasureRead(const Function &function,
+                                     std::string_view parameters, Inputs inputs,
+                                     double place) {
   uint64_t input_bytes = 0;
-  std::vector<std::shared_ptr<const Bytes>> counted;
-  for (const std::shared_ptr<const Bytes> &input : inputs) {
-    counted.push_back(std::make_shared<CountedBytes>(input, input_bytes));
+  std::vector<std::unique_ptr<const Bytes>> counted;
+  std::vector<const Bytes *absl_nonnull> borrowed;
+  for (const Bytes *input : inputs) {
+    counted.push_back(std::make_unique<CountedBytes>(*input, input_bytes));
+    borrowed.push_back(counted.back().get());
   }
   ReadCost cost;
   StartWork();
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
-                   function.Open(parameters, std::move(counted)));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> object,
+                   function.Open(parameters, borrowed));
   Work opened = WorkSoFar();
   cost.open = {.steps = opened.steps,
                .copied = opened.copied,
@@ -85,9 +87,9 @@ absl::StatusOr<ReadCost> MeasureRead(
   return cost;
 }
 
-absl::StatusOr<ReadCost> MeasureReads(
-    const Function &function, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs, size_t times) {
+absl::StatusOr<ReadCost> MeasureReads(const Function &function,
+                                      std::string_view parameters,
+                                      Inputs inputs, size_t times) {
   // What is done once in a process, such as making a table, is no cost.
   RETURN_IF_ERROR(MeasureRead(function, parameters, inputs, 0).status());
   ReadCost cost;

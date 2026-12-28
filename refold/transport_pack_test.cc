@@ -72,8 +72,8 @@ absl::StatusOr<Parts> TakeApart(std::string_view file,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Parts &parts) {
-  return TransportStreamFunction()->Open(
-      "",
+  return OpenKeeping(
+      TransportStreamFunction(), "",
       {InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)});
 }
 
@@ -380,12 +380,13 @@ TEST(TransportPackTest, AHeaderThatIsLongerThanItsPacketIsDamage) {
 TEST(TransportPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(Begin()));
   std::shared_ptr<const Function> function = TransportStreamFunction();
-  EXPECT_THAT(function->Open("x", {InMemory(parts.video), InMemory(parts.rest),
-                                   InMemory(parts.record)}),
+  EXPECT_THAT(OpenKeeping(function, "x",
+                          {InMemory(parts.video), InMemory(parts.rest),
+                           InMemory(parts.record)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {InMemory(parts.video)}),
+  EXPECT_THAT(OpenKeeping(function, "", {InMemory(parts.video)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {}), Not(absl_testing::IsOk()));
+  EXPECT_THAT(OpenKeeping(function, "", {}), Not(absl_testing::IsOk()));
 }
 
 }  // namespace

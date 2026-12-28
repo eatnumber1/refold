@@ -11,11 +11,7 @@ cc_binary(
     ]),
     # Its warnings are not ours to fix: it is used as it is.
     copts = ["-w"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = [
-        "-lm",
-        "-static",
-    ],
+    linkopts = ["-lm"],
     # As its CMakeLists.txt sets them on Linux.
     local_defines = [
         "HAVE_FOPEN64",
@@ -29,5 +25,8 @@ cc_binary(
         "_LARGEFILE_SOURCE",
     ],
     visibility = ["//visibility:public"],
-    deps = ["@zlib"],
+    deps = [
+        "@@//third_party:leaks_allowed",
+        "@zlib",
+    ],
 )

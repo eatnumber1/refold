@@ -213,14 +213,13 @@ absl::StatusOr<uint64_t> WriteSubchannel(ByteSource &original, uint64_t size,
   return end;
 }
 
-absl::StatusOr<SubchannelReader> SubchannelReader::Open(
-    std::shared_ptr<const Bytes> file) {
-  uint64_t file_bytes = file->size();
+absl::StatusOr<SubchannelReader> SubchannelReader::Open(const Bytes &file) {
+  uint64_t file_bytes = file.size();
   std::array<uint8_t, kHeaderBytes> header;
   if (file_bytes < header.size()) {
     return absl::InvalidArgumentError("not refold's subchannel data");
   }
-  RETURN_IF_ERROR(file->ReadAt(0, header));
+  RETURN_IF_ERROR(file.ReadAt(0, header));
   if (!absl::c_equal(std::span(header).first<kMagic.size()>(), kMagic)) {
     return absl::InvalidArgumentError("not refold's subchannel data");
   }
@@ -234,8 +233,8 @@ absl::StatusOr<SubchannelReader> SubchannelReader::Open(
     return absl::DataLossError("the length of the subchannel data is damaged");
   }
   Buffer table(blocks * kSizeBytes);
-  RETURN_IF_ERROR(file->ReadAt(header.size(), table));
-  SubchannelReader reader(std::move(file), size);
+  RETURN_IF_ERROR(file.ReadAt(header.size(), table));
+  SubchannelReader reader(file, size);
   uint64_t end = header.size() + table.size();
   for (uint64_t i = 0; i < blocks; ++i) {
     uint32_t bytes = static_cast<uint32_t>(

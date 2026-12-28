@@ -58,11 +58,12 @@ class Append : public Function {
  public:
   std::string_view name() const override { return "append"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
-    inputs.push_back(InMemory(parameters));
-    return Join(std::move(inputs));
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
+    std::vector<std::unique_ptr<const Bytes>> parts;
+    ASSIGN_OR_RETURN(parts.emplace_back(), Join(inputs));
+    parts.push_back(InMemory(parameters));
+    return Join(std::move(parts));
   }
 };
 
@@ -77,10 +78,9 @@ class Joiner : public Function {
  public:
   std::string_view name() const override { return "join"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
-    return Join(std::move(inputs));
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view, Inputs inputs) const override {
+    return Join(inputs);
   }
 };
 

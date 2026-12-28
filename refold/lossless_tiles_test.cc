@@ -116,8 +116,8 @@ absl::StatusOr<Written> Write(Tiles tiles) {
 absl::StatusOr<std::string> Rebuild(std::string_view record) {
   ASSIGN_OR_RETURN(
       std::shared_ptr<const Bytes> tiles,
-      LosslessTilesFunction()->Open(
-          "", {InMemory(SensorBytes(Samples())), InMemory(record)}));
+      OpenKeeping(LosslessTilesFunction(), "",
+                  {InMemory(SensorBytes(Samples())), InMemory(record)}));
   return ReadAll(*tiles);
 }
 
@@ -212,9 +212,9 @@ TEST(LosslessTilesTest, OtherInputsAreRefused) {
   std::shared_ptr<const Bytes> samples = InMemory(SensorBytes(Samples()));
   std::shared_ptr<const Bytes> record = InMemory(written.record);
   std::shared_ptr<const Function> function = LosslessTilesFunction();
-  EXPECT_THAT(function->Open("x", {samples, record}),
+  EXPECT_THAT(OpenKeeping(function, "x", {samples, record}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(function->Open("", {record}),
+  EXPECT_THAT(OpenKeeping(function, "", {record}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

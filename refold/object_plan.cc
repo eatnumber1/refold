@@ -159,9 +159,9 @@ absl::Status ObjectPlan::Try() const {
       }
       inputs.push_back(input->second);
     }
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const Bytes> rebuilt,
-        made.making.function->Open(made.making.parameters, std::move(inputs)));
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
+                     OpenKeeping(made.making.function, made.making.parameters,
+                                 std::move(inputs)));
     Comparison comparison = Compare(*made.original, *rebuilt, room);
     if (!comparison.same.has_value()) {
       RETURN_IF_ERROR(comparison.original);

@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
@@ -45,6 +46,19 @@ bool InRange(uint64_t size, uint64_t offset, uint64_t count);
 absl::Status CheckRange(uint64_t size, uint64_t offset, uint64_t count);
 
 // The `size` bytes of `whole` from `offset`. kOutOfRange if it has fewer.
+// `whole` must outlive them.
+absl::StatusOr<std::unique_ptr<const Bytes>> Slice(const Bytes &whole,
+                                                   uint64_t offset,
+                                                   uint64_t size);
+
+// For those that still share them.
+std::vector<const Bytes *absl_nonnull> Borrowed(
+    std::span<const std::shared_ptr<const Bytes>> inputs);
+// For those that still share what they read: `bytes`, and `inputs` as long as
+// them.
+std::shared_ptr<const Bytes> Keeping(
+    std::unique_ptr<const Bytes> bytes,
+    std::vector<std::shared_ptr<const Bytes>> inputs);
 absl::StatusOr<std::shared_ptr<const Bytes>> Slice(
     std::shared_ptr<const Bytes> whole, uint64_t offset, uint64_t size);
 

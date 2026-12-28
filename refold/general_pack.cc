@@ -198,15 +198,14 @@ struct PackedChunk {
 
 class UnpackedGeneral : public Bytes {
  public:
-  UnpackedGeneral(std::shared_ptr<const Bytes> file,
-                  std::vector<PackedChunk> chunks, uint64_t size,
-                  std::shared_ptr<SharedBlocks> blocks)
-      : file_(std::move(file)),
+  UnpackedGeneral(const Bytes &file, std::vector<PackedChunk> chunks,
+                  uint64_t size, SharedBlocks &blocks)
+      : file_(file),
         chunks_(std::move(chunks)),
         size_(size),
-        blocks_(std::move(blocks)),
-        owner_(blocks_->NewOwner()) {}
-  ~UnpackedGeneral() override { blocks_->Drop(owner_); }
+        blocks_(blocks),
+        owner_(blocks_.NewOwner()) {}
+  ~UnpackedGeneral() override { blocks_.Drop(owner_); }
 
   uint64_t size() const override { return size_; }
 
@@ -219,29 +218,29 @@ class UnpackedGeneral : public Bytes {
           std::ranges::upper_bound(chunks_, read.offset, {}, &PackedChunk::at) -
           1;
       auto index = static_cast<uint64_t>(chunk - chunks_.begin());
-      SharedBlocks::Block block = blocks_->Find(owner_, index);
-      if (block == nullptr) {
-        std::vector<uint8_t> packed(chunk->header.packed_size);
-        RETURN_IF_ERROR(file_->ReadAt(chunk->packed_at, packed));
-        block = std::make_shared<const std::vector<uint8_t>>(
-            UnpackGeneral(packed, chunk->header.size, chunk->header.settings));
-        blocks_->Keep(owner_, index, block);
-      }
       JoinedRead::Turn turn =
           read.Step(chunk->at, chunk->at + chunk->header.size);
-      std::ranges::copy(
-          std::span<const uint8_t>(*block).subspan(turn.from, turn.count),
-          out.begin());
+      std::span<uint8_t> part = out.first(turn.count);
+      if (!blocks_.Read(owner_, index, turn.from, part)) {
+        std::vector<uint8_t> packed(chunk->header.packed_size);
+        RETURN_IF_ERROR(file_.ReadAt(chunk->packed_at, packed));
+        std::vector<uint8_t> block =
+            UnpackGeneral(packed, chunk->header.size, chunk->header.settings);
+        std::ranges::copy(
+            std::span<const uint8_t>(block).subspan(turn.from, part.size()),
+            part.begin());
+        blocks_.Keep(owner_, index, std::move(block));
+      }
       out = out.subspan(turn.count);
     }
     return absl::OkStatus();
   }
 
  private:
-  std::shared_ptr<const Bytes> file_;
+  const Bytes &file_;
   std::vector<PackedChunk> chunks_;
   uint64_t size_;
-  std::shared_ptr<SharedBlocks> blocks_;
+  SharedBlocks &blocks_;
   uint64_t owner_;
 };
 
@@ -253,9 +252,8 @@ class GeneralDeepPack : public Function {
   bool keeps_work() const override { return true; }
   bool is_deep() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) {
       return absl::DataLossError("a damaged recipe for a deep pack");
     }
@@ -275,16 +273,15 @@ class GeneralDeepPack : public Function {
       at += header.packed_size;
       size += header.size;
     }
-    return std::make_shared<UnpackedGeneral>(std::move(inputs[0]),
-                                             std::move(chunks), size, blocks_);
+    return std::make_unique<UnpackedGeneral>(file, std::move(chunks), size,
+                                             blocks_);
   }
 
  private:
   // Room for several chunks of the usual size: a file may be made from some
   // objects in turn, and each chunk takes hours to make.
   static constexpr uint64_t kMostKept = uint64_t{1} << 30;
-  std::shared_ptr<SharedBlocks> blocks_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks blocks_{kMostKept};
 };
 
 }  // namespace

@@ -129,20 +129,19 @@ std::string RecordOfTile(const TiledPicture &picture, const Band &band,
 
 class TilesRebuilder : public ChunkRebuilder {
  public:
-  TilesRebuilder(std::shared_ptr<const ChunkTable> table,
-                 const TiledPicture &picture)
-      : table_(std::move(table)), picture_(picture) {}
+  TilesRebuilder(const ChunkTable &table, const TiledPicture &picture)
+      : table_(table), picture_(picture) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     BandPlace place = PlaceOfBand(picture_, index);
     if (chunk.contents_offset != place.offset ||
         chunk.contents_size != place.size) {
       return Damaged();
     }
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     std::vector<uint8_t> samples(chunk.contents_size);
-    RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, samples));
+    RETURN_IF_ERROR(table_.contents().ReadAt(chunk.contents_offset, samples));
     Band band(picture_, samples);
     Decoder decoder = {.left = record};
     std::vector<uint8_t> tiles;
@@ -175,7 +174,7 @@ class TilesRebuilder : public ChunkRebuilder {
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   const TiledPicture picture_;
 };
 
@@ -185,13 +184,11 @@ class TilesMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     Decoder decoder = {.left = table->file_record()};
     TiledPicture picture;
     for (uint64_t *number :
@@ -203,14 +200,13 @@ class TilesMaker : public Function {
         table->count() != picture.tiles_down()) {
       return Damaged();
     }
-    return RebuiltChunks(
-        table, std::make_unique<TilesRebuilder>(table, picture), kept_);
+    auto rebuilder = std::make_unique<TilesRebuilder>(*table, picture);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
   // Some rows of tiles of a large picture.
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(uint64_t{32} << 20);
+  mutable SharedBlocks kept_{uint64_t{32} << 20};
 };
 
 }  // namespace

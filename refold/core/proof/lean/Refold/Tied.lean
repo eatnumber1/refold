@@ -76,16 +76,16 @@ def mark (file : String) : UInt64 :=
 /-- info: 10761707180730643656 -/
 #guard_msgs in #eval mark (include_str "../../find_part_proof.cc")
 /-! `slice` -/
-/-- info: 1792651741375469771 -/
+/-- info: 10416540039177607906 -/
 #guard_msgs in #eval mark (include_str "../../../bytes.cc")
 /-! `GateCode.compare` -/
 /-- info: 7436316613714818397 -/
 #guard_msgs in #eval mark (include_str "../../../gate.cc")
 /-! `appendRaw`, `keeps` and `checkPieces` -/
-/-- info: 783931561323571355 -/
+/-- info: 2318747408095134318 -/
 #guard_msgs in #eval mark (include_str "../../../pieces.cc")
 /-! `readParts`, `SearchCode.findPart` and `join` -/
-/-- info: 10309556955381245640 -/
+/-- info: 16066456349843006525 -/
 #guard_msgs in #eval mark (include_str "../../../join.cc")
 /-! `ComeUponCode.Facts` -/
 /-- info: 1987818503513064454 -/
@@ -97,7 +97,7 @@ def mark (file : String) : UInt64 :=
 /-- info: 13142800221351714228 -/
 #guard_msgs in #eval mark (include_str "../../../reach.cc")
 /-! `Gets`, `Makes` and `Step` -/
-/-- info: 3589887082265070134 -/
+/-- info: 12381027360483178705 -/
 #guard_msgs in #eval mark (include_str "../../../../store.cc")
 /-! `descend`, `check` and `PartTree.kept` -/
 /-- info: 4797029305196444657 -/

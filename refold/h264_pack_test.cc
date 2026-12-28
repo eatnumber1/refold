@@ -125,8 +125,9 @@ absl::StatusOr<std::string> Rebuild(std::string_view rest,
                                     bool is_deep = false) {
   std::shared_ptr<const Function> function =
       is_deep ? H264DeepPackFunction() : H264PackFunction();
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
-                   function->Open("", {InMemory(rest), InMemory(record)}));
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<const Bytes> file,
+      OpenKeeping(function, "", {InMemory(rest), InMemory(record)}));
   return ReadAll(*file);
 }
 
@@ -276,9 +277,10 @@ TEST(H264PackTest, AChunkIsAsLongAsItShouldBe) {
   }
   packer.Rest(std::string(100'000, 'a'));
   ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const ChunkTable> table,
-      ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.rest);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
   EXPECT_THAT(chunks, SizeIs(Ge(all.file.size() / kUsual / 4)));
   EXPECT_THAT(chunks, SizeIs(Le(all.file.size() / kUsual + 1)));
@@ -336,9 +338,9 @@ TEST(H264PackTest, SlicesWithTheSetsOfOthersStayAsTheyAre) {
 
 TEST(H264PackTest, AReadNeedsOnlyItsChunk) {
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("fine", {.usual_chunk = 30'000}));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> file,
-      H264PackFunction()->Open("", {InMemory(all.rest), InMemory(all.record)}));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
+                       OpenKeeping(H264PackFunction(), "",
+                                   {InMemory(all.rest), InMemory(all.record)}));
   std::mt19937 random(1);
   for (int i = 0; i < 20; ++i) {
     size_t offset = random() % (all.file.size() - 100);
@@ -352,8 +354,10 @@ absl::StatusOr<std::string> RebuildChanged(
     const Packed &all,
     absl::FunctionRef<void(Chunk &chunk, std::string &sets)> change,
     bool is_deep = false) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                   ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.rest);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents_bytes.get(), *record_bytes));
   EXPECT_EQ(table->count(), 1);
   ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(0));
   std::string sets(table->file_record());
@@ -416,9 +420,10 @@ TEST(H264PackTest, AChunkEndsAlsoWithoutAPicture) {
     }
   }
   ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const ChunkTable> table,
-      ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.rest);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
   EXPECT_THAT(chunks.size(), Ge(2U));
   for (const Chunk &chunk : chunks) {

@@ -23,6 +23,8 @@
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_model.h"
 #include "refold/jpeg_pack.h"
+#include "refold/jpeg_quick_coder.h"
+#include "refold/jpeg_quick_model.h"
 #include "refold/jpeg_rest.h"
 #include "refold/jpeg_scan.h"
 #include "refold/jpeg_scan_reader.h"
@@ -46,9 +48,9 @@ struct Part {
   std::string record;
 };
 
-template <class Float>
+template <class Model>
 std::vector<uint8_t> CodeRows(const JpegLayout &layout, Part &part) {
-  JpegModel<Float> model(layout, part.rows.table_bits);
+  Model model(layout, part.rows.table_bits);
   for (JpegMcuRow &row : part.blocks) model.Code(row);
   return model.Finish();
 }
@@ -58,15 +60,24 @@ bool FitsBehind(const Part &part, size_t size) {
   return part.packed.size() + size <= kMostJpegChunk;
 }
 
-void WriteRecord(const JpegLayout &layout, Part &part) {
+void WriteRecord(JpegLevel level, const JpegLayout &layout, Part &part) {
   part.rows.rows = static_cast<uint32_t>(part.blocks.size());
-  // Some 64 bytes of memory for each byte. More is no better.
-  part.rows.table_bits = std::clamp(
-      static_cast<uint32_t>(std::bit_width(part.packed.size())) - 1, 12U, 19U);
+  // Some 64 bytes of memory for each byte with the small one, and some 4 with
+  // the quick one. More is no better.
+  auto size_bits = static_cast<uint32_t>(std::bit_width(part.packed.size()));
+  part.rows.table_bits = level == JpegLevel::kSmall
+                             ? std::clamp(size_bits - 1, 12U, 19U)
+                             : std::clamp(std::max(size_bits, 5U) - 5,
+                                          JpegQuickCoder::kFewestTableBits,
+                                          JpegQuickCoder::kMostTableBits);
   part.rows.AppendTo(layout, part.record);
   std::vector<uint8_t> coded =
-      (HasExactFloats() ? CodeRows<ExactFloat> : CodeRows<SoftFloat>)(layout,
-                                                                      part);
+      level == JpegLevel::kSmall
+          ? (HasExactFloats() ? CodeRows<JpegModel<ExactFloat>>
+                              : CodeRows<JpegModel<SoftFloat>>)(layout, part)
+          : (HasExactFloats()
+                 ? CodeRows<JpegQuickModel<ExactFloat>>
+                 : CodeRows<JpegQuickModel<SoftFloat>>)(layout, part);
   part.record.append(coded.begin(), coded.end());
   part.blocks.clear();
 }
@@ -179,7 +190,9 @@ class Writer {
       std::vector<std::thread> threads;
       for (Part &part : now) {
         if (part.packed.size() > kMostJpegChunk) continue;
-        threads.emplace_back([&layout, &part] { WriteRecord(layout, part); });
+        threads.emplace_back([this, &layout, &part] {
+          WriteRecord(options_.level, layout, part);
+        });
       }
       for (std::thread &thread : threads) thread.join();
       for (const Part &part : now) RETURN_IF_ERROR(WritePart(part));

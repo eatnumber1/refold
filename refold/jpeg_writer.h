@@ -17,14 +17,17 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/jpeg_pack.h"
 
 namespace refold {
 
 struct JpegPackOptions {
+  // The function that makes the file again is JpegPackFunctionOf() this.
+  JpegLevel level = JpegLevel::kQuick;
   // A chunk ends with the first row of MCUs after so many bytes of the file, or
   // so many blocks. The last one of a scan may be a third longer. A read makes
-  // a whole chunk, and this takes about 3 s. Photos take 0.4% more with a
-  // quarter of it, and 0.2% less if they are not cut at all.
+  // a whole chunk, and this takes about 3 s with JpegLevel::kSmall. Photos take
+  // 0.4% more with a quarter of it, and 0.2% less if they are not cut at all.
   size_t usual_chunk = 750'000;
   size_t usual_blocks = size_t{1} << 17;
 

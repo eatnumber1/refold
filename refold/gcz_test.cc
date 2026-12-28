@@ -40,6 +40,8 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 
 constexpr size_t kBlock = 32768;
 
@@ -180,6 +182,23 @@ TEST(GczFunctionTest, FindsTheLevel) {
   for (int level : {1, 5, 6, 9}) {
     ExpectComesBack(PackGcz(image, 16384, level), 0);
   }
+}
+
+TEST(GczFunctionTest, SaysWhereItsPartsAre) {
+  std::string gcz;
+  ASSERT_TRUE(absl::HexStringToBytes(kOldGcz, &gcz));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, *image));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                       Rebuild(*image, split.record, split.rest.get()));
+  // The header and the tables, five blocks, and what is after them.
+  EXPECT_THAT(rebuilt->PartsFrom(0, 100),
+              IsOkAndHolds(ElementsAre(0, 92, 143, 147, 275, 333, 346, 356)));
+  EXPECT_THAT(rebuilt->PartsFrom(146, 2),
+              IsOkAndHolds(ElementsAre(143, 147, 275)));
+  EXPECT_THAT(rebuilt->PartsFrom(346, 9), IsOkAndHolds(ElementsAre(346, 356)));
+  EXPECT_THAT(rebuilt->PartsFrom(356, 9), IsOkAndHolds(IsEmpty()));
 }
 
 // What is made of a record may never change: a stored one would be lost. The

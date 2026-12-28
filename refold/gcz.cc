@@ -362,6 +362,24 @@ class GczFile : public Bytes {
 
   uint64_t size() const override { return size_; }
 
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    RETURN_IF_ERROR(CheckRange(size_, offset, 0));
+    // The header and the tables, the blocks, and what is after them.
+    auto end_of = [&](size_t part) {
+      if (part == 0) return uint64_t{front_.size()};
+      return part <= ends_.size() ? ends_[part - 1] : size_;
+    };
+    size_t part =
+        offset < front_.size() ? 0 : FindPart(ends_, offset) + size_t{1};
+    if (offset == size_) return std::vector<uint64_t>();
+    std::vector<uint64_t> places = {part == 0 ? 0 : end_of(part - 1)};
+    for (; places.size() <= most && places.back() < size_; ++part) {
+      if (end_of(part) != places.back()) places.push_back(end_of(part));
+    }
+    return places;
+  }
+
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size_, offset, out.size()));
     if (offset < front_.size() && !out.empty()) {

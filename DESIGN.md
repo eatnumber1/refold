@@ -987,19 +987,23 @@ record has 4096 packets, some 770 kB, and says where its bytes of the video begi
 a read makes the chunks that it touches, and the video's behind them. Bytes that are
 no packets cost only their place, and a file is taken if it begins with packets.
 
-**Program streams** (`.mpg`, `.vob` as on a DVD, `.pmf` as on a PSP disc) are cut into
-packs, mostly of 2,048 bytes as a disc's sectors, so most slices lie in several pieces.
-`program-stream` (`refold/program_stream_pack.h`) makes the file from the same three
-parts. A pack may be of either standard, MPEG-1 or MPEG-2, and a file may have up to
-4,096 bytes before the first, as a `.pmf` has. The time in a pack's header is foreseen
-from the last two steps, and a packet's length from where the last ones ended in their
-packs. A chunk has 1 MiB: with 16 MiB the records were 0.02% to 0.03% of the file
-smaller. Of 40 s of H.264 that FFmpeg made in the size of a PSP's screen, the headers
-were 1.4% and the records 0.15%; the file took 5.5% less, and before that nothing less
-(2026-12-28). Of 30 s of MPEG-2 as on a DVD they were 1.6% and 0.06%.
+**Program streams** (`.mpg`, `.vob` as on a DVD, `.pmf` as on a PSP disc) are
+cut into packs, mostly of 2,048 bytes as a disc's sectors, so most slices lie in
+several pieces. `program-stream` (`refold/program_stream_pack.h`) makes the file
+from the same three parts. A pack may be of either standard, MPEG-1 or MPEG-2,
+and a file may have up to 4,096 bytes before the first, as a `.pmf` has. The
+time in a pack's header is foreseen from the last two steps, and a packet's
+length from where the last ones ended in their packs. A chunk has 256 KiB, as a
+read makes all of the video behind one. With 1 MiB the records were 0.03% of the
+file smaller, and a read at a new place took 1.9 to 3.0 s, and not 0.7 to 1.6 s.
+Of 40 s of H.264 that FFmpeg made in the size of a PSP's screen, the headers
+were 1.4% and the records 0.18%; the file took 5.5% less, and before that
+nothing less (2026-12-28). Of 30 s of MPEG-2 as on a DVD they were 1.6% and
+0.10%.
 
 A second video is in the rest, which is planned as any other file too. What of a
-transport or program stream is not stored as video is packed as other files are: a DVD's video is filled up here and there, and 30 s of it took 2.5% less so.
+transport or program stream is not stored as video is packed as other files are:
+a DVD's video is filled up here and there, and 30 s of it took 2.5% less so.
 
 **Raw photos** are stored as the samples of the camera's sensor, under a model that
 is made for each photo, and the rest of the file, packed as other files are. The

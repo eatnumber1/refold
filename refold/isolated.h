@@ -23,12 +23,9 @@ namespace refold {
 // one that was used least lately ends, and a later read starts another, which
 // opens the same again.
 //
-// A new process starts as a copy of this one, so it is as sound as this one was
-// then, and has any lock that another thread held then, for good. So nothing
-// may open or read such an object while another thread runs that takes locks
-// which a function needs too. It ends with the thread that started it.
-//
-// If the signal for a child's end (SIGCHLD) is ignored, it no longer is.
+// Each new process starts as a copy of this one as it is during this call, not
+// later (refold/starter.h). So this is called before there is another thread.
+// Afterwards any thread may open and read.
 std::vector<std::shared_ptr<const Function>> Isolated(
     std::vector<std::shared_ptr<const Function>> functions,
     size_t most_waiting);

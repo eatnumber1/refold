@@ -21,12 +21,15 @@
 .bazelrc | -Wno-lifetime-safety-suggestions | every compile of ours | as -Wlifetime-safety
 .bazelrc | -Wno-thread-safety-negative | every compile of ours | It wants !mutex_ in the attribute, and absl::Mutex has no operator!
 .bazelrc | -Wno-global-constructors | tests and the mains of programs | TEST() and ABSL_FLAG expand to a global constructor
-refold/isolated.cc | #pragma clang diagnostic push | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
-refold/isolated.cc | #pragma clang diagnostic ignored "-Wdisabled-macro-expansion" | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
-refold/isolated.cc | #pragma clang diagnostic pop | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
 refold/packing_ways.cc | #pragma clang diagnostic push | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
 refold/packing_ways.cc | #pragma clang diagnostic ignored "-Wmissing-noreturn" | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
 refold/packing_ways.cc | #pragma clang diagnostic pop | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
+refold/starter.cc | #pragma clang diagnostic push | the one call of socketpair() | glibc defines SOCK_SEQPACKET as itself, beside the enumerator
+refold/starter.cc | #pragma clang diagnostic ignored "-Wdisabled-macro-expansion" | the one call of socketpair() | glibc defines SOCK_SEQPACKET as itself, beside the enumerator
+refold/starter.cc | #pragma clang diagnostic pop | the one call of socketpair() | glibc defines SOCK_SEQPACKET as itself, beside the enumerator
+refold/starter_test.cc | #pragma clang diagnostic push | the one use of sa_handler | glibc defines it as a member of the same name
+refold/starter_test.cc | #pragma clang diagnostic ignored "-Wdisabled-macro-expansion" | the one use of sa_handler | glibc defines it as a member of the same name
+refold/starter_test.cc | #pragma clang diagnostic pop | the one use of sa_handler | glibc defines it as a member of the same name
 refold/testonly/work_meter.cc | #pragma clang diagnostic push | the functions of that file | the names are the compiler's and the linker's (--wrap)
 refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wreserved-identifier" | the functions of that file | the names are the compiler's and the linker's (--wrap)
 refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wmissing-prototypes" | the functions of that file | the names are the compiler's and the linker's (--wrap)

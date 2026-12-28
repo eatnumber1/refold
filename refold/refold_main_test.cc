@@ -385,6 +385,17 @@ TEST_F(RefoldTest, RecompressesAVideoAndGivesItBack) {
   EXPECT_TRUE(cat.output == video);
 }
 
+TEST_F(RefoldTest, SaysWhatTheHeadersOfATransportStreamTake) {
+  const std::string kVideo = "refold/testonly/high.m2ts";
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kVideo}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("\"transport_streams\":1,"),
+                    HasSubstr("\"transport_headers_size\":"),
+                    HasSubstr("\"transport_records_size\":"),
+                    HasSubstr("\"videos\":1,\"video_slices\":30,")));
+}
+
 TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {
   const std::string kVideo = "refold/testonly/high.mkv";
   ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kVideo}));

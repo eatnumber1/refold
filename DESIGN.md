@@ -861,8 +861,24 @@ Past that only slices are looked at whose picture number goes on from the last o
 and for some time after one is missed all of them. A file may have up to 16
 configurations, as one with two tracks does, and a candidate is tried with each.
 What is overlooked costs space and no data. Not found so far are the slices of
-MPEG-TS, of AVI, and of files with lengths of two bytes or whose sets are only
+AVI, and of files with lengths of two bytes or whose sets are only
 among the units.
+
+**Transport streams** (`.ts`, and `.m2ts` as on a Blu-ray disc) cut everything
+into packets of 188 bytes, each with a header, so no slice lies in one piece.
+`transport-stream` (`refold/transport_pack.h`) makes the file from three objects:
+the **video**, which is the largest video stream without any headers, and is planned
+as any other file, so its H.264 is found; the **rest**, with all other streams and
+what is no packet, stored as it is; and the **record**, with the headers of the
+packets, those of the video's PES packets, and the times at which a Blu-ray disc
+has its packets arrive. Each part of a header is foreseen from those of the packets
+before it. In two files that FFmpeg made, the headers were 2.4% of a `.ts` and
+4.8% of an `.m2ts`, and their records 0.08% and 0.10%
+(2026-12-28); the times on a real disc are less even, so there it will be more. That
+part is saved whatever the video is, so also for H.265 and VC-1. A chunk of the
+record has 4096 packets, some 770 kB, and says where its bytes of the video begin. So
+a read makes the chunks that it touches, and the video's behind them. Bytes that are
+no packets cost only their place, and a file is taken if it begins with packets.
 
 **Raw photos** are stored as the samples of the camera's sensor, under a model that
 is made for each photo, and the rest of the file, packed as other files are. The
@@ -1403,6 +1419,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    outside of a picture, is tested with numbers that no stream should have, which
    also ran under the address and undefined behaviour sanitizers. That they are
    the standard's is tested against x264 and FFmpeg.
+   The headers of a transport stream (`transport_pack.cc`) have no proof either:
+   they are coded as the slices are, by one class that writes and reads. Its tests
+   have packets of random bytes and those at every limit of their fields.
 4. **Every long loop of the pure core**, by induction as above. The tool
    checks the start, the step and the end. That these add up to the whole
    file, and that layer upon layer adds up to the whole chain, is for

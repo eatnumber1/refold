@@ -26,6 +26,7 @@
 #include "refold/rar3_pack.h"
 #include "refold/sensor_pack.h"
 #include "refold/store.h"
+#include "refold/transport_pack.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
@@ -60,7 +61,7 @@ Functions AllFunctions(const std::string &scratch) {
        Rar4PackFunction(), SubchannelFunction(), GameCubeDiscFunction(),
        GczFunction(), CdImageFunction(), H264PackFunction(),
        H264DeepPackFunction(), SensorPictureFunction(), LosslessTilesFunction(),
-       LensPictureFunction()},
+       LensPictureFunction(), TransportStreamFunction()},
       kMostWaiting);
   for (const auto &function : {JoinFunction(), SliceFunction(),
                                GatherFunction(), ShortGatherFunction()}) {

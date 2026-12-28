@@ -58,6 +58,25 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
 
   Mode mode() const { return mode_; }
 
+  // While one of these is there, all that is planned is packed again for each
+  // read of what is above it, whatever planner is between.
+  class PackedAbove {
+   public:
+    explicit PackedAbove(Scratch &scratch) : scratch_(scratch) {
+      ++scratch_.packers_above_;
+    }
+    PackedAbove(const PackedAbove &) = delete;
+    PackedAbove &operator=(const PackedAbove &) = delete;
+    ~PackedAbove() { --scratch_.packers_above_; }
+
+   private:
+    Scratch &scratch_;
+  };
+  bool is_packed_above() const { return packers_above_ != 0; }
+
+  // What TakeUnpacked would still allow.
+  uint64_t unpacked_left() const { return unpacked_left_; }
+
   // What was packed before, or nullptr.
   PackedObjects *packed() const { return packed_; }
 
@@ -78,6 +97,7 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   std::shared_ptr<const Function> general_ = GeneralDeepPackFunction();
   bedrock::FileDescriptor file_;
   uint64_t size_ = 0;
+  int packers_above_ = 0;
 };
 
 }  // namespace refold

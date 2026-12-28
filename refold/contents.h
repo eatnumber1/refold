@@ -41,6 +41,10 @@ struct Content {
   // Whether parts of it are elsewhere, so that places in it are not those that
   // it speaks of.
   bool has_gaps = false;
+  // Whether it is what an archive or a stream unpacks to, and is packed again
+  // for each read of that. What is inside it is then too
+  // (Scratch::PackedAbove).
+  bool is_packed_above = false;
 };
 
 // Of things that are to be packed together, given in the order in which they

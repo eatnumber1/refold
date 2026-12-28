@@ -154,6 +154,7 @@ OTHERS = {
     ],
     # A CD image without a sheet.
     "track": ["//refold/testonly:track.bin"],
+    "picture": ["//refold/testonly:png"],
     "zip_inside": [
         "text.txt",
         "//refold/testonly:disc.zip",

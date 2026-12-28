@@ -27,7 +27,10 @@
 #include "refold/core/note.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
+#include "refold/deflate_pack.h"
+#include "refold/gcz.h"
 #include "refold/object_plan.h"
+#include "refold/rar3_pack.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -45,6 +48,8 @@ struct Form {
   bool is_there = false;
   // Whether a function of the deep archive makes it.
   bool is_made_deep = false;
+  // Whether a function packs it from its inputs.
+  bool is_packed = false;
   // Whether its bytes are counted beside a recipe, by a plan. They stay with
   // that one alone.
   bool has_kept_bytes = false;
@@ -126,6 +131,24 @@ class Usage {
     }
     absl::c_reverse(order);
     return order;
+  }
+
+  // Those from which a function packs what is above them.
+  absl::flat_hash_set<ObjectId> BelowPackers() const {
+    std::vector<ObjectId> next;
+    for (const auto &[id, form] : forms_) {
+      if (form.is_packed) absl::c_copy(form.inputs, std::back_inserter(next));
+    }
+    absl::flat_hash_set<ObjectId> below;
+    while (!next.empty()) {
+      ObjectId id = next.back();
+      next.pop_back();
+      if (!below.insert(id).second) continue;
+      auto form = forms_.find(id);
+      if (form == forms_.end()) continue;
+      absl::c_copy(form->second.inputs, std::back_inserter(next));
+    }
+    return below;
   }
 
   // What Undo needs.
@@ -282,6 +305,9 @@ class Usage {
     if (recipe.has_value()) {
       form.size = recipe->size;
       form.inputs = std::move(recipe->inputs);
+      form.is_packed = recipe->function == DeflatePackFunction()->name() ||
+                       recipe->function == Rar4PackFunction()->name() ||
+                       recipe->function == GczFunction()->name();
       ASSIGN_OR_RETURN(form.is_made_deep, store_->IsMadeDeep(id));
       has_deep_ = has_deep_ || form.is_made_deep;
     }
@@ -354,6 +380,7 @@ class Upgrader {
         candidates_(candidates),
         options_(options),
         usage_(std::move(usage)),
+        below_packers_(usage_.BelowPackers()),
         normal_(std::move(normal)),
         asked_for_normal_(std::move(asked_for_normal)) {}
 
@@ -410,7 +437,7 @@ class Upgrader {
       ASSIGN_OR_RETURN(bool was_tried, WasTried(id, candidate));
       if (was_tried && too_deep.empty()) continue;
       ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
-                       PlanOf(candidate, bytes));
+                       PlanOf(id, candidate, bytes));
       tried.push_back(&candidate);
       if (!plan.has_value()) continue;
       if (!plan->Has(id)) {
@@ -619,10 +646,13 @@ class Upgrader {
     return number != tried->second.end() && number->second >= candidate.number;
   }
   absl::StatusOr<std::optional<ObjectPlan>> PlanOf(
-      const Candidate &candidate, const std::shared_ptr<const Bytes> &bytes) {
+      const ObjectId &id, const Candidate &candidate,
+      const std::shared_ptr<const Bytes> &bytes) {
     ASSIGN_OR_RETURN(
         std::shared_ptr<Scratch> scratch,
         Scratch::Make(options_.scratch, MostUnpacked(bytes->size())));
+    std::optional<Scratch::PackedAbove> above;
+    if (below_packers_.contains(id)) above.emplace(*scratch);
     return candidate.plan(bytes, scratch);
   }
 
@@ -630,6 +660,8 @@ class Upgrader {
   const std::vector<Candidate> &candidates_;
   const UpgradeOptions &options_;
   Usage usage_;
+  // As the store had them at first: each is looked at before what is below it.
+  absl::flat_hash_set<ObjectId> below_packers_;
   // The same as `usage_`, of what normal roots need alone.
   Usage normal_;
   // The normal roots, and the files of their manifests.
@@ -689,7 +721,7 @@ absl::StatusOr<Needs> NeedsOf(const Store &store,
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 18, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 20, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
@@ -10,6 +11,13 @@ package(
     default_visibility = ["//:__subpackages__"],
     features = ["layering_check"],
 )
+
+# A package that MODULE.bazel installs, by the name of its own repository: the
+# names in @dos_packages are only aliases, and none is of a file.
+_BASH = "@@rules_distroless++apt+trixie_bash-amd64_5.2.37-2-b10//"
+
+# Another genrule of another module, that Bazel always has.
+_GENRULE = "@@bazel_tools//tools/osx:xcode-locator-genrule"
 
 # What run_in_directory.bzl runs.
 cc_binary(
@@ -219,9 +227,27 @@ writes_script(
 )
 
 filegroup(
-    name = "a_kernel_of_bedrock",
-    # A file, not the step that makes it.
-    srcs = ["@bedrock//third_party/linux:qemu_6_18.bzImage"],
+    name = "a_package_of_debian",
+    # A file, not the step that makes it. rules_distroless repacks each package
+    # in a genrule. Nothing here runs it: debian_files of bedrock's reads the
+    # genrule's inputs.
+    srcs = [_BASH + ":content.tar.gz"],
+    tags = ["manual"],
+)
+
+# The package's genrule never runs for this, and the other one does.
+filegroup(
+    name = "a_package_and_a_genrule",
+    srcs = [
+        ":a_package_of_debian",
+        _GENRULE,
+    ],
+    tags = ["manual"],
+)
+
+debian_files(
+    name = "files_of_debian",
+    packages = ":a_package_and_a_genrule",
     tags = ["manual"],
 )
 
@@ -237,12 +263,11 @@ filegroup(
         "a_guests_script_elsewhere": ["workspace_status.sh is a script"],
         "a_guests_tool": ["workspace_status.sh is a script"],
         "a_genrule": ["a genrule runs its command in the host's shell"],
-        # What this does not find any more, take out of `_KNOWN` in
-        # host_programs.bzl.
-        "a_kernel_of_bedrock": [
-            "@@bedrock+//third_party/linux:qemu_6_18_%s: " % step +
-            "a genrule runs its command in the host's shell"
-            for step in ("provides", "fragment", "config", "build")
+        "a_package_of_debian": [
+            _BASH + ":data: a genrule runs its command in the host's shell",
+        ],
+        "files_of_debian": [
+            _GENRULE + ": a genrule runs its command in the host's shell",
         ],
         "a_script": ["a_script.sh is a script for /bin/sh"],
         "a_name": ["Action runs python3 of the host"],

@@ -5,8 +5,9 @@
 
 refold follows the rules of [dcfs](https://github.com/eatnumber1/dircachefs)
 (russ, 2026-12-26: "I want us using the same agent rules as dcfs"). The rules
-linked below are in [groundrules](https://github.com/eatnumber1/groundrules),
-which the projects share. A rule has one home, its file there, which also has
+linked below are in
+[bedrock](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md),
+and the projects share them. A rule has one home, its file there, which also has
 the reasons and russ's words. In them, read "dcfs" as refold.
 [docs/rules](/docs/rules/README.md) says where they are on disk.
 
@@ -26,10 +27,10 @@ it has, these stand in place of the dcfs rules that need them:
 
 - Landing: A thread pushes only branches of its own whose names begin with
   `claude/`, and never by force over another's work. A change is one commit,
-  and a pull request may have several. After the one review of a code change, below, an agent puts the
-  label `submit` on it, and Mergify's merge queue submits it
-  ([README.md](/README.md#submitting-a-change)). Only russ may approve a merge
-  that passes the queue by. When a pull request changes what the
+  and a pull request may have several. After the one review of a code change,
+  below, an agent puts the label `submit` on it, and Mergify's merge queue
+  submits it ([README.md](/README.md#submitting-a-change)). Only russ may
+  approve a merge that passes the queue by. When a pull request changes what the
   check runs (`.github`, `.mergify.yml`, `.bazelrc`, `tools/bazel`,
   `weakens.conf` or a `manual` tag), its review looks for what the check would
   now let through.

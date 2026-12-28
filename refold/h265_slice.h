@@ -61,7 +61,94 @@ struct H265Part {
   std::array<std::array<int32_t, 2>, 2> motion = {};
 };
 
-// A side has the methods of H265Syntax.
+// Makes a side out of one that has the coefficients of a block all at once, row
+// by row, in Block(place, block, values): one that gives them, with 0 in all
+// before, or one that takes them.
+template <class Side>
+class H265BlockGiver {
+ public:
+  H265BlockGiver(Side &side, std::span<int32_t, 1024> values)
+      : side_(side), values_(values) {}
+
+  void BeginBlock(const H265Place &place, H265Block &block) {
+    auto values = values_.first(size_t{1} << (2 * block.size));
+    std::ranges::fill(values, 0);
+    side_.Block(place, block, values);
+  }
+  // If there is none, the first, of which Coefficients() then says that it is
+  // too large.
+  H265Spot Last(const H265Block &block, H265Spot) {
+    return LastOfH265Block(block, values_);
+  }
+  bool HasSquare(const H265Block &block, const H265SquarePlace &at, bool) {
+    H265Square square;
+    Coefficients(block, at, square);
+    return square.count > 0;
+  }
+  void Coefficients(const H265Block &block, const H265SquarePlace &at,
+                    H265Square &square) {
+    const H265Scan &spots = kH265Scans[block.scan][2];
+    for (uint32_t spot = at.first + 1; spot-- > 0;) {
+      int32_t value = values_[((at.row * 4 + spots.rows[spot]) << block.size) +
+                              at.column * 4 + spots.columns[spot]];
+      bool must = at.has_first && spot == at.first;
+      if (value == 0 && !must) continue;
+      if (value < 0) square.signs |= 1U << (15 - square.count);
+      uint32_t size = value < 0 ? 0U - static_cast<uint32_t>(value)
+                                : static_cast<uint32_t>(value);
+      square.Add(
+          spot, value == 0 ? UINT16_MAX : std::min(size, uint32_t{UINT16_MAX}));
+    }
+  }
+  void EndBlock(const H265Block &) {}
+
+ private:
+  Side &side_;
+  std::span<int32_t, 1024> values_;
+};
+
+template <class Side>
+class H265BlockTaker {
+ public:
+  H265BlockTaker(Side &side, const H265Place &place,
+                 std::span<int32_t, 1024> values)
+      : side_(side), place_(place), values_(values) {}
+
+  void BeginBlock(const H265Place &, H265Block &block) {
+    std::ranges::fill(values_.first(size_t{1} << (2 * block.size)), 0);
+  }
+  H265Spot Last(const H265Block &, H265Spot value) { return value; }
+  bool HasSquare(const H265Block &, const H265SquarePlace &, bool value) {
+    return value;
+  }
+  void Coefficients(const H265Block &block, const H265SquarePlace &at,
+                    H265Square &square) {
+    const H265Scan &spots = kH265Scans[block.scan][2];
+    for (uint32_t i = 0; i < square.count; ++i) {
+      uint32_t spot = square.spots[i];
+      int32_t size = square.sizes[i];
+      values_[((at.row * 4 + spots.rows[spot]) << block.size) + at.column * 4 +
+              spots.columns[spot]] = square.IsNegative(i) ? -size : size;
+    }
+  }
+  void EndBlock(H265Block &block) {
+    side_.Block(place_, block, values_.first(size_t{1} << (2 * block.size)));
+  }
+
+ private:
+  Side &side_;
+  const H265Place &place_;
+  std::span<int32_t, 1024> values_;
+};
+
+// Whether a side has the coefficients of a block all at once.
+template <class Side>
+concept HasH265Blocks =
+    requires(Side &side, const H265Place &place, H265Block &block,
+             std::span<int32_t> values) { side.Block(place, block, values); };
+
+// A side has the methods of H265Syntax. Those for coefficients are BeginBlock()
+// to EndBlock(); instead of them it may have Block().
 template <class In, class Out>
 class H265Walk {
  public:
@@ -171,6 +258,13 @@ class H265Walk {
   void Residuals(const H265Transform &transform, const H265Transform &first,
                  uint32_t number, bool has_luma, Halves chroma);
   void Residual(H265Block block);
+  // Passes the coefficients of `block` on, square by square, and gives how many
+  // are not 0.
+  template <class Giver, class Taker>
+  uint32_t Squares(Giver &giver, Taker &taker, H265Block &block);
+  // That to `out`.
+  template <class Giver>
+  uint32_t SquaresTo(Giver &giver, H265Block &block);
 
   const H265ParameterSets::Slice &slice_;
   const H265Sequence &sequence_;
@@ -190,7 +284,9 @@ class H265Walk {
   // Whether no group has begun since the contexts did.
   bool begins_quantizers_ = false;
   bool is_valid_ = true;
-  std::array<int32_t, 1024> values_ = {};
+  // Of sides that have a block's coefficients all at once.
+  std::array<int32_t, 1024> given_ = {};
+  std::array<int32_t, 1024> taken_ = {};
 };
 
 template <class In, class Out>
@@ -832,6 +928,69 @@ void H265Walk<In, Out>::Residuals(const H265Transform &transform,
 }
 
 template <class In, class Out>
+template <class Giver>
+uint32_t H265Walk<In, Out>::SquaresTo(Giver &giver, H265Block &block) {
+  if constexpr (HasH265Blocks<Out>) {
+    H265BlockTaker<Out> taker(out_, place_, std::span(taken_));
+    return Squares(giver, taker, block);
+  } else {
+    return Squares(giver, out_, block);
+  }
+}
+
+template <class In, class Out>
+template <class Giver, class Taker>
+uint32_t H265Walk<In, Out>::Squares(Giver &giver, Taker &taker,
+                                    H265Block &block) {
+  giver.BeginBlock(place_, block);
+  if (block.skips_transform && !block.may_skip_transform) {
+    is_valid_ = false;
+    return 0;
+  }
+  taker.BeginBlock(place_, block);
+  H265Spot last = giver.Last(block, {});
+  taker.Last(block, last);
+  const H265Scan &squares = kH265Scans[block.scan][block.size - 2];
+  // By row a bit for each square that has any, with one more row below.
+  std::array<uint32_t, 9> has = {};
+  uint32_t top = last.number / 16;
+  uint32_t total = 0;
+  for (uint32_t i = top + 1; i-- > 0;) {
+    uint32_t column = squares.columns[i];
+    uint32_t row = squares.rows[i];
+    H265SquarePlace at = {.number = i,
+                          .column = column,
+                          .row = row,
+                          .near = (has[row] >> (column + 1) & 1) |
+                                  (has[row + 1] >> column & 1) << 1,
+                          .first = i == top ? last.number % 16 : 15,
+                          .has_first = i == top,
+                          .has_any = i < top && i > 0};
+    if (at.has_any) {
+      bool is_coded = giver.HasSquare(block, at, false);
+      taker.HasSquare(block, at, is_coded);
+      if (!is_coded) continue;
+    }
+    has[row] |= 1U << column;
+    H265Square square;
+    giver.Coefficients(block, at, square);
+    for (uint32_t j = 0; j < square.count; ++j) {
+      // Of the largest only the negative one is a coefficient.
+      if (square.sizes[j] >
+          kH265MostCoefficient + (square.IsNegative(j) ? 1 : 0)) {
+        is_valid_ = false;
+        return 0;
+      }
+    }
+    total += square.count;
+    taker.Coefficients(block, at, square);
+  }
+  giver.EndBlock(block);
+  taker.EndBlock(block);
+  return total;
+}
+
+template <class In, class Out>
 void H265Walk<In, Out>::Residual(H265Block block) {
   if (!is_valid_ || !in_.ok()) return;
   block.is_intra = place_.is_intra;
@@ -847,25 +1006,14 @@ void H265Walk<In, Out>::Residual(H265Block block) {
   block.may_skip_transform =
       parameters_.may_skip_transform && !is_lossless_ &&
       block.size <= parameters_.largest_skipped_transform;
-  std::span<int32_t> values =
-      std::span(values_).first(size_t{1} << (2 * block.size));
-  std::ranges::fill(values, 0);
-  in_.Coefficients(place_, block, values);
-  if (block.skips_transform && !block.may_skip_transform) is_valid_ = false;
   uint32_t count = 0;
-  for (int32_t &value : values) {
-    if (value < INT16_MIN || value > kH265MostCoefficient) {
-      is_valid_ = false;
-      value = 1;
-    }
-    count += value != 0 ? 1 : 0;
+  if constexpr (HasH265Blocks<In>) {
+    H265BlockGiver<In> giver(in_, std::span(given_));
+    count = SquaresTo(giver, block);
+  } else {
+    count = SquaresTo(in_, block);
   }
-  // Such a block has no way to say that it has none.
-  if (count == 0) {
-    is_valid_ = false;
-    return;
-  }
-  out_.Coefficients(place_, block, values);
+  if (!is_valid_) return;
   // In samples of luma.
   bool is_narrow = block.plane != 0 && chroma_ != 3;
   bool is_low = block.plane != 0 && chroma_ == 1;

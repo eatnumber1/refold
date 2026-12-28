@@ -96,8 +96,8 @@ class H265Model {
   bool ChangesChromaQuantizer(const H265Place &place, bool value);
   uint32_t ChromaQuantizer(const H265Place &place, uint32_t most,
                            uint32_t value);
-  void Coefficients(const H265Place &place, H265Block &block,
-                    std::span<int32_t> values);
+  void Block(const H265Place &place, H265Block &block,
+             std::span<int32_t> values);
 
  private:
   using Contexts = std::initializer_list<uint32_t>;

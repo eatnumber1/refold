@@ -304,8 +304,9 @@ absl::Status Serve(const Channel &channel, const FunctionList &functions) {
   const Bytes &bytes = **opened;
   bool has_parts = false;
   if (bytes.size() > 0) {
-    ASSIGN_OR_RETURN(std::vector<uint64_t> parts, bytes.PartsFrom(0, 1));
-    has_parts = !parts.empty();
+    absl::StatusOr<std::vector<uint64_t>> parts = bytes.PartsFrom(0, 1);
+    // An error is for whoever reads there. The others may be right.
+    has_parts = !parts.ok() || !parts->empty();
   }
   RETURN_IF_ERROR(channel.Send({.kind = Kind::kOpened,
                                 .number = has_parts ? 1U : 0U,

@@ -37,6 +37,7 @@
 #include "refold/h265_slice.h"
 #include "refold/h265_syntax.h"
 #include "refold/hash.h"
+#include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h265_payloads.h"
 #include "refold/testonly/h265_random_elements.h"
@@ -268,7 +269,7 @@ TEST(H265PackTest, SetsMayBeElsewhere) {
 absl::StatusOr<std::vector<Chunk>> ChunksOf(const Packed &all) {
   ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
                    ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
-  return std::vector<Chunk>(table->chunks().begin(), table->chunks().end());
+  return AllChunks(*table);
 }
 
 TEST(H265PackTest, AChunkIsAsLongAsItShouldBe) {
@@ -473,11 +474,11 @@ absl::StatusOr<std::string> RebuildChanged(
     absl::FunctionRef<void(Chunk &chunk, std::string &sets)> change) {
   ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
                    ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
-  EXPECT_THAT(table->chunks(), SizeIs(1));
-  Chunk chunk = table->chunks()[0];
+  EXPECT_EQ(table->count(), 1);
+  ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(0));
   std::string sets(table->file_record());
+  ASSIGN_OR_RETURN(std::string record, table->RecordOf(chunk));
   change(chunk, sets);
-  ASSIGN_OR_RETURN(std::string record, table->RecordOf(0));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out,
                    OpenBytes("", testing::TempDir()));
   ChunkTableWriter writer(out);
@@ -785,7 +786,7 @@ TEST(H265PackTest, TheRecordNeverChanges) {
   hash.Update(bedrock::BlobOf(all.record));
   EXPECT_THAT(
       hash.Hex(),
-      Eq("6bd6251307e142a24549b125c04bb54eba15bf8c8c6afd6084a2c2264b80ce22"));
+      Eq("0697e5614c9a5f055b89a214e7c978ac4b14270cdb3aa9abdb2b6d79bf308e23"));
 }
 
 TEST(H265PackTest, NothingComesFromNothing) {

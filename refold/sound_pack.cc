@@ -40,9 +40,10 @@ class SoundRebuilder : public ChunkRebuilder {
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     uint64_t frame_bytes = channels_ * kSoundSampleBytes;
-    uint64_t size = table_->chunks()[index].packed_size;
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    uint64_t size = chunk.packed_size;
     if (size % frame_bytes != 0) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     ASSIGN_OR_RETURN(
         std::vector<int16_t> samples,
         (is_deep_ ? ReadDeepSoundChunk : ReadSoundChunk)(
@@ -73,7 +74,7 @@ class SoundMaker : public Function {
     return is_deep_ ? "sound-deep" : "sound";
   }
   bool is_deep() const override { return is_deep_; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

@@ -88,8 +88,9 @@ class DeflateRebuilder : public ChunkRebuilder {
       : table_(std::move(table)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
-    return RebuildChunk(table_->contents(), table_->chunks()[index], record);
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    return RebuildChunk(table_->contents(), chunk, record);
   }
 
  private:
@@ -99,7 +100,7 @@ class DeflateRebuilder : public ChunkRebuilder {
 class DeflatePacker : public Function {
  public:
   std::string_view name() const override { return "deflate-pack"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

@@ -134,8 +134,13 @@ class TilesRebuilder : public ChunkRebuilder {
       : table_(std::move(table)), picture_(picture) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    const Chunk &chunk = table_->chunks()[index];
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    BandPlace place = PlaceOfBand(picture_, index);
+    if (chunk.contents_offset != place.offset ||
+        chunk.contents_size != place.size) {
+      return Damaged();
+    }
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     std::vector<uint8_t> samples(chunk.contents_size);
     RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, samples));
     Band band(picture_, samples);
@@ -177,7 +182,7 @@ class TilesRebuilder : public ChunkRebuilder {
 class TilesMaker : public Function {
  public:
   std::string_view name() const override { return "lossless-tiles"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -195,16 +200,8 @@ class TilesMaker : public Function {
       *number = decoder.ShortNumber();
     }
     if (!decoder.ok || !decoder.left.empty() || !picture.IsSound() ||
-        table->chunks().size() != picture.tiles_down()) {
+        table->count() != picture.tiles_down()) {
       return Damaged();
-    }
-    for (uint64_t row = 0; row < picture.tiles_down(); ++row) {
-      const Chunk &chunk = table->chunks()[row];
-      BandPlace place = PlaceOfBand(picture, row);
-      if (chunk.contents_offset != place.offset ||
-          chunk.contents_size != place.size) {
-        return Damaged();
-      }
     }
     return RebuiltChunks(
         table, std::make_unique<TilesRebuilder>(table, picture), kept_);

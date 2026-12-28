@@ -447,6 +447,14 @@ The index is made when the object is ingested or converted, in the pass
 that reads it anyway, never on the first read. It is a cache still: if it
 is lost, one pass over the object makes it again.
 
+A reader searches an index where it lies and never loads all of it, as an
+index grows with its object. The formats that make a file again in chunks
+share one form (`refold/chunk_table.h`): the table is in groups of 8 chunks,
+each with a CRC-32, and a list says where each group begins. To open it, a
+reader reads what is about all chunks. To find a chunk, it looks at some
+places of the list and reads one group. That takes about 4 bytes a chunk
+more than a table that is read whole, and 11 a file.
+
 "Baseline" in the tables below, decoding a whole unit, is where the
 implementation of a format begins, and is constant only for units of
 limited size. A format whose units can be long is finished when it has
@@ -457,9 +465,10 @@ the code, the bytes it copies and reads, and the memory. It compares an
 object with one of eight times its size, and fails for a function that
 it does not know. Its table says what still grows: the versions of
 `unpack`, `unrar` and `unrar4` without checkpoints, which are for what is
-short, decode all that is before a place, and most of the others read their
-whole index when they are opened. It tries some places of made-up objects,
-so it finds mistakes and proves nothing.
+short, decode all that is before a place, and `rar4-pack`, `unrar`, `unrar4`,
+`unxz`, `join`, `gather` and the functions of discs read their whole
+index when they are opened. It tries some places of made-up objects, so
+it finds mistakes and proves nothing.
 
 **The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
 constant big-oh isn't reasonable. I want to be able to use this as a
@@ -1757,7 +1766,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    `any_bytes_proof.cc`).
    So are the map of a GameCube disc and the table of blocks in a GCZ
    (`gamecube_map_proof.cc`, `gap_run_proof.cc`, `gcz_table_proof.cc`),
-   and the runs of sectors of a CD image (`cd_runs_proof.cc`).
+   the runs of sectors of a CD image (`cd_runs_proof.cc`) and the numbers in
+   the table of chunks (`chunk_places_proof.cc`), of which none that is
+   accepted leads outside of the files.
    Of the record that makes a rar again, the arithmetic coder's step
    (`coder_range_proof.cc`), its numbers (`choice_number_proof.cc`) and
    the steps of RAR's filters (`rar3_filter_proof.cc` and

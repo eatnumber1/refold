@@ -96,8 +96,7 @@ std::shared_ptr<const Function> Rar4PackFunction();
 // Makes each chunk whose packer went on with a model of PPMd without any chunk
 // before it, as a read of its middle does, and compares it with `packed`.
 // Reading all in order does so for the others. kDataLoss for one that differs.
-absl::Status CheckRar3Pack(std::shared_ptr<const Bytes> contents,
-                           std::shared_ptr<const Bytes> record,
+absl::Status CheckRar3Pack(const Bytes &contents, const Bytes &record,
                            const Bytes &packed);
 
 }  // namespace refold

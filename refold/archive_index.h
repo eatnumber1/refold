@@ -104,8 +104,7 @@ class ArchiveIndex {
   struct Checkpointer {
     std::shared_ptr<const Function> function;
     absl::StatusOr<std::vector<uint64_t>> (*absl_nonnull write)(
-        std::string_view parameters,
-        const std::vector<std::shared_ptr<const Bytes>> &inputs,
+        std::string_view parameters, Inputs inputs,
         const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
   };
   // How an object is made from others.

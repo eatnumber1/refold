@@ -63,11 +63,11 @@ TEST(SliceChunksTest, AChunkWithALongRecordIsRest) {
   EXPECT_THAT(written.slices, Eq(2U));
   EXPECT_THAT(written.slice_bytes, Eq(10U));
 
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> contents, BorrowFile(rest));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> table_bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> contents, BorrowFile(rest));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> table_bytes,
                        BorrowFile(record));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const ChunkTable> table,
-                       ChunkTable::Open(contents, table_bytes));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents.get(), *table_bytes));
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> stored, AllChunks(*table));
   ASSERT_THAT(stored, SizeIs(3));
   constexpr std::array<size_t, 3> kRecords = {100, 0, 100};

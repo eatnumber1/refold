@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/no_destructor.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -54,22 +55,22 @@ constexpr uint64_t kKeptBytes = 9;
 // Packs a chunk as its record and then its contents.
 class Rebuilder : public ChunkRebuilder {
  public:
-  Rebuilder(std::shared_ptr<const ChunkTable> table, std::vector<size_t> &made)
-      : table_(std::move(table)), made_(made) {}
+  Rebuilder(const ChunkTable &table, std::vector<size_t> &made)
+      : table_(table), made_(made) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     made_.push_back(index);
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
-    ASSIGN_OR_RETURN(std::string packed, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string packed, table_.RecordOf(chunk));
     ASSIGN_OR_RETURN(std::string contents,
-                     ReadText(table_->contents(), chunk.contents_offset,
+                     ReadText(table_.contents(), chunk.contents_offset,
                               chunk.contents_size));
     packed += contents;
     return std::vector<uint8_t>(packed.begin(), packed.end());
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   std::vector<size_t> &made_;
 };
 
@@ -95,13 +96,16 @@ constexpr std::string_view kPacked = "0a1bc2a3j45defghi";
 
 TEST(ChunkTableTest, AnyByteComesBackAndTheLastChunksAreKept) {
   ASSERT_OK_AND_ASSIGN(std::string record, WriteRecord());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const ChunkTable> table,
-                       ChunkTable::Open(InMemory(kContents), InMemory(record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(kContents);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(record);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const ChunkTable> table,
+                       ChunkTable::Open(contents_bytes.get(), *record_bytes));
   EXPECT_EQ(table->file_record(), "of the file");
   std::vector<size_t> made;
-  std::shared_ptr<const Bytes> packed =
-      RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
-                    std::make_shared<SharedBlocks>(kKeptBytes));
+  SharedBlocks kept(kKeptBytes);
+  auto rebuilder = std::make_unique<Rebuilder>(*table, made);
+  std::unique_ptr<const Bytes> packed =
+      RebuiltChunks(std::move(table), std::move(rebuilder), kept);
   EXPECT_EQ(packed->size(), kPacked.size());
   for (size_t i = kPacked.size(); i > 0; --i) {
     EXPECT_THAT(ReadText(*packed, i - 1, 1),
@@ -116,19 +120,26 @@ TEST(ChunkTableTest, AnyByteComesBackAndTheLastChunksAreKept) {
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
+absl::StatusOr<std::shared_ptr<const Bytes>> OpenPacked(
+    std::string_view contents, std::string_view record,
+    std::vector<size_t> &made) {
+  std::shared_ptr<const Bytes> contents_bytes = InMemory(contents);
+  std::shared_ptr<const Bytes> record_bytes = InMemory(record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents_bytes.get(), *record_bytes));
+  static absl::NoDestructor<SharedBlocks> kept(0);
+  auto rebuilder = std::make_unique<Rebuilder>(*table, made);
+  return Keeping(RebuiltChunks(std::move(table), std::move(rebuilder), *kept),
+                 {std::move(contents_bytes), std::move(record_bytes)});
+}
+
 TEST(ChunkTableTest, EachChunkIsAPart) {
   ASSERT_OK_AND_ASSIGN(std::string record, WriteRecord());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const ChunkTable> table,
-                       ChunkTable::Open(InMemory(kContents), InMemory(record)));
   std::vector<size_t> made;
-  std::shared_ptr<const Bytes> packed =
-      RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
-                    std::make_shared<SharedBlocks>(kKeptBytes));
-  std::vector<uint64_t> ends = {0};
-  for (uint64_t i = 0; i < table->count(); ++i) {
-    ASSERT_OK_AND_ASSIGN(Chunk chunk, table->ChunkAt(i));
-    ends.push_back(ends.back() + chunk.packed_size);
-  }
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                       OpenPacked(kContents, record, made));
+  // Of kPacked.
+  const std::vector<uint64_t> ends = {0, 2, 5, 7, 9, 10, 17};
   EXPECT_THAT(packed->PartsFrom(0, 100), IsOkAndHolds(ends));
   // The last byte of the third.
   EXPECT_THAT(packed->PartsFrom(ends[3] - 1, 2),
@@ -155,15 +166,6 @@ absl::StatusOr<std::string> WriteMany(size_t count, std::string &packed) {
   RETURN_IF_ERROR(writer.Finish("of the file").status());
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
   return ReadAll(*bytes);
-}
-
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenPacked(
-    std::string_view contents, std::string_view record,
-    std::vector<size_t> &made) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                   ChunkTable::Open(InMemory(contents), InMemory(record)));
-  return RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
-                       std::make_shared<SharedBlocks>(0));
 }
 
 // The table is in groups, of which the last may be full or not.

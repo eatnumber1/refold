@@ -52,8 +52,8 @@ absl::StatusOr<std::string> RecordOf(std::string_view sound, size_t channels,
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record,
                                                   bool is_deep = false) {
-  return (is_deep ? DeepSoundFunction() : SoundFunction())
-      ->Open("", {InMemory(record)});
+  return OpenKeeping(is_deep ? DeepSoundFunction() : SoundFunction(), "",
+                     {InMemory(record)});
 }
 
 absl::StatusOr<std::string> Rebuild(std::string_view record,
@@ -150,9 +150,9 @@ TEST(SoundPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Sound(4), 2, 8));
   std::shared_ptr<const Function> function = SoundFunction();
   auto refuses = StatusIs(absl::StatusCode::kDataLoss);
-  EXPECT_THAT(function->Open("x", {InMemory(record)}), refuses);
-  EXPECT_THAT(function->Open("", {}), refuses);
-  EXPECT_THAT(function->Open("", {InMemory(record), InMemory(record)}),
+  EXPECT_THAT(OpenKeeping(function, "x", {InMemory(record)}), refuses);
+  EXPECT_THAT(OpenKeeping(function, "", {}), refuses);
+  EXPECT_THAT(OpenKeeping(function, "", {InMemory(record), InMemory(record)}),
               refuses);
 }
 

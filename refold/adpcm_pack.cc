@@ -42,23 +42,23 @@ using ReadChunk = std::function<absl::StatusOr<std::vector<uint8_t>>(
 class FrameRebuilder : public ChunkRebuilder {
  public:
   // Frames come in groups of `together`, one of each channel.
-  FrameRebuilder(std::shared_ptr<const ChunkTable> table, size_t frame_bytes,
-                 size_t together, ReadChunk read)
-      : table_(std::move(table)),
+  FrameRebuilder(const ChunkTable &table, size_t frame_bytes, size_t together,
+                 ReadChunk read)
+      : table_(table),
         frame_bytes_(frame_bytes),
         together_(together),
         read_(std::move(read)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     uint64_t size = chunk.packed_size;
     if (size % (frame_bytes_ * together_) != 0) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     return read_(record, size / frame_bytes_);
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   const size_t frame_bytes_;
   const size_t together_;
   const ReadChunk read_;
@@ -72,31 +72,29 @@ class FrameMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) return Damaged();
     // A record has all that the sound is made from, so there are no contents.
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> nothing, Join({}));
-    ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                     ChunkTable::Open(nothing, std::move(inputs[0])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(/*contents=*/nullptr, *inputs[0]));
     std::unique_ptr<FrameRebuilder> rebuilder;
     if (is_adx_) {
       ASSIGN_OR_RETURN(AdxFormat format, FormatOf(table->file_record()));
       rebuilder = std::make_unique<FrameRebuilder>(
-          table, kAdxFrameBytes, format.channels,
+          *table, kAdxFrameBytes, format.channels,
           [format](std::string_view record, size_t count) {
             return ReadAdxChunk(format, record, count);
           });
     } else {
       if (!table->file_record().empty()) return Damaged();
       rebuilder = std::make_unique<FrameRebuilder>(
-          table, kAdpcmFrameBytes, /*together=*/1,
+          *table, kAdpcmFrameBytes, /*together=*/1,
           [](std::string_view record, size_t count) {
             return ReadAdpcmChunk(record, count);
           });
     }
-    return RebuiltChunks(table, std::move(rebuilder), kept_);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
@@ -117,8 +115,7 @@ class FrameMaker : public Function {
 
   const bool is_adx_;
   // The sounds of a few files.
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(uint64_t{16} << 20);
+  mutable SharedBlocks kept_{uint64_t{16} << 20};
 };
 
 struct Part {

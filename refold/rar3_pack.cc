@@ -561,13 +561,12 @@ absl::StatusOr<ReadChunk> ChunkOf(const ChunkTable &table, uint64_t index) {
 
 class Rar3Rebuilder : public ChunkRebuilder {
  public:
-  explicit Rar3Rebuilder(std::shared_ptr<const ChunkTable> table)
-      : table_(std::move(table)) {}
+  explicit Rar3Rebuilder(const ChunkTable &table) : table_(table) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     // After an error, nobody knows where it is.
     std::unique_ptr<Rar3Writer> writer = std::move(writer_);
-    ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(*table_, index));
+    ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(table_, index));
     ASSIGN_OR_RETURN(Rar3Chunk chunk,
                      DecodeRar3Chunk(bedrock::BlobOf(read.coded), read.raw));
     // The next chunk may go on with the model of this one.
@@ -601,7 +600,7 @@ class Rar3Rebuilder : public ChunkRebuilder {
     uint64_t replayed = 0;
     while (count < start.learned && back != 0) {
       index -= back;
-      ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(*table_, index));
+      ASSIGN_OR_RETURN(ReadChunk read, ChunkOf(table_, index));
       back = read.head.back;
       // The first of them may have small files before the model.
       replayed += read.raw.bytes.size() - read.raw.begin;
@@ -624,7 +623,7 @@ class Rar3Rebuilder : public ChunkRebuilder {
     return symbols;
   }
 
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   // Where the last chunk ended, and the one after it.
   std::unique_ptr<Rar3Writer> writer_;
   size_t next_ = 0;
@@ -636,20 +635,18 @@ class Rar4Packer : public Function {
   uint32_t version() const override { return 3; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     if (!table->file_record().empty()) return Damaged();
-    return RebuiltChunks(table, std::make_unique<Rar3Rebuilder>(table), kept_);
+    auto rebuilder = std::make_unique<Rar3Rebuilder>(*table);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(uint64_t{32} << 20);
+  mutable SharedBlocks kept_{uint64_t{32} << 20};
 };
 
 }  // namespace
@@ -658,11 +655,10 @@ std::shared_ptr<const Function> Rar4PackFunction() {
   return std::make_shared<Rar4Packer>();
 }
 
-absl::Status CheckRar3Pack(std::shared_ptr<const Bytes> contents,
-                           std::shared_ptr<const Bytes> record,
+absl::Status CheckRar3Pack(const Bytes &contents, const Bytes &record,
                            const Bytes &packed) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                   ChunkTable::Open(std::move(contents), std::move(record)));
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(&contents, record));
   uint64_t place = 0;
   for (uint64_t i = 0; i < table->count(); ++i) {
     ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(i));
@@ -675,7 +671,7 @@ absl::Status CheckRar3Pack(std::shared_ptr<const Bytes> contents,
     if (outline.start.order == 0) continue;
     RETURN_IF_ERROR(packed.ReadAt(begin, original));
     ASSIGN_OR_RETURN(std::vector<uint8_t> made,
-                     Rar3Rebuilder(table).Rebuild(i));
+                     Rar3Rebuilder(*table).Rebuild(i));
     if (made != original) {
       return absl::DataLossError("A chunk does not come back by itself");
     }

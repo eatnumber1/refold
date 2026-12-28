@@ -43,8 +43,8 @@ absl::StatusOr<uint64_t> MostSteps(
   for (double place : kPlaces) {
     ASSIGN_OR_RETURN(std::vector<std::shared_ptr<const Bytes>> opened,
                      inputs());
-    ASSIGN_OR_RETURN(ReadCost cost,
-                     MeasureRead(function, made.parameters, opened, place));
+    ASSIGN_OR_RETURN(ReadCost cost, MeasureRead(function, made.parameters,
+                                                Borrowed(opened), place));
     steps = std::max(steps, cost.read.steps);
   }
   return steps;
@@ -92,7 +92,7 @@ TEST_P(ReadFormOnFormTest, IsNoMoreThanItWas) {
   ASSERT_NE(function, nullptr);
   ASSERT_OK_AND_ASSIGN(Made made_below, form.make_below());
   auto open_below = [&] {
-    return below->Open(made_below.parameters, InputsOf(made_below));
+    return OpenKeeping(below, made_below.parameters, InputsOf(made_below));
   };
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> contents, open_below());
   ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*contents));

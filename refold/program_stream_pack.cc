@@ -398,29 +398,26 @@ absl::StatusOr<std::optional<uint8_t>> VideoOf(const Bytes &file) {
 
 class ProgramStreamRebuilder : public ChunkRebuilder {
  public:
-  ProgramStreamRebuilder(uint8_t video_id,
-                         std::shared_ptr<const ChunkTable> table,
-                         std::shared_ptr<const Bytes> video)
-      : video_id_(video_id),
-        table_(std::move(table)),
-        video_(std::move(video)) {}
+  ProgramStreamRebuilder(uint8_t video_id, const ChunkTable &table,
+                         const Bytes &video)
+      : video_id_(video_id), table_(table), video_(video) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     Decoder decoder = {.left = record};
     uint64_t video_offset = decoder.ShortNumber();
     uint64_t video_size = decoder.ShortNumber();
     if (!decoder.ok || chunk.packed_size > kMostChunk ||
-        !InRange(video_->size(), video_offset, video_size) ||
+        !InRange(video_.size(), video_offset, video_size) ||
         video_size > chunk.packed_size ||
         chunk.contents_size > chunk.packed_size) {
       return Damaged();
     }
     ASSIGN_OR_RETURN(std::vector<uint8_t> video_bytes,
-                     ReadPart(*video_, video_offset, video_size));
+                     ReadPart(video_, video_offset, video_size));
     ASSIGN_OR_RETURN(std::vector<uint8_t> rest_bytes,
-                     ReadPart(table_->contents(), chunk.contents_offset,
+                     ReadPart(table_.contents(), chunk.contents_offset,
                               chunk.contents_size));
     std::span<const uint8_t> video = video_bytes;
     std::span<const uint8_t> rest = rest_bytes;
@@ -459,8 +456,8 @@ class ProgramStreamRebuilder : public ChunkRebuilder {
 
  private:
   const uint8_t video_id_;
-  std::shared_ptr<const ChunkTable> table_;
-  std::shared_ptr<const Bytes> video_;
+  const ChunkTable &table_;
+  const Bytes &video_;
 };
 
 class ProgramStreamMaker : public Function {
@@ -469,25 +466,21 @@ class ProgramStreamMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty() || inputs.size() != 3) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[1]), std::move(inputs[2])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[1], *inputs[2]));
     if (table->file_record().size() != 1) return Damaged();
     uint8_t video_id = static_cast<uint8_t>(table->file_record()[0]);
     if (!IsVideo(video_id)) return Damaged();
-    return RebuiltChunks(table,
-                         std::make_unique<ProgramStreamRebuilder>(
-                             video_id, table, std::move(inputs[0])),
-                         kept_);
+    auto rebuilder =
+        std::make_unique<ProgramStreamRebuilder>(video_id, *table, *inputs[0]);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 }  // namespace

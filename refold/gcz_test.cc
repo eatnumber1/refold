@@ -71,7 +71,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(
   std::vector<std::shared_ptr<const Bytes>> inputs = {std::move(image),
                                                       InMemory(record)};
   if (rest != nullptr) inputs.push_back(std::move(rest));
-  return GczFunction()->Open("", std::move(inputs));
+  return OpenKeeping(GczFunction(), "", std::move(inputs));
 }
 
 // Fails unless the file comes back from what is made of it.
@@ -332,7 +332,7 @@ TEST(GczDamageTest, RefusesAWrongRecordWithARightHash) {
                 StatusIs(absl::StatusCode::kDataLoss))
         << size;
   }
-  EXPECT_THAT(GczFunction()->Open("x", {image, InMemory(split.record)}),
+  EXPECT_THAT(OpenKeeping(GczFunction(), "x", {image, InMemory(split.record)}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -396,7 +396,7 @@ TEST(GczDamageTest, FindsDamageInTheInputs) {
   }
   EXPECT_THAT(Rebuild(InMemory("short"), split.record, nullptr),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(GczFunction()->Open("", {image}),
+  EXPECT_THAT(OpenKeeping(GczFunction(), "", {image}),
               StatusIs(absl::StatusCode::kDataLoss));
   // Another image: a block that is made of it does not have its checksum.
   std::string other = ReadDisc("moved.iso");

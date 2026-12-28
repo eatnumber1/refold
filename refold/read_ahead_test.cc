@@ -98,11 +98,41 @@ class Source : public Bytes {
   mutable std::vector<uint64_t> made_ ABSL_GUARDED_BY(mutex_);
 };
 
-std::shared_ptr<const Bytes> Ahead(std::shared_ptr<const Bytes> source,
-                                   size_t threads, uint64_t begins_after = 0) {
-  return ReadAhead(std::move(source),
-                   std::make_shared<PartThreads>(threads, begins_after), [] {});
-}
+// `bytes`, which it does not own.
+class Lent : public Bytes {
+ public:
+  explicit Lent(const Bytes &bytes) : bytes_(bytes) {}
+  uint64_t size() const override { return bytes_.size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    return bytes_.ReadAt(offset, out);
+  }
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    return bytes_.PartsFrom(offset, most);
+  }
+
+ private:
+  const Bytes &bytes_;
+};
+
+// `source`, with threads of its own.
+class Ahead : public Bytes {
+ public:
+  Ahead(
+      const Bytes &source, size_t threads, uint64_t begins_after = 0,
+      std::function<void()> stop = [] {})
+      : threads_(threads, begins_after),
+        bytes_(ReadAhead(std::make_unique<Lent>(source), threads_,
+                         std::move(stop))) {}
+  uint64_t size() const override { return bytes_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    return bytes_->ReadAt(offset, out);
+  }
+
+ private:
+  PartThreads threads_;
+  std::unique_ptr<const Bytes> bytes_;
+};
 
 void ExpectReads(const Bytes &bytes, uint64_t offset, size_t count) {
   std::vector<uint8_t> out(count);
@@ -111,83 +141,84 @@ void ExpectReads(const Bytes &bytes, uint64_t offset, size_t count) {
 }
 
 TEST(ReadAheadTest, WithoutThreadsEachPartIsMadeWhenItIsRead) {
-  auto source = std::make_shared<Source>(95);
-  std::shared_ptr<const Bytes> bytes = Ahead(source, 0);
-  EXPECT_EQ(bytes->size(), 95);
-  ExpectReads(*bytes, 15, 20);
-  EXPECT_THAT(source->TakeMade(), ElementsAre(1, 2, 3));
+  const Source source(95);
+  const Ahead bytes(source, 0);
+  EXPECT_EQ(bytes.size(), 95);
+  ExpectReads(bytes, 15, 20);
+  EXPECT_THAT(source.TakeMade(), ElementsAre(1, 2, 3));
   // They are kept.
-  ExpectReads(*bytes, 10, 30);
-  EXPECT_THAT(source->TakeMade(), IsEmpty());
-  ExpectReads(*bytes, 0, 95);
-  EXPECT_THAT(source->TakeMade(), ElementsAre(0, 4, 5, 6, 7, 8, 9));
+  ExpectReads(bytes, 10, 30);
+  EXPECT_THAT(source.TakeMade(), IsEmpty());
+  ExpectReads(bytes, 0, 95);
+  EXPECT_THAT(source.TakeMade(), ElementsAre(0, 4, 5, 6, 7, 8, 9));
   std::vector<uint8_t> out(2);
-  EXPECT_THAT(bytes->ReadAt(94, out), StatusIs(absl::StatusCode::kOutOfRange));
+  EXPECT_THAT(bytes.ReadAt(94, out), StatusIs(absl::StatusCode::kOutOfRange));
 }
 
 TEST(ReadAheadTest, TheOnesOfOneReadAreMadeAtTheSameTime) {
   // None is done before all four have begun.
   absl::Mutex mutex;
   int begun = 0;
-  auto source = std::make_shared<Source>(100, [&](uint64_t) {
+  const Source source(100, [&](uint64_t) {
     absl::MutexLock lock(mutex);
     ++begun;
     auto all = [&] { return begun >= 4; };
     mutex.Await(absl::Condition(&all));
     return absl::OkStatus();
   });
-  std::shared_ptr<const Bytes> bytes = Ahead(source, 3, 1000);
-  ExpectReads(*bytes, 35, 30);
-  EXPECT_THAT(source->TakeMade(), UnorderedElementsAre(3, 4, 5, 6));
+  const Ahead bytes(source, 3, 1000);
+  ExpectReads(bytes, 35, 30);
+  EXPECT_THAT(source.TakeMade(), UnorderedElementsAre(3, 4, 5, 6));
 }
 
 TEST(ReadAheadTest, ReadsAheadOnlyForThoseWhoReadOn) {
-  auto source = std::make_shared<Source>(1000);
-  std::shared_ptr<const Bytes> bytes = Ahead(source, 5);
+  const Source source(1000);
+  const Ahead bytes(source, 5);
   // Here and there.
   for (uint64_t part : std::vector<uint64_t>{0, 50, 20, 70, 10}) {
-    ExpectReads(*bytes, part * kPart + 2, 3);
-    EXPECT_THAT(source->TakeMade(), ElementsAre(part));
+    ExpectReads(bytes, part * kPart + 2, 3);
+    EXPECT_THAT(source.TakeMade(), ElementsAre(part));
   }
   // And on from there, in small steps.
-  ExpectReads(*bytes, 105, 5);
-  EXPECT_THAT(source->TakeMade(), IsEmpty());
-  ExpectReads(*bytes, 110, 5);
-  source->AwaitMade(3);
-  EXPECT_THAT(source->TakeMade(), UnorderedElementsAre(11, 12, 13));
-  ExpectReads(*bytes, 115, 5);
-  EXPECT_THAT(source->TakeMade(), IsEmpty());
-  ExpectReads(*bytes, 120, 10);
-  source->AwaitMade(3);
-  EXPECT_THAT(source->TakeMade(), UnorderedElementsAre(14, 15, 16));
+  ExpectReads(bytes, 105, 5);
+  EXPECT_THAT(source.TakeMade(), IsEmpty());
+  ExpectReads(bytes, 110, 5);
+  source.AwaitMade(3);
+  EXPECT_THAT(source.TakeMade(), UnorderedElementsAre(11, 12, 13));
+  ExpectReads(bytes, 115, 5);
+  EXPECT_THAT(source.TakeMade(), IsEmpty());
+  ExpectReads(bytes, 120, 10);
+  source.AwaitMade(3);
+  EXPECT_THAT(source.TakeMade(), UnorderedElementsAre(14, 15, 16));
   // No more than there are threads.
-  ExpectReads(*bytes, 130, 10);
-  source->AwaitMade(2);
-  EXPECT_THAT(source->TakeMade(), UnorderedElementsAre(17, 18));
+  ExpectReads(bytes, 130, 10);
+  source.AwaitMade(2);
+  EXPECT_THAT(source.TakeMade(), UnorderedElementsAre(17, 18));
 }
 
 TEST(ReadAheadTest, ReadsNotAheadForALookAtTheBeginning) {
-  auto source = std::make_shared<Source>(1000);
-  std::shared_ptr<const Bytes> bytes = Ahead(source, 5, 3 * kPart);
-  ExpectReads(*bytes, 0, 10);
-  ExpectReads(*bytes, 10, 10);
-  EXPECT_THAT(source->TakeMade(), ElementsAre(0, 1));
-  ExpectReads(*bytes, 20, 10);
-  source->AwaitMade(5);
-  EXPECT_THAT(source->TakeMade(), UnorderedElementsAre(2, 3, 4, 5, 6));
+  const Source source(1000);
+  const Ahead bytes(source, 5, 3 * kPart);
+  ExpectReads(bytes, 0, 10);
+  ExpectReads(bytes, 10, 10);
+  EXPECT_THAT(source.TakeMade(), ElementsAre(0, 1));
+  ExpectReads(bytes, 20, 10);
+  source.AwaitMade(5);
+  EXPECT_THAT(source.TakeMade(), UnorderedElementsAre(2, 3, 4, 5, 6));
 }
 
 TEST(ReadAheadTest, ManyMayReadAtOnce) {
   constexpr uint64_t kSize = 50'003;
-  auto threads = std::make_shared<PartThreads>(4, 0);
+  PartThreads threads(4, 0);
   // One is read through another, so that all threads may wait for others.
   std::shared_ptr<const Bytes> inner =
-      ReadAhead(std::make_shared<Source>(kSize), threads, [] {});
-  auto outer = std::make_shared<Source>(kSize, [&](uint64_t part) {
+      ReadAhead(std::make_unique<Source>(kSize), threads, [] {});
+  auto outer = std::make_unique<Source>(kSize, [&](uint64_t part) {
     std::vector<uint8_t> out(35);
     return inner->ReadAt(part * 9, out);
   });
-  std::shared_ptr<const Bytes> bytes = ReadAhead(outer, threads, [] {});
+  std::shared_ptr<const Bytes> bytes =
+      ReadAhead(std::move(outer), threads, [] {});
   std::vector<std::jthread> readers;
   for (uint32_t seed = 0; seed < 6; ++seed) {
     readers.emplace_back([&, seed] {
@@ -205,45 +236,43 @@ TEST(ReadAheadTest, ManyMayReadAtOnce) {
 
 TEST(ReadAheadTest, AnErrorIsOfItsPartAlone) {
   bool is_bad = true;
-  auto source = std::make_shared<Source>(100, [&](uint64_t part) {
+  const Source source(100, [&](uint64_t part) {
     return part == 4 && is_bad ? absl::DataLossError("bad") : absl::OkStatus();
   });
   for (size_t threads : {size_t{0}, size_t{3}}) {
     is_bad = true;
-    std::shared_ptr<const Bytes> bytes = Ahead(source, threads);
-    ExpectReads(*bytes, 0, 40);
+    const Ahead bytes(source, threads);
+    ExpectReads(bytes, 0, 40);
     std::vector<uint8_t> out(20);
-    EXPECT_THAT(bytes->ReadAt(35, out),
+    EXPECT_THAT(bytes.ReadAt(35, out),
                 StatusIs(absl::StatusCode::kDataLoss, "bad"));
-    EXPECT_THAT(bytes->ReadAt(45, std::span(out).first(1)),
+    EXPECT_THAT(bytes.ReadAt(45, std::span(out).first(1)),
                 StatusIs(absl::StatusCode::kDataLoss, "bad"));
-    ExpectReads(*bytes, 50, 50);
+    ExpectReads(bytes, 50, 50);
     // It is made again, and may be right then.
     is_bad = false;
-    ExpectReads(*bytes, 35, 20);
+    ExpectReads(bytes, 35, 20);
   }
 }
 
 TEST(ReadAheadTest, TheEndStopsWhatIsReadAhead) {
   absl::Mutex mutex;
   bool is_stopped = false;
-  auto source = std::make_shared<Source>(1000, [&](uint64_t part) {
+  const Source source(1000, [&](uint64_t part) {
     if (part < 3) return absl::OkStatus();
     absl::MutexLock lock(mutex);
     mutex.Await(absl::Condition(&is_stopped));
     return absl::CancelledError("stopped");
   });
-  std::shared_ptr<const Bytes> bytes =
-      ReadAhead(source, std::make_shared<PartThreads>(2, 0), [&] {
-        absl::MutexLock lock(mutex);
-        is_stopped = true;
-      });
+  auto bytes = std::make_unique<Ahead>(source, 2, 0, [&] {
+    absl::MutexLock lock(mutex);
+    is_stopped = true;
+  });
   ExpectReads(*bytes, 0, 30);
-  source->AwaitMade(5);
+  source.AwaitMade(5);
   bytes = nullptr;
   // Those that had not begun never do.
-  EXPECT_THAT(source->TakeMade(), SizeIs(5));
-  EXPECT_EQ(source.use_count(), 1);
+  EXPECT_THAT(source.TakeMade(), SizeIs(5));
 }
 
 // Says what it likes about its parts, each time another thing, and in the end
@@ -274,33 +303,31 @@ class Liar : public Bytes {
 };
 
 TEST(ReadAheadTest, APartKeepsItsSize) {
-  auto liar = std::make_shared<Liar>(
-      std::vector<std::vector<uint64_t>>{{0, 5}, {0, 90}});
-  std::shared_ptr<const Bytes> bytes = Ahead(liar, 0);
+  const Liar liar(std::vector<std::vector<uint64_t>>{{0, 5}, {0, 90}});
+  const Ahead bytes(liar, 0);
   std::vector<uint8_t> out(80);
-  EXPECT_THAT(bytes->ReadAt(0, std::span(out).first(1)), IsOk());
+  EXPECT_THAT(bytes.ReadAt(0, std::span(out).first(1)), IsOk());
   // It has the first 5 bytes, but now they are to be the first 90.
-  EXPECT_THAT(bytes->ReadAt(0, out), StatusIs(absl::StatusCode::kInternal));
+  EXPECT_THAT(bytes.ReadAt(0, out), StatusIs(absl::StatusCode::kInternal));
 }
 
 // Else a few of them would take the room of all others, again and again.
 TEST(ReadAheadTest, OfALargePartOnlyThatIsReadWhichIsAskedFor) {
   constexpr uint64_t kLarge = uint64_t{40} << 20;
-  auto large = std::make_shared<Liar>(
-      std::vector<std::vector<uint64_t>>{{0, kLarge, 2 * kLarge}}, 2 * kLarge);
-  std::shared_ptr<const Bytes> bytes = Ahead(large, 3);
+  const Liar large(std::vector<std::vector<uint64_t>>{{0, kLarge, 2 * kLarge}},
+                   2 * kLarge);
+  const Ahead bytes(large, 3);
   std::vector<uint8_t> out(10);
-  EXPECT_THAT(bytes->ReadAt(3, out), IsOk());
-  EXPECT_THAT(bytes->ReadAt(kLarge - 4, out), IsOk());
-  EXPECT_THAT(large->sizes(), ElementsAre(10, 4, 6));
+  EXPECT_THAT(bytes.ReadAt(3, out), IsOk());
+  EXPECT_THAT(bytes.ReadAt(kLarge - 4, out), IsOk());
+  EXPECT_THAT(large.sizes(), ElementsAre(10, 4, 6));
 
   // Nor is one begun ahead of time.
-  large = std::make_shared<Liar>(
-      std::vector<std::vector<uint64_t>>{{0, 10, kLarge}}, kLarge);
-  bytes = Ahead(large, 3);
-  EXPECT_THAT(bytes->ReadAt(0, out), IsOk());
-  EXPECT_THAT(bytes->ReadAt(5, out), IsOk());
-  EXPECT_THAT(large->sizes(), ElementsAre(10, 5));
+  const Liar later(std::vector<std::vector<uint64_t>>{{0, 10, kLarge}}, kLarge);
+  const Ahead beginning(later, 3);
+  EXPECT_THAT(beginning.ReadAt(0, out), IsOk());
+  EXPECT_THAT(beginning.ReadAt(5, out), IsOk());
+  EXPECT_THAT(later.sizes(), ElementsAre(10, 5));
 }
 
 TEST(ReadAheadTest, BelievesNoPartsThatMakeNoSense) {
@@ -314,20 +341,16 @@ TEST(ReadAheadTest, BelievesNoPartsThatMakeNoSense) {
                                              {40, 101},
                                              {0, 40, 60},
                                              {0, ~uint64_t{0}}}) {
-    EXPECT_THAT(
-        Ahead(std::make_shared<Liar>(std::vector<std::vector<uint64_t>>{parts}),
-              2)
-            ->ReadAt(50, out),
-        StatusIs(absl::StatusCode::kInternal));
+    EXPECT_THAT(Ahead(Liar(std::vector<std::vector<uint64_t>>{parts}), 2)
+                    .ReadAt(50, out),
+                StatusIs(absl::StatusCode::kInternal));
   }
   // It has none, or few.
   for (const std::vector<uint64_t> &parts :
        {std::vector<uint64_t>{}, {50, 60}, {0, 100}, {40, 60, 61}}) {
-    EXPECT_THAT(
-        Ahead(std::make_shared<Liar>(std::vector<std::vector<uint64_t>>{parts}),
-              2)
-            ->ReadAt(50, out),
-        IsOk());
+    EXPECT_THAT(Ahead(Liar(std::vector<std::vector<uint64_t>>{parts}), 2)
+                    .ReadAt(50, out),
+                IsOk());
     EXPECT_THAT(out, Each('a'));
   }
 }

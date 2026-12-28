@@ -124,21 +124,20 @@ namespace {
 
 class H265Rebuilder : public ChunkRebuilder {
  public:
-  H265Rebuilder(std::shared_ptr<const ChunkTable> table,
-                std::vector<H265ParameterSets> sets)
-      : table_(std::move(table)), all_sets_(std::move(sets)) {}
+  H265Rebuilder(const ChunkTable &table, std::vector<H265ParameterSets> sets)
+      : table_(table), all_sets_(std::move(sets)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     if (chunk.packed_size > H265PackWriter::kMostChunk ||
         chunk.contents_size > H265PackWriter::kMostChunk ||
         chunk.record_size > kMostRecord) {
       return DamagedSlices();
     }
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     std::vector<uint8_t> rest;
     rest.resize(chunk.contents_size);
-    RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, rest));
+    RETURN_IF_ERROR(table_.contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
     H265ChunkCoder coder(bedrock::BlobOf(record));
     return RebuildSliceChunk(
@@ -176,7 +175,7 @@ class H265Rebuilder : public ChunkRebuilder {
     return absl::OkStatus();
   }
 
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   const std::vector<H265ParameterSets> all_sets_;
 };
 
@@ -186,23 +185,20 @@ class H265Packer : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return DamagedSlices();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     ASSIGN_OR_RETURN(
         std::vector<H265ParameterSets> sets,
         DecodeSliceSets<H265ParameterSets>(table->file_record(), kSetTypes));
-    return RebuiltChunks(
-        table, std::make_unique<H265Rebuilder>(table, std::move(sets)), kept_);
+    auto rebuilder = std::make_unique<H265Rebuilder>(*table, std::move(sets));
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 struct ParameterSet {

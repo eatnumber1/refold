@@ -289,17 +289,18 @@ absl::Status Serve(const Channel &channel, const FunctionList &functions) {
       channel.ReceiveAll(std::as_writable_bytes(std::span(parameters))));
   absl::FixedArray<uint64_t> sizes(static_cast<size_t>(open.offset));
   RETURN_IF_ERROR(channel.ReceiveAll(std::as_writable_bytes(std::span(sizes))));
-  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<std::unique_ptr<const Bytes>> asked;
+  std::vector<const Bytes *absl_nonnull> inputs;
   for (uint64_t size : sizes) {
-    inputs.push_back(std::make_shared<AskedBytes>(
-        channel, static_cast<uint32_t>(inputs.size()), size));
+    asked.push_back(std::make_unique<AskedBytes>(
+        channel, static_cast<uint32_t>(asked.size()), size));
+    inputs.push_back(asked.back().get());
   }
   absl::Status isolated = GiveUpTheRest();
   if (!isolated.ok()) return channel.SendError(isolated);
-  absl::StatusOr<std::shared_ptr<const Bytes>> opened =
+  absl::StatusOr<std::unique_ptr<const Bytes>> opened =
       functions[open.number]->Open(
-          std::string_view(parameters.data(), parameters.size()),
-          std::move(inputs));
+          std::string_view(parameters.data(), parameters.size()), inputs);
   if (!opened.ok()) return channel.SendError(opened.status());
   const Bytes &bytes = **opened;
   bool has_parts = false;
@@ -335,14 +336,12 @@ class Worker {
  public:
   // It has opened nothing yet: that is its first answer.
   static absl::StatusOr<std::unique_ptr<Worker>> Start(
-      std::shared_ptr<Starter> starter, uint32_t function,
-      std::string_view parameters,
-      std::span<const std::shared_ptr<const Bytes>> inputs) {
+      Starter &starter, uint32_t function, std::string_view parameters,
+      Inputs inputs) {
     std::vector<uint64_t> sizes;
-    for (const auto &input : inputs) sizes.push_back(input->size());
-    ASSIGN_OR_RETURN(Starter::Process process, starter->StartProcess());
-    std::unique_ptr<Worker> worker(
-        new Worker(std::move(starter), std::move(process)));
+    for (const Bytes *input : inputs) sizes.push_back(input->size());
+    ASSIGN_OR_RETURN(Starter::Process process, starter.StartProcess());
+    std::unique_ptr<Worker> worker(new Worker(starter, std::move(process)));
     RETURN_IF_ERROR(worker->channel_.SendOpen(function, parameters, sizes));
     return worker;
   }
@@ -356,16 +355,16 @@ class Worker {
   // Returns how it ended.
   int End() {
     if (process_ == 0) return 0;
-    return starter_->End(std::exchange(process_, 0));
+    return starter_.End(std::exchange(process_, 0));
   }
 
  private:
-  Worker(std::shared_ptr<Starter> starter, Starter::Process process)
-      : starter_(std::move(starter)),
+  Worker(Starter &starter, Starter::Process process)
+      : starter_(starter),
         channel_(std::move(process.socket)),
         process_(process.number) {}
 
-  const std::shared_ptr<Starter> starter_;
+  Starter &starter_;
   const Channel channel_;
   // 0 once it was waited for.
   pid_t process_;
@@ -374,11 +373,11 @@ class Worker {
 // The processes that wait for a read, each by what it was started for.
 class Waiting {
  public:
-  Waiting(size_t most, absl::StatusOr<std::shared_ptr<Starter>> starter)
+  Waiting(size_t most, absl::StatusOr<std::unique_ptr<Starter>> starter)
       : starter_(std::move(starter)), most_(most) {}
 
   // An error if there is none.
-  const absl::StatusOr<std::shared_ptr<Starter>> &starter() const {
+  const absl::StatusOr<std::unique_ptr<Starter>> &starter() const {
     return starter_;
   }
 
@@ -402,7 +401,7 @@ class Waiting {
   }
 
  private:
-  const absl::StatusOr<std::shared_ptr<Starter>> starter_;
+  const absl::StatusOr<std::unique_ptr<Starter>> starter_;
   const size_t most_;
   absl::Mutex mutex_;
   // The one that was used last is the last.
@@ -412,17 +411,15 @@ class Waiting {
 
 class IsolatedBytes : public Bytes {
  public:
-  IsolatedBytes(std::shared_ptr<const Function> function, uint32_t number,
-                std::string_view parameters,
-                std::vector<std::shared_ptr<const Bytes>> inputs,
-                std::shared_ptr<Waiting> waiting)
-      : function_(std::move(function)),
+  IsolatedBytes(const Function &function, uint32_t number,
+                std::string_view parameters, Inputs inputs, Waiting &waiting)
+      : function_(function),
         number_(number),
         parameters_(parameters),
-        inputs_(std::move(inputs)),
-        waiting_(std::move(waiting)) {}
+        inputs_(inputs.begin(), inputs.end()),
+        waiting_(waiting) {}
   ~IsolatedBytes() override {
-    while (waiting_->Take(this) != nullptr) {
+    while (waiting_.Take(this) != nullptr) {
     }
   }
 
@@ -431,7 +428,7 @@ class IsolatedBytes : public Bytes {
   // Before all else.
   absl::Status Open() {
     ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size_, has_parts_));
-    waiting_->Add(this, std::move(worker));
+    waiting_.Add(this, std::move(worker));
     return absl::OkStatus();
   }
 
@@ -462,7 +459,7 @@ class IsolatedBytes : public Bytes {
  private:
   // Does `work` in a process that has opened this.
   absl::Status Use(absl::FunctionRef<absl::Status(Worker &)> work) const {
-    if (std::unique_ptr<Worker> worker = waiting_->Take(this)) {
+    if (std::unique_ptr<Worker> worker = waiting_.Take(this)) {
       absl::Status status = Use(worker, work);
       if (worker == nullptr) return status;
       // It may have ended while it waited, as when memory is short.
@@ -471,8 +468,8 @@ class IsolatedBytes : public Bytes {
     bool has_parts = false;
     ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size, has_parts));
     if (size != size_) {
-      return absl::InternalError(absl::StrCat(
-          function_->name(), " gave ", size_, " bytes, and then ", size));
+      return absl::InternalError(absl::StrCat(function_.name(), " gave ", size_,
+                                              " bytes, and then ", size));
     }
     return Use(worker, work);
   }
@@ -480,7 +477,7 @@ class IsolatedBytes : public Bytes {
   absl::Status Use(std::unique_ptr<Worker> &worker,
                    absl::FunctionRef<absl::Status(Worker &)> work) const {
     absl::Status status = WhileUsed(*worker, work);
-    if (!worker->has_ended()) waiting_->Add(this, std::move(worker));
+    if (!worker->has_ended()) waiting_.Add(this, std::move(worker));
     return status;
   }
 
@@ -503,14 +500,14 @@ class IsolatedBytes : public Bytes {
 
   absl::StatusOr<std::unique_ptr<Worker>> Start(uint64_t &size,
                                                 bool &has_parts) const {
-    RETURN_IF_ERROR(waiting_->starter().status());
+    RETURN_IF_ERROR(waiting_.starter().status());
     {
       absl::MutexLock lock(mutex_);
       if (is_stopped_) return Stopped();
     }
     ASSIGN_OR_RETURN(
         std::unique_ptr<Worker> worker,
-        Worker::Start(*waiting_->starter(), number_, parameters_, inputs_));
+        Worker::Start(**waiting_.starter(), number_, parameters_, inputs_));
     RETURN_IF_ERROR(WhileUsed(*worker, [&](Worker &opens) -> absl::Status {
       ASSIGN_OR_RETURN(Message answer, Answer(opens));
       if (answer.kind != Kind::kOpened) return Failure(opens, answer);
@@ -593,17 +590,17 @@ class IsolatedBytes : public Bytes {
   absl::Status Broken(Worker &worker) const {
     int status = worker.End();
     return absl::InternalError(absl::StrCat(
-        "The process that ran ", function_->name(),
+        "The process that ran ", function_.name(),
         WIFSIGNALED(status) && WTERMSIG(status) != SIGKILL
             ? absl::StrCat(" crashed with signal ", WTERMSIG(status))
             : " ended or gave no sensible answer"));
   }
 
-  const std::shared_ptr<const Function> function_;
+  const Function &function_;
   const uint32_t number_;
   const std::string parameters_;
-  const std::vector<std::shared_ptr<const Bytes>> inputs_;
-  const std::shared_ptr<Waiting> waiting_;
+  const std::vector<const Bytes *absl_nonnull> inputs_;
+  Waiting &waiting_;
   uint64_t size_ = 0;
   bool has_parts_ = false;
   mutable absl::Mutex mutex_;
@@ -626,14 +623,13 @@ class IsolatedFunction : public Function {
   bool keeps_work() const override { return function_->keeps_work(); }
   bool is_deep() const override { return function_->is_deep(); }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
-    auto bytes = std::make_shared<IsolatedBytes>(function_, number_, parameters,
-                                                 std::move(inputs), waiting_);
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
+    auto bytes = std::make_unique<IsolatedBytes>(*function_, number_,
+                                                 parameters, inputs, *waiting_);
     RETURN_IF_ERROR(bytes->Open());
     const IsolatedBytes *opened = bytes.get();
-    return ReadAhead(std::move(bytes), threads_, [opened] { opened->Stop(); });
+    return ReadAhead(std::move(bytes), *threads_, [opened] { opened->Stop(); });
   }
 
  private:

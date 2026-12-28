@@ -120,6 +120,44 @@ TEST(ShortGatherFunctionTest, IsStretchesOfItsInputs) {
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
+// To open an object, all of its parts are looked at. No proof: crux-llvm would
+// have to follow a loop over 65,536 of them.
+TEST(GatherFunctionTest, TakesALargestNumberOfParts) {
+  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory("a")};
+  std::vector<GatheredPart> parts(kMostGatheredParts, {.size = 1});
+  std::vector<std::pair<std::shared_ptr<const Function>,
+                        std::string (*)(std::span<const GatheredPart>)>>
+      gathers = {{GatherFunction(), GatherParameters},
+                 {ShortGatherFunction(), ShortGatherParameters}};
+  for (const auto &[gather, parameters] : gathers) {
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                         OpenKeeping(gather, parameters(parts), inputs));
+    EXPECT_EQ(bytes->size(), parts.size());
+  }
+  parts.push_back({.size = 1});
+  for (const auto &[gather, parameters] : gathers) {
+    EXPECT_THAT(OpenKeeping(gather, parameters(parts), inputs),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
+}
+
+TEST(Unrar4FunctionTest, TakesALargestNumberOfParts) {
+  std::shared_ptr<const Function> unrar = Unrar4Function(testing::TempDir());
+  const PackedRarMember stored = {
+      .size = 2, .is_stored = true, .parts = {{.size = 1}, {.size = 1}}};
+  std::vector<PackedRarMember> members(kMostGatheredParts / 2, stored);
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> bytes,
+      OpenKeeping(unrar, Unrar4Parameters(2 * members.size(), members),
+                  {InMemory("a")}));
+  EXPECT_THAT(ReadAll(*bytes),
+              IsOkAndHolds(std::string(kMostGatheredParts, 'a')));
+  // One without a part counts too, as it is looked at.
+  members.push_back({.size = 0, .is_stored = true, .parts = {}});
+  EXPECT_THAT(OpenKeeping(unrar, Unrar4Parameters(2, members), {InMemory("a")}),
+              StatusIs(absl::StatusCode::kDataLoss));
+}
+
 TEST(UnrarFunctionTest, BeginsAtAMember) {
   // The second member, stored: the function takes any.
   std::vector<RarredFile> members = {{.name = "a", .contents = "first"},

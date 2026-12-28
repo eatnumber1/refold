@@ -16,6 +16,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
@@ -36,9 +37,15 @@ class ObjectPlan {
   // Plans to store an object as it is.
   absl::StatusOr<ObjectId> Keep(std::shared_ptr<const Bytes> bytes);
   // Plans to make `original` from objects of the plan. That it comes out right
-  // is not looked at before Try or Commit.
+  // is not looked at before Try or Commit. If its recipe would be longer than
+  // kMostRecipeBytes, it is kept as it is.
   absl::StatusOr<ObjectId> Make(Making making,
                                 std::shared_ptr<const Bytes> original);
+  // The same by "gather" (refold/archive_functions.h). If there are more parts
+  // than one recipe may have, some make an object each, and those are joined.
+  absl::StatusOr<ObjectId> Gather(std::span<const GatheredPart> parts,
+                                  const std::vector<ObjectId> &inputs,
+                                  std::shared_ptr<const Bytes> original);
   // Plans an object of its own, packed if that makes it smaller. For `groups`
   // see WriteXzBlocks; what was packed before keeps the groups that it had. If
   // the scratch is for the deep archive, it is also packed by WriteGeneralPack,

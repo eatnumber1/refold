@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/object_plan.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/gate.h"
 #include "refold/core/hash_tree.h"
@@ -24,6 +26,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/general_pack.h"
+#include "refold/join_function.h"
 #include "refold/packed_objects.h"
 #include "refold/planner.h"
 #include "refold/scratch.h"
@@ -46,12 +49,55 @@ absl::StatusOr<ObjectId> ObjectPlan::Make(
   ASSIGN_OR_RETURN(ObjectId id, IdOf(*original));
   if (Has(id)) return id;
   Conversion conversion = ConversionOf(id, original, making);
-  stored_bytes_ += EncodeRecipe(conversion.recipe).size();
+  size_t recipe_bytes = EncodeRecipe(conversion.recipe).size();
+  // The store adds the version that proved it.
+  if (recipe_bytes + kMostVersionBytes > kMostRecipeBytes) {
+    return Keep(std::move(original));
+  }
+  stored_bytes_ += recipe_bytes;
   made_ids_.insert(id);
   made_.push_back({.making = std::move(making),
                    .original = std::move(original),
                    .conversion = std::move(conversion)});
   return id;
+}
+
+absl::StatusOr<ObjectId> ObjectPlan::Gather(
+    std::span<const GatheredPart> parts, const std::vector<ObjectId> &inputs,
+    std::shared_ptr<const Bytes> original) {
+  if (parts.size() <= kMostGatheredParts) {
+    return Make({.function = ShortGatherFunction(),
+                 .parameters = ShortGatherParameters(parts),
+                 .inputs = inputs},
+                std::move(original));
+  }
+  std::vector<ObjectId> sections;
+  uint64_t offset = 0;
+  while (!parts.empty()) {
+    std::vector<GatheredPart> section;
+    // Only those that it needs.
+    std::vector<ObjectId> needed;
+    absl::flat_hash_map<size_t, size_t> places;
+    uint64_t size = 0;
+    size_t count = std::min(parts.size(), kMostGatheredParts);
+    for (const GatheredPart &part : parts.first(count)) {
+      auto [place, is_new] = places.emplace(part.input, needed.size());
+      if (is_new) needed.push_back(inputs.at(part.input));
+      section.push_back(
+          {.input = place->second, .offset = part.offset, .size = part.size});
+      size += part.size;
+    }
+    parts = parts.subspan(count);
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+                     Slice(original, offset, size));
+    offset += size;
+    ASSIGN_OR_RETURN(sections.emplace_back(),
+                     Gather(section, needed, std::move(bytes)));
+  }
+  return Make({.function = JoinFunction(),
+               .parameters = "",
+               .inputs = std::move(sections)},
+              std::move(original));
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> ObjectPlan::PackFor(

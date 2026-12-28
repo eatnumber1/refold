@@ -220,6 +220,7 @@ class Gatherer : public Function {
     Decoder decoder = {.left = parameters};
     std::vector<std::unique_ptr<const Bytes>> parts;
     while (decoder.ok && !decoder.left.empty()) {
+      if (parts.size() == kMostGatheredParts) return Damaged();
       ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
                        TakePart(decoder, inputs));
       parts.push_back(std::move(part));
@@ -240,6 +241,7 @@ class ShortGatherer : public Function {
     std::vector<std::unique_ptr<const Bytes>> parts;
     std::vector<uint64_t> ends(inputs.size());
     while (!decoder.left.empty()) {
+      if (parts.size() == kMostGatheredParts) return Damaged();
       uint64_t input = decoder.ShortNumber();
       if (!decoder.ok || input >= inputs.size()) return Damaged();
       uint64_t &end = ends[input];
@@ -488,13 +490,18 @@ absl::StatusOr<RarPack> OpenRarPack(RarFormat format,
   RarPack pack = {.size = decoder.Number(), .format = format, .members = {}};
   if (format == RarFormat::kRar5) pack.dictionary = decoder.Number();
   if (pack.dictionary > kMostRar5Dictionary) return Damaged();
+  uint64_t parts_left = kMostGatheredParts;
   while (decoder.ok && !decoder.left.empty()) {
     PackedMember member = {
         .size = decoder.Number(), .kind = decoder.Number(), .packed = nullptr};
     uint64_t count = decoder.Number();
-    if (!decoder.ok || member.kind > kSolidMember) return Damaged();
+    // One without contents may have none.
+    uint64_t counted = std::max<uint64_t>(count, 1);
+    if (!decoder.ok || member.kind > kSolidMember || counted > parts_left) {
+      return Damaged();
+    }
+    parts_left -= counted;
     std::vector<std::unique_ptr<const Bytes>> parts;
-    // Each takes some of the parameters, so there cannot be too many.
     for (uint64_t i = 0; i < count; ++i) {
       ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
                        TakePart(decoder, volumes));

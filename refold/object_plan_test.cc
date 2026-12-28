@@ -24,6 +24,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/join_function.h"
 #include "refold/packed_objects.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
@@ -34,6 +35,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::ElementsAre;
 using ::testing::IsEmpty;
 using ::testing::Lt;
 using ::testing::SizeIs;
@@ -119,6 +121,74 @@ TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(numbers));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds("123"));
   EXPECT_THAT(store_->IsStored(bcd), IsOkAndHolds(false));
+}
+
+// A recipe has a largest size, as all of it is read to open its object. No
+// proof: crux-llvm cannot follow a loop over so many parts, nor the hashes.
+TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
+  ObjectPlan plan(scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId letters, plan.Keep(InMemory("ab")));
+  ASSERT_OK_AND_ASSIGN(ObjectId numbers, plan.Keep(InMemory("0123456789")));
+  std::vector<GatheredPart> parts;
+  std::string whole;
+  for (size_t i = 0; i < kMostGatheredParts; ++i) {
+    parts.push_back({.input = 1, .offset = i * i % 7, .size = 1});
+    whole += static_cast<char>('0' + i * i % 7);
+  }
+  parts.push_back({.input = 0, .offset = 1, .size = 1});
+  whole += 'b';
+  ASSERT_OK_AND_ASSIGN(ObjectId id,
+                       plan.Gather(parts, {letters, numbers}, InMemory(whole)));
+  EXPECT_THAT(plan.Try(), IsOk());
+  std::vector<std::vector<ObjectId>> inputs;
+  for (const ObjectPlan::Part &part : plan.Parts()) {
+    if (part.is_made && part.id != id) inputs.push_back(part.inputs);
+  }
+  // Each has only those that it needs.
+  EXPECT_THAT(inputs, ElementsAre(ElementsAre(numbers), ElementsAre(letters)));
+  ASSERT_THAT(plan.Commit(*store_), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*read));
+  EXPECT_TRUE(bytes == whole);
+}
+
+// The store adds its version to a recipe.
+TEST_F(ObjectPlanTest, TheLongestRecipeOfAPlanIsNotTooLongForTheStore) {
+  ObjectPlan plan(scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId letter, plan.Keep(InMemory("a")));
+  size_t count = kMostRecipeBytes / letter.hash.size();
+  ObjectId id;
+  do {
+    ASSERT_GT(--count, 0);
+    ASSERT_OK_AND_ASSIGN(
+        id, plan.Make({.function = JoinFunction(),
+                       .parameters = "",
+                       .inputs = std::vector<ObjectId>(count, letter)},
+                      InMemory(std::string(count, 'a'))));
+  } while (!plan.Makes(id));
+
+  std::string path = root_ + "/other";
+  EXPECT_THAT(Store::Open(path, AllFunctions(root_), Store::IfMissing::kMake,
+                          std::string(kMostVersionBytes + 1, 'v')),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<Store> store,
+      Store::Open(path, AllFunctions(root_), Store::IfMissing::kMake,
+                  std::string(kMostVersionBytes, 'v')));
+  EXPECT_THAT(plan.Commit(*store), IsOk());
+}
+
+TEST_F(ObjectPlanTest, WhatNeedsATooLongRecipeIsKept) {
+  ObjectPlan plan(scratch_);
+  const std::string text = "abc";
+  ASSERT_OK_AND_ASSIGN(
+      ObjectId id, plan.Make({.function = SliceFunction(),
+                              .parameters = std::string(kMostRecipeBytes, 'a'),
+                              .inputs = {}},
+                             InMemory(text)));
+  EXPECT_TRUE(plan.Has(id));
+  EXPECT_FALSE(plan.Makes(id));
+  EXPECT_EQ(plan.stored_bytes(), text.size());
 }
 
 TEST_F(ObjectPlanTest, AnObjectIsKeptOrMadeButNotBoth) {

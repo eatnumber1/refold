@@ -797,6 +797,15 @@ TEST_F(StoreTest, RefusesARecipeThatNeedsWhatItMakes) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
+// It could not be read again.
+TEST_F(StoreTest, RefusesARecipeThatIsTooLong) {
+  std::string text(kMostRecipeBytes, 'a');
+  EXPECT_THAT(
+      CommitOne(Appended(text, {}, text)),
+      StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("too long")));
+  EXPECT_THAT(store_->FindRecipe(IdOf(text)), IsOkAndHolds(std::nullopt));
+}
+
 TEST_F(StoreTest, RefusesAPlanWithTwoRecipesOfOneObject) {
   std::vector<Conversion> plan = {
       {.recipe = Appended("x", {}, "x"), .original = nullptr},

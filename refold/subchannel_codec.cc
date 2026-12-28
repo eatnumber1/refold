@@ -37,8 +37,7 @@ constexpr size_t kSizeBytes = 4;
 constexpr size_t kCrcBytes = 4;
 constexpr uint64_t kBlockSectors = 16'384;
 constexpr uint64_t kBlockBytes = kBlockSectors * kSubchannelBytes;
-// More than 2^32 sectors, so that no sum of lengths can wrap.
-constexpr uint64_t kMaxBytes = uint64_t{1} << 40;
+constexpr uint64_t kMaxBytes = kMostSubchannelBlocks * kBlockBytes;
 
 // LZMA's settings, and a dictionary that is longer than what a block has.
 constexpr int kLiteralContextBits = 3;

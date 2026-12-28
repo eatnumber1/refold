@@ -27,9 +27,12 @@ inline constexpr size_t kChdHunkBytes = kChdFrameBytes * kChdHunkFrames;
 // Each track is filled up to a multiple of this many frames.
 inline constexpr uint64_t kChdTrackPadding = 4;
 inline constexpr size_t kChdMaxTracks = 99;
-// Far more than the 450,000 sectors that a CD's addresses reach. It bounds the
-// memory that the map of a damaged file can ask for.
+// A CD's addresses reach 450,000 sectors, but a DVD may have a sheet too, and
+// 4,173,824 in two layers.
 inline constexpr uint64_t kChdMaxFrames = uint64_t{1} << 24;
+// As many as the longest has with kChdHunkFrames. The whole map of them is read
+// to open a CHD.
+inline constexpr uint64_t kChdMostHunks = kChdMaxFrames / kChdHunkFrames;
 
 struct ChdTrack {
   // The names say what the bytes are, and nothing here depends on it.

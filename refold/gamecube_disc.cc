@@ -167,10 +167,8 @@ class Claims {
   std::map<uint64_t, uint64_t> free_;
 };
 
-// Far more than any disc has files. Maps are held in memory, and their pieces.
-constexpr uint64_t kMaxPieces = uint64_t{1} << 20;
 constexpr uint64_t kMaxMapBytes =
-    kMaxPieces * 2 * std::tuple_size_v<decltype(ShortBytes::bytes)>;
+    kMostGameCubePieces * 2 * std::tuple_size_v<decltype(ShortBytes::bytes)>;
 
 absl::Status TooManyPieces() {
   return absl::InvalidArgumentError(
@@ -253,7 +251,7 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Disc::Open(
   Decoder decoder = {.left = map};
   uint32_t seed = decoder.Number32();
   uint64_t count = decoder.Number();
-  if (!decoder.ok || count > kMaxPieces) return DamagedMap();
+  if (!decoder.ok || count > kMostGameCubePieces) return DamagedMap();
   std::unique_ptr<Disc> disc(new Disc(std::move(data), seed));
   std::vector<std::unique_ptr<const Bytes>> parts;
   parts.reserve(static_cast<size_t>(count));
@@ -347,7 +345,7 @@ class GapScanner {
         if (run.has_value() && run->Step(actual_[i], expected_[i])) continue;
         if (run.has_value()) {
           Add(run_begin, *run, first, pieces);
-          if (pieces.size() > kMaxPieces) return TooManyPieces();
+          if (pieces.size() > kMostGameCubePieces) return TooManyPieces();
         }
         run_begin = gap.begin + i;
         run = GapRun::Start(actual_[i], expected_[i]);
@@ -515,7 +513,7 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
   absl::c_sort(pieces, [](const GameCubePiece &a, const GameCubePiece &b) {
     return a.begin < b.begin;
   });
-  if (pieces.size() > kMaxPieces) return TooManyPieces();
+  if (pieces.size() > kMostGameCubePieces) return TooManyPieces();
   Coverage coverage = {.size = image->size(), .covered = 0};
   for (const GameCubePiece &piece : pieces) {
     if (piece.begin != coverage.covered || !coverage.Step(piece.size)) {

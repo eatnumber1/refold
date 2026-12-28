@@ -488,6 +488,7 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
   // Up to one that cannot be unpacked, on which those behind it rest.
   std::vector<Member> members;
   std::vector<PackedRarMember> packed;
+  size_t parts = 0;
   uint64_t size = 0;
   uint64_t dictionary = 0;
   bool has_packed = false;
@@ -503,6 +504,11 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
     if (status.ok()) status = why;
     if (status.ok() && member.unpacked_size > kMostUnpacked - size) {
       status = absl::DataLossError("It is said to be too large");
+      AddProblem(volumes[0], where, status);
+    }
+    if (!IsEmpty(member)) parts += member.parts.size();
+    if (status.ok() && parts > kMostGatheredParts) {
+      status = absl::UnimplementedError("Too many files are packed together");
       AddProblem(volumes[0], where, status);
     }
     // Nothing lies farther back than the first byte.

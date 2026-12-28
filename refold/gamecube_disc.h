@@ -54,6 +54,8 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
 // "gamecube-disc": the image. The inputs are the map and then the data, and it
 // has no parameters.
 std::shared_ptr<const Function> GameCubeDiscFunction();
+// Far more than any disc has files. Maps are held in memory, and their pieces.
+inline constexpr uint64_t kMostGameCubePieces = uint64_t{1} << 20;
 
 }  // namespace refold
 

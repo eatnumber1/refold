@@ -86,7 +86,8 @@ class Store {
  public:
   enum class IfMissing : uint8_t { kMake, kFail };
   // The store in the directory at `path`. `version` is that of this program,
-  // for what is written and for what an error says. kFailedPrecondition while
+  // for what is written and for what an error says, and has at most
+  // kMostVersionBytes. kFailedPrecondition while
   // another process has it open, and for a directory that holds other files.
   // With kFail, kNotFound for a directory that is not there or is not a store,
   // and nothing is made in it.

@@ -55,6 +55,9 @@ struct GatheredPart {
   uint64_t offset = 0;
   uint64_t size = 0;
 };
+// All of them are looked at to open what they make, so more are refused. The
+// same holds for the parts of a rar archive's members, below.
+constexpr size_t kMostGatheredParts = size_t{1} << 16;
 std::shared_ptr<const Function> GatherFunction();
 std::string GatherParameters(std::span<const GatheredPart> parts);
 

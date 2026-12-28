@@ -296,12 +296,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
                        .size = stretch.size});
       place += stretch.size;
     }
-    RETURN_IF_ERROR(plan_
-                        .Make({.function = ShortGatherFunction(),
-                               .parameters = ShortGatherParameters(parts),
-                               .inputs = inputs},
-                              volumes_[i])
-                        .status());
+    RETURN_IF_ERROR(plan_.Gather(parts, inputs, volumes_[i]).status());
   }
   return std::move(plan_);
 }

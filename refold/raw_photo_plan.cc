@@ -655,12 +655,7 @@ absl::Status RawPhotoPlanner::Gather() {
   ASSIGN_OR_RETURN(ObjectId rest_id,
                    PlanContents(plan_, std::span(&content, 1), plan_inner_));
   inputs.insert(inputs.begin(), rest_id);
-  return plan_
-      .Make({.function = ShortGatherFunction(),
-             .parameters = ShortGatherParameters(gathered),
-             .inputs = std::move(inputs)},
-            file_)
-      .status();
+  return plan_.Gather(gathered, inputs, file_).status();
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {

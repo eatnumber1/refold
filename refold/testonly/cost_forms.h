@@ -49,6 +49,13 @@ struct Form {
   // that are not easy. Null if those of `make` are as large.
   absl::StatusOr<Made> (*make_whole)() = nullptr;
   Known known = Known::kConstant;
+  // Of one whose index is read as a whole to open it: how many entries it has
+  // for each of the `times`, and how many it may have at most.
+  struct Index {
+    uint64_t entries = 0;
+    uint64_t most = 0;
+  };
+  Index index = {};
   // What a binary search in the object, and not in memory, adds to a read of
   // one that is 8 times as large.
   Cost search = {};

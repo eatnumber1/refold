@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -33,6 +34,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::Lt;
 
@@ -68,6 +70,58 @@ TEST(XzBlocksTest, WhatWasPackedComesBack) {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(packed));
     EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
   }
+}
+
+// A file with the same block of one byte again and again, which would take
+// WriteXzBlocks long.
+absl::StatusOr<std::string> ManyBlocks(size_t count) {
+  ASSIGN_OR_RETURN(std::string one, Pack("a"));
+  std::span<const uint8_t> bytes = bedrock::BlobOf(one);
+  lzma_stream_flags flags;
+  EXPECT_EQ(lzma_stream_footer_decode(
+                &flags, bytes.last(LZMA_STREAM_HEADER_SIZE).data()),
+            LZMA_OK);
+  size_t block_end = one.size() - LZMA_STREAM_HEADER_SIZE - flags.backward_size;
+  lzma_index *index = nullptr;
+  uint64_t memory = UINT64_MAX;
+  size_t read = 0;
+  EXPECT_EQ(lzma_index_buffer_decode(&index, &memory, nullptr,
+                                     bytes.subspan(block_end).data(), &read,
+                                     flags.backward_size),
+            LZMA_OK);
+  absl::Cleanup end = [&] { lzma_index_end(index, nullptr); };
+  lzma_index_iter block;
+  lzma_index_iter_init(&block, index);
+  EXPECT_FALSE(lzma_index_iter_next(&block, LZMA_INDEX_ITER_BLOCK));
+
+  std::string file = one.substr(0, block_end);
+  for (size_t i = 1; i < count; ++i) {
+    EXPECT_EQ(lzma_index_append(index, nullptr, block.block.unpadded_size,
+                                /*uncompressed_size=*/1),
+              LZMA_OK);
+    file += std::string_view(one).substr(LZMA_STREAM_HEADER_SIZE,
+                                         block.block.total_size);
+  }
+  std::vector<uint8_t> last(lzma_index_size(index) + LZMA_STREAM_HEADER_SIZE);
+  size_t written = 0;
+  EXPECT_EQ(lzma_index_buffer_encode(index, last.data(), &written, last.size()),
+            LZMA_OK);
+  flags.backward_size = lzma_index_size(index);
+  EXPECT_EQ(lzma_stream_footer_encode(&flags,
+                                      std::span(last).subspan(written).data()),
+            LZMA_OK);
+  file.append(last.begin(), last.end());
+  return file;
+}
+
+// To open it, its whole index is read. No proof: that is a loop of liblzma.
+TEST(XzBlocksTest, TakesALargestNumberOfBlocks) {
+  ASSERT_OK_AND_ASSIGN(std::string most, ManyBlocks(kMostXzBlocks));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(most));
+  EXPECT_EQ(bytes->size(), kMostXzBlocks);
+  EXPECT_THAT(ReadText(*bytes, kMostXzBlocks - 1, 1), IsOkAndHolds("a"));
+  ASSERT_OK_AND_ASSIGN(std::string more, ManyBlocks(kMostXzBlocks + 1));
+  EXPECT_THAT(Unpack(more), StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(XzBlocksTest, LongBytesAreInBlocks) {

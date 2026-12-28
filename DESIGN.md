@@ -470,6 +470,28 @@ short, decode all that is before a place, and `unrar`, `unrar4`,
 index when they are opened. It tries some places of made-up objects, so
 it finds mistakes and proves nothing.
 
+**An index that is read whole has a largest size**, and its reader refuses
+more. So opening such an object costs at most what the largest index does.
+`read_work_test` holds each function to a limit for that. All of them take
+fewer steps than one block of `gcz`, some tenths of a second. To read a
+recipe and to check its hash is not in this.
+
+| What is read | At most |
+|---|---|
+| A recipe | 8 MiB |
+| Parts of `gather`, or of the members of `unrar` and `unrar4` | 65,536 |
+| Blocks of `unxz` | 2^20 |
+| Blocks of `gcz` | 2^22 |
+| Pieces of `gamecube-disc`, runs of `cd-image` | 2^20 |
+| Hunks of `chd-image`, each of 8 sectors; a CD has 56,000 | 2^21 |
+| Blocks of `subchannel`; a CD has 28 | 65,536 |
+
+An archive with more parts is planned in sections, which `join` puts
+together (`ObjectPlan::Gather`). If a solid block of a rar has more files,
+those behind the largest number are not found in it, and stay stored. The
+inputs of a recipe are all opened with it, and each may be made from others:
+that still grows with the archive.
+
 **The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
 constant big-oh isn't reasonable. I want to be able to use this as a
 filesystem and access my files still. Slow is fine. Unusably slow is

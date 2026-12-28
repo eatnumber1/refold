@@ -264,7 +264,10 @@ absl::StatusOr<Index> ReadIndex(const Bytes &file) {
       &decoded, &memory, nullptr, bytes.data(), &read, bytes.size())));
   Index index(decoded);
   RETURN_IF_ERROR(StatusOf(lzma_index_stream_flags(decoded, &at_end)));
-  if (lzma_index_file_size(decoded) != file.size()) return Damaged();
+  if (lzma_index_file_size(decoded) != file.size() ||
+      lzma_index_block_count(decoded) > kMostXzBlocks) {
+    return Damaged();
+  }
   return index;
 }
 

@@ -3,19 +3,20 @@
 // counted, and not timed. No proof was tried: a prover would have to go through
 // each step of liblzma, or of the model of sound, for a mebibyte of data.
 #include <fcntl.h>
+#include <lzma.h>
 #include <sched.h>
 
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -37,14 +38,51 @@ namespace {
 
 using ::testing::Lt;
 
-// The steps that packing so many bytes takes, as one block.
-absl::StatusOr<uint64_t> StepsToPack(size_t size) {
-  // Text, for which one way is clearly the best.
-  std::mt19937 random(1);
+// Any numbers will do, but the same each time.
+class Numbers {
+ public:
+  // The next one, below 2 to the power of `bits`.
+  uint32_t Next(unsigned bits) {
+    // A linear congruential generator, with the numbers of Knuth's MMIX. Its
+    // highest bits are the best.
+    constexpr uint64_t kFactor = 6364136223846793005;
+    constexpr uint64_t kStep = 1442695040888963407;
+    constexpr unsigned kStateBits = 64;
+    state_ = (state_ * kFactor) + kStep;
+    return static_cast<uint32_t>(state_ >> (kStateBits - bits));
+  }
+
+ private:
+  uint64_t state_ = 1;
+};
+
+// Units of 64 bytes, each of which comes again many times. What a byte is like
+// hangs on where in its 8 it is, so one way of packing is clearly the best.
+std::string Units(size_t size) {
+  // So that units come again, but not next to each other.
+  constexpr unsigned kUnitsBits = 11;
+  constexpr size_t kUnitBytes = 64;
+  constexpr size_t kFrame = 8;
+  // Random are the four highest bits of a byte.
+  constexpr unsigned kRandomBits = 4;
+  Numbers numbers;
+  std::vector<std::string> units(size_t{1} << kUnitsBits,
+                                 std::string(kUnitBytes, '\0'));
+  for (std::string &unit : units) {
+    for (size_t i = 0; i < unit.size(); ++i) {
+      unit[i] = static_cast<char>((numbers.Next(kRandomBits) << kRandomBits) +
+                                  (i % kFrame));
+    }
+  }
   std::string content;
-  while (content.size() < size) absl::StrAppend(&content, random() % 5000, " ");
+  while (content.size() < size) content += units[numbers.Next(kUnitsBits)];
   content.resize(size);
-  uint64_t group = size;
+  return content;
+}
+
+// The steps of packing it as one block.
+absl::StatusOr<uint64_t> StepsToPack(std::string_view content) {
+  uint64_t group = content.size();
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor out,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
@@ -55,19 +93,44 @@ absl::StatusOr<uint64_t> StepsToPack(size_t size) {
   return WorkSoFar().steps;
 }
 
-TEST(ShrinkWorkTest, ALongBlockIsNotPackedInEachWay) {
+// Those of liblzma's strongest settings, once.
+absl::StatusOr<uint64_t> StepsToPackOnce(const std::string &content) {
+  std::vector<uint8_t> packed(lzma_stream_buffer_bound(content.size()));
+  size_t size = 0;
+  StartWork();
+  constexpr uint32_t kStrongest = 9 | LZMA_PRESET_EXTREME;
+  std::span<const uint8_t> bytes = bedrock::BlobOf(content);
+  lzma_ret result = lzma_easy_buffer_encode(
+      kStrongest, LZMA_CHECK_CRC64, nullptr, bytes.data(), bytes.size(),
+      packed.data(), &size, packed.size());
+  if (result != LZMA_OK) {
+    return bedrock::InternalErrorBuilder() << "liblzma failed: " << result;
+  }
+  return WorkSoFar().steps;
+}
+
+// All but the shortest blocks are only tried on a sample.
+TEST(ShrinkWorkTest, ABlockIsPackedWithTheStrongestSettingsOnce) {
   // The meter loses steps of threads that run side by side.
   std::array<uint64_t, sizeof(cpu_set_t) / sizeof(uint64_t)> set{};
   auto here = static_cast<size_t>(sched_getcpu());
   set.at(here / 64) = uint64_t{1} << here % 64;
   auto one = std::bit_cast<cpu_set_t>(set);
   ASSERT_EQ(sched_setaffinity(0, sizeof(one), &one), 0);
-  constexpr size_t kShort = size_t{1} << 20;
-  constexpr size_t kTimes = 6;
-  // In each of the three ways.
-  ASSERT_OK_AND_ASSIGN(uint64_t short_steps, StepsToPack(kShort));
-  ASSERT_OK_AND_ASSIGN(uint64_t long_steps, StepsToPack(kTimes * kShort));
-  EXPECT_THAT(long_steps, Lt(kTimes * short_steps * 6 / 10));
+  struct Case {
+    size_t size;
+    // Of packing it once. Trying all three ways takes three.
+    double most;
+  };
+  for (auto [size, most] : {Case{.size = size_t{1} << 20, .most = 2.2},
+                            Case{.size = size_t{6} << 20, .most = 1.6}}) {
+    SCOPED_TRACE(size);
+    std::string content = Units(size);
+    ASSERT_OK_AND_ASSIGN(uint64_t once, StepsToPackOnce(content));
+    ASSERT_OK_AND_ASSIGN(uint64_t steps, StepsToPack(content));
+    EXPECT_THAT(static_cast<double>(steps),
+                Lt(static_cast<double>(once) * most));
+  }
 }
 
 // A chunk has room for hundreds of thousands of small slices, and whoever reads

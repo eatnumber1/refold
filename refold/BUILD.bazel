@@ -7178,6 +7178,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
@@ -7951,12 +7952,13 @@ counted_test(
         "//refold/testonly:fake_sound",
         "//refold/testonly:work_meter",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@xz//:lzma",
     ],
 )
 

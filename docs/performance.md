@@ -176,11 +176,16 @@ Questions that are open for the design of the file system:
 | H.265, playing | 6.6 s for each MB (reference) | 0.2 s | about 33 |
 | WAVE, shrinking | 7 s for each MB (cloud) | 1 s, and 10 s at most | 7 |
 | .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |
-| Small PNG of flat colours, shrinking | 74 s for each MB (cloud) | 1 s, and 10 s at most | 74 |
+| PNG, shrinking | 8 s for each MB, and 14 s for small ones (cloud) | 1 s, and 10 s at most | 8 to 14 |
 | H.265, a jump | 7.8 s, 9.0 s at worst (reference) | 5 s | 1.6 to 1.8 |
 | PPMd in a 7z that hardly shrinks | 12 s (cloud) | 10 s | 1.2 |
 
 Not measured on the reference machine yet: H.264, and raw photos as whole files.
+
+The PNGs are 99 public ones of 33 MB together, and all but two are smaller than
+600 KB. Pictures of flat colours take the longest, 53 s for each MB and up to 92
+s, since they unpack to 20 to 70 times their size. Undoing their Deflate is most
+of that. Without them the small ones take 9 s.
 
 H.264 has a form that is much simpler, and not just better written, since
 2026-12-28 ([DESIGN.md](/DESIGN.md), 6.5). It saves 3% to 5%, and the one

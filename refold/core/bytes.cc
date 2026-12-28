@@ -60,30 +60,4 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Slice(const Bytes &whole,
   return std::make_unique<SliceBytes>(whole, offset, size);
 }
 
-std::vector<const Bytes *absl_nonnull> Borrowed(
-    std::span<const std::shared_ptr<const Bytes>> inputs) {
-  std::vector<const Bytes *absl_nonnull> borrowed;
-  borrowed.reserve(inputs.size());
-  for (const std::shared_ptr<const Bytes> &input : inputs) {
-    borrowed.push_back(input.get());
-  }
-  return borrowed;
-}
-
-std::shared_ptr<const Bytes> Keeping(
-    std::unique_ptr<const Bytes> bytes,
-    std::vector<std::shared_ptr<const Bytes>> inputs) {
-  // `bytes` goes before what it reads.
-  return std::shared_ptr<const Bytes>(
-      bytes.release(),
-      [kept = std::move(inputs)](const Bytes *made) { delete made; });
-}
-
-absl::StatusOr<std::shared_ptr<const Bytes>> Slice(
-    std::shared_ptr<const Bytes> whole, uint64_t offset, uint64_t size) {
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> slice,
-                   Slice(*whole, offset, size));
-  return Keeping(std::move(slice), {std::move(whole)});
-}
-
 }  // namespace refold

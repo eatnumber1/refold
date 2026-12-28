@@ -32,6 +32,7 @@
 #include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/fake_gamecube.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -43,11 +44,11 @@ using ::testing::Contains;
 using ::testing::Lt;
 using Gaps = FakeGameCube::Gaps;
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(
+absl::StatusOr<std::unique_ptr<const Bytes>> Rebuild(
     std::string_view map, std::span<const std::string> data) {
-  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory(map)};
+  std::vector<std::unique_ptr<const Bytes>> inputs = Own(InMemory(map));
   for (const std::string &part : data) inputs.push_back(InMemory(part));
-  return OpenKeeping(GameCubeDiscFunction(), "", std::move(inputs));
+  return OpenOwning(GameCubeDiscFunction(), "", std::move(inputs));
 }
 
 // A SplitDisc with the bytes of its parts.
@@ -77,7 +78,7 @@ std::string DataOf(const Split &split) { return absl::StrJoin(split.data, ""); }
 // Fails unless the image comes back, whatever it is.
 void ExpectComesBack(const std::string &image, Split *out = nullptr) {
   ASSERT_OK_AND_ASSIGN(Split split, SplitOf(image));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
                        Rebuild(split.map, split.data));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
   EXPECT_TRUE(read == image);
@@ -291,9 +292,9 @@ TEST(GameCubeDiscTest, FindsDamageInTheMap) {
     EXPECT_THAT(Rebuild(split.map.substr(0, i), split.data),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(OpenKeeping(GameCubeDiscFunction(), "x", {InMemory(split.map)}),
+  EXPECT_THAT(OpenOwning(GameCubeDiscFunction(), "x", Own(InMemory(split.map))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(GameCubeDiscFunction(), "", {}),
+  EXPECT_THAT(OpenOwning(GameCubeDiscFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -362,7 +363,7 @@ TEST(GameCubeDiscTest, Version1MeansTheSameForever) {
       "\x05",
       24);
   AppendHash(map);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> disc,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> disc,
                        Rebuild(map, std::array<std::string, 1>{"0123456789"}));
   EXPECT_THAT(ReadAll(*disc), IsOkAndHolds(std::string("234\x58\xFC\x2A\xA5"
                                                        "\0\0\0"

@@ -50,6 +50,7 @@
 #include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_jpeg.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -90,13 +91,13 @@ absl::StatusOr<Packed> Pack(std::string_view file,
   return packed;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Packed &packed) {
-  return OpenKeeping(JpegScansFunction(), "",
-                     {InMemory(packed.rest), InMemory(packed.record)});
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(const Packed &packed) {
+  return OpenOwning(JpegScansFunction(), "",
+                    Own(InMemory(packed.rest), InMemory(packed.record)));
 }
 
 absl::StatusOr<std::string> Rebuild(const Packed &packed) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file, Open(packed));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file, Open(packed));
   return ReadAll(*file);
 }
 
@@ -352,7 +353,7 @@ TEST(JpegScansTest, AnyPartCanBeReadAlone) {
                        ChunkTable::Open(rest.get(), *choices));
   EXPECT_THAT(table->count(), Gt(20U));
   for (size_t offset = 0; offset < file.size(); offset += 1'331) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(packed));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened, Open(packed));
     size_t size = std::min<size_t>(file.size() - offset, 2'500);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(file.substr(offset, size)));
@@ -429,10 +430,10 @@ TEST(JpegScansTest, DamageShows) {
     }
   }
   EXPECT_THAT(wrong, Gt(300U));
-  EXPECT_THAT(OpenKeeping(JpegScansFunction(), "p",
-                          {InMemory(packed.rest), InMemory(packed.record)}),
+  EXPECT_THAT(OpenOwning(JpegScansFunction(), "p",
+                         Own(InMemory(packed.rest), InMemory(packed.record))),
               damaged);
-  EXPECT_THAT(OpenKeeping(JpegScansFunction(), "", {InMemory(packed.rest)}),
+  EXPECT_THAT(OpenOwning(JpegScansFunction(), "", Own(InMemory(packed.rest))),
               damaged);
 }
 

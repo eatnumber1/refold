@@ -37,10 +37,10 @@ class FileBytes : public Bytes {
 
 }  // namespace
 
-absl::StatusOr<std::shared_ptr<const Bytes>> BytesOf(
+absl::StatusOr<std::unique_ptr<const Bytes>> BytesOf(
     const bedrock::FileDescriptor &file) {
   ASSIGN_OR_RETURN(struct stat stat, bedrock::syscalls::fstat(file));
-  return std::make_shared<FileBytes>(file, static_cast<uint64_t>(stat.st_size));
+  return std::make_unique<FileBytes>(file, static_cast<uint64_t>(stat.st_size));
 }
 
 }  // namespace refold

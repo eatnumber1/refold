@@ -37,6 +37,7 @@
 #include "refold/rar3_chunks.h"
 #include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/rar/real_rars.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
@@ -103,10 +104,10 @@ absl::StatusOr<Packed> Pack(std::span<const Rar3File> files,
   return packed;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(const std::string &contents,
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(const std::string &contents,
                                                   const std::string &record) {
-  return OpenKeeping(Rar4PackFunction(), "",
-                     {InMemory(contents), InMemory(record)});
+  return OpenOwning(Rar4PackFunction(), "",
+                    Own(InMemory(contents), InMemory(record)));
 }
 
 // Nine chunks or so of one file. All but the first go on with its model.
@@ -138,7 +139,7 @@ absl::StatusOr<std::string> WithAnotherOrder(const Packed &packed,
   ASSIGN_OR_RETURN(std::vector<Chunk> chunks, AllChunks(*table));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                    Open(packed.contents, packed.record));
   ChunkTableWriter writer(file);
   for (size_t i = 0; i < chunks.size(); ++i) {
@@ -185,7 +186,7 @@ void ExpectPacked(const Packed &packed, std::span<const Rar3File> files) {
   }
   // Not EXPECT_EQ, which would print megabytes.
   ASSERT_TRUE(packed.contents == contents);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        Open(packed.contents, packed.record));
   ASSERT_OK_AND_ASSIGN(std::string whole, ReadAll(*bytes));
   ASSERT_TRUE(whole == all);
@@ -351,7 +352,7 @@ class CountedBytes final : public Bytes {
   }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   uint64_t &read_;
 };
 
@@ -491,7 +492,7 @@ TEST(Rar3PackTest, DamageIsAnErrorOrDoesNoHarm) {
       text[place] =
           static_cast<char>(text[place] + 1 + static_cast<int>(random() % 255));
     }
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
         Open(bad.contents, bad.record);
     if (!bytes.ok()) {
       EXPECT_THAT(bytes.status(), IsOkOrDamage()) << i;
@@ -510,12 +511,12 @@ TEST(Rar3PackTest, DamageIsAnErrorOrDoesNoHarm) {
 }
 
 TEST(Rar3PackTest, OpensOnlyWhatItWrote) {
-  EXPECT_THAT(OpenKeeping(Rar4PackFunction(), "", {InMemory("")}),
+  EXPECT_THAT(OpenOwning(Rar4PackFunction(), "", Own(InMemory(""))),
               StatusIs(absl::StatusCode::kDataLoss));
   ASSERT_OK_AND_ASSIGN(std::string of_all_files, RecordOf(1, "a"));
   EXPECT_THAT(Open("a", of_all_files), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(
-      OpenKeeping(Rar4PackFunction(), "a", {InMemory(""), InMemory("")}),
+      OpenOwning(Rar4PackFunction(), "a", Own(InMemory(""), InMemory(""))),
       StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -556,7 +557,7 @@ TEST(Rar3PackTest, AModelGoesOnBehindChunksWithoutPpmd) {
 TEST(Rar3PackTest, AChunkOfTooManyBytesIsDamage) {
   std::string contents(kRar3MostChunk + 1, 'a');
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(contents.size(), ""));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                        Open(contents, record));
   EXPECT_THAT(ReadAll(*packed), StatusIs(absl::StatusCode::kDataLoss));
 }
@@ -579,7 +580,7 @@ TEST(Rar3PackTest, AModelThatNeedsTooManyChunksIsDamage) {
   ASSERT_OK_AND_ASSIGN(packed,
                        Pack(std::span(&file, 1), {.most_replayed = kNoLimit}));
   ASSERT_THAT(packed.files, ElementsAre(1));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        Open(packed.contents, packed.record));
   EXPECT_THAT(ReadText(*bytes, bytes->size() - 1, 1),
               StatusIs(absl::StatusCode::kDataLoss));
@@ -592,7 +593,7 @@ TEST(Rar3PackTest, TheCheckMakesEachChunkWithoutTheOneBeforeIt) {
   ASSERT_OK_AND_ASSIGN(Packed packed,
                        Pack(std::span(&file, 1), {.usual_size = 50'000}));
   ASSERT_OK_AND_ASSIGN(std::string record, WithAnotherOrder(packed, 4));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        Open(packed.contents, record));
   ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*bytes));
   ASSERT_TRUE(all == file.packed);
@@ -635,7 +636,7 @@ TEST(Rar3PackTest, AChunkDoesNotGoOnWithTheModelOfAnotherFile) {
   ASSERT_EQ(begins[half], files[0].packed.size());
   std::string all = files[0].packed + files[1].packed;
   for (size_t i = 1; i + 2 < half; ++i) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                          Open(packed.contents, packed.record));
     EXPECT_THAT(ReadText(*bytes, begins[i], 10), IsOk());
     ASSERT_OK_AND_ASSIGN(std::string other,

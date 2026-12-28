@@ -27,6 +27,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -71,14 +72,14 @@ absl::StatusOr<Parts> TakeApart(std::string_view file,
   return parts;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Parts &parts) {
-  return OpenKeeping(
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(const Parts &parts) {
+  return OpenOwning(
       TransportStreamFunction(), "",
-      {InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)});
+      Own(InMemory(parts.video), InMemory(parts.rest), InMemory(parts.record)));
 }
 
 absl::StatusOr<std::string> PutTogether(const Parts &parts) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file, Open(parts));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file, Open(parts));
   return ReadAll(*file);
 }
 
@@ -148,7 +149,7 @@ TEST(TransportPackTest, AnyPartCanBeReadAlone) {
   ASSERT_OK_AND_ASSIGN(std::string file, Video("high.m2ts"));
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(file));
   for (size_t offset = 0; offset < file.size(); offset += 5003) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(parts));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened, Open(parts));
     size_t size = std::min<size_t>(file.size() - offset, 7000);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(file.substr(offset, size)));
@@ -370,7 +371,7 @@ TEST(TransportPackTest, AHeaderThatIsLongerThanItsPacketIsDamage) {
                  .video = std::string(16 * 184 - 14, 'v'),
                  .rest = "",
                  .record = record_text};
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file, Open(parts));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> file, Open(parts));
   EXPECT_THAT(ReadText(*file, 0, 16 * kPacket), IsOkAndHolds(Begin()));
   EXPECT_THAT(ReadText(*file, 16 * kPacket, kPacket),
               StatusIs(absl::StatusCode::kDataLoss,
@@ -379,14 +380,14 @@ TEST(TransportPackTest, AHeaderThatIsLongerThanItsPacketIsDamage) {
 
 TEST(TransportPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(Parts parts, TakeApart(Begin()));
-  std::shared_ptr<const Function> function = TransportStreamFunction();
-  EXPECT_THAT(OpenKeeping(function, "x",
-                          {InMemory(parts.video), InMemory(parts.rest),
-                           InMemory(parts.record)}),
+  std::unique_ptr<const Function> function = TransportStreamFunction();
+  EXPECT_THAT(OpenOwning(*function, "x",
+                         Own(InMemory(parts.video), InMemory(parts.rest),
+                             InMemory(parts.record))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(function, "", {InMemory(parts.video)}),
+  EXPECT_THAT(OpenOwning(*function, "", Own(InMemory(parts.video))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(function, "", {}), Not(absl_testing::IsOk()));
+  EXPECT_THAT(OpenOwning(*function, "", {}), Not(absl_testing::IsOk()));
 }
 
 }  // namespace

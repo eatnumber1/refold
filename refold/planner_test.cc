@@ -60,7 +60,7 @@ absl::StatusOr<std::string> ChdOf(const std::string &image) {
                                 O_TMPFILE | O_RDWR, 0600));
   RETURN_IF_ERROR(
       WriteChd(kTracks, source, /*subchannel=*/nullptr, out).status());
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> chd, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> chd, BytesOf(out));
   return ReadAll(*chd);
 }
 
@@ -115,7 +115,7 @@ TEST_F(PlannerTest, FilesOfPiecesOfTwoKindsShareOneObject) {
   ASSERT_THAT(planner.Commit(), IsOk());
 
   EXPECT_THAT(store_->IsStored(a), IsOkAndHolds(false));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store_->Get(a));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, store_->Get(a));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(first));
   // Across the raw header, the CHD's stretch and the raw end.
   EXPECT_THAT(ReadText(*bytes, 4, 10), IsOkAndHolds(first.substr(4, 10)));
@@ -146,7 +146,7 @@ TEST_F(PlannerTest, AnEmptyFileIsAJoinOfNothing) {
   Planner planner(*store_);
   ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(File(""), {}));
   ASSERT_THAT(planner.Commit(), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, store_->Get(id));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(""));
 }
 

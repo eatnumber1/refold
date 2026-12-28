@@ -334,7 +334,7 @@ class StoreLifeTest : public testing::Test {
         absl::StatusCode::kFailedPrecondition);
     std::set<std::string> made;
     for (const std::string &object : objects_) {
-      absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
+      absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
           store.Get(IdOf(object));
       if (!bytes.ok()) {
         EXPECT_THAT(bytes.status().code(), kCannotMake) << bytes.status();

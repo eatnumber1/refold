@@ -23,6 +23,7 @@
 #include "refold/sound_writer.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -50,15 +51,15 @@ absl::StatusOr<std::string> RecordOf(std::string_view sound, size_t channels,
   return ReadAll(*bytes);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record,
+absl::StatusOr<std::unique_ptr<const Bytes>> Open(std::string_view record,
                                                   bool is_deep = false) {
-  return OpenKeeping(is_deep ? DeepSoundFunction() : SoundFunction(), "",
-                     {InMemory(record)});
+  return OpenOwning(is_deep ? DeepSoundFunction() : SoundFunction(), "",
+                    Own(InMemory(record)));
 }
 
 absl::StatusOr<std::string> Rebuild(std::string_view record,
                                     bool is_deep = false) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> sound, Open(record, is_deep));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> sound, Open(record, is_deep));
   return ReadAll(*sound);
 }
 
@@ -91,7 +92,7 @@ TEST(SoundPackTest, AnyPartCanBeReadAlone) {
   std::string sound = Sound(1'000);
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 2, 300));
   for (size_t offset = 0; offset < sound.size(); offset += 331) {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(record));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> opened, Open(record));
     size_t size = std::min<size_t>(sound.size() - offset, 1'500);
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(sound.substr(offset, size)));
@@ -148,12 +149,13 @@ TEST(SoundPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 
 TEST(SoundPackTest, OtherInputsAreRefused) {
   ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Sound(4), 2, 8));
-  std::shared_ptr<const Function> function = SoundFunction();
+  std::unique_ptr<const Function> function = SoundFunction();
   auto refuses = StatusIs(absl::StatusCode::kDataLoss);
-  EXPECT_THAT(OpenKeeping(function, "x", {InMemory(record)}), refuses);
-  EXPECT_THAT(OpenKeeping(function, "", {}), refuses);
-  EXPECT_THAT(OpenKeeping(function, "", {InMemory(record), InMemory(record)}),
-              refuses);
+  EXPECT_THAT(OpenOwning(*function, "x", Own(InMemory(record))), refuses);
+  EXPECT_THAT(OpenOwning(*function, "", {}), refuses);
+  EXPECT_THAT(
+      OpenOwning(*function, "", Own(InMemory(record), InMemory(record))),
+      refuses);
 }
 
 }  // namespace

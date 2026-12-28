@@ -43,7 +43,7 @@ absl::StatusOr<std::string> Pack(std::string_view original, uint64_t size) {
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                 O_TMPFILE | O_RDWR, 0600));
   ASSIGN_OR_RETURN(uint64_t written, WriteSubchannel(source, size, out));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed, BytesOf(out));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   EXPECT_EQ(packed->size(), written);
   return ReadAll(*packed);
 }

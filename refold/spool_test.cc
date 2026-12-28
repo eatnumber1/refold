@@ -50,7 +50,7 @@ class Counted : public ByteSource {
 class SpoolTest : public testing::Test {
  protected:
   // A spool of `size` bytes over `content`, which cannot be read at `bad`.
-  absl::StatusOr<std::shared_ptr<const Bytes>> Make(
+  absl::StatusOr<std::unique_ptr<const Bytes>> Make(
       const std::string &content, uint64_t size,
       std::optional<size_t> bad = std::nullopt) {
     content_ = std::make_unique<MemoryBytes>(content, bad);
@@ -75,7 +75,7 @@ class SpoolTest : public testing::Test {
 
 TEST_F(SpoolTest, DecodesOnceWhateverTheOrderOfTheReads) {
   std::string text = Text(3'000'001);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        Make(text, text.size()));
   EXPECT_EQ(bytes->size(), text.size());
   EXPECT_EQ(opened_, 0);
@@ -93,17 +93,17 @@ TEST_F(SpoolTest, DecodesOnceWhateverTheOrderOfTheReads) {
 }
 
 TEST_F(SpoolTest, MayHaveNoBytes) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Make("", 0));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Make("", 0));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(""));
 }
 
 TEST_F(SpoolTest, HasNoMoreThanItsSize) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Make("abcdef", 3));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Make("abcdef", 3));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("abc"));
 }
 
 TEST_F(SpoolTest, AStreamThatEndsTooEarlyIsAnError) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Make("abc", 4));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Make("abc", 4));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kDataLoss,
                                         HasSubstr("after 3 bytes, not 4")));
   EXPECT_THAT(ReadText(*bytes, 0, 3), IsOkAndHolds("abc"));
@@ -111,7 +111,7 @@ TEST_F(SpoolTest, AStreamThatEndsTooEarlyIsAnError) {
 
 TEST_F(SpoolTest, WhatLiesBeforeDamageCanBeRead) {
   std::string text = Text(500'000);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        Make(text, text.size(), 250'000));
   EXPECT_THAT(ReadText(*bytes, 249'000, 1'000),
               IsOkAndHolds(text.substr(249'000, 1'000)));
@@ -122,7 +122,7 @@ TEST_F(SpoolTest, WhatLiesBeforeDamageCanBeRead) {
 }
 
 TEST_F(SpoolTest, DoesNotDecodeUpToTheSameDamageAgain) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Make("abc", 9));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, Make("abc", 9));
   EXPECT_THAT(ReadText(*bytes, 5, 1), StatusIs(absl::StatusCode::kDataLoss));
   int opened = opened_;
   EXPECT_THAT(ReadText(*bytes, 5, 1), StatusIs(absl::StatusCode::kDataLoss));

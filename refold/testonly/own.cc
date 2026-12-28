@@ -47,6 +47,10 @@ class Owning : public Bytes {
 
 }  // namespace
 
+std::unique_ptr<const Bytes> View(const Bytes &bytes) {
+  return *Slice(bytes, 0, bytes.size());
+}
+
 std::vector<const Bytes *> Borrow(
     std::span<const std::unique_ptr<const Bytes>> bytes) {
   std::vector<const Bytes *> borrowed;
@@ -60,6 +64,13 @@ absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(
   auto bytes = std::make_unique<Owning>(Functions(), std::move(inputs));
   RETURN_IF_ERROR(bytes->Open(function, parameters));
   return bytes;
+}
+
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(
+    std::unique_ptr<const Function> function, std::string_view parameters,
+    std::vector<std::unique_ptr<const Bytes>> inputs) {
+  return OpenOwning(Functions(std::move(function)), parameters,
+                    std::move(inputs));
 }
 
 absl::StatusOr<std::unique_ptr<const Bytes>> OpenOwning(

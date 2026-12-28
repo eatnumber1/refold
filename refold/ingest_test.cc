@@ -91,7 +91,7 @@ class IngestTest : public testing::Test {
   std::optional<bool> IsStored(std::string_view text) {
     absl::StatusOr<ObjectId> id = IdOf(*InMemory(text));
     EXPECT_THAT(id, IsOk());
-    absl::StatusOr<std::shared_ptr<const Bytes>> bytes = store_->Get(*id);
+    absl::StatusOr<std::unique_ptr<const Bytes>> bytes = store_->Get(*id);
     if (!bytes.ok()) {
       EXPECT_THAT(bytes, StatusIs(absl::StatusCode::kNotFound));
       return std::nullopt;

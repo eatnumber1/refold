@@ -76,16 +76,16 @@ def mark (file : String) : UInt64 :=
 /-- info: 10761707180730643656 -/
 #guard_msgs in #eval mark (include_str "../../find_part_proof.cc")
 /-! `slice` -/
-/-- info: 10416540039177607906 -/
+/-- info: 14614637488531588187 -/
 #guard_msgs in #eval mark (include_str "../../../bytes.cc")
 /-! `GateCode.compare` -/
 /-- info: 7436316613714818397 -/
 #guard_msgs in #eval mark (include_str "../../../gate.cc")
 /-! `appendRaw`, `keeps` and `checkPieces` -/
-/-- info: 2318747408095134318 -/
+/-- info: 13290543428464469030 -/
 #guard_msgs in #eval mark (include_str "../../../pieces.cc")
 /-! `readParts`, `SearchCode.findPart` and `join` -/
-/-- info: 16066456349843006525 -/
+/-- info: 3989600327643190266 -/
 #guard_msgs in #eval mark (include_str "../../../join.cc")
 /-! `ComeUponCode.Facts` -/
 /-- info: 1987818503513064454 -/

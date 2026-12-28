@@ -36,6 +36,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -78,17 +79,17 @@ absl::StatusOr<Found> Find(std::string_view file,
   Found found;
   ASSIGN_OR_RETURN(found.wasted, PackVideo(*InMemory(file), options, writer));
   ASSIGN_OR_RETURN(typename Writer::Written written, writer.Finish());
-  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<std::unique_ptr<const Bytes>> inputs;
   for (const bedrock::FileDescriptor *input : {&rest, &record}) {
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> borrowed, BorrowFile(*input));
     ASSIGN_OR_RETURN(std::string bytes, ReadAll(*borrowed));
     inputs.push_back(InMemory(bytes));
   }
-  std::shared_ptr<const Function> function =
+  std::unique_ptr<const Function> function =
       std::is_same_v<Writer, H264PackWriter> ? H264FastPackFunction()
                                              : H265FastPackFunction();
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   OpenKeeping(function, "", inputs));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed,
+                   OpenOwning(*function, "", std::move(inputs)));
   ASSIGN_OR_RETURN(std::string rebuilt, ReadAll(*packed));
   EXPECT_TRUE(rebuilt == file);
   found.slices = written.slices;

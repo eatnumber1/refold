@@ -51,17 +51,6 @@ absl::StatusOr<std::unique_ptr<const Bytes>> Slice(const Bytes &whole,
                                                    uint64_t offset,
                                                    uint64_t size);
 
-// For those that still share them.
-std::vector<const Bytes *absl_nonnull> Borrowed(
-    std::span<const std::shared_ptr<const Bytes>> inputs);
-// For those that still share what they read: `bytes`, and `inputs` as long as
-// them.
-std::shared_ptr<const Bytes> Keeping(
-    std::unique_ptr<const Bytes> bytes,
-    std::vector<std::shared_ptr<const Bytes>> inputs);
-absl::StatusOr<std::shared_ptr<const Bytes>> Slice(
-    std::shared_ptr<const Bytes> whole, uint64_t offset, uint64_t size);
-
 }  // namespace refold
 
 #endif  // REFOLD_CORE_BYTES_H_

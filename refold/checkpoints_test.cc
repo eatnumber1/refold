@@ -46,7 +46,7 @@ using ::testing::SizeIs;
 // Counts the bytes that are read of `bytes`.
 class CountedBytes : public Bytes {
  public:
-  explicit CountedBytes(std::shared_ptr<const Bytes> bytes)
+  explicit CountedBytes(std::unique_ptr<const Bytes> bytes)
       : bytes_(std::move(bytes)) {}
 
   uint64_t size() const override { return bytes_->size(); }
@@ -57,12 +57,12 @@ class CountedBytes : public Bytes {
   uint64_t TakeCount() const { return count_.exchange(0); }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   mutable std::atomic<uint64_t> count_ = 0;
 };
 
 struct TestBlock {
-  std::shared_ptr<const CountedBytes> archive;
+  std::unique_ptr<const CountedBytes> archive;
   Block block;
   std::string truth;
 
@@ -81,10 +81,10 @@ absl::StatusOr<std::string> ReadText(ByteSource &source, uint64_t size) {
 
 absl::StatusOr<TestBlock> ReadTestBlock(std::string_view name) {
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> file,
+      std::unique_ptr<const Bytes> file,
       OpenFile(bedrock::DirFd::kCwd, TestFilePath(absl::StrCat(name, ".7z"))));
   TestBlock made;
-  made.archive = std::make_shared<CountedBytes>(std::move(file));
+  made.archive = std::make_unique<CountedBytes>(std::move(file));
   ASSIGN_OR_RETURN(Archive7z archive, ReadArchive7z(*made.archive));
   ASSIGN_OR_RETURN(made.block, archive.blocks[0]);
   // By the decoders without checkpoints.
@@ -95,7 +95,7 @@ absl::StatusOr<TestBlock> ReadTestBlock(std::string_view name) {
 }
 
 struct Written {
-  std::shared_ptr<const Bytes> bytes;
+  std::unique_ptr<const Bytes> bytes;
   std::vector<uint64_t> parts;
 };
 // The stretches take no time unless `seconds` says so.
@@ -120,13 +120,12 @@ absl::StatusOr<Written> Write(const TestBlock &block, uint64_t spacing) {
   return Write(*source, block.size(), spacing);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenStream(
-    const TestBlock &block, std::shared_ptr<const Bytes> checkpoints) {
-  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stream,
-                   OpenWithCheckpoints(
-                       testing::TempDir(), [&block] { return block.Open(); },
-                       *checkpoints, block.size()));
-  return Keeping(std::move(stream), {std::move(checkpoints)});
+// The block and the checkpoints must outlive it.
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenStream(
+    const TestBlock &block, const Bytes &checkpoints) {
+  return OpenWithCheckpoints(
+      testing::TempDir(), [&block] { return block.Open(); }, checkpoints,
+      block.size());
 }
 
 class BlockCheckpointsTest : public testing::TestWithParam<std::string_view> {};
@@ -148,8 +147,8 @@ TEST_P(BlockCheckpointsTest, EachStretchIsMadeWithoutThoseBeforeIt) {
     uint64_t count = (block.size() - 1) / spacing;
     ASSERT_GT(count, 0);
     EXPECT_THAT(checkpoints.parts, SizeIs(count + 1));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
-                         OpenStream(block, checkpoints.bytes));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> stream,
+                         OpenStream(block, *checkpoints.bytes));
     ASSERT_EQ(stream->size(), block.size());
     // The last first, so that none goes on from another.
     for (uint64_t i = count + 1; i-- != 0;) {
@@ -214,30 +213,30 @@ TEST(CheckpointsTest, AReadCostsTheSameHoweverMuchLiesBeforeIt) {
   for (std::string_view name : {"lzma", "mixed", "ppmd", "deflate"}) {
     ASSERT_OK_AND_ASSIGN(TestBlock block, ReadTestBlock(name));
     ASSERT_OK_AND_ASSIGN(Written written, Write(block, kSpacing));
-    auto checkpoints = std::make_shared<CountedBytes>(written.bytes);
+    const CountedBytes checkpoints(std::move(written.bytes));
     uint64_t largest_part = *std::ranges::max_element(written.parts);
     // As much as a decoder may read of the archive for a stretch: what does not
     // shrink, and a buffer.
     constexpr uint64_t kMostPacked = kSpacing * 9 / 8 + (uint64_t{256} << 10);
     for (uint64_t offset = 0; offset < block.size(); offset += kSpacing) {
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> stream,
                            OpenStream(block, checkpoints));
       block.archive->TakeCount();
-      checkpoints->TakeCount();
+      checkpoints.TakeCount();
       size_t at =
           static_cast<size_t>(std::min(offset + kSpacing, block.size()) - 1);
       EXPECT_THAT(ReadText(*stream, at, 1),
                   IsOkAndHolds(block.truth.substr(at, 1)));
       EXPECT_LE(block.archive->TakeCount(), kMostPacked) << name << offset;
-      EXPECT_LE(checkpoints->TakeCount(), largest_part + 128) << name << offset;
+      EXPECT_LE(checkpoints.TakeCount(), largest_part + 128) << name << offset;
     }
   }
 }
 
 // Reads the last stretch first, so that none goes on from another.
 void ExpectRight(const TestBlock &block, const Written &written) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
-                       OpenStream(block, written.bytes));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> stream,
+                       OpenStream(block, *written.bytes));
   constexpr uint64_t kStep = 10'000;
   for (uint64_t offset = block.size() / kStep * kStep;; offset -= kStep) {
     size_t size = static_cast<size_t>(std::min(kStep, block.size() - offset));
@@ -254,8 +253,8 @@ TEST(CheckpointsTest, ManyMayReadAtOnce) {
   constexpr uint32_t kReaders = 8;
   ASSERT_OK_AND_ASSIGN(TestBlock block, ReadTestBlock("lzma"));
   ASSERT_OK_AND_ASSIGN(Written written, Write(block, kSpacing));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
-                       OpenStream(block, written.bytes));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> stream,
+                       OpenStream(block, *written.bytes));
   const uint64_t kStretches = block.size() / kSpacing;
   ASSERT_GT(kStretches, kReaders);
   std::vector<std::jthread> readers;
@@ -338,8 +337,8 @@ TEST(CheckpointsTest, AStreamNoLongerThanTheSpacingHasNone) {
   ASSERT_OK_AND_ASSIGN(TestBlock block, ReadTestBlock("lzma"));
   ASSERT_OK_AND_ASSIGN(Written written, Write(block, block.size()));
   EXPECT_THAT(written.parts, SizeIs(1));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
-                       OpenStream(block, written.bytes));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> stream,
+                       OpenStream(block, *written.bytes));
   EXPECT_THAT(ReadAll(*stream), IsOkAndHolds(block.truth));
 }
 
@@ -349,8 +348,9 @@ TEST(CheckpointsTest, DamagedOnesAreAnError) {
   ASSERT_OK_AND_ASSIGN(Written written, Write(block, kSpacing));
   ASSERT_OK_AND_ASSIGN(std::string right, ReadAll(*written.bytes));
   auto read = [&](std::string_view checkpoints) -> absl::StatusOr<std::string> {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stream,
-                     OpenStream(block, InMemory(checkpoints)));
+    std::unique_ptr<const Bytes> bytes = InMemory(checkpoints);
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stream,
+                     OpenStream(block, *bytes));
     return ReadText(*stream, kSpacing, 10);
   };
   EXPECT_THAT(read(right), IsOkAndHolds(block.truth.substr(kSpacing, 10)));
@@ -368,12 +368,12 @@ TEST(CheckpointsTest, DamagedOnesAreAnError) {
   std::string damaged = right;
   damaged[damaged.size() - 8] ^= 0x40;
   damaged[damaged.size() - 1] ^= 0x40;
-  EXPECT_THAT(OpenStream(block, InMemory(damaged)),
+  EXPECT_THAT(OpenStream(block, *InMemory(damaged)),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(CheckpointsTest, AStreamThatEndsTooEarlyIsAnError) {
-  std::shared_ptr<const Bytes> bytes = InMemory("0123456789");
+  std::unique_ptr<const Bytes> bytes = InMemory("0123456789");
   BytesSource source(*bytes);
   EXPECT_THAT(Write(source, 11, 3), StatusIs(absl::StatusCode::kDataLoss));
 }

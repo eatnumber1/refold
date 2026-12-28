@@ -103,7 +103,7 @@ class ArchiveIndexTest : public testing::Test {
     }
     ASSERT_THAT(store->Commit(plan.conversions), IsOk());
     for (const std::string &content : contents) {
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> made,
+      ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> made,
                            store->Get(Id(content)));
       ASSERT_OK_AND_ASSIGN(std::string text, ReadAll(*made));
       EXPECT_TRUE(text == content);

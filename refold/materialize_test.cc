@@ -118,7 +118,7 @@ class Watcher : public Function {
 
    private:
     Seen &seen_;
-    std::shared_ptr<const Bytes> bytes_;
+    std::unique_ptr<const Bytes> bytes_;
   };
 
   Seen &seen_;

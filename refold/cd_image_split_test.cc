@@ -30,6 +30,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/fake_cd_image.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -50,15 +51,16 @@ std::string Sectors(CdSectorKind kind, size_t count, std::mt19937 &random,
   return MakeCdSectors(kind, count, frame, random);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(const SplitCd &split) {
-  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory(split.record)};
+absl::StatusOr<std::unique_ptr<const Bytes>> Rebuild(const SplitCd &split) {
+  std::vector<std::unique_ptr<const Bytes>> inputs =
+      Own(InMemory(split.record));
   for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) continue;
     // Its bytes and not the stream, which reads them from the image.
     ASSIGN_OR_RETURN(std::string bytes, ReadAll(*stream));
     inputs.push_back(InMemory(bytes));
   }
-  return OpenKeeping(CdImageFunction(), "", std::move(inputs));
+  return OpenOwning(CdImageFunction(), "", std::move(inputs));
 }
 
 // Fails unless the image comes back, whole and in parts, whatever it is.
@@ -68,7 +70,7 @@ void ExpectComesBack(const std::string &image, SplitCd &split) {
   std::unique_ptr<const Bytes> file = InMemory(image);
   ASSERT_OK_AND_ASSIGN(split, SplitCdImage(*file));
   EXPECT_EQ(split.sectors, image.size() / kCdSectorBytes);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt, Rebuild(split));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt, Rebuild(split));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
   EXPECT_TRUE(read == image);
   std::mt19937 random(3);
@@ -256,22 +258,22 @@ TEST(CdImageSplitTest, FindsDamageInTheRecord) {
     split.record = record.substr(0, i);
     EXPECT_THAT(Rebuild(split), StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(OpenKeeping(CdImageFunction(), "x", {InMemory(record)}),
+  EXPECT_THAT(OpenOwning(CdImageFunction(), "x", Own(InMemory(record))),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(CdImageFunction(), "", {}),
+  EXPECT_THAT(OpenOwning(CdImageFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
   // Longer than any record.
-  EXPECT_THAT(
-      OpenKeeping(CdImageFunction(), "", {std::make_shared<ManyRuns>(1 << 14)}),
-      StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(OpenOwning(CdImageFunction(), "",
+                         Own(std::make_unique<ManyRuns>(1 << 14))),
+              StatusIs(absl::StatusCode::kDataLoss));
 }
 
 // Damage that the hash does not find, such as that of a program that wrote it.
 TEST(CdImageSplitTest, RefusesAWrongRecordWithARightHash) {
   auto open = [](std::string record, size_t stream) {
     AppendHash(record);
-    return OpenKeeping(CdImageFunction(), "",
-                       {InMemory(record), InMemory(std::string(stream, 'x'))})
+    return OpenOwning(CdImageFunction(), "",
+                      Own(InMemory(record), InMemory(std::string(stream, 'x'))))
         .status();
   };
   // One run and no bytes after it: 2 sectors of mode 1 from the frame 150.
@@ -327,10 +329,10 @@ TEST(CdImageSplitTest, Version1MeansTheSameForever) {
   std::string subheaders("\0\0\x08\0\0\0\x20\0\0\0\x20\0", 12);
   std::string audio(2352, 'g');
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> image,
-      OpenKeeping(CdImageFunction(), "",
-                  {InMemory(record), InMemory(data), InMemory(other),
-                   InMemory(subheaders), InMemory(audio)}));
+      std::unique_ptr<const Bytes> image,
+      OpenOwning(CdImageFunction(), "",
+                 Own(InMemory(record), InMemory(data), InMemory(other),
+                     InMemory(subheaders), InMemory(audio))));
   ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*image));
   ASSERT_EQ(bytes.size(), 8 * kCdSectorBytes + 3);
   auto sector = [&](size_t i) {

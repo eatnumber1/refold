@@ -41,7 +41,7 @@ constexpr size_t kDictionary = size_t{1} << 20;
 absl::StatusOr<std::string> Unpack(Rar5Decoder &decoder,
                                    const std::string &packed, size_t size,
                                    bool solid = false) {
-  std::shared_ptr<const Bytes> bytes = InMemory(packed);
+  std::unique_ptr<const Bytes> bytes = InMemory(packed);
   BytesSource source(*bytes);
   decoder.Begin(source, size, solid);
   std::string unpacked;
@@ -295,7 +295,7 @@ TEST(Rar5DecoderTest, SaysThatThereIsNoMemory) {
   auto refuses = StatusIs(absl::StatusCode::kResourceExhausted,
                           HasSubstr("No memory for a dictionary"));
   EXPECT_THAT(Unpack(decoder, PackedAlone({.contents = "a"}), 1), refuses);
-  std::shared_ptr<const Bytes> packed = InMemory("");
+  std::unique_ptr<const Bytes> packed = InMemory("");
   BytesSource source(*packed);
   Decoder state;
   Decoder needed;
@@ -328,7 +328,7 @@ TEST(Rar5DecoderTest, SurvivesADamagedState) {
     absl::StrAppend(&contents, i * i, " ");
   }
   // Two that wait, of which one is known only when it is there.
-  std::shared_ptr<const Bytes> packed = InMemory(PackedAlone(
+  std::unique_ptr<const Bytes> packed = InMemory(PackedAlone(
       {.contents = contents,
        .filters = {{.lead = 65'000, .length = 10'000, .channels = 3},
                    {.kind = Rar5FilterKind::kArm, .length = 9'000}}}));

@@ -42,6 +42,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/test_videos.h"
 
 namespace refold {
@@ -124,13 +125,13 @@ class TestPacker {
 absl::StatusOr<std::string> Rebuild(std::string_view rest,
                                     std::string_view record,
                                     H264Level level = H264Level::kFast) {
-  std::shared_ptr<const Function> function =
+  std::unique_ptr<const Function> function =
       level == H264Level::kFast    ? H264FastPackFunction()
       : level == H264Level::kSmall ? H264PackFunction()
                                    : H264DeepPackFunction();
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> file,
-      OpenKeeping(function, "", {InMemory(rest), InMemory(record)}));
+      std::unique_ptr<const Bytes> file,
+      OpenOwning(*function, "", Own(InMemory(rest), InMemory(record))));
   return ReadAll(*file);
 }
 
@@ -361,9 +362,10 @@ TEST(H264PackTest, SlicesWithTheSetsOfOthersStayAsTheyAre) {
 
 TEST(H264PackTest, AReadNeedsOnlyItsChunk) {
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("fine", {.usual_chunk = 30'000}));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
-                       OpenKeeping(H264FastPackFunction(), "",
-                                   {InMemory(all.rest), InMemory(all.record)}));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<const Bytes> file,
+      OpenOwning(H264FastPackFunction(), "",
+                 Own(InMemory(all.rest), InMemory(all.record))));
   std::mt19937 random(1);
   for (int i = 0; i < 20; ++i) {
     size_t offset = random() % (all.file.size() - 100);

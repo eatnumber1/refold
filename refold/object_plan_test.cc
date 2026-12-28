@@ -123,7 +123,7 @@ TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
   EXPECT_THAT(plan.Try(), IsOk());
   EXPECT_THAT(store_->List(), IsOkAndHolds(IsEmpty()));
   EXPECT_THAT(plan.Commit(*store_), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(numbers));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(numbers));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds("123"));
   EXPECT_THAT(store_->IsStored(bcd), IsOkAndHolds(false));
 }
@@ -152,7 +152,7 @@ TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
   // Each has only those that it needs.
   EXPECT_THAT(inputs, ElementsAre(ElementsAre(numbers), ElementsAre(letters)));
   ASSERT_THAT(plan.Commit(*store_), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*read));
   EXPECT_TRUE(bytes == whole);
 }
@@ -265,7 +265,7 @@ TEST_F(ObjectPlanTest, TheDeepArchivePacksInLess) {
   EXPECT_THAT(deep.Try(), IsOk());
   EXPECT_THAT(deep.Commit(*store_), IsOk());
   ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(content)));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(content));
 }
 

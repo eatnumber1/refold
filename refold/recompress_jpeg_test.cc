@@ -61,7 +61,7 @@ class RecompressJpegTest : public testing::Test {
                 Lt(stored.facts.jpegs.scan_bytes * 8 / 10));
     EXPECT_THAT(stored.stored_bytes,
                 Lt(bytes.size() - stored.facts.jpegs.scan_bytes / 5));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read,
                          store_->Get(stored.id));
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == bytes);
@@ -133,7 +133,7 @@ TEST_F(RecompressJpegTest, AnUpgradeFindsWhatIsStoredWhole) {
               }),
       IsOk());
   EXPECT_THAT(saved, Gt(photo.size() / 5));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(photo));
 }
 

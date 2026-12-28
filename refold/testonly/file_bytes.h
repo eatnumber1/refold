@@ -12,7 +12,7 @@ namespace refold {
 
 // What `file`, which must outlive it, holds now. If it gets shorter, a read of
 // what is gone is kDataLoss.
-absl::StatusOr<std::shared_ptr<const Bytes>> BytesOf(
+absl::StatusOr<std::unique_ptr<const Bytes>> BytesOf(
     const bedrock::FileDescriptor &file);
 
 }  // namespace refold

@@ -26,6 +26,7 @@
 #include "refold/file_bytes.h"
 #include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -47,7 +48,7 @@ absl::StatusOr<Packed> Pack(std::span<const std::string> streams) {
   for (const std::string &stream : streams) {
     uint64_t offset = all.contents.size();
     std::vector<DeflateRun> runs;
-    std::shared_ptr<const Bytes> packed = InMemory(stream);
+    std::unique_ptr<const Bytes> packed = InMemory(stream);
     RETURN_IF_ERROR(
         SplitDeflate(*packed, [&](DeflateRun run,
                                   std::span<const uint8_t> unpacked) {
@@ -66,9 +67,9 @@ absl::StatusOr<Packed> Pack(std::span<const std::string> streams) {
 
 absl::StatusOr<std::string> Rebuild(std::string_view contents,
                                     std::string_view record) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   OpenKeeping(DeflatePackFunction(), "",
-                               {InMemory(contents), InMemory(record)}));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed,
+                   OpenOwning(DeflatePackFunction(), "",
+                              Own(InMemory(contents), InMemory(record))));
   return ReadAll(*packed);
 }
 

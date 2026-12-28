@@ -41,7 +41,7 @@ class FileBytesTest : public testing::TestWithParam<ReadFrom> {
 };
 
 TEST_P(FileBytesTest, ReadsFromAnyOffset) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> file,
                        OpenFile(bedrock::DirFd::kCwd, path_, GetParam()));
   ASSERT_EQ(file->size(), text_.size());
   // Around a page, and around what one direct read takes.
@@ -59,7 +59,7 @@ TEST_P(FileBytesTest, ReadsFromAnyOffset) {
 }
 
 TEST_P(FileBytesTest, FailsWhereTheFileBecameShorter) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> file,
                        OpenFile(bedrock::DirFd::kCwd, path_, GetParam()));
   ASSERT_THAT(bedrock::syscalls::truncate(path_, 5000), IsOk());
   EXPECT_THAT(ReadText(*file, 4990, 10), IsOkAndHolds(text_.substr(4990, 10)));

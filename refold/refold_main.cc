@@ -130,7 +130,7 @@ absl::Status Keep(Store &store, const ObjectId &id, Json &line) {
 }
 
 absl::Status Put(Store &store, std::string_view path) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
                    OpenFile(bedrock::DirFd::kCwd, path));
   bool dry_run = absl::GetFlag(FLAGS_dry_run);
   ASSIGN_OR_RETURN(ObjectId id, dry_run ? IdOf(*file) : store.Put(*file));
@@ -145,7 +145,7 @@ absl::Status Locate(Store &store, std::string_view path) {
   Json line = {{"object", ""}, {"path", bedrock::EscapeBytes(path)}};
   ObjectId id;
   if (absl::GetFlag(FLAGS_dry_run)) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
                      OpenFile(bedrock::DirFd::kCwd, path));
     ASSIGN_OR_RETURN(id, IdOf(*file));
   } else {
@@ -487,7 +487,7 @@ absl::Status Recompress(Store &store, std::string_view path) {
 
 absl::Status Cat(Store &store, std::string_view text) {
   ASSIGN_OR_RETURN(ObjectId id, ParseId(text));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store.Get(id));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, store.Get(id));
   auto write = [](uint64_t /*offset*/, std::span<const uint8_t> data) {
     return Write(std::string(data.begin(), data.end()));
   };
@@ -501,8 +501,8 @@ absl::Status Cat(Store &store, std::string_view text) {
       !absl::SimpleAtoi(ends[1], &end) || begin > end) {
     return absl::InvalidArgumentError("--range is not BEGIN-END");
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> part,
-                   Slice(std::move(bytes), begin, end - begin));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> part,
+                   Slice(*bytes, begin, end - begin));
   return ForEachBlock(*part, write);
 }
 

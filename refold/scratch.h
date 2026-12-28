@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Room on a disk for what is made on the way to a plan.
+// What is made on the way to a plan.
 #ifndef REFOLD_SCRATCH_H_
 #define REFOLD_SCRATCH_H_
 
@@ -8,6 +8,8 @@
 #include <string>
 #include <utility>
 
+#include "absl/base/nullability.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -16,7 +18,9 @@
 #include "refold/core/mode.h"
 #include "refold/core/pieces.h"
 #include "refold/general_pack.h"
+#include "refold/opened_objects.h"
 #include "refold/packed_objects.h"
+#include "refold/scratch_file.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
@@ -28,33 +32,42 @@ constexpr uint64_t MostUnpacked(uint64_t size) {
   return (uint64_t{1} << 31) + 100 * size;
 }
 
-// All that is made lies in one file without a name, so that any number of
-// things take one descriptor. It is for one thread.
-class Scratch : public std::enable_shared_from_this<Scratch> {
+// It owns all that is made for a plan, so the plan and all that it speaks of go
+// before this does, and what they were made from, such as the file to be
+// planned, goes after it. It is for one thread.
+class Scratch {
  public:
-  // The file is in `directory`. `most_unpacked` is for TakeUnpacked. Without
-  // `packed`, everything is packed anew. It has bytes that keep the scratch, so
-  // the scratch does not keep it: it has to be there while anything is planned.
-  // `mode` says which forms ObjectPlan::Pack may take.
-  static absl::StatusOr<std::shared_ptr<Scratch>> Make(
-      std::string directory, uint64_t most_unpacked,
-      PackedObjects *packed = nullptr, Mode mode = Mode::kNormal);
+  // Its file is in `directory`. `most_unpacked` is for TakeUnpacked. `mode`
+  // says which forms ObjectPlan::Pack may take.
+  static absl::StatusOr<std::unique_ptr<Scratch>> Make(
+      std::string directory, uint64_t most_unpacked, Mode mode = Mode::kNormal);
+  // For the file that `packed` has begun, and in the same file as that. What it
+  // knows is not packed anew.
+  Scratch(PackedObjects &packed, uint64_t most_unpacked, Mode mode)
+      : Scratch(nullptr, packed.file(), most_unpacked, &packed, mode) {}
+  Scratch(const Scratch &) = delete;
+  Scratch &operator=(const Scratch &) = delete;
 
-  // What `write` makes in the empty file that it gets. The bytes stay as long
-  // as something has them, or this.
-  absl::StatusOr<std::shared_ptr<const Bytes>> MakeFile(
-      absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
+  // What `write` makes in the empty file that it gets.
+  absl::StatusOr<const Bytes *absl_nonnull> MakeFile(
+      absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write) {
+    return file_.Add(write);
+  }
+  // Those that are made in memory, or read what is elsewhere.
+  OpenedObjects &objects() { return objects_; }
+
+  // The function, or another one of its name and version that is here already:
+  // one for all plans, as some keep much of what they unpacked.
+  const Function *absl_nonnull Keep(std::unique_ptr<const Function> function);
 
   // Counts bytes that an archive unpacks to. False if there would be more than
   // `most_unpacked` of them: an archive of a few bytes may unpack to more than
   // any disk has, and archives inside it are unpacked too.
   bool TakeUnpacked(uint64_t bytes);
 
-  // One for all plans, as each keeps up to 256 MiB of what it unpacked.
-  const std::shared_ptr<const Function> &unxz() const { return unxz_; }
-
+  const Function *absl_nonnull unxz() const { return unxz_.get(); }
   // The same for the deep archive.
-  const std::shared_ptr<const Function> &general() const { return general_; }
+  const Function *absl_nonnull general() const { return general_.get(); }
 
   Mode mode() const { return mode_; }
 
@@ -78,25 +91,31 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   uint64_t unpacked_left() const { return unpacked_left_; }
 
   // What was packed before, or nullptr.
-  PackedObjects *packed() const { return packed_; }
+  PackedObjects *absl_nullable packed() const { return packed_; }
 
  private:
-  Scratch(std::string directory, uint64_t most_unpacked, PackedObjects *packed,
-          Mode mode, bedrock::FileDescriptor file)
-      : directory_(std::move(directory)),
+  Scratch(std::unique_ptr<ScratchFile> own_file, ScratchFile &file,
+          uint64_t most_unpacked, PackedObjects *absl_nullable packed,
+          Mode mode)
+      : own_file_(std::move(own_file)),
+        file_(file),
         unpacked_left_(most_unpacked),
         packed_(packed),
-        mode_(mode),
-        file_(std::move(file)) {}
+        mode_(mode) {}
 
-  const std::string directory_;
+  // Null if the file is that of packed_.
+  std::unique_ptr<ScratchFile> own_file_;
+  ScratchFile &file_;
   uint64_t unpacked_left_;
-  PackedObjects *packed_;
+  PackedObjects *absl_nullable packed_;
   const Mode mode_;
-  std::shared_ptr<const Function> unxz_ = UnxzFunction();
-  std::shared_ptr<const Function> general_ = GeneralDeepPackFunction();
-  bedrock::FileDescriptor file_;
-  uint64_t size_ = 0;
+  std::unique_ptr<const Function> unxz_ = UnxzFunction();
+  std::unique_ptr<const Function> general_ = GeneralDeepPackFunction();
+  // By name and version.
+  absl::flat_hash_map<std::pair<std::string, uint32_t>,
+                      std::unique_ptr<const Function>>
+      functions_;
+  OpenedObjects objects_;
   int packers_above_ = 0;
 };
 

@@ -110,7 +110,7 @@ class H265PackWriter {
 };
 
 // "h265-pack": the file, from the rest and the record. It has no parameters.
-std::shared_ptr<const Function> H265PackFunction();
+std::unique_ptr<const Function> H265PackFunction();
 
 }  // namespace refold
 

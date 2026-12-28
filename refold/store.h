@@ -77,8 +77,8 @@ struct Conversion {
   Recipe recipe;
   // The object itself, where the store does not have it: a file outside, or
   // null for one that is only a step of the plan and has no original. That one
-  // is held to its id alone.
-  std::shared_ptr<const Bytes> original;
+  // is held to its id alone. It outlives this.
+  const Bytes *absl_nullable original = nullptr;
 };
 
 // Several threads may read at once. A call that changes the store must have it

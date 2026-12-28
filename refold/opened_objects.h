@@ -4,11 +4,15 @@
 #define REFOLD_OPENED_OBJECTS_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <list>
 #include <memory>
+#include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
@@ -24,8 +28,16 @@ class OpenedObjects {
   OpenedObjects(OpenedObjects &&) = default;
   OpenedObjects &operator=(OpenedObjects &&) = delete;
 
+  bool empty() const { return objects_.empty(); }
+
   // It stays where it is until all of them go.
   const Bytes &Add(std::unique_ptr<const Bytes> object);
+  // Slice and Join of what was added before, or outlives all of them.
+  absl::StatusOr<const Bytes *absl_nonnull> AddSlice(const Bytes &whole,
+                                                     uint64_t offset,
+                                                     uint64_t size);
+  absl::StatusOr<const Bytes *absl_nonnull> AddJoined(
+      std::span<const Bytes *absl_nonnull const> parts);
 
   // `object`, which may read `inputs`, and owns them from now on.
   static std::unique_ptr<const Bytes> Join(std::unique_ptr<const Bytes> object,

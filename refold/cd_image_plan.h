@@ -5,7 +5,6 @@
 #define REFOLD_CD_IMAGE_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -35,8 +34,7 @@ struct CdImageFacts {
 // the data of the sectors, if that is a container. `scratch` is as in
 // ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
+    const Bytes &file, Scratch &scratch, ContainerPlanner plan_inner,
     CdImageFacts &facts);
 
 }  // namespace refold

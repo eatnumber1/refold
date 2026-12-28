@@ -71,7 +71,7 @@ absl::StatusOr<uint64_t> WriteGeneralPack(const Bytes &bytes,
 
 // "general-deep-pack": what its one input, such a file, was written from. It
 // has no parameters.
-std::shared_ptr<const Function> GeneralDeepPackFunction();
+std::unique_ptr<const Function> GeneralDeepPackFunction();
 
 }  // namespace refold
 

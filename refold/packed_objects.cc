@@ -7,40 +7,57 @@
 #include <string_view>
 #include <utility>
 
+#include "absl/base/nullability.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "bedrock/status.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/scratch_file.h"
 
 namespace refold {
 
-void PackedObjects::BeginFile(FindStored find_stored, Copy copy) {
+absl::Status PackedObjects::BeginFile(std::string directory,
+                                      FindStored find_stored) {
+  ASSIGN_OR_RETURN(std::unique_ptr<ScratchFile> file,
+                   ScratchFile::Make(std::move(directory)));
   find_stored_ = std::move(find_stored);
-  copy_ = std::move(copy);
   before_ = std::exchange(now_, {});
+  file_before_ = std::exchange(file_, std::move(file));
   packed_bytes_ = 0;
+  return absl::OkStatus();
 }
 
-std::shared_ptr<const Bytes> PackedObjects::Find(std::string_view function,
-                                                 const ObjectId &id) {
+const Bytes *absl_nullable PackedObjects::Find(std::string_view function,
+                                               const ObjectId &id) {
   std::pair<std::string, ObjectId> key(function, id);
   auto known = now_.find(key);
   if (known != now_.end()) return known->second;
-  std::shared_ptr<const Bytes> found;
+  std::unique_ptr<const Bytes> stored;
+  const Bytes *found = nullptr;
   if (auto before = before_.find(key); before != before_.end()) {
     found = before->second;
   } else {
-    found = find_stored_(function, id).value_or(nullptr);
+    absl::StatusOr<std::unique_ptr<const Bytes>> in_store =
+        find_stored_(function, id);
+    bedrock::LogIfFailed(in_store,
+                         "what the object was packed to: it is packed again");
+    stored = std::move(in_store).value_or(nullptr);
+    found = stored.get();
   }
   if (found == nullptr) return nullptr;
-  std::shared_ptr<const Bytes> copy = copy_(*found).value_or(nullptr);
-  if (copy != nullptr) now_[key] = copy;
-  return copy;
+  absl::StatusOr<const Bytes *absl_nonnull> copy = file_->AddCopy(*found);
+  bedrock::LogIfFailed(copy,
+                       "what the object was packed to: it is packed again");
+  if (!copy.ok()) return nullptr;
+  now_[key] = *copy;
+  return *copy;
 }
 
 void PackedObjects::Note(std::string_view function, const ObjectId &id,
-                         uint64_t size, std::shared_ptr<const Bytes> packed) {
+                         uint64_t size, const Bytes &packed) {
   packed_bytes_ += size;
-  now_[{std::string(function), id}] = std::move(packed);
+  now_[{std::string(function), id}] = &packed;
 }
 
 }  // namespace refold

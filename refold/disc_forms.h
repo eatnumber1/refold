@@ -7,12 +7,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/statusor.h"
@@ -20,11 +20,12 @@
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/planner.h"
+#include "refold/scratch.h"
 
 namespace refold {
 
 struct DiscFile {
-  std::shared_ptr<const Bytes> bytes;
+  const Bytes *absl_nonnull bytes;
   ObjectId id;
 };
 
@@ -46,8 +47,8 @@ struct FormPiece {
 
 struct DiscForms {
   // Null if there is none, or it is not smaller than what it would replace.
-  std::shared_ptr<const Bytes> chd;
-  std::shared_ptr<const Bytes> subchannel;
+  const Bytes *absl_nullable chd = nullptr;
+  const Bytes *absl_nullable subchannel = nullptr;
   // Whether what the CHD has is nothing but samples of sound.
   bool is_all_sound = false;
   // The files that are made from those two, by their index in the names, each
@@ -64,17 +65,13 @@ struct DiscForms {
 // Reads the sheet that is the file `sheet` of `names`, which are those of its
 // directory, and the files that it names. `open` is called once for each file
 // that is read, the sheet first and then the others in the order of the sheet.
-// `make_file` gives an empty file to its argument and returns what that wrote.
+// The files outlive `scratch`, which has the forms.
 //
 // kInvalidArgument for what is no such sheet, and the errors of PlanDisc for a
 // disc that no CHD can have.
-using FileMaker =
-    absl::FunctionRef<absl::StatusOr<std::shared_ptr<const Bytes>>(
-        absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)>)>;
 absl::StatusOr<DiscForms> MakeDiscForms(
     size_t sheet, std::span<const std::string> names,
-    absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open,
-    FileMaker make_file);
+    absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open, Scratch &scratch);
 
 // What the files are made from, once it is in objects.
 struct DiscObjects {
@@ -82,10 +79,10 @@ struct DiscObjects {
   std::optional<ObjectId> subchannel;
   std::optional<ObjectId> image;
 };
-// How the store makes a piece from them. nullopt for one that is only the file
-// itself.
+// How the store makes a piece from them, by a function of `scratch`. nullopt
+// for one that is only the file itself.
 std::optional<Making> MakingOf(const FormPiece &piece,
-                               const DiscObjects &objects);
+                               const DiscObjects &objects, Scratch &scratch);
 
 }  // namespace refold
 

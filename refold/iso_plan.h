@@ -5,7 +5,6 @@
 #define REFOLD_ISO_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -27,10 +26,10 @@ struct IsoFacts {
 // smaller is for the caller to look at. If the whole image packs smaller than
 // its files do, it is that. nullopt if it is no ISO 9660 image with files.
 // `plan_file` is asked about each file. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanIso(
-    const std::shared_ptr<const Bytes> &image,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_file,
-    IsoFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanIso(const Bytes &image,
+                                                  Scratch &scratch,
+                                                  ContainerPlanner plan_file,
+                                                  IsoFacts &facts);
 
 }  // namespace refold
 

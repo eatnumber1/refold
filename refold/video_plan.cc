@@ -41,10 +41,10 @@ uint32_t TableBits(uint64_t file_size) {
 
 // The two files that a video is made from.
 struct PackedVideo {
-  std::shared_ptr<const Function> function;
+  const Function *function = nullptr;
   WrittenSlices written;
-  std::shared_ptr<const Bytes> rest;
-  std::shared_ptr<const Bytes> record;
+  const Bytes *rest = nullptr;
+  const Bytes *record = nullptr;
 
   uint64_t size() const { return written.rest + written.record; }
 };
@@ -52,10 +52,10 @@ struct PackedVideo {
 // Of H264PackWriter or H265PackWriter, with its options.
 template <class Writer, class Options>
 absl::StatusOr<PackedVideo> Pack(const Bytes &file, Scratch &scratch,
-                                 std::shared_ptr<const Function> function,
+                                 std::unique_ptr<const Function> function,
                                  const Options &options) {
   PackedVideo packed;
-  packed.function = std::move(function);
+  packed.function = scratch.Keep(std::move(function));
   ASSIGN_OR_RETURN(
       packed.rest,
       scratch.MakeFile(
@@ -76,9 +76,9 @@ absl::StatusOr<PackedVideo> Pack(const Bytes &file, Scratch &scratch,
 
 }  // namespace
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
-    const std::shared_ptr<const Bytes> &file, Mode mode,
-    const std::shared_ptr<Scratch> &scratch, VideoFacts &facts) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(const Bytes &file,
+                                                    Mode mode, Scratch &scratch,
+                                                    VideoFacts &facts) {
   std::optional<PackedVideo> best;
   auto take = [&](PackedVideo packed) {
     if (packed.written.slices > 0 &&
@@ -86,10 +86,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
       best = std::move(packed);
     }
   };
-  ASSIGN_OR_RETURN(bool has_h264, HasH264(*file));
+  ASSIGN_OR_RETURN(bool has_h264, HasH264(file));
   if (has_h264) {
     ASSIGN_OR_RETURN(PackedVideo packed,
-                     Pack<H264PackWriter>(*file, *scratch, H264PackFunction(),
+                     Pack<H264PackWriter>(file, scratch, H264PackFunction(),
                                           H264PackOptions{}));
     bool has_slices = packed.written.slices > 0;
     take(std::move(packed));
@@ -98,17 +98,17 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
       ASSIGN_OR_RETURN(
           PackedVideo deep,
           Pack<H264PackWriter>(
-              *file, *scratch, H264DeepPackFunction(),
+              file, scratch, H264DeepPackFunction(),
               H264PackOptions{.usual_chunk = kUsualDeepChunk,
                               .is_deep = true,
-                              .table_bits = TableBits(file->size())}));
+                              .table_bits = TableBits(file.size())}));
       take(std::move(deep));
     }
   }
-  ASSIGN_OR_RETURN(bool has_h265, HasH265(*file));
+  ASSIGN_OR_RETURN(bool has_h265, HasH265(file));
   if (has_h265) {
     ASSIGN_OR_RETURN(PackedVideo packed,
-                     Pack<H265PackWriter>(*file, *scratch, H265PackFunction(),
+                     Pack<H265PackWriter>(file, scratch, H265PackFunction(),
                                           H265PackOptions{}));
     take(std::move(packed));
   }
@@ -119,8 +119,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
   facts.record_bytes += best->written.record;
   // The rest is mostly sound, which is packed already.
   ObjectPlan plan(scratch);
-  ASSIGN_OR_RETURN(ObjectId rest_id, plan.Keep(best->rest));
-  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(best->record));
+  ASSIGN_OR_RETURN(ObjectId rest_id, plan.Keep(*best->rest));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(*best->record));
   RETURN_IF_ERROR(plan.Make({.function = best->function,
                              .parameters = "",
                              .inputs = {rest_id, record_id}},

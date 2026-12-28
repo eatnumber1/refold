@@ -174,8 +174,8 @@ absl::StatusOr<uint64_t> DeflatePackWriter::Finish() {
   return table_.Finish("");
 }
 
-std::shared_ptr<const Function> DeflatePackFunction() {
-  return std::make_shared<DeflatePacker>();
+std::unique_ptr<const Function> DeflatePackFunction() {
+  return std::make_unique<DeflatePacker>();
 }
 
 }  // namespace refold

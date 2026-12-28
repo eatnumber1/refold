@@ -35,8 +35,11 @@ bool IsPlainCdImage(std::span<const uint8_t> front);
 struct SplitCd {
   // How the image is made of the streams.
   std::string record;
-  // By the number of the CdStream. They read the image. Null for an empty one.
-  std::array<std::shared_ptr<const Bytes>, kCdStreams> streams;
+  // All the streams, one after another. It reads the image, and each stream
+  // reads it.
+  std::unique_ptr<const Bytes> all_streams;
+  // By the number of the CdStream. Null for an empty one.
+  std::array<std::unique_ptr<const Bytes>, kCdStreams> streams;
   uint64_t sectors = 0;
   // Of them, those of the kind kAudio, and of kWhole.
   uint64_t audio_sectors = 0;
@@ -46,14 +49,14 @@ struct SplitCd {
   bool data_has_gaps = false;
 };
 
-// Reads `image` once. Any bytes are an image: what is no sector as it should be
-// is kept whole. kInvalidArgument if the image has more runs of sectors than a
-// record may.
-absl::StatusOr<SplitCd> SplitCdImage(const std::shared_ptr<const Bytes> &image);
+// Reads `image` once, which must outlive the streams. Any bytes are an image:
+// what is no sector as it should be is kept whole. kInvalidArgument if the
+// image has more runs of sectors than a record may.
+absl::StatusOr<SplitCd> SplitCdImage(const Bytes &image);
 
 // "cd-image": the image. The inputs are the record and then the streams that
 // are not empty, in their order. It has no parameters.
-std::shared_ptr<const Function> CdImageFunction();
+std::unique_ptr<const Function> CdImageFunction();
 // Far more than any image has. Records are held in memory, and their runs.
 inline constexpr uint64_t kMostCdImageRuns = uint64_t{1} << 20;
 

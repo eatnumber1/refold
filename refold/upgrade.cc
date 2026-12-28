@@ -404,12 +404,14 @@ class Upgrader {
   absl::StatusOr<Upgraded> Run(const ObjectId &id) {
     Upgraded result;
     result.id = id;
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store_.Get(id));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, store_.Get(id));
     ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store_.FindRecipe(id));
     const bool kIsWhole = !recipe.has_value();
     ASSIGN_OR_RETURN(std::vector<ObjectId> too_deep,
                      TooDeep(usage_, normal_, id));
     const uint64_t kBefore = usage_.bytes();
+    // It owns what the plan speaks of.
+    std::unique_ptr<Scratch> best_scratch;
     std::optional<ObjectPlan> best;
     // With that one, or without a plan: what is too deep is then stored as it
     // is, or does better when its own turn comes.
@@ -436,8 +438,13 @@ class Upgrader {
       if (!IsFor(candidate, id)) continue;
       ASSIGN_OR_RETURN(bool was_tried, WasTried(id, candidate));
       if (was_tried && too_deep.empty()) continue;
+      ASSIGN_OR_RETURN(
+          std::unique_ptr<Scratch> scratch,
+          Scratch::Make(options_.scratch, MostUnpacked(bytes->size())));
+      std::optional<Scratch::PackedAbove> above;
+      if (below_packers_.contains(id)) above.emplace(*scratch);
       ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
-                       PlanOf(id, candidate, bytes));
+                       candidate.plan(*bytes, *scratch));
       tried.push_back(&candidate);
       if (!plan.has_value()) continue;
       if (!plan->Has(id)) {
@@ -461,6 +468,7 @@ class Upgrader {
       if (!is_smaller && !is_for_others) continue;
       least = after;
       best = std::move(plan);
+      best_scratch = std::move(scratch);
       best_candidate = &candidate;
     }
     if (best.has_value()) {
@@ -645,16 +653,6 @@ class Upgrader {
     auto number = tried->second.find(candidate.name);
     return number != tried->second.end() && number->second >= candidate.number;
   }
-  absl::StatusOr<std::optional<ObjectPlan>> PlanOf(
-      const ObjectId &id, const Candidate &candidate,
-      const std::shared_ptr<const Bytes> &bytes) {
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<Scratch> scratch,
-        Scratch::Make(options_.scratch, MostUnpacked(bytes->size())));
-    std::optional<Scratch::PackedAbove> above;
-    if (below_packers_.contains(id)) above.emplace(*scratch);
-    return candidate.plan(bytes, scratch);
-  }
 
   Store &store_;
   const std::vector<Candidate> &candidates_;
@@ -673,11 +671,10 @@ class Upgrader {
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
-    const std::shared_ptr<const Bytes> &bytes,
-    const std::shared_ptr<Scratch> &scratch) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(const Bytes &bytes,
+                                                         Scratch &scratch) {
   ObjectPlan plan(scratch);
-  Content content = {.name = "", .bytes = bytes};
+  Content content = {.name = "", .bytes = &bytes};
   ContainerFacts facts;
   RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
                                [&](std::span<const Content> inner) {

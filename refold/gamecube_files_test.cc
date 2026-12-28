@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,8 +71,9 @@ TEST(GameCubeFilesTest, SortsByTheEndsOfNames) {
                              {.name = "none", .contents = "x"},
                              {.name = "empty.txt", .contents = ""},
                              {.name = "c.DSP", .contents = "de"}});
+  std::unique_ptr<const Bytes> image = InMemory(disc);
   ASSERT_OK_AND_ASSIGN(std::vector<FilesOfAKind> kinds,
-                       SortGameCubeFiles(InMemory(disc), 100));
+                       SortGameCubeFiles(*image, 100));
   ASSERT_THAT(kinds, SizeIs(3));
   EXPECT_EQ(kinds[0].kind, ".gz");
   EXPECT_EQ(kinds[1].kind, ".dsp");
@@ -87,8 +89,9 @@ TEST(GameCubeFilesTest, NoKindSaysWhatAFileIsCalled) {
                              {.name = ".name", .contents = "d"},
                              {.name = "point.", .contents = "e"},
                              {.name = "a.b1234", .contents = "f"}});
+  std::unique_ptr<const Bytes> image = InMemory(disc);
   ASSERT_OK_AND_ASSIGN(std::vector<FilesOfAKind> kinds,
-                       SortGameCubeFiles(InMemory(disc), 100));
+                       SortGameCubeFiles(*image, 100));
   ASSERT_THAT(kinds, SizeIs(2));
   EXPECT_EQ(kinds[0].kind, "other");
   EXPECT_THAT(ReadAll(*kinds[0].sample), IsOkAndHolds("acdef"));
@@ -100,8 +103,9 @@ TEST(GameCubeFilesTest, ASampleIsOfAllOverTheFiles) {
   for (int i = 0; i < 100; ++i) contents += absl::StrFormat("%08d", i);
   std::string disc = DiscOf({{.name = "a.x", .contents = contents.substr(0, 9)},
                              {.name = "b.x", .contents = contents.substr(9)}});
+  std::unique_ptr<const Bytes> image = InMemory(disc);
   ASSERT_OK_AND_ASSIGN(std::vector<FilesOfAKind> kinds,
-                       SortGameCubeFiles(InMemory(disc), 150));
+                       SortGameCubeFiles(*image, 150));
   ASSERT_THAT(kinds, SizeIs(1));
   EXPECT_EQ(kinds[0].size, 800U);
   // Stretches of 32 bytes, at multiples of 32.
@@ -119,8 +123,9 @@ TEST(GameCubeFilesTest, SortsOnlyWhatTheStoreKeeps) {
   std::string disc = MakeGameCube(fake);
   size_t table = static_cast<size_t>(0x14000);
   disc.replace(table + 4 * 12 + 4, 8, disc.substr(table + 3 * 12 + 4, 8));
+  std::unique_ptr<const Bytes> image = InMemory(disc);
   ASSERT_OK_AND_ASSIGN(std::vector<FilesOfAKind> kinds,
-                       SortGameCubeFiles(InMemory(disc), 1 << 20));
+                       SortGameCubeFiles(*image, 1 << 20));
   ASSERT_THAT(kinds, SizeIs(2));
   EXPECT_EQ(kinds[0].kind, "other");
   EXPECT_THAT(ReadAll(*kinds[0].sample), IsOkAndHolds(fake.files[1]));
@@ -131,14 +136,14 @@ TEST(GameCubeFilesTest, SortsOnlyWhatTheStoreKeeps) {
 
 TEST(GameCubeFilesTest, RefusesADamagedTable) {
   std::string disc = DiscOf({{.name = "a.x", .contents = "0123456789"}});
-  auto with = [&](size_t at, size_t number) -> std::shared_ptr<const Bytes> {
-    return InMemory(std::string(disc).replace(at, 4, Number(number)));
+  auto with = [&](size_t at, size_t number) {
+    return std::string(disc).replace(at, 4, Number(number));
   };
   for (const auto &damaged :
        {with(0x424, disc.size()), with(0x428, disc.size()), with(0x428, 11),
         with(0x440 + 8, 1000), with(0x440 + 24, 1000),
         with(0x440 + 28, 1 << 30), with(0x440 + 32, 11)}) {
-    EXPECT_THAT(SortGameCubeFiles(damaged, 8),
+    EXPECT_THAT(SortGameCubeFiles(*InMemory(damaged), 8),
                 StatusIs(absl::StatusCode::kInvalidArgument));
   }
 }

@@ -7,7 +7,6 @@
 #define REFOLD_GAMECUBE_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -38,9 +37,9 @@ struct GameCubeFacts {
 // The plan makes the object that has the bytes of `file`. Whether that is any
 // smaller is for the caller to look at. nullopt if it is neither, and for one
 // that counts as unplanned. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanGameCube(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, GameCubeFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanGameCube(const Bytes &file,
+                                                       Scratch &scratch,
+                                                       GameCubeFacts &facts);
 
 }  // namespace refold
 

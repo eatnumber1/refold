@@ -7,7 +7,6 @@
 #define REFOLD_RAW_PHOTO_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -54,8 +53,7 @@ struct RawPhotoFacts {
 // no photo of a Lytro camera, or has no picture that a record can have.
 // `scratch` is as in ObjectPlan, and `plan_inner` plans the file inside.
 absl::StatusOr<std::optional<ObjectPlan>> PlanRawPhoto(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
+    const Bytes &file, Scratch &scratch, ContainerPlanner plan_inner,
     RawPhotoFacts &facts);
 
 }  // namespace refold

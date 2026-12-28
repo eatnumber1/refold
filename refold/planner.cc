@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -22,17 +23,15 @@
 
 namespace refold {
 
-Conversion ConversionOf(const ObjectId &object,
-                        std::shared_ptr<const Bytes> original,
+Conversion ConversionOf(const ObjectId &object, const Bytes &original,
                         const Making &making) {
-  uint64_t size = original->size();
   return {.recipe = {.object = object,
-                     .size = size,
+                     .size = original.size(),
                      .function = std::string(making.function->name()),
                      .version = making.function->version(),
                      .parameters = making.parameters,
                      .inputs = making.inputs},
-          .original = std::move(original)};
+          .original = &original};
 }
 
 namespace {
@@ -55,20 +54,18 @@ absl::Status CheckCoverage(const Bytes &file,
 }  // namespace
 
 absl::StatusOr<uint64_t> TryPieces(
-    const std::shared_ptr<const Bytes> &file,
-    std::span<const PlannedPiece> pieces,
-    const absl::flat_hash_map<ObjectId, std::shared_ptr<const Bytes>>
-        &objects) {
-  RETURN_IF_ERROR(CheckCoverage(*file, pieces));
+    const Bytes &file, std::span<const PlannedPiece> pieces,
+    const absl::flat_hash_map<ObjectId, const Bytes *absl_nonnull> &objects) {
+  RETURN_IF_ERROR(CheckCoverage(file, pieces));
   std::vector<uint8_t> room(size_t{1} << 21);
   uint64_t offset = 0;
   uint64_t made = 0;
   for (const PlannedPiece &piece : pieces) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      Slice(file, offset, piece.size));
     offset += piece.size;
     if (!piece.making.has_value()) continue;
-    std::vector<std::shared_ptr<const Bytes>> inputs;
+    std::vector<const Bytes *absl_nonnull> inputs;
     for (const ObjectId &id : piece.making->inputs) {
       auto input = objects.find(id);
       if (input == objects.end()) {
@@ -76,9 +73,9 @@ absl::StatusOr<uint64_t> TryPieces(
       }
       inputs.push_back(input->second);
     }
-    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
-                     piece.making->function->Open(piece.making->parameters,
-                                                  Borrowed(inputs)));
+    ASSIGN_OR_RETURN(
+        std::unique_ptr<const Bytes> rebuilt,
+        piece.making->function->Open(piece.making->parameters, inputs));
     Comparison comparison = Compare(*bytes, *rebuilt, room);
     if (!comparison.same.has_value()) {
       RETURN_IF_ERROR(comparison.original);
@@ -89,15 +86,15 @@ absl::StatusOr<uint64_t> TryPieces(
   return made;
 }
 
-absl::StatusOr<ObjectId> Planner::Add(const std::shared_ptr<const Bytes> &file,
+absl::StatusOr<ObjectId> Planner::Add(const Bytes &file,
                                       std::span<const PlannedPiece> pieces) {
-  RETURN_IF_ERROR(CheckCoverage(*file, pieces));
+  RETURN_IF_ERROR(CheckCoverage(file, pieces));
   std::vector<Conversion> conversions;
   std::vector<ObjectId> parts;
   uint64_t offset = 0;
   for (const PlannedPiece &piece : pieces) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     Slice(file, offset, piece.size));
+    ASSIGN_OR_RETURN(const Bytes *bytes,
+                     pieces_->AddSlice(file, offset, piece.size));
     offset += piece.size;
     if (!piece.making.has_value()) {
       ASSIGN_OR_RETURN(ObjectId id, store_.Put(*bytes));
@@ -105,17 +102,17 @@ absl::StatusOr<ObjectId> Planner::Add(const std::shared_ptr<const Bytes> &file,
       continue;
     }
     ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
-    conversions.push_back(ConversionOf(id, std::move(bytes), *piece.making));
+    conversions.push_back(ConversionOf(id, *bytes, *piece.making));
     parts.push_back(id);
   }
   ObjectId whole;
   if (parts.size() == 1) {
     whole = parts.front();
   } else {
-    ASSIGN_OR_RETURN(whole, IdOf(*file));
+    ASSIGN_OR_RETURN(whole, IdOf(file));
     conversions.push_back(ConversionOf(
         whole, file,
-        {.function = JoinFunction(), .parameters = "", .inputs = parts}));
+        {.function = join_.get(), .parameters = "", .inputs = parts}));
   }
   for (Conversion &conversion : conversions) {
     if (planned_.insert(conversion.recipe.object).second) {
@@ -128,7 +125,9 @@ absl::StatusOr<ObjectId> Planner::Add(const std::shared_ptr<const Bytes> &file,
 absl::Status Planner::Commit() {
   std::vector<Conversion> plan = std::exchange(plan_, {});
   planned_.clear();
-  return store_.Commit(plan);
+  absl::Status status = store_.Commit(plan);
+  pieces_.emplace();
+  return status;
 }
 
 }  // namespace refold

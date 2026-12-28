@@ -396,12 +396,12 @@ absl::StatusOr<H264PackWriter::Written> H264PackWriter::Finish() {
   return chunks_.files().Finish();
 }
 
-std::shared_ptr<const Function> H264PackFunction() {
-  return std::make_shared<H264Packer>(/*is_deep=*/false);
+std::unique_ptr<const Function> H264PackFunction() {
+  return std::make_unique<H264Packer>(/*is_deep=*/false);
 }
 
-std::shared_ptr<const Function> H264DeepPackFunction() {
-  return std::make_shared<H264Packer>(/*is_deep=*/true);
+std::unique_ptr<const Function> H264DeepPackFunction() {
+  return std::make_unique<H264Packer>(/*is_deep=*/true);
 }
 
 }  // namespace refold

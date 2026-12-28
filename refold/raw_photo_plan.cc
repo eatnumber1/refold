@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -14,6 +13,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -287,8 +287,7 @@ std::optional<Corner> FindPicture(std::span<const uint8_t> picture,
 
 class RawPhotoPlanner {
  public:
-  RawPhotoPlanner(const std::shared_ptr<const Bytes> &file,
-                  const std::shared_ptr<Scratch> &scratch,
+  RawPhotoPlanner(const Bytes &file, Scratch &scratch,
                   ContainerPlanner plan_inner, RawPhotoFacts &facts)
       : file_(file), plan_inner_(plan_inner), facts_(facts), plan_(scratch) {}
 
@@ -297,19 +296,18 @@ class RawPhotoPlanner {
  private:
   // The file inside, and then its picture, if it has one that is an object.
   absl::Status PlanOriginal(const TiffField &field);
-  absl::Status FindOriginalPicture(
-      const std::shared_ptr<const Bytes> &original);
+  absl::Status FindOriginalPicture(const Bytes &original);
 
   // The object with the samples, once it is planned that a record makes them.
-  absl::StatusOr<std::optional<ObjectId>> PlanSamples(
-      std::shared_ptr<const Bytes> samples, uint64_t width,
-      bool has_lenses = false);
+  absl::StatusOr<std::optional<ObjectId>> PlanSamples(const Bytes &samples,
+                                                      uint64_t width,
+                                                      bool has_lenses = false);
   absl::Status PlanPlainPicture(const PlainPicture &picture, bool has_lenses);
   absl::Status PlanTiledPicture(const TilesOfPicture &picture);
   // What makes the tiles from `samples`. nullopt if fewer than half of them
   // come out of these.
   struct TilesRecord {
-    std::shared_ptr<const Bytes> bytes;
+    const Bytes *bytes = nullptr;
     TileCounts counts;
   };
   absl::StatusOr<std::optional<TilesRecord>> RecordTiles(
@@ -329,14 +327,14 @@ class RawPhotoPlanner {
   // The plan, if anything is made.
   absl::StatusOr<std::optional<ObjectPlan>> Finish();
 
-  const std::shared_ptr<const Bytes> &file_;
+  const Bytes &file_;
   ContainerPlanner plan_inner_;
   RawPhotoFacts &facts_;
   ObjectPlan plan_;
   Tiff tiff_;
 
   struct Samples {
-    std::shared_ptr<const Bytes> bytes;
+    const Bytes *bytes = nullptr;
     ObjectId object;
     uint64_t width = 0;
     uint64_t rows = 0;
@@ -360,7 +358,7 @@ class RawPhotoPlanner {
 bool RawPhotoPlanner::IsFree(const Stretch &stretch) const {
   // The header of the TIFF is of no picture. Lytro's is longer.
   if (stretch.size == 0 || stretch.offset < kTiffHeaderBytes ||
-      !InRange(file_->size(), stretch.offset, stretch.size)) {
+      !InRange(file_.size(), stretch.offset, stretch.size)) {
     return false;
   }
   auto after = placed_.lower_bound(stretch.offset);
@@ -374,7 +372,7 @@ bool RawPhotoPlanner::IsFree(const Stretch &stretch) const {
 
 bool RawPhotoPlanner::TakePicture(const Stretch &place, uint64_t size) {
   return IsFree(place) && tried_.insert(place.offset).second &&
-         plan_.scratch()->TakeUnpacked(size);
+         plan_.scratch().TakeUnpacked(size);
 }
 
 absl::Status RawPhotoPlanner::PlanOriginal(const TiffField &field) {
@@ -382,26 +380,25 @@ absl::Status RawPhotoPlanner::PlanOriginal(const TiffField &field) {
   if (!IsFree({.offset = field.offset, .size = field.size})) {
     return absl::OkStatus();
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> value,
-                   Slice(file_, field.offset, field.size));
+  ASSIGN_OR_RETURN(const Bytes *value, plan_.scratch().objects().AddSlice(
+                                           file_, field.offset, field.size));
   ASSIGN_OR_RETURN(std::optional<uint64_t> size, SizeOfDngOriginal(*value));
-  if (!size.has_value() || !plan_.scratch()->TakeUnpacked(*size)) {
+  if (!size.has_value() || !plan_.scratch().TakeUnpacked(*size)) {
     ++facts_.other_originals;
     return absl::OkStatus();
   }
   std::optional<DngOriginal> unpacked;
-  std::shared_ptr<const Bytes> record;
+  const Bytes *record = nullptr;
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> original,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &contents) {
-        absl::StatusOr<std::shared_ptr<const Bytes>> made =
-            plan_.scratch()->MakeFile(
-                [&](const bedrock::FileDescriptor &out) -> absl::Status {
-                  ASSIGN_OR_RETURN(unpacked,
-                                   UnpackDngOriginal(value, contents, out));
-                  return absl::OkStatus();
-                });
-        if (made.ok()) record = *std::move(made);
+      const Bytes *original,
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &contents) {
+        absl::StatusOr<const Bytes *> made = plan_.scratch().MakeFile(
+            [&](const bedrock::FileDescriptor &out) -> absl::Status {
+              ASSIGN_OR_RETURN(unpacked,
+                               UnpackDngOriginal(*value, contents, out));
+              return absl::OkStatus();
+            });
+        if (made.ok()) record = *made;
         return made.status();
       }));
   if (!unpacked.has_value()) {
@@ -410,10 +407,11 @@ absl::Status RawPhotoPlanner::PlanOriginal(const TiffField &field) {
   }
 
   uint64_t packed_size = 0;
-  std::vector<std::shared_ptr<const Bytes>> blocks;
+  std::vector<const Bytes *absl_nonnull> blocks;
   for (const DngOriginal::Block &block : unpacked->blocks) {
-    ASSIGN_OR_RETURN(blocks.emplace_back(),
-                     Slice(value, block.offset, block.size));
+    ASSIGN_OR_RETURN(
+        blocks.emplace_back(),
+        plan_.scratch().objects().AddSlice(*value, block.offset, block.size));
     packed_size += block.size;
   }
   ++facts_.originals;
@@ -424,14 +422,15 @@ absl::Status RawPhotoPlanner::PlanOriginal(const TiffField &field) {
   Content content = {.name = "", .bytes = original};
   ASSIGN_OR_RETURN(ObjectId original_id,
                    PlanContents(plan_, std::span(&content, 1), plan_inner_));
-  ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   Join(std::move(blocks)));
-  ASSIGN_OR_RETURN(ObjectId packed_id,
-                   plan_.Make({.function = DeflatePackFunction(),
-                               .parameters = "",
-                               .inputs = {original_id, record_id}},
-                              std::move(packed)));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(*record));
+  ASSIGN_OR_RETURN(const Bytes *packed,
+                   plan_.scratch().objects().AddJoined(blocks));
+  ASSIGN_OR_RETURN(
+      ObjectId packed_id,
+      plan_.Make({.function = plan_.scratch().Keep(DeflatePackFunction()),
+                  .parameters = "",
+                  .inputs = {original_id, record_id}},
+                 *packed));
   uint64_t offset = 0;
   for (const DngOriginal::Block &block : unpacked->blocks) {
     Stretch place = {.offset = field.offset + block.offset, .size = block.size};
@@ -443,27 +442,26 @@ absl::Status RawPhotoPlanner::PlanOriginal(const TiffField &field) {
     }
     offset += block.size;
   }
-  return FindOriginalPicture(original);
+  return FindOriginalPicture(*original);
 }
 
-absl::Status RawPhotoPlanner::FindOriginalPicture(
-    const std::shared_ptr<const Bytes> &original) {
-  absl::StatusOr<Tiff> tiff = ReadTiff(*original);
+absl::Status RawPhotoPlanner::FindOriginalPicture(const Bytes &original) {
+  absl::StatusOr<Tiff> tiff = ReadTiff(original);
   if (absl::IsInvalidArgument(tiff.status())) return absl::OkStatus();
   RETURN_IF_ERROR(tiff.status());
   for (const TiffDirectory &directory : tiff->directories) {
     ASSIGN_OR_RETURN(std::optional<PlainPicture> picture,
-                     PlainPictureOf(*original, *tiff, directory));
+                     PlainPictureOf(original, *tiff, directory));
     if (!picture.has_value() ||
         picture->place.size > kMostSamples * kSampleBytes) {
       continue;
     }
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const Bytes> samples,
-        Slice(original, picture->place.offset, picture->place.size));
+    ASSIGN_OR_RETURN(const Bytes *samples,
+                     plan_.scratch().objects().AddSlice(
+                         original, picture->place.offset, picture->place.size));
     ASSIGN_OR_RETURN(ObjectId id, IdOf(*samples));
     if (!plan_.Has(id)) continue;
-    original_ = {.bytes = std::move(samples),
+    original_ = {.bytes = samples,
                  .object = id,
                  .width = picture->width,
                  .rows = picture->rows};
@@ -473,37 +471,39 @@ absl::Status RawPhotoPlanner::FindOriginalPicture(
 }
 
 absl::StatusOr<std::optional<ObjectId>> RawPhotoPlanner::PlanSamples(
-    std::shared_ptr<const Bytes> samples, uint64_t width, bool has_lenses) {
+    const Bytes &samples, uint64_t width, bool has_lenses) {
   bool is_written = false;
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> record,
-                   plan_.scratch()->MakeFile(
+  ASSIGN_OR_RETURN(const Bytes *record,
+                   plan_.scratch().MakeFile(
                        [&](const bedrock::FileDescriptor &out) -> absl::Status {
                          ASSIGN_OR_RETURN(
                              is_written,
                              WriteSensorPicture({.has_lenses = has_lenses},
-                                                *samples, width, out));
+                                                samples, width, out));
                          return absl::OkStatus();
                        }));
   // One of very short rows has more to say about its chunks than it saves.
-  if (!is_written || record->size() >= samples->size()) return std::nullopt;
+  if (!is_written || record->size() >= samples.size()) return std::nullopt;
   ++facts_.pictures;
-  facts_.picture_bytes += samples->size();
+  facts_.picture_bytes += samples.size();
   facts_.record_bytes += record->size();
-  ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(*record));
   return plan_.Make(
-      {.function = has_lenses ? LensPictureFunction() : SensorPictureFunction(),
+      {.function = plan_.scratch().Keep(has_lenses ? LensPictureFunction()
+                                                   : SensorPictureFunction()),
        .parameters = "",
        .inputs = {record_id}},
-      std::move(samples));
+      samples);
 }
 
 absl::Status RawPhotoPlanner::PlanPlainPicture(const PlainPicture &picture,
                                                bool has_lenses) {
   if (!TakePicture(picture.place, picture.place.size)) return absl::OkStatus();
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> samples,
-                   Slice(file_, picture.place.offset, picture.place.size));
+  ASSIGN_OR_RETURN(const Bytes *samples,
+                   plan_.scratch().objects().AddSlice(
+                       file_, picture.place.offset, picture.place.size));
   ASSIGN_OR_RETURN(std::optional<ObjectId> object,
-                   PlanSamples(std::move(samples), picture.width, has_lenses));
+                   PlanSamples(*samples, picture.width, has_lenses));
   if (!object.has_value()) {
     ++facts_.other_pictures;
     return absl::OkStatus();
@@ -518,8 +518,8 @@ RawPhotoPlanner::RecordTiles(const TilesOfPicture &picture,
                              const TiledPicture &layout, const Bytes &samples) {
   TileCounts counts;
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> record,
-      plan_.scratch()->MakeFile(
+      const Bytes *record,
+      plan_.scratch().MakeFile(
           [&](const bedrock::FileDescriptor &out) -> absl::Status {
             LosslessTilesWriter writer(layout, samples, out);
             for (uint64_t row = 0; row < layout.tiles_down(); ++row) {
@@ -528,7 +528,7 @@ RawPhotoPlanner::RecordTiles(const TilesOfPicture &picture,
                 const Stretch &tile =
                     picture.tiles[row * layout.tiles_across() + i];
                 ASSIGN_OR_RETURN(tiles.emplace_back(),
-                                 ReadStretch(*file_, tile));
+                                 ReadStretch(file_, tile));
               }
               RETURN_IF_ERROR(writer.AddRow(tiles));
             }
@@ -536,7 +536,7 @@ RawPhotoPlanner::RecordTiles(const TilesOfPicture &picture,
             return absl::OkStatus();
           }));
   if (counts.made < counts.kept) return std::nullopt;
-  return TilesRecord{.bytes = std::move(record), .counts = counts};
+  return TilesRecord{.bytes = record, .counts = counts};
 }
 
 absl::Status RawPhotoPlanner::PlanTiles(const TilesOfPicture &picture,
@@ -546,15 +546,16 @@ absl::Status RawPhotoPlanner::PlanTiles(const TilesOfPicture &picture,
   facts_.kept_tiles += record.counts.kept;
   // It is mostly the tables of the tiles, which are much alike.
   std::array<uint64_t, 1> groups = {record.bytes->size()};
-  ASSIGN_OR_RETURN(ObjectId record_id,
-                   plan_.Pack(std::move(record.bytes), groups));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> tiles,
-                   Slice(file_, picture.place.offset, picture.place.size));
-  ASSIGN_OR_RETURN(ObjectId object,
-                   plan_.Make({.function = LosslessTilesFunction(),
-                               .parameters = "",
-                               .inputs = {source, record_id}},
-                              std::move(tiles)));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan_.Pack(*record.bytes, groups));
+  ASSIGN_OR_RETURN(const Bytes *tiles,
+                   plan_.scratch().objects().AddSlice(
+                       file_, picture.place.offset, picture.place.size));
+  ASSIGN_OR_RETURN(
+      ObjectId object,
+      plan_.Make({.function = plan_.scratch().Keep(LosslessTilesFunction()),
+                  .parameters = "",
+                  .inputs = {source, record_id}},
+                 *tiles));
   placed_[picture.place.offset] = {.size = picture.place.size,
                                    .object = object};
   ++facts_.tiled_pictures;
@@ -567,7 +568,7 @@ absl::Status RawPhotoPlanner::PlanTiledPicture(const TilesOfPicture &picture) {
     return absl::OkStatus();
   }
   ASSIGN_OR_RETURN(std::optional<std::vector<uint8_t>> decoded,
-                   DecodeTiles(*file_, picture));
+                   DecodeTiles(file_, picture));
   if (!decoded.has_value()) {
     ++facts_.other_pictures;
     return absl::OkStatus();
@@ -602,8 +603,8 @@ absl::Status RawPhotoPlanner::PlanTiledPicture(const TilesOfPicture &picture) {
   }
 
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> samples,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+      const Bytes *samples,
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
         return WriteBytes(out, 0, *decoded);
       }));
   decoded.reset();
@@ -612,7 +613,7 @@ absl::Status RawPhotoPlanner::PlanTiledPicture(const TilesOfPicture &picture) {
                    RecordTiles(picture, layout, *samples));
   std::optional<ObjectId> object;
   if (record.has_value()) {
-    ASSIGN_OR_RETURN(object, PlanSamples(samples, picture.width));
+    ASSIGN_OR_RETURN(object, PlanSamples(*samples, picture.width));
   }
   if (!object.has_value()) {
     ++facts_.other_pictures;
@@ -625,13 +626,14 @@ absl::Status RawPhotoPlanner::Gather() {
   // The first input is what has no other object.
   std::vector<ObjectId> inputs;
   std::vector<GatheredPart> gathered;
-  std::vector<std::shared_ptr<const Bytes>> rest;
+  std::vector<const Bytes *absl_nonnull> rest;
   uint64_t rest_size = 0;
   uint64_t end = 0;
   size_t first_placed = 1;
   auto add_rest = [&](uint64_t until) -> absl::Status {
     if (until == end) return absl::OkStatus();
-    ASSIGN_OR_RETURN(rest.emplace_back(), Slice(file_, end, until - end));
+    ASSIGN_OR_RETURN(rest.emplace_back(), plan_.scratch().objects().AddSlice(
+                                              file_, end, until - end));
     gathered.push_back({.input = 0, .offset = rest_size, .size = until - end});
     rest_size += until - end;
     return absl::OkStatus();
@@ -646,12 +648,12 @@ absl::Status RawPhotoPlanner::Gather() {
          .size = placed.size});
     end = offset + placed.size;
   }
-  RETURN_IF_ERROR(add_rest(file_->size()));
+  RETURN_IF_ERROR(add_rest(file_.size()));
   // There is a rest: the header of the file.
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(rest)));
+  ASSIGN_OR_RETURN(const Bytes *joined,
+                   plan_.scratch().objects().AddJoined(rest));
   // It may have the same picture as a JPEG, as cameras show it.
-  const Content content = {
-      .name = "rest", .bytes = std::move(joined), .has_gaps = true};
+  const Content content = {.name = "rest", .bytes = joined, .has_gaps = true};
   ASSIGN_OR_RETURN(ObjectId rest_id,
                    PlanContents(plan_, std::span(&content, 1), plan_inner_));
   inputs.insert(inputs.begin(), rest_id);
@@ -659,7 +661,7 @@ absl::Status RawPhotoPlanner::Gather() {
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {
-  ASSIGN_OR_RETURN(std::optional<LytroPicture> lytro, FindLytroPicture(*file_));
+  ASSIGN_OR_RETURN(std::optional<LytroPicture> lytro, FindLytroPicture(file_));
   if (lytro.has_value()) {
     RETURN_IF_ERROR(PlanPlainPicture(
         {.width = lytro->width,
@@ -668,7 +670,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {
         /*has_lenses=*/true));
     return Finish();
   }
-  absl::StatusOr<Tiff> tiff = ReadTiff(*file_);
+  absl::StatusOr<Tiff> tiff = ReadTiff(file_);
   if (absl::IsInvalidArgument(tiff.status())) return std::nullopt;
   RETURN_IF_ERROR(tiff.status());
   tiff_ = *std::move(tiff);
@@ -679,12 +681,12 @@ absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {
   }
   for (const TiffDirectory &directory : tiff_.directories) {
     ASSIGN_OR_RETURN(std::optional<PlainPicture> plain,
-                     PlainPictureOf(*file_, tiff_, directory));
+                     PlainPictureOf(file_, tiff_, directory));
     if (plain.has_value()) {
       RETURN_IF_ERROR(PlanPlainPicture(*plain, /*has_lenses=*/false));
     }
     ASSIGN_OR_RETURN(std::optional<TilesOfPicture> tiles,
-                     TilesOf(*file_, tiff_, directory));
+                     TilesOf(file_, tiff_, directory));
     if (tiles.has_value()) RETURN_IF_ERROR(PlanTiledPicture(*tiles));
   }
   return Finish();
@@ -700,8 +702,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Finish() {
 }  // namespace
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanRawPhoto(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
+    const Bytes &file, Scratch &scratch, ContainerPlanner plan_inner,
     RawPhotoFacts &facts) {
   return RawPhotoPlanner(file, scratch, plan_inner, facts).Run();
 }

@@ -13,12 +13,12 @@ namespace refold {
 
 // "chd-image": a stretch of the image that its one input, a CHD, has. The
 // parameters are its offset and its size, each 8 bytes, little-endian.
-std::shared_ptr<const Function> ChdImageFunction();
+std::unique_ptr<const Function> ChdImageFunction();
 std::string ChdImageParameters(uint64_t offset, uint64_t size);
 
 // "subchannel": the subchannel data that its one input has in the form of
 // subchannel_codec.h. It has no parameters.
-std::shared_ptr<const Function> SubchannelFunction();
+std::unique_ptr<const Function> SubchannelFunction();
 
 }  // namespace refold
 

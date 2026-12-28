@@ -13,13 +13,13 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/cd_sheet.h"
@@ -64,7 +64,7 @@ std::vector<std::optional<size_t>> FindOtherForms(
     std::span<const std::string> names);
 
 // The files of a sheet, in its order, with null for one that is not there.
-using DiscFiles = std::span<const std::shared_ptr<const Bytes>>;
+using DiscFiles = std::span<const Bytes *absl_nullable const>;
 
 // A stretch of a file.
 struct DiscPiece {

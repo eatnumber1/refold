@@ -1886,6 +1886,7 @@ cc_library(
         "//refold:jpeg_writer",
         "//refold:lossless_jpeg",
         "//refold:lossless_tiles",
+        "//refold:opened_objects",
         "//refold:program_stream_pack",
         "//refold:rar3_chunks",
         "//refold:rar3_pack",

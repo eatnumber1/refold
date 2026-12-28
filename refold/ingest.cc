@@ -78,7 +78,7 @@ absl::Status AddArchives(const std::vector<std::string> &paths,
     RETURN_IF_ERROR(FindFiles(path, 0, store, files));
   }
   for (const std::string &file : files) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      pool.Open(file, ReadFrom::kAnywhere));
     ASSIGN_OR_RETURN(bool is_archive, ArchiveIndex::IsArchive(*bytes));
     if (is_archive) RETURN_IF_ERROR(index.Add(file, std::move(bytes)));
@@ -143,7 +143,7 @@ absl::Status CommitPlan(Store &store, const ArchiveIndex &index,
                                              " changed while it was read"));
     }
   }
-  for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+  for (const Bytes *bytes : plan.kept) {
     RETURN_IF_ERROR(store.Put(*bytes).status());
   }
   return store.Commit(plan.conversions);
@@ -203,7 +203,7 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
                    index.PlanOf(wanted, [&](const auto &ids) {
                      return store.ProveWhole(ids, options.dry_run);
                    }));
-  for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+  for (const Bytes *bytes : plan.kept) {
     ingested.checkpoint_bytes += bytes->size();
   }
   for (const ArchiveIndex::Archive &archive : index.archives()) {

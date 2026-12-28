@@ -400,9 +400,8 @@ class GapScanner {
 // Collects the data, and the pieces that are made of it.
 class DataBuilder {
  public:
-  DataBuilder(std::shared_ptr<const Bytes> image,
-              std::vector<GameCubePiece> &pieces)
-      : image_(std::move(image)), pieces_(pieces) {}
+  DataBuilder(const Bytes &image, std::vector<GameCubePiece> &pieces)
+      : image_(image), pieces_(pieces) {}
 
   absl::Status Add(Extent extent) {
     pieces_.push_back({.begin = extent.begin,
@@ -429,13 +428,13 @@ class DataBuilder {
     return absl::OkStatus();
   }
 
-  std::vector<std::shared_ptr<const Bytes>> Take() { return std::move(data_); }
+  std::vector<std::unique_ptr<const Bytes>> Take() { return std::move(data_); }
 
  private:
-  std::shared_ptr<const Bytes> image_;
+  const Bytes &image_;
   std::vector<GameCubePiece> &pieces_;
-  std::vector<std::shared_ptr<const Bytes>> data_;
-  std::vector<std::shared_ptr<const Bytes>> slices_;
+  std::vector<std::unique_ptr<const Bytes>> data_;
+  std::vector<std::unique_ptr<const Bytes>> slices_;
   uint64_t part_bytes_ = 0;
   uint64_t end_ = 0;
 };
@@ -447,21 +446,20 @@ bool IsGameCubeDisc(std::span<const uint8_t> front) {
          NumberAt(front, kMagicAt) == kMagic;
 }
 
-absl::StatusOr<SplitDisc> SplitGameCubeDisc(
-    const std::shared_ptr<const Bytes> &image) {
+absl::StatusOr<SplitDisc> SplitGameCubeDisc(const Bytes &image) {
   ASSIGN_OR_RETURN(std::vector<uint8_t> header,
-                   ReadFrom(*image, 0, kGameCubeHeaderBytes));
-  if (!IsGameCubeDisc(header) || image->size() > kMaxGameCubeBytes) {
+                   ReadFrom(image, 0, kGameCubeHeaderBytes));
+  if (!IsGameCubeDisc(header) || image.size() > kMaxGameCubeBytes) {
     return absl::InvalidArgumentError("not the image of a GameCube disc");
   }
   uint32_t seed =
       PaddingSeed(std::span<const uint8_t>(header).first<kPaddingSeedBytes>());
-  ASSIGN_OR_RETURN(Used used, FindUsed(*image, header));
+  ASSIGN_OR_RETURN(Used used, FindUsed(image, header));
 
   SplitDisc split;
   std::vector<GameCubePiece> pieces;
   DataBuilder data(image, pieces);
-  Claims claims(image->size());
+  Claims claims(image.size());
   // Each by itself: images of one disc may differ in one and not in another.
   for (Extent wanted : used.system) {
     for (Extent extent : claims.Take(wanted)) {
@@ -469,7 +467,7 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
     }
     RETURN_IF_ERROR(data.EndPart());
   }
-  GapScanner scanner(*image, seed);
+  GapScanner scanner(image, seed);
   std::vector<Extent> files;
   for (Extent wanted : used.files) {
     std::vector<Extent> taken = claims.Take(wanted);
@@ -514,7 +512,7 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
     return a.begin < b.begin;
   });
   if (pieces.size() > kMostGameCubePieces) return TooManyPieces();
-  Coverage coverage = {.size = image->size(), .covered = 0};
+  Coverage coverage = {.size = image.size(), .covered = 0};
   for (const GameCubePiece &piece : pieces) {
     if (piece.begin != coverage.covered || !coverage.Step(piece.size)) {
       return absl::InternalError("the pieces of a disc do not cover it");
@@ -528,8 +526,8 @@ absl::StatusOr<SplitDisc> SplitGameCubeDisc(
   return split;
 }
 
-std::shared_ptr<const Function> GameCubeDiscFunction() {
-  return std::make_shared<DiscOpener>();
+std::unique_ptr<const Function> GameCubeDiscFunction() {
+  return std::make_unique<DiscOpener>();
 }
 
 }  // namespace refold

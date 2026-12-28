@@ -4,12 +4,14 @@
 #define REFOLD_RECOMPRESS_H_
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "refold/container_plan.h"
 #include "refold/core/mode.h"
@@ -61,12 +63,12 @@ struct RecompressOptions {
   std::optional<uint64_t> most_unpacked = {};
   // Knows what the file before this one was packed to, for a dry run: a store
   // knows it of all of its files, and what is known here takes room in
-  // `scratch`. From NewPackedObjects, for RecompressContainer and
-  // RecompressRar.
-  std::shared_ptr<PackedObjects> packed = nullptr;
+  // `scratch`. For RecompressContainer and RecompressRar.
+  PackedObjects *absl_nullable packed = nullptr;
 };
 
-std::shared_ptr<PackedObjects> NewPackedObjects();
+// For `packed`.
+std::unique_ptr<PackedObjects> NewPackedObjects();
 
 // Stores the CD image that the sheet at `sheet_path` (.cue, .gdi or .ccd)
 // describes: its sectors as a CHD, or by what they hold (cd_image_split.h) if

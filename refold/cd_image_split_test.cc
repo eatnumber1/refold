@@ -52,7 +52,7 @@ std::string Sectors(CdSectorKind kind, size_t count, std::mt19937 &random,
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(const SplitCd &split) {
   std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory(split.record)};
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) continue;
     // Its bytes and not the stream, which reads them from the image.
     ASSIGN_OR_RETURN(std::string bytes, ReadAll(*stream));
@@ -63,7 +63,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(const SplitCd &split) {
 
 // Fails unless the image comes back, whole and in parts, whatever it is.
 void ExpectComesBack(const std::string &image, SplitCd &split) {
-  ASSERT_OK_AND_ASSIGN(split, SplitCdImage(InMemory(image)));
+  // It goes at the end, and the caller asks the streams for no more than their
+  // sizes, which don't read it.
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSERT_OK_AND_ASSIGN(split, SplitCdImage(*file));
   EXPECT_EQ(split.sectors, image.size() / kCdSectorBytes);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt, Rebuild(split));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
@@ -85,7 +88,7 @@ void ExpectComesBack(const std::string &image, SplitCd &split) {
                 StatusIs(absl::StatusCode::kOutOfRange));
   };
   read_parts(*rebuilt, image);
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) continue;
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*stream));
     read_parts(*stream, all);
@@ -94,7 +97,7 @@ void ExpectComesBack(const std::string &image, SplitCd &split) {
 
 std::vector<uint64_t> StreamSizes(const SplitCd &split) {
   std::vector<uint64_t> sizes;
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     sizes.push_back(stream == nullptr ? 0 : stream->size());
   }
   return sizes;
@@ -135,7 +138,8 @@ TEST(CdImageSplitTest, TheDataIsWhatAnIsoOfTheDiscHas) {
   for (size_t i = 0; i < 50; ++i) {
     iso += image.substr(i * kCdSectorBytes + 16, 2048);
   }
-  ASSERT_OK_AND_ASSIGN(SplitCd split, SplitCdImage(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSERT_OK_AND_ASSIGN(SplitCd split, SplitCdImage(*file));
   EXPECT_THAT(StreamSizes(split), ElementsAre(iso.size(), 0, 0, 0));
   EXPECT_THAT(ReadAll(*split.streams[kData]), IsOkAndHolds(iso));
 }
@@ -233,17 +237,17 @@ class ManyRuns : public Bytes {
 // The runs are held in memory, so they have a limit.
 TEST(CdImageSplitTest, RefusesAnImageOfTooManyRuns) {
   constexpr uint64_t kMany = uint64_t{1} << 20;
-  EXPECT_THAT(SplitCdImage(std::make_shared<ManyRuns>(kMany)), IsOk());
-  EXPECT_THAT(SplitCdImage(std::make_shared<ManyRuns>(kMany + 1)),
+  EXPECT_THAT(SplitCdImage(ManyRuns(kMany)), IsOk());
+  EXPECT_THAT(SplitCdImage(ManyRuns(kMany + 1)),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(CdImageSplitTest, FindsDamageInTheRecord) {
   std::mt19937 random(1);
-  ASSERT_OK_AND_ASSIGN(
-      SplitCd split,
-      SplitCdImage(InMemory(Sectors(CdSectorKind::kMode1, 3, random) +
-                            Sectors(CdSectorKind::kRaw, 3, random))));
+  std::unique_ptr<const Bytes> image =
+      InMemory(Sectors(CdSectorKind::kMode1, 3, random) +
+               Sectors(CdSectorKind::kRaw, 3, random));
+  ASSERT_OK_AND_ASSIGN(SplitCd split, SplitCdImage(*image));
   const std::string record = split.record;
   for (size_t i = 0; i < record.size(); ++i) {
     split.record = record;
@@ -356,7 +360,8 @@ TEST(CdImageSplitTest, Version1MeansTheSameForever) {
   EXPECT_EQ(CdImageFunction()->name(), "cd-image");
 
   // And it is what is written today.
-  ASSERT_OK_AND_ASSIGN(SplitCd split, SplitCdImage(InMemory(bytes)));
+  std::unique_ptr<const Bytes> file = InMemory(bytes);
+  ASSERT_OK_AND_ASSIGN(SplitCd split, SplitCdImage(*file));
   EXPECT_EQ(split.record, record);
   EXPECT_THAT(ReadAll(*split.streams[kOther]), IsOkAndHolds(other));
   EXPECT_THAT(ReadAll(*split.streams[kSubheaders]), IsOkAndHolds(subheaders));

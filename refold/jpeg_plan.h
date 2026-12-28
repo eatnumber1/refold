@@ -5,7 +5,6 @@
 #define REFOLD_JPEG_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 
 #include "absl/status/statusor.h"
@@ -29,10 +28,10 @@ struct JpegFacts {
 // record can have, or if the records save next to nothing of the file, as of a
 // film with a picture of its cover: all reads would go through them. `scratch`
 // is as in ObjectPlan, and `plan_inner` plans the rest.
-absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    JpegFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanJpeg(const Bytes &file,
+                                                   Scratch &scratch,
+                                                   ContainerPlanner plan_inner,
+                                                   JpegFacts &facts);
 
 }  // namespace refold
 

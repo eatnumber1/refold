@@ -398,9 +398,10 @@ absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 10'000),
                                     .gap = 5'000,
                                     .size = size_t{1} << 20});
-  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(*file));
   Use use = {.parameters = "", .inputs = {std::move(split.map)}};
-  for (const std::shared_ptr<const Bytes> &part : split.data) {
+  for (const std::unique_ptr<const Bytes> &part : split.data) {
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*part));
   }
   return std::vector<Use>{std::move(use)};
@@ -408,9 +409,10 @@ absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
 
 absl::StatusOr<std::vector<Use>> UsesOfCdImage() {
   std::string image = MakeCdImage() + "end";
-  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(*file));
   Use use = {.parameters = "", .inputs = {std::move(split.record)}};
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) return absl::InternalError("not every stream");
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*stream));
   }
@@ -423,9 +425,9 @@ absl::StatusOr<std::vector<Use>> UsesOfGcz() {
                                         "refold/testonly/gamecube/moved.gcz"));
   std::vector<Use> uses;
   for (const std::string &file : {gcz, gcz + "more"}) {
-    std::shared_ptr<const Bytes> bytes = InMemory(file);
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenGczImage(bytes));
-    ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(bytes, *image));
+    std::unique_ptr<const Bytes> bytes = InMemory(file);
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> image, OpenGczImage(*bytes));
+    ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(*bytes, *image));
     Use &use = uses.emplace_back();
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*image));
     use.inputs.push_back(std::move(split.record));

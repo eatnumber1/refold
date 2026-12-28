@@ -226,8 +226,8 @@ absl::StatusOr<std::vector<uint8_t>> MakeJpegScans(std::string contents,
   return packed;
 }
 
-std::shared_ptr<const Function> JpegScansFunction() {
-  return std::make_shared<JpegScansPacker>();
+std::unique_ptr<const Function> JpegScansFunction() {
+  return std::make_unique<JpegScansPacker>();
 }
 
 }  // namespace refold

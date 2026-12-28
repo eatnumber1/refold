@@ -265,8 +265,8 @@ absl::StatusOr<TileCounts> LosslessTilesWriter::Finish() {
   return counts_;
 }
 
-std::shared_ptr<const Function> LosslessTilesFunction() {
-  return std::make_shared<TilesMaker>();
+std::unique_ptr<const Function> LosslessTilesFunction() {
+  return std::make_unique<TilesMaker>();
 }
 
 }  // namespace refold

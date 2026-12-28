@@ -45,7 +45,7 @@ struct JpegRows {
 };
 
 // "jpeg-pack": the file, from the rest and the record. It has no parameters.
-std::shared_ptr<const Function> JpegPackFunction();
+std::unique_ptr<const Function> JpegPackFunction();
 
 }  // namespace refold
 

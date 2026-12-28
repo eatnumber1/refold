@@ -40,7 +40,7 @@ absl::StatusOr<bool> WriteProgramStreamParts(
 
 // "program-stream": the file, from the video, the rest and the record. It has
 // no parameters.
-std::shared_ptr<const Function> ProgramStreamFunction();
+std::unique_ptr<const Function> ProgramStreamFunction();
 
 }  // namespace refold
 

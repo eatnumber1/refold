@@ -85,15 +85,15 @@ TEST(OpenedObjectsTest, GoBeforeWhatTheyRead) {
 TEST(KeptObjectsTest, TheOneThatWasUsedLeastLatelyGoes) {
   std::vector<std::string> gone;
   KeptObjects kept(2);
-  kept.Keep(IdOf(1), true, std::make_unique<Named>("a", gone));
-  kept.Keep(IdOf(2), true, std::make_unique<Named>("b", gone));
+  kept.Keep(IdOf(1), true, true, std::make_unique<Named>("a", gone));
+  kept.Keep(IdOf(2), true, true, std::make_unique<Named>("b", gone));
   EXPECT_THAT(kept.Find(IdOf(1), true), NotNull());
   EXPECT_THAT(kept.Find(IdOf(1), false), IsNull());
   EXPECT_THAT(kept.Find(IdOf(3), true), IsNull());
-  kept.Keep(IdOf(1), false, std::make_unique<Named>("c", gone));
+  kept.Keep(IdOf(1), false, true, std::make_unique<Named>("c", gone));
   EXPECT_THAT(gone, ElementsAre("b"));
   // In the place of the one of the same name.
-  kept.Keep(IdOf(1), true, std::make_unique<Named>("d", gone));
+  kept.Keep(IdOf(1), true, true, std::make_unique<Named>("d", gone));
   EXPECT_THAT(gone, ElementsAre("b", "a"));
   EXPECT_THAT(ReadAll(*kept.Find(IdOf(1), true)), IsOkAndHolds("d"));
   EXPECT_THAT(ReadAll(*kept.Find(IdOf(1), false)), IsOkAndHolds("c"));
@@ -103,9 +103,9 @@ TEST(KeptObjectsTest, WhatIsLentStays) {
   std::vector<std::string> gone;
   KeptObjects kept(1);
   std::unique_ptr<const Bytes> first =
-      kept.Keep(IdOf(1), true, std::make_unique<Named>("a", gone));
+      kept.Keep(IdOf(1), true, true, std::make_unique<Named>("a", gone));
   std::unique_ptr<const Bytes> second =
-      kept.Keep(IdOf(2), true, std::make_unique<Named>("b", gone));
+      kept.Keep(IdOf(2), true, true, std::make_unique<Named>("b", gone));
   // Both can be lent once more.
   std::unique_ptr<const Bytes> again = kept.Find(IdOf(1), true);
   ASSERT_THAT(again, NotNull());
@@ -128,6 +128,20 @@ TEST(KeptObjectsTest, WhatIsLentStays) {
   EXPECT_THAT(gone, ElementsAre("b", "a"));
 }
 
+TEST(KeptObjectsTest, OneThatDoesNotStayGoesWithItsLastBorrower) {
+  std::vector<std::string> gone;
+  KeptObjects kept(4);
+  std::unique_ptr<const Bytes> first =
+      kept.Keep(IdOf(1), true, false, std::make_unique<Named>("a", gone));
+  std::unique_ptr<const Bytes> second = kept.Find(IdOf(1), true);
+  ASSERT_THAT(second, NotNull());
+  first = nullptr;
+  EXPECT_THAT(gone, IsEmpty());
+  second = nullptr;
+  EXPECT_THAT(gone, ElementsAre("a"));
+  EXPECT_THAT(kept.Find(IdOf(1), true), IsNull());
+}
+
 TEST(KeptObjectsTest, OneMayHaveAnotherLentToIt) {
   std::vector<std::string> gone;
   {
@@ -137,7 +151,7 @@ TEST(KeptObjectsTest, OneMayHaveAnotherLentToIt) {
       OpenedObjects inputs;
       const Bytes &lent = inputs.Add(std::move(input));
       return kept.Keep(
-          IdOf(number), true,
+          IdOf(number), true, true,
           OpenedObjects::Join(std::make_unique<Named>(name, gone, &lent),
                               std::move(inputs)));
     };
@@ -161,8 +175,8 @@ TEST(KeptObjectsTest, ManyMayUseItAtOnce) {
         auto number = static_cast<uint8_t>(random() % 5);
         std::unique_ptr<const Bytes> bytes = kept.Find(IdOf(number), true);
         if (bytes == nullptr) {
-          bytes =
-              kept.Keep(IdOf(number), true, InMemory(std::to_string(number)));
+          bytes = kept.Keep(IdOf(number), true, true,
+                            InMemory(std::to_string(number)));
         }
         if (random() % 50 == 0) kept.Clear();
         ASSERT_THAT(ReadAll(*bytes), IsOkAndHolds(std::to_string(number)));

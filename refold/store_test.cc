@@ -4,6 +4,7 @@
 #include <sys/resource.h>
 
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -75,11 +76,13 @@ class Counted : public Bytes {
 // change the last byte, as a later version by mistake would.
 class Append : public Function {
  public:
-  Append(const bool &broken, int &reads) : broken_(broken), reads_(reads) {}
+  Append(const bool &broken, int &reads, int &opened)
+      : broken_(broken), reads_(reads), opened_(opened) {}
   std::string_view name() const override { return "append"; }
   uint32_t version() const override { return 1; }
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
       std::string_view parameters, Inputs inputs) const override {
+    ++opened_;
     std::string last(parameters);
     if (broken_ && !last.empty()) last.back() ^= 1;
     std::vector<std::unique_ptr<const Bytes>> parts;
@@ -94,6 +97,7 @@ class Append : public Function {
  private:
   const bool &broken_;
   int &reads_;
+  int &opened_;
 };
 
 // Says that it has read what it has not.
@@ -194,7 +198,7 @@ class StoreTest : public testing::Test {
   }
   Functions OurFunctions() {
     return Functions(std::make_unique<Keeping>(opened_),
-                     std::make_unique<Append>(broken_, reads_),
+                     std::make_unique<Append>(broken_, reads_, appended_),
                      std::make_unique<MakeUnread>(),
                      std::make_unique<DeepAppend>());
   }
@@ -215,13 +219,15 @@ class StoreTest : public testing::Test {
   // Past the checks of Commit.
   void WriteRecipe(std::string_view object, const Recipe &recipe) {
     std::string file = FileOf("recipes", object);
-    ASSERT_THAT(bedrock::syscalls::mkdir(file.substr(0, file.rfind('/')), 0777),
+    ASSERT_THAT(bedrock::OkIfErrno(bedrock::syscalls::mkdir(
+                                       file.substr(0, file.rfind('/')), 0777),
+                                   EEXIST),
                 IsOk());
     ASSERT_THAT(bedrock::WriteStringToFile(file, EncodeRecipe(recipe)), IsOk());
   }
 
   absl::StatusOr<std::string> Read(std::string_view object) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      store_->Get(IdOf(object)));
     return ReadAll(*bytes);
   }
@@ -235,6 +241,7 @@ class StoreTest : public testing::Test {
   bool broken_ = false;
   int reads_ = 0;
   int opened_ = 0;
+  int appended_ = 0;
   std::string version_ = "first";
   std::string path_;
   std::unique_ptr<Store> store_;
@@ -703,10 +710,79 @@ TEST_F(StoreTest, MakesAnObjectByItsRecipe) {
   ASSERT_THAT(CommitOne(recipe, InMemory("abc")), IsOk());
   ASSERT_THAT(Reopen(), IsOk());
   EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  recipe.input_sizes = {2};
   recipe.proved_by = "first";
   EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
   EXPECT_THAT(store_->Verify(IdOf("abc")), IsOk());
+}
+
+// No proof: what is opened when is a matter of the whole store, not of a step
+// that crux-llvm could follow.
+TEST_F(StoreTest, AReadOpensOnlyWhatItNeeds) {
+  // Each read is checked, and for that all of a part is read.
+  std::string whole;
+  std::vector<ObjectId> pieces;
+  for (char letter : {'a', 'b', 'c'}) {
+    std::string piece(2 * kPartBytes, letter);
+    std::string_view half = std::string_view(piece).substr(kPartBytes);
+    ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(half)));
+    Recipe recipe = Appended(piece, {id, id}, "");
+    recipe.function = "keeping";
+    ASSERT_THAT(CommitOne(recipe), IsOk());
+    pieces.push_back(recipe.object);
+    whole += piece;
+  }
+  ASSERT_THAT(CommitOne(Appended(whole, pieces, "")), IsOk());
+  opened_ = 0;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                       store_->Get(IdOf(whole)));
+  EXPECT_EQ(opened_, 0);
+  std::array<uint8_t, 2> room{};
+  ASSERT_THAT(bytes->ReadAt(3 * kPartBytes, room), IsOk());
+  EXPECT_THAT(room, ElementsAre('b', 'b'));
+  EXPECT_EQ(opened_, 1);
+  ASSERT_THAT(bytes->ReadAt(2 * kPartBytes - 1, room), IsOk());
+  EXPECT_THAT(room, ElementsAre('a', 'b'));
+  EXPECT_EQ(opened_, 2);
+}
+
+TEST_F(StoreTest, ManyThatNeedOneObjectOpenItOnce) {
+  std::string piece(kPartBytes, 'a');
+  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(piece)));
+  Recipe shared = Appended(piece + piece + "counted", {id, id}, "counted");
+  ASSERT_THAT(CommitOne(shared), IsOk());
+  std::string whole;
+  std::vector<ObjectId> pieces;
+  for (std::string_view end : {"1", "2", "3"}) {
+    std::string one = absl::StrCat(piece, piece, "counted", end);
+    ASSERT_THAT(CommitOne(Appended(one, {shared.object}, end)), IsOk());
+    pieces.push_back(IdOf(one));
+    whole += one;
+  }
+  ASSERT_THAT(CommitOne(Appended(whole, pieces, "")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                       store_->Get(IdOf(whole)));
+  appended_ = 0;
+  EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(whole));
+  // The three, and what they share.
+  EXPECT_EQ(appended_, 4);
+}
+
+TEST_F(StoreTest, AnInputHasTheSizeThatTheRecipeSays) {
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  Recipe recipe = Appended("abc", {IdOf("ab")}, "c");
+  // As one of the form before says nothing of it.
+  WriteRecipe("abc", recipe);
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+  recipe.size = 4;
+  recipe.input_sizes = {3};
+  ASSERT_THAT(Reopen(), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(FileOf("recipes", "abc"),
+                                         EncodeRecipe(recipe)),
+              IsOk());
+  EXPECT_THAT(Read("abc"), StatusIs(absl::StatusCode::kDataLoss,
+                                    HasSubstr("2 bytes, not 3")));
 }
 
 TEST_F(StoreTest, ARecipeWithOneInputTwiceIsNoCircle) {
@@ -764,6 +840,7 @@ TEST_F(StoreTest, ANewRecipeTakesThePlaceOfTheOld) {
   ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
   Recipe recipe = Appended("abc", {IdOf("ab")}, "c");
   ASSERT_THAT(CommitOne(recipe), IsOk());
+  recipe.input_sizes = {2};
   recipe.proved_by = "first";
   EXPECT_THAT(store_->FindRecipe(IdOf("abc")), IsOkAndHolds(recipe));
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
@@ -803,6 +880,32 @@ TEST_F(StoreTest, ACircleThatWasPutThereIsAnError) {
     EXPECT_THAT(store_->RemoveStored(IdOf(first)),
                 StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
     EXPECT_THAT(Read(first), IsOkAndHolds(first));
+  }
+}
+
+// The one before has recipes without the sizes of the inputs, which are opened
+// at once. This circle is met only by a read.
+TEST_F(StoreTest, AReadThatMeetsACircleIsAnError) {
+  using Names = std::array<std::string_view, 3>;
+  for (const auto &[function, first, second] :
+       {Names{"append", "a", "b"}, {"keeping", "c", "d"}}) {
+    SCOPED_TRACE(function);
+    Recipe recipe = Appended(first, {IdOf(second)}, "");
+    recipe.function = function;
+    recipe.input_sizes = {1};
+    WriteRecipe(first, recipe);
+    recipe.object = IdOf(second);
+    recipe.inputs = {IdOf(first)};
+    WriteRecipe(second, recipe);
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                         store_->Get(IdOf(first)));
+    // Each finds the other one open.
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> other,
+                         store_->Get(IdOf(second)));
+    for (const Bytes *one : {bytes.get(), other.get()}) {
+      EXPECT_THAT(ReadAll(*one), StatusIs(absl::StatusCode::kDataLoss,
+                                          HasSubstr("needs that")));
+    }
   }
 }
 
@@ -948,13 +1051,13 @@ TEST_F(StoreTest, GivesNoDamagedByte) {
     EXPECT_THAT(Read(whole),
                 StatusIs(absl::StatusCode::kDataLoss,
                          HasSubstr("its stored bytes are damaged")));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                          store_->Get(IdOf(whole)));
     EXPECT_THAT(ReadText(*bytes, whole.size() - 3, 2),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
   // The parts before it are whole.
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        store_->Get(IdOf(content)));
   EXPECT_THAT(ReadText(*bytes, kPartBytes - 5, kPartBytes + 10),
               IsOkAndHolds(content.substr(kPartBytes - 5, kPartBytes + 10)));
@@ -963,7 +1066,7 @@ TEST_F(StoreTest, GivesNoDamagedByte) {
 // What was read of it before has another size.
 TEST_F(StoreTest, AFileThatGrewIsCheckedAgain) {
   ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        store_->Get(IdOf("abc")));
   EXPECT_THAT(ReadText(*bytes, 0, 1), IsOkAndHolds("a"));
   std::string file = FileOf("objects", "abc");
@@ -1001,7 +1104,7 @@ TEST_F(StoreTest, NamesTheVersionsWhenARecipeMakesOtherBytes) {
                               HasSubstr("which refold first proved to make it"),
                               HasSubstr("this is refold second")));
   EXPECT_THAT(Read(content), says_which);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        store_->Get(IdOf(content)));
   EXPECT_THAT(ReadText(*bytes, content.size() - 1, 1), says_which);
   EXPECT_THAT(store_->Verify(IdOf(content)), says_which);
@@ -1354,6 +1457,30 @@ TEST_F(FreeTest, UndoPutsBackTheRecipeBefore) {
     ASSERT_TRUE(recipe.has_value());
     EXPECT_THAT(recipe->inputs, ElementsAre(IdOf(input)));
   }
+}
+
+TEST_F(FreeTest, ARecipeWithoutSizesIsTheSameAsOneWithThem) {
+  ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
+  ASSERT_THAT(store_->Put(*InMemory("ab")), IsOk());
+  Recipe first = Appended("abc", {IdOf("a")}, "bc");
+  Recipe second = Appended("abc", {IdOf("ab")}, "c");
+  ASSERT_THAT(CommitOne(first), IsOk());
+  ASSERT_THAT(CommitOne(second), IsOk());
+  // As one of the form before says nothing of them.
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  WriteRecipe("abc", second);
+  Former former = {.object = IdOf("abc"), .recipe = first};
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("former", "abc")), IsOk());
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(FileOf("former", "abc"), EncodeFormer(former)),
+      IsOk());
+  // It does not take the place of the former one.
+  ASSERT_THAT(CommitOne(second), IsOk());
+  ASSERT_THAT(store_->Undo(IdOf("abc")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> now,
+                       store_->FindRecipe(IdOf("abc")));
+  ASSERT_TRUE(now.has_value());
+  EXPECT_EQ(now->inputs, first.inputs);
 }
 
 TEST_F(FreeTest, UndoMakesNothingNeedAFileOutside) {

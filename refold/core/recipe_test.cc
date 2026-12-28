@@ -11,6 +11,7 @@
 #include "bedrock/span_of.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/encoding.h"
 #include "refold/hash.h"
 
 namespace refold {
@@ -33,7 +34,14 @@ Recipe ARecipe() {
           .version = 7,
           .parameters = std::string("\0\xFF parameters", 13),
           .inputs = {IdWith(2), IdWith(3), IdWith(2)},
+          .input_sizes = {5, uint64_t{1} << 50, 0},
           .proved_by = "a version"};
+}
+
+std::string HexOfHash(std::string_view bytes) {
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(bytes));
+  return ObjectId{.hash = hash.Digest()}.Hex();
 }
 
 TEST(ObjectIdTest, IsReadBackFromHexadecimalAndFromNothingElse) {
@@ -55,10 +63,29 @@ TEST(RecipeTest, ComesBackFromItsBytes) {
 TEST(RecipeTest, ItsFormStaysAsItIs) {
   // If this fails, no store that there is can be read any more: a change needs
   // a new number in the magic, and code that reads the old form too.
-  Blake3 hash;
-  hash.Update(bedrock::BlobOf(EncodeRecipe(ARecipe())));
-  EXPECT_EQ(ObjectId{.hash = hash.Digest()}.Hex(),
+  EXPECT_EQ(HexOfHash(EncodeRecipe(ARecipe())),
+            "5019d7bd36d2aef4ccccefcfb2d7e9844b59f4d034680b46f103ace4e734684e");
+}
+
+// No proof: crux-llvm would have to follow a hash, as below.
+TEST(RecipeTest, TheFormBeforeIsStillRead) {
+  Recipe recipe = ARecipe();
+  std::string bytes = "refold recipe 2\n";
+  AppendId(bytes, recipe.object);
+  AppendNumber(bytes, recipe.size);
+  AppendText(bytes, recipe.function);
+  AppendNumber(bytes, recipe.version);
+  AppendText(bytes, recipe.parameters);
+  AppendText(bytes, recipe.proved_by);
+  AppendNumber(bytes, recipe.inputs.size());
+  for (const ObjectId &input : recipe.inputs) AppendId(bytes, input);
+  AppendHash(bytes);
+  // Of what refold wrote then.
+  EXPECT_EQ(HexOfHash(bytes),
             "88d3fea798991cacec79237f86aeecf6a1790d1710a6f1d574b37599d31e002a");
+  // It did not have the sizes.
+  recipe.input_sizes = {0, 0, 0};
+  EXPECT_THAT(DecodeRecipe(bytes), IsOkAndHolds(recipe));
 }
 
 // No proof: crux-llvm would have to follow the hash of 8 MiB.

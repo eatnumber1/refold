@@ -261,6 +261,7 @@ cc_test(
     timeout = "short",
     srcs = ["recipe_test.cc"],
     deps = [
+        ":encoding",
         ":recipe",
         "//refold:hash",
         "@absl//absl/status",

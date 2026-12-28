@@ -161,7 +161,8 @@ TEST_F(ObjectPlanTest, MoreThanOneRecipeCanGatherIsGatheredInSections) {
 TEST_F(ObjectPlanTest, TheLongestRecipeOfAPlanIsNotTooLongForTheStore) {
   ObjectPlan plan(*scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId letter, plan.Keep(Text(plan, "a")));
-  size_t count = kMostRecipeBytes / letter.hash.size();
+  // With the size of each.
+  size_t count = kMostRecipeBytes / (letter.hash.size() + sizeof(uint64_t));
   ObjectId id;
   do {
     ASSERT_GT(--count, 0);

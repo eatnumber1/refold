@@ -729,7 +729,7 @@ absl::StatusOr<const Bytes *absl_nonnull> ArchiveIndex::Open(
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                      object.way.function->Open(object.way.parameters, inputs));
     found = planning.opened.Keep(
-        id, /*is_checked=*/false,
+        id, /*is_checked=*/false, /*stays=*/true,
         OpenedObjects::Join(std::move(bytes), std::move(its_inputs)));
   }
   return &lent.Add(std::move(found));

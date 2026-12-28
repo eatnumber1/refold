@@ -24,7 +24,10 @@ checks before it writes, and takes for granted that
   where it is. Its bytes are then `bytes` here, as if they were put: what Get
   answers for one that is gone or changed is not here;
 - there is memory enough for all that lies under an object, which store.cc does
-  not limit yet. How many files are open it does limit (refold/file_pool.h).
+  not limit yet. How many files are open it does limit (refold/file_pool.h);
+- what an object is made from may be opened later than the object, when it is
+  first read (Store::LateInput). It is then what Get answers after the steps
+  that came between, which is the same, as is proved here.
 
 It says what Get answers after a step, not that an object which Get gave before
 RemoveStored can still be read.
@@ -65,7 +68,7 @@ inductive GetsAll (store : Store) : List Id → List Content → Prop where
     GetsAll store (id :: ids) (content :: contents)
 end
 
-/-- Make answers `content` for the recipe. -/
+/-- Make, or a read of Served, answers `content` for the recipe. -/
 def Makes (store : Store) (recipe : Recipe) (content : Content) : Prop :=
   ∃ contents, GetsAll store recipe.inputs contents ∧
     recipe.function contents = some content
@@ -100,7 +103,7 @@ inductive Step (gate : GateCode) (search : ComeUponCode) :
     (makes : Makes store recipe content)
     (known : ∀ old, Gets store id old → Passed gate old content) :
     Step gate search store (store.withRecipe id (some recipe))
-  /-- Restore. MakeAgain fails where it meets the object itself: it makes the
+  /-- Restore. It fails where it meets the object itself: it makes the
   inputs as if the store had nothing of it. `known`: both have the id. -/
   | restore {store id recipe content} (has : store.recipe id = some recipe)
     (makes : Makes ((store.withBytes id none).withRecipe id none) recipe content)

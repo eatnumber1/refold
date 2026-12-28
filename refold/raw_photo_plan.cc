@@ -649,8 +649,11 @@ absl::Status RawPhotoPlanner::Gather() {
   RETURN_IF_ERROR(add_rest(file_->size()));
   // There is a rest: the header of the file.
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(rest)));
-  std::array<uint64_t, 1> groups = {rest_size};
-  ASSIGN_OR_RETURN(ObjectId rest_id, plan_.Pack(std::move(joined), groups));
+  // It may have the same picture as a JPEG, as cameras show it.
+  const Content content = {
+      .name = "rest", .bytes = std::move(joined), .has_gaps = true};
+  ASSIGN_OR_RETURN(ObjectId rest_id,
+                   PlanContents(plan_, std::span(&content, 1), plan_inner_));
   inputs.insert(inputs.begin(), rest_id);
   return plan_
       .Make({.function = ShortGatherFunction(),

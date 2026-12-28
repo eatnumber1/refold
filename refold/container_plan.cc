@@ -18,6 +18,7 @@
 #include "refold/core/mode.h"
 #include "refold/gamecube_plan.h"
 #include "refold/iso_plan.h"
+#include "refold/jpeg_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
@@ -73,10 +74,12 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> zip,
                    PlanZip(content.bytes, scratch, plan_inner, facts.zips));
   if (zip.has_value()) return zip;
-  ASSIGN_OR_RETURN(
-      std::optional<ObjectPlan> photo,
-      PlanRawPhoto(content.bytes, scratch, plan_inner, facts.photos));
-  if (photo.has_value()) return photo;
+  if (!content.has_gaps) {
+    ASSIGN_OR_RETURN(
+        std::optional<ObjectPlan> photo,
+        PlanRawPhoto(content.bytes, scratch, plan_inner, facts.photos));
+    if (photo.has_value()) return photo;
+  }
   ASSIGN_OR_RETURN(
       std::optional<ObjectPlan> transport,
       PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
@@ -88,6 +91,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> wave,
                    PlanWave(content.bytes, scratch, plan_inner, facts.waves));
   if (wave.has_value()) return wave;
+  // What is left when the pictures are gone may be a film.
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> jpeg,
+                   PlanJpeg(content.bytes, scratch, plan_inner, facts.jpegs));
+  if (jpeg.has_value()) return jpeg;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> video,
                    PlanVideo(content.bytes, mode, scratch, facts.videos));
   if (video.has_value() || depth > 0) return video;

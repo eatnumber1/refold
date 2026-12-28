@@ -280,6 +280,14 @@ void AddZipFacts(const ZipFacts &facts, Json &line) {
   line["record_size"] = facts.record_bytes;
 }
 
+void AddJpegFacts(const JpegFacts &facts, Json &line) {
+  if (facts.files == 0) return;
+  line["files_with_jpegs"] = facts.files;
+  line["jpegs"] = facts.pictures;
+  line["jpeg_scans_size"] = facts.scan_bytes;
+  line["jpeg_records_size"] = facts.record_bytes;
+}
+
 void AddVideoFacts(const VideoFacts &facts, Json &line) {
   if (facts.files == 0) return;
   line["videos"] = facts.files;
@@ -401,8 +409,9 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
                 : is_cd                   ? "cd_image"
                 : is_disc                 ? "gamecube"
                 : facts.photos.files != 0 ? "raw_photo"
-                : stored->is_of_no_kind   ? "other"
-                                          : "video",
+                : facts.jpegs.files != 0 && facts.videos.files == 0 ? "jpeg"
+                : stored->is_of_no_kind                             ? "other"
+                                                                    : "video",
                 bedrock::EscapeBytes(path)},
                {"ok", true},
                {"object", stored->id.Hex()},
@@ -416,6 +425,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   AddPhotoFacts(facts.photos, line);
   AddTransportFacts(facts.transports, "transport", line);
   AddTransportFacts(facts.program_streams, "program", line);
+  AddJpegFacts(facts.jpegs, line);
   AddVideoFacts(facts.videos, line);
   AddWaveFacts(facts.waves, line);
   AddIsoFacts(facts.isos, line);
@@ -448,6 +458,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddPhotoFacts(rar->facts.photos, line);
   AddTransportFacts(rar->facts.transports, "transport", line);
   AddTransportFacts(rar->facts.program_streams, "program", line);
+  AddJpegFacts(rar->facts.jpegs, line);
   AddVideoFacts(rar->facts.videos, line);
   AddWaveFacts(rar->facts.waves, line);
   AddIsoFacts(rar->facts.isos, line);

@@ -1948,6 +1948,8 @@ cc_library(
         ":checkpoints",
         ":libarchive_reader",
         ":rar3_decoder",
+        ":rar5_decoder",
+        ":rar_decoder",
         ":spool",
         ":stream_reader",
         "//refold/core:bytes",
@@ -2305,6 +2307,7 @@ cc_library(
         ":file_bytes",
         ":hash",
         ":member_name",
+        ":rar5_decoder",
         ":rar_archive",
         ":scratch",
         ":sdk",
@@ -2645,13 +2648,17 @@ cc_library(
 cc_library(
     name = "rar3_filter_steps",
     hdrs = ["rar3_filter_steps.h"],
-    visibility = ["//refold/core/proof:__pkg__"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
 )
 
 cc_library(
     name = "rar3_filters",
     srcs = ["rar3_filters.cc"],
     hdrs = ["rar3_filters.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [":rar3_filter_steps"],
 )
 
@@ -3648,6 +3655,57 @@ cc_library(
 )
 
 cc_library(
+    name = "rar_bits",
+    srcs = ["rar_bits.cc"],
+    hdrs = ["rar_bits.h"],
+    deps = [
+        ":byte_source",
+        "//refold/core:encoding",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar_decoder",
+    srcs = ["rar_decoder.cc"],
+    hdrs = ["rar_decoder.h"],
+    deps = [
+        ":byte_source",
+        ":rar_bits",
+        ":window_reads",
+        "//refold/core:encoding",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "rar5_decoder",
+    srcs = ["rar5_decoder.cc"],
+    hdrs = ["rar5_decoder.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":byte_source",
+        ":rar3_filter_steps",
+        ":rar3_filters",
+        ":rar_bits",
+        ":rar_decoder",
+        ":window_reads",
+        "//refold/core:encoding",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "rar3_decoder",
     srcs = ["rar3_decoder.cc"],
     hdrs = ["rar3_decoder.h"],
@@ -3658,6 +3716,8 @@ cc_library(
         ":rar3_filters",
         ":rar3_format",
         ":rar3_steps",
+        ":rar_bits",
+        ":rar_decoder",
         ":sdk",
         ":window_reads",
         "//refold/core:encoding",
@@ -5850,6 +5910,29 @@ cc_test(
 )
 
 cc_test(
+    name = "rar5_decoder_test",
+    size = "small",
+    srcs = ["rar5_decoder_test.cc"],
+    shard_count = 4,
+    deps = [
+        ":byte_source",
+        ":rar5_decoder",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:rar5_encoder",
+        "//refold/testonly:rar5_files",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "rar3_decoder_test",
     size = "small",
     srcs = ["rar3_decoder_test.cc"],
@@ -6361,8 +6444,11 @@ cc_test(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_rar",
         "//refold/testonly:rar3_encoder",
         "//refold/testonly:rar3_files",
+        "//refold/testonly:rar5_encoder",
+        "//refold/testonly:rar5_files",
         "//refold/testonly:real_rar",
         "//refold/testonly:test_archives",
         "@absl//absl/status",
@@ -6397,6 +6483,7 @@ cc_test(
         "//refold/testonly:fake_zip",
         "//refold/testonly:rar3_encoder",
         "//refold/testonly:rar3_files",
+        "//refold/testonly:rar5_encoder",
         "//refold/testonly:real_rar",
         "//refold/testonly:real_zip",
         "//refold/testonly:test_archives",
@@ -6494,6 +6581,7 @@ cc_test(
         "//refold/testonly:fake_gamecube",
         "//refold/testonly:file_bytes",
         "//refold/testonly:rar3_files",
+        "//refold/testonly:rar5_files",
         "//refold/testonly:test_archives",
         "@absl//absl/algorithm:container",
         "@absl//absl/status:statusor",

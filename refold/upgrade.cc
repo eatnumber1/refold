@@ -689,7 +689,7 @@ absl::StatusOr<Needs> NeedsOf(const Store &store,
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 13, .plan = PlanAsContents}};
+  return {{.name = "contents", .number = 14, .plan = PlanAsContents}};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

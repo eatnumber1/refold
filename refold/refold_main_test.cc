@@ -397,6 +397,17 @@ TEST_F(RefoldTest, SaysWhatTheHeadersOfATransportStreamTake) {
                     HasSubstr("\"videos\":1,\"video_slices\":30,")));
 }
 
+TEST_F(RefoldTest, SaysWhatAProgramStreamHas) {
+  ASSERT_OK_AND_ASSIGN(Result result,
+                       Refold({"recompress", "refold/testonly/high.vob"}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("\"program_streams\":1,"),
+                    HasSubstr("\"program_headers_size\":"),
+                    HasSubstr("\"program_records_size\":"),
+                    HasSubstr("\"videos\":1,\"video_slices\":30,")));
+}
+
 TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {
   const std::string kVideo = "refold/testonly/high.mkv";
   ASSERT_OK_AND_ASSIGN(Result result, Refold({"recompress", kVideo}));

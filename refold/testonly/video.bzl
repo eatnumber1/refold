@@ -30,10 +30,11 @@ def h264_of(name, out, video, switches):
 
 _FFMPEG = "@ffmpeg"
 
-def transport_stream_of(name, out, video, switches):
-    """An MPEG-2 transport stream of a video in Matroska, with sound.
+def stream_of(name, out, video, format, switches):
+    """An MPEG stream of a video in Matroska, with sound.
 
-    FFmpeg makes it, and the sound too: a tone in AC-3, as long as the video.
+    FFmpeg makes it, in one of its formats, and the sound too: a tone in AC-3,
+    as long as the video.
     """
     path = "$(execpath %s)"
     run_in_directory(
@@ -46,7 +47,7 @@ def transport_stream_of(name, out, video, switches):
             ["-i", "video.mkv", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"] +
             ["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "ac3", "-b:a", "192k", "-shortest"] +
             ["-fflags", "+bitexact", "-flags:a", "+bitexact"] + switches +
-            ["-f", "mpegts", "{out}"],
+            ["-f", format, "{out}"],
         ],
         tools = [_FFMPEG],
     )

@@ -881,11 +881,14 @@ cc_library(
     deps = [
         ":contents",
         ":object_plan",
+        ":program_stream_pack",
         ":scratch",
         ":store",
         ":transport_pack",
         "//refold/core:bytes",
+        "//refold/core:pieces",
         "//refold/core:recipe",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -1571,6 +1574,7 @@ _FUNCTION_LIBRARIES = [
     ":rar3_pack",
     ":sensor_pack",
     ":sound_pack",
+    ":program_stream_pack",
     ":transport_pack",
     ":xz_blocks",
     "//refold/core:pieces",
@@ -2803,8 +2807,8 @@ cc_library(
     deps = [
         ":choice_coder",
         ":chunk_table",
-        ":file_bytes",
         ":shared_blocks",
+        ":stream_parts",
         "//refold/core:bytes",
         "//refold/core:encoding",
         "//refold/core:pieces",
@@ -2814,6 +2818,42 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "program_stream_pack",
+    srcs = ["program_stream_pack.cc"],
+    hdrs = ["program_stream_pack.h"],
+    deps = [
+        ":choice_coder",
+        ":chunk_table",
+        ":shared_blocks",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "stream_parts",
+    srcs = ["stream_parts.cc"],
+    hdrs = ["stream_parts.h"],
+    deps = [
+        ":choice_coder",
+        ":file_bytes",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -3406,6 +3446,29 @@ cc_test(
 )
 
 cc_test(
+    name = "program_stream_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["program_stream_pack_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":program_stream_pack",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "transport_pack_test",
     size = "small",
     timeout = "short",
@@ -3540,6 +3603,7 @@ cc_test(
         "//refold/testonly:members",
         "//refold/testonly:high.m2ts",
         "//refold/testonly:high.mkv",
+        "//refold/testonly:high.vob",
         "//refold/testonly/rar:old_names",
     ],
     deps = [

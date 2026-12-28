@@ -362,7 +362,8 @@ absl::StatusOr<StoredContainer> RecompressContainer(
   if (!plan.has_value() && stored.is_of_no_kind) {
     return absl::InvalidArgumentError(
         "neither a zip archive, nor a CD image, nor an ISO 9660 image, nor a "
-        "GameCube disc, nor a raw photo, nor a transport stream with video, "
+        "GameCube disc, nor a raw photo, nor a transport or program "
+        "stream with video, "
         "nor another video with "
         "H.264, nor a WAVE file that is known");
   }

@@ -1092,14 +1092,35 @@ cc_library(
 )
 
 cc_library(
+    name = "jpeg_solver",
+    hdrs = ["jpeg_solver.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+    ],
+)
+
+cc_library(
+    name = "jpeg_around",
+    hdrs = ["jpeg_around.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+        ":jpeg_blocks",
+    ],
+)
+
+cc_library(
     name = "jpeg_model",
     srcs = ["jpeg_model.cc"],
     hdrs = ["jpeg_model.h"],
     deps = [
         ":eight_floats",
         ":exact_float",
+        ":jpeg_around",
         ":jpeg_blocks",
         ":jpeg_coder",
+        ":jpeg_solver",
     ],
 )
 

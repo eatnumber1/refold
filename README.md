@@ -382,7 +382,15 @@ bazel run //refold -- --store=DIR locate FILE...
 bazel run //refold -- --store=DIR [--archives=DIR,...] ingest TREE...
 bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
 bazel run //refold -- --store=DIR recompress SHEET|FILE...
+bazel run //refold -- --store=DIR upgrade [--dry_run|--apply] [--mode=normal|deep] [OBJECT...]
+bazel run //refold -- --store=DIR roots
 ```
+
+With `--mode=deep`, `put`, `locate` and `ingest` mark what they store for the deep
+archive, where only the size counts and reading may take any time. `roots` lists what was
+asked for, with its mode, and `upgrade --apply --mode=deep OBJECT...` changes the mode of
+what is there: a file that the store has as normal already stays so if it is put again. So far nothing gets smaller by it: `upgrade` has no form of the deep
+archive yet.
 
 A program over the library may use no codec or format library itself:
 `thin_test` (`refold/thin.bzl`) fails if one does.

@@ -1643,7 +1643,10 @@ Changing what is stored:
   objects, that a passed `verify` proved redundant, for the operator's
   deletion step to consume. Print only.
 - `upgrade [OBJECT...]`: find better forms for what is stored; lists, and
-  with `--apply` changes (section 6.8).
+  with `--apply` changes (section 6.8). `--mode=deep` or `--mode=normal`
+  changes the mode of the roots that are named, and never that of all.
+  `put`, `locate` and `ingest` take it for what they store.
+- `roots`: each file and tree that was asked for, and its mode.
 - `gc`: list the cache entries, former forms and objects that nothing needs,
   and with `--delete` remove them (section 6.8).
 

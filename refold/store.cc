@@ -1033,10 +1033,15 @@ absl::Status Store::AddRoot(const ObjectId &id, bool is_manifest,
     }
   }
   ASSIGN_OR_RETURN(std::optional<Root> known, FindRoot(id));
-  Root root = {
-      .object = id,
-      .is_manifest = is_manifest || (known.has_value() && known->is_manifest),
-      .mode = mode.value_or(known.has_value() ? known->mode : Mode::kNormal)};
+  Root root = {.object = id,
+               .is_manifest = is_manifest,
+               .mode = mode.value_or(Mode::kNormal)};
+  if (known.has_value()) {
+    root.is_manifest = is_manifest || known->is_manifest;
+    if (!mode.has_value() || known->mode == Mode::kNormal) {
+      root.mode = known->mode;
+    }
+  }
   // Even if it is known: a run that was stopped may have written it and not
   // waited until it was on the disk.
   return WriteNote(kRoots, id, EncodeRoot(root));
@@ -1047,6 +1052,11 @@ absl::Status Store::RemoveRoot(const ObjectId &id) {
   return root.has_value() ? Remove(kRoots, id) : NoRoot(id);
 }
 
+absl::StatusOr<Mode> Store::ModeOf(const ObjectId &id) const {
+  ASSIGN_OR_RETURN(std::optional<Root> root, FindRoot(id));
+  if (!root.has_value()) return NoRoot(id);
+  return root->mode;
+}
 absl::Status Store::SetMode(const ObjectId &id, Mode mode) {
   ASSIGN_OR_RETURN(std::optional<Root> root, FindRoot(id));
   if (!root.has_value()) return NoRoot(id);

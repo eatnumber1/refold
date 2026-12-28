@@ -1451,6 +1451,11 @@ TEST_F(ModeTest, IsThatOfTheRootUntilItIsChanged) {
   ASSERT_THAT(store_->AddRoot(id, /*is_manifest=*/false, Mode::kNormal),
               IsOk());
   EXPECT_THAT(store_->Roots(), IsOkAndHolds(ElementsAre(Root{.object = id})));
+  // Another file with the same bytes does not take it to the deep archive.
+  ASSERT_THAT(store_->AddRoot(id, /*is_manifest=*/false, Mode::kDeep), IsOk());
+  EXPECT_THAT(store_->ModeOf(id), IsOkAndHolds(Mode::kNormal));
+  EXPECT_THAT(store_->ModeOf(IdOf("no root")),
+              StatusIs(absl::StatusCode::kNotFound));
 }
 
 TEST_F(ModeTest, AnObjectIsDeepIfAnythingBelowItIs) {

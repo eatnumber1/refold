@@ -608,6 +608,124 @@ TEST_F(RefoldTest, UpgradesWhatIsStoredWhole) {
   EXPECT_EQ(cat.output, text);
 }
 
+TEST_F(RefoldTest, KeepsTheModeOfAFileUntilItIsChanged) {
+  std::string path = File("some bytes");
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory("some bytes")));
+  auto root = [&](std::string_view mode) {
+    return absl::StrCat("{\"object\":\"", id.Hex(),
+                        "\",\"tree\":false,\"mode\":\"", mode, "\"}\n");
+  };
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"--mode=deep", "put", path}));
+  EXPECT_EQ(put.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result roots, Refold({"roots"}));
+  EXPECT_EQ(roots.output, root("deep"));
+  ASSERT_OK_AND_ASSIGN(put, Refold({"put", path}));
+  ASSERT_OK_AND_ASSIGN(roots, Refold({"roots"}));
+  EXPECT_EQ(roots.output, root("deep"));
+  // Only listed, or only tried.
+  for (std::string_view flag : {"--mode=normal", "--dry_run"}) {
+    ASSERT_OK_AND_ASSIGN(
+        Result upgrade,
+        Refold({"--mode=normal", std::string(flag), "upgrade", id.Hex()}));
+    EXPECT_EQ(upgrade.status, 0);
+    ASSERT_OK_AND_ASSIGN(roots, Refold({"roots"}));
+    EXPECT_EQ(roots.output, root("deep"));
+  }
+  ASSERT_OK_AND_ASSIGN(Result upgrade, Refold({"--mode=normal", "--apply",
+                                               "upgrade", id.Hex()}));
+  EXPECT_EQ(upgrade.status, 0);
+  ASSERT_OK_AND_ASSIGN(roots, Refold({"roots"}));
+  EXPECT_EQ(roots.output, root("normal"));
+  // It may be another file with the same bytes, so only an upgrade takes it to
+  // the deep archive.
+  for (std::string_view command : {"put", "locate"}) {
+    ASSERT_OK_AND_ASSIGN(Result again,
+                         Refold({"--mode=deep", std::string(command), path}));
+    EXPECT_EQ(again.status, 0);
+    EXPECT_THAT(again.output, HasSubstr(",\"mode\":\"normal\"}"));
+    ASSERT_OK_AND_ASSIGN(roots, Refold({"roots"}));
+    EXPECT_EQ(roots.output, root("normal"));
+  }
+}
+
+TEST_F(RefoldTest, LocatesAFileForTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(Result locate,
+                       Refold({"--mode=deep", "locate", File("some bytes")}));
+  EXPECT_EQ(locate.status, 0);
+  EXPECT_THAT(locate.output, HasSubstr(",\"mode\":\"deep\"}"));
+  ASSERT_OK_AND_ASSIGN(Result roots, Refold({"roots"}));
+  EXPECT_THAT(roots.output, HasSubstr("\"mode\":\"deep\""));
+}
+
+TEST_F(RefoldTest, IngestsATreeForTheDeepArchive) {
+  std::string tree = absl::StrCat(root_, "/tree");
+  ASSERT_THAT(bedrock::MakeDirectory(tree), IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/file", "some bytes"), IsOk());
+  ASSERT_OK_AND_ASSIGN(Result ingest, Refold({"--mode=deep", "ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result roots, Refold({"roots"}));
+  EXPECT_THAT(roots.output, HasSubstr("\"tree\":true,\"mode\":\"deep\""));
+  ASSERT_OK_AND_ASSIGN(ingest, Refold({"ingest", tree}));
+  EXPECT_EQ(ingest.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result same, Refold({"roots"}));
+  EXPECT_EQ(same.output, roots.output);
+}
+
+TEST_F(RefoldTest, RefusesToUpgradeWhatNobodyAskedFor) {
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File("some bytes")}));
+  ASSERT_OK_AND_ASSIGN(ObjectId other, IdOf(*InMemory("not stored")));
+  for (std::string_view flag : {"--dry_run", "--apply", "--nodry_run"}) {
+    ASSERT_OK_AND_ASSIGN(Result upgrade,
+                         Refold({std::string(flag), "upgrade", other.Hex()}));
+    EXPECT_EQ(upgrade.status, 1);
+  }
+}
+
+// Neither all roots at once by a slip, nor some of those that are named.
+TEST_F(RefoldTest, ChangesTheModeOfAllThatAreNamedOrOfNone) {
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File("some bytes")}));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory("some bytes")));
+  ASSERT_OK_AND_ASSIGN(ObjectId other, IdOf(*InMemory("not stored")));
+  ASSERT_OK_AND_ASSIGN(Result all,
+                       Refold({"--mode=deep", "--apply", "upgrade"}));
+  EXPECT_EQ(all.status, 1);
+  ASSERT_OK_AND_ASSIGN(Result two, Refold({"--mode=deep", "--apply", "upgrade",
+                                           id.Hex(), other.Hex()}));
+  EXPECT_EQ(two.status, 1);
+  ASSERT_OK_AND_ASSIGN(Result roots, Refold({"roots"}));
+  EXPECT_THAT(roots.output, HasSubstr("\"normal\""));
+  for (const std::vector<std::string> &wrong :
+       std::vector<std::vector<std::string>>{{"--mode=slow", "roots"},
+                                             {"--mode=deep", "roots"},
+                                             {"--mode=slow", "put", "x"}}) {
+    ASSERT_OK_AND_ASSIGN(Result refused, Refold(wrong));
+    EXPECT_EQ(refused.status, 2);
+  }
+}
+
+// What another root needs is not tried.
+TEST_F(RefoldTest, UpgradesOnlyWhatIsNamed) {
+  std::vector<ObjectId> ids;
+  for (int start : {0, 9000}) {
+    std::string text;
+    for (int i = start; i < start + 5000; ++i) {
+      absl::StrAppend(&text, i * i, "\n");
+    }
+    ASSERT_OK_AND_ASSIGN(ids.emplace_back(), IdOf(*InMemory(text)));
+    ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File(text)}));
+    EXPECT_EQ(put.status, 0);
+  }
+  ASSERT_OK_AND_ASSIGN(Result list, Refold({"upgrade", ids[0].Hex()}));
+  EXPECT_THAT(list.output,
+              AllOf(HasSubstr(ids[0].Hex()), HasSubstr("{\"untried\":1,")));
+  ASSERT_OK_AND_ASSIGN(Result apply,
+                       Refold({"--apply", "upgrade", ids[0].Hex()}));
+  EXPECT_EQ(apply.status, 0);
+  ASSERT_OK_AND_ASSIGN(list, Refold({"upgrade"}));
+  EXPECT_THAT(list.output,
+              AllOf(HasSubstr(ids[1].Hex()), HasSubstr("{\"untried\":1,")));
+}
+
 TEST_F(RefoldTest, RemovesNothingWhileAnotherHasTheStore) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   {

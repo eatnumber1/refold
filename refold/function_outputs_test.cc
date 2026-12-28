@@ -621,6 +621,39 @@ absl::StatusOr<std::vector<Use>> UsesOfLensPicture() {
   return std::vector<Use>{{.parameters = "", .inputs = {record}}};
 }
 
+// The record is what refold wrote on 2026-12-28 of 60 packets as on a Blu-ray
+// disc, in three chunks, with 9 other bytes between two of them. The packets
+// are of a video, whose PES headers and clock references are in the record,
+// of sound and of nothing.
+absl::StatusOr<std::vector<Use>> UsesOfTransportStream() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "00f01a7f6001d767f75fe7f87c77ffffffffc0ffb1cb7f8c380c78731e1f5b02707a"
+          "cf203448525a69f0e84e6bb0fac458666e2812404763aef27ccca4dc20439ccab1c0"
+          "3dec84e2e871307ee9595901bb77a709013133c1bc37d34223fb1f68d1430bb5bc34"
+          "4112f01ab8197f60003a40dfdd7f9ffbf1dffffdcd7f03fefffffe8a85ff98b5d3c7"
+          "8e5c6f7b3361bf58c604c368aebb7a431918421d4b3e6b6aadf6a66ec0feecd8b28b"
+          "3825c2c598ec876cf1e94412dae7f68a6565b6f8206bdd98b6c7b08794a8f5536b86"
+          "68afdc3be0a834920e7f60001e8107f77fe7fdffe6df5b6a16a87ed5c33466a53007"
+          "fa58aa5d21005deaaff47b4e6997f7a001936b867f5a0484f5e2bc50e666c6b19f80"
+          "8309cc708b4b4b469bf3ac2cde6a31b44c8d8c8ba3b5f73203000000000000000491"
+          "2000e005802468a5ad8fdc0400e905c92269edb9e3b20400f002c01357a3f3918f08"
+          "2c00000000000000cf13b6f17eab4f729dc0a95a2171ec15164ca6b4139a97c8cb75"
+          "affa6b6d1bca",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  std::string video;
+  for (uint32_t i = 0; i < 8506; ++i) {
+    video.push_back(static_cast<char>(i * 7 + i / 251));
+  }
+  std::string rest;
+  for (uint32_t i = 0; i < 1849; ++i) {
+    rest.push_back(static_cast<char>(i * 11 + i / 251));
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {video, rest, record}}};
+}
+
 // By name and version. A new function has to be here.
 absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   std::map<std::string, std::vector<Use>> uses;
@@ -641,6 +674,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["lens-picture 1"], UsesOfLensPicture());
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
+  ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
@@ -713,6 +747,9 @@ constexpr Pin kPins[] = {
     {"subchannel 1",
      "05f7d95ed545a784b2fdb28ac1ee7b68b97f21128e10043bf330d3dc3709d073",
      "d22db05974346b80e0f1524ae85195a692490763dfb7e3267e5bed49c7814816"},
+    {"transport-stream 1",
+     "53c5ffb5eaca5e04c6abb5ca7cec5761fedd25b720e26b66001cc101caffa344",
+     "63e51540bacb6aa8ff39af468d725ec77695688b90bf62b9bae64648c66e9ea1"},
     {"unpack 1",
      "5e2e723504705136901667a2336bd1ef968a4e376ca508ffc28d5cda547d87d7",
      "983103d9ea7e081e0da175abe358a036b3437d5164aee6424160713eb687f00d"},

@@ -15,6 +15,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
@@ -34,15 +35,21 @@ struct Candidate {
       const std::shared_ptr<const Bytes> &bytes,
       const std::shared_ptr<Scratch> &scratch)>
       plan;
+  // With kDeep it is only for what no normal root needs.
+  Mode mode = Mode::kNormal;
 };
 std::vector<Candidate> AllCandidates();
 
 struct UpgradeOptions {
   // A directory with room for what is made, in files without a name.
-  std::string scratch;
+  std::string scratch = {};
   // Whether to take the better forms. If not, they are made and compared all
   // the same, and nothing is changed or noted.
   bool apply = false;
+  // Only for what these roots need, or for all if there are none.
+  std::vector<ObjectId> roots = {};
+  // What would be done if these roots had another mode than the store says.
+  Store::Modes modes = {};
 };
 
 struct Upgraded {
@@ -50,28 +57,38 @@ struct Upgraded {
   // How many bytes fewer the store has with the new form, once Store::Free has
   // removed what that makes needless. 0 if no smaller one was found.
   uint64_t saved = 0;
-  // Of the candidate whose form that is.
+  // How many it has more: a normal root needs the object, which was deep, and
+  // no form of constant cost is as small.
+  uint64_t added = 0;
+  // Of the candidate whose form that is. Empty if the object is stored as it
+  // is.
   std::string candidate;
   // An error if the store could not note what was tried. The form was taken all
   // the same, and the object is tried again by the next call.
   absl::Status noted;
 };
 
-// The needed objects that some candidate was not tried on, with how many bytes
-// the store has for each, those first that are made of others. Not those that
-// are only files outside.
+// The needed objects that some candidate was not tried on, or that are deep and
+// that a normal root needs, with how many bytes the store has for each, those
+// first that are made of others. Not those that are only files outside. Of
+// `options`, the roots and the modes count.
 struct Untried {
   ObjectId id;
   uint64_t bytes = 0;
 };
 absl::StatusOr<std::vector<Untried>> FindUntried(
-    const Store &store, const std::vector<Candidate> &candidates);
+    const Store &store, const std::vector<Candidate> &candidates,
+    const UpgradeOptions &options = {});
 
 // Tries the candidates on each of those objects, one after another, and takes
 // the smallest form, if the store gets smaller by it. The store proves it as in
 // every commit, and keeps the former form (Store::Undo). An object that is no
 // longer needed by then is passed over, and so is one that was part of the plan
 // of another.
+//
+// An object that a normal root needs, and that a function of the deep archive
+// makes, gets the smallest form of the normal candidates, or its own bytes and
+// no recipe, though that is larger.
 //
 // It may be stopped at any time and called again. `report` gets each object
 // that was tried, or the error that it met: then the object stays as it is, and

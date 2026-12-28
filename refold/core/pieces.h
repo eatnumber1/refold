@@ -40,6 +40,9 @@ class Function {
   // Whether what Open gives does work that it keeps for later reads, so that
   // several readers should share one.
   virtual bool keeps_work() const { return false; }
+  // Whether a read may take any time, so that only an object of the deep
+  // archive may be made by it.
+  virtual bool is_deep() const { return false; }
 };
 
 // How a piece is made: `function` of the parameters and the inputs.

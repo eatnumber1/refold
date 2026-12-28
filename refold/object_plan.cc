@@ -103,11 +103,18 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
                      .stored_bytes = bytes->size() + TreeBytes(bytes->size()),
                      .inputs = {}});
   }
+  absl::flat_hash_set<ObjectId> deep;
   for (const Made &made : made_) {
     const Recipe &recipe = made.conversion.recipe;
+    bool is_deep = made.making.function->is_deep() ||
+                   absl::c_any_of(recipe.inputs, [&](const ObjectId &input) {
+                     return deep.contains(input);
+                   });
+    if (is_deep) deep.insert(recipe.object);
     parts.push_back(
         {.id = recipe.object,
          .is_made = true,
+         .is_deep = is_deep,
          .size = recipe.size,
          .stored_bytes = EncodeRecipe(recipe).size() + TreeBytes(recipe.size),
          .inputs = recipe.inputs});

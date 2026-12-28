@@ -63,6 +63,9 @@ class ObjectPlan {
     ObjectId id;
     // Whether it is made by a recipe, and not kept as it is.
     bool is_made = false;
+    // Whether that is by a function of the deep archive, or from something of
+    // the plan that is.
+    bool is_deep = false;
     uint64_t size = 0;
     // What the store would have for it alone, with its hashes.
     uint64_t stored_bytes = 0;

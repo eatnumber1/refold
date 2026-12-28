@@ -26,6 +26,8 @@
 #include "gtest/gtest.h"
 #include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
+#include "refold/core/join.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -99,6 +101,41 @@ Candidate Pieces(std::string_view name, size_t count) {
   return {.name = std::string(name), .number = 1, .plan = plan};
 }
 
+// Half of an object, twice. Only the deep archive may be made so.
+class DeepTwice : public Function {
+ public:
+  std::string_view name() const override { return "deep-twice"; }
+  uint32_t version() const override { return 1; }
+  bool is_deep() const override { return true; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    if (inputs.size() != 1) return absl::DataLossError("Not one input");
+    inputs.push_back(inputs[0]);
+    return Join(std::move(inputs));
+  }
+};
+
+Candidate DeepHalves() {
+  auto plan = [](const std::shared_ptr<const Bytes> &bytes,
+                 const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    std::string half = text.substr(0, text.size() / 2);
+    if (half + half != text) return std::nullopt;
+    ObjectPlan made(scratch);
+    ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
+    RETURN_IF_ERROR(made.Make({.function = std::make_shared<DeepTwice>(),
+                               .parameters = "",
+                               .inputs = {id}},
+                              bytes)
+                        .status());
+    return made;
+  };
+  return {
+      .name = "deep halves", .number = 1, .plan = plan, .mode = Mode::kDeep};
+}
+
 struct Report {
   ObjectId id;
   absl::StatusOr<Upgraded> result;
@@ -114,8 +151,10 @@ class UpgradeTest : public testing::Test {
   }
   void Open() {
     store_.reset();
+    Functions functions = AllFunctions(root_);
+    functions.push_back(std::make_shared<DeepTwice>());
     ASSERT_OK_AND_ASSIGN(store_,
-                         Store::Open(root_ + "/store", AllFunctions(root_)));
+                         Store::Open(root_ + "/store", std::move(functions)));
   }
 
   ObjectId Ask(const std::string &text) {
@@ -140,6 +179,25 @@ class UpgradeTest : public testing::Test {
                 }),
         IsOk());
     return reports;
+  }
+  std::vector<Report> RunAll(const std::vector<Candidate> &candidates,
+                             UpgradeOptions options) {
+    options.scratch = root_;
+    std::vector<Report> reports;
+    EXPECT_THAT(
+        Upgrade(*store_, candidates, options,
+                [&](const ObjectId &id, const absl::StatusOr<Upgraded> &one) {
+                  EXPECT_THAT(one, IsOk());
+                  reports.push_back({id, one});
+                  return absl::OkStatus();
+                }),
+        IsOk());
+    return reports;
+  }
+  std::string FunctionThatMakes(const ObjectId &id) {
+    absl::StatusOr<std::optional<Recipe>> recipe = store_->FindRecipe(id);
+    EXPECT_THAT(recipe, IsOk());
+    return recipe.ok() && recipe->has_value() ? (*recipe)->function : "none";
   }
   void Free() {
     EXPECT_THAT(store_->Free([](const Store::Spare &, const absl::Status &one) {
@@ -348,6 +406,90 @@ TEST_F(UpgradeTest, TriesAPartOfAFormThatWasNotTaken) {
   EXPECT_GT(saved, 1500);
   Free();
   EXPECT_EQ(Size(), before - saved);
+}
+
+TEST_F(UpgradeTest, OnlyTheDeepArchiveGetsDeepForms) {
+  ObjectId normal = Ask(Twice("a"));
+  ObjectId deep = Ask(Twice("b"));
+  const std::vector<Candidate> kCandidates = {DeepHalves()};
+  EXPECT_THAT(FindUntried(*store_, kCandidates), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(RunAll(kCandidates, {.apply = true}), IsEmpty());
+
+  // What it would save is known before the mode is changed.
+  UpgradeOptions as_deep = {.roots = {deep}, .modes = {{deep, Mode::kDeep}}};
+  EXPECT_THAT(FindUntried(*store_, kCandidates, as_deep),
+              IsOkAndHolds(SizeIs(1)));
+  std::vector<Report> tried = RunAll(kCandidates, as_deep);
+  ASSERT_THAT(tried, SizeIs(1));
+  EXPECT_EQ(tried[0].id, deep);
+  EXPECT_GT(tried[0].result->saved, 1500);
+  EXPECT_EQ(FunctionThatMakes(deep), "none");
+
+  uint64_t before = Size();
+  ASSERT_THAT(store_->SetMode(deep, Mode::kDeep), IsOk());
+  std::vector<Report> taken = RunAll(kCandidates, {.apply = true});
+  ASSERT_THAT(taken, SizeIs(1));
+  EXPECT_EQ(taken[0].result->saved, tried[0].result->saved);
+  EXPECT_EQ(FunctionThatMakes(deep), "deep-twice");
+  EXPECT_EQ(FunctionThatMakes(normal), "none");
+  Free();
+  EXPECT_EQ(Size(), before - taken[0].result->saved);
+  EXPECT_EQ(Read(deep), Twice("b"));
+}
+
+TEST_F(UpgradeTest, WhatANormalRootNeedsGetsOutOfTheDeepArchive) {
+  // One has a normal form too, and the other has none.
+  ObjectId twice = Ask(Twice("a"));
+  ObjectId other = Ask(Twice("b"));
+  const std::vector<Candidate> kDeep = {DeepHalves()};
+  Candidate only_a = Halves(1);
+  only_a.plan = [](const std::shared_ptr<const Bytes> &bytes,
+                   const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    if (text != Twice("a")) return std::nullopt;
+    return Halves(1).plan(bytes, scratch);
+  };
+  const std::vector<Candidate> kAll = {only_a, DeepHalves()};
+  for (const ObjectId &id : {twice, other}) {
+    ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
+  }
+  RunAll(kDeep, {.apply = true});
+  Free();
+  // Both were tried with all there is, and are to stay deep.
+  RunAll(kAll, {.apply = true});
+  EXPECT_THAT(FindUntried(*store_, kAll), IsOkAndHolds(IsEmpty()));
+  for (const ObjectId &id : {twice, other}) {
+    EXPECT_EQ(FunctionThatMakes(id), "deep-twice");
+    ASSERT_THAT(store_->SetMode(id, Mode::kNormal), IsOk());
+  }
+  uint64_t before = Size();
+
+  EXPECT_THAT(FindUntried(*store_, kAll), IsOkAndHolds(SizeIs(2)));
+  int64_t change = 0;
+  for (const Report &one : RunAll(kAll, {.apply = true})) {
+    change += static_cast<int64_t>(one.result->added) -
+              static_cast<int64_t>(one.result->saved);
+    if (one.id == twice) EXPECT_EQ(one.result->candidate, "halves");
+    if (one.id == other) {
+      EXPECT_EQ(one.result->candidate, "");
+      EXPECT_GT(one.result->added, 1500);
+    }
+  }
+  EXPECT_THAT(FindUntried(*store_, kAll), IsOkAndHolds(IsEmpty()));
+  EXPECT_EQ(FunctionThatMakes(twice), "join");
+  EXPECT_EQ(FunctionThatMakes(other), "none");
+  for (const ObjectId &id : {twice, other}) {
+    EXPECT_THAT(store_->IsDeep(id), IsOkAndHolds(false));
+  }
+  Free();
+  for (const ObjectId &id : {twice, other}) {
+    EXPECT_THAT(store_->IsDeep(id), IsOkAndHolds(false));
+  }
+  EXPECT_EQ(Read(twice), Twice("a"));
+  EXPECT_EQ(Read(other), Twice("b"));
+  EXPECT_EQ(static_cast<int64_t>(Size()),
+            static_cast<int64_t>(before) + change);
 }
 
 // As a file that lies in an archive, which the archive is then to be made from.

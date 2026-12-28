@@ -1158,7 +1158,13 @@ The memory that reading takes must still be there: a form says how much it
 needs.
 
 The mode is a mark on a root. An object that a normal root needs is
-normal, whatever else needs it. To change the mode of a root is an
+normal, whatever else needs it. The store holds to that: a function says
+whether it is only for the deep archive, no recipe with such a function
+anywhere below it is taken for an object that a normal root needs, and
+`gc` keeps the bytes of an object that would be deep without them. An
+object that was deep before a normal root needed it stays so until the
+next `upgrade`, which gives it its smallest normal form, or its bytes if
+it has none, though that is larger. To change the mode of a root is an
 upgrade like any other: `upgrade --mode=deep` takes the candidates that
 only a deep root may use, and `--mode=normal` goes back, by the same
 proof, former form and `gc`. A check of a deep object that reads a part

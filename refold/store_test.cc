@@ -31,6 +31,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/hash_tree.h"
 #include "refold/core/join.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
@@ -131,6 +132,21 @@ class Keeping : public Function {
   int &opened_;
 };
 
+// Its inputs one after another, and then its parameters. A read may take any
+// time, it says.
+class DeepAppend : public Function {
+ public:
+  std::string_view name() const override { return "deep-append"; }
+  uint32_t version() const override { return 1; }
+  bool is_deep() const override { return true; }
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
+      std::string_view parameters,
+      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+    inputs.push_back(InMemory(parameters));
+    return Join(std::move(inputs));
+  }
+};
+
 // Outside of a macro: it is a macro that expands to its own name.
 constexpr int kOpenFiles = RLIMIT_NOFILE;
 
@@ -178,7 +194,7 @@ class StoreTest : public testing::Test {
   Functions OurFunctions() {
     return {std::make_shared<Keeping>(opened_),
             std::make_shared<Append>(broken_, reads_),
-            std::make_shared<MakeUnread>()};
+            std::make_shared<MakeUnread>(), std::make_shared<DeepAppend>()};
   }
 
   std::string FileOf(std::string_view kind, std::string_view object) {
@@ -1380,6 +1396,149 @@ TEST_F(FreeTest, AFormerRecipeStaysWhereThePresentOneIsLost) {
                                               testing::Ne(std::nullopt))));
   ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
   EXPECT_THAT(store_->FindFormer(IdOf("abc")), IsOkAndHolds(former));
+}
+
+class ModeTest : public FreeTest {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(FreeTest::SetUp());
+    ASSERT_THAT(Put("ab"), IsOk());
+  }
+  static Recipe Deep(std::string_view input, std::string_view whole) {
+    Recipe recipe = Appended(whole, {IdOf(input)}, whole.substr(input.size()));
+    recipe.function = "deep-append";
+    return recipe;
+  }
+  absl::StatusOr<std::string> FunctionThatMakes(std::string_view object) {
+    ASSIGN_OR_RETURN(std::optional<Recipe> recipe,
+                     store_->FindRecipe(IdOf(object)));
+    return recipe.has_value() ? recipe->function : "none";
+  }
+};
+
+TEST_F(ModeTest, IsThatOfTheRootUntilItIsChanged) {
+  ObjectId id = IdOf("ab");
+  EXPECT_THAT(store_->SetMode(id, Mode::kDeep),
+              StatusIs(absl::StatusCode::kNotFound));
+  EXPECT_THAT(store_->Roots(), IsOkAndHolds(IsEmpty()));
+  ASSERT_THAT(store_->AddRoot(id), IsOk());
+  EXPECT_THAT(store_->Roots(), IsOkAndHolds(ElementsAre(Root{.object = id})));
+  ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
+  // Asked for once more, without a mode.
+  ASSERT_THAT(store_->AddRoot(id), IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(
+      store_->Roots(),
+      IsOkAndHolds(ElementsAre(Root{.object = id, .mode = Mode::kDeep})));
+  EXPECT_THAT(store_->AskedFor(Mode::kNormal), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(store_->AskedFor(Mode::kDeep), IsOkAndHolds(ElementsAre(id)));
+  EXPECT_THAT(store_->AskedFor(), IsOkAndHolds(ElementsAre(id)));
+  ASSERT_THAT(store_->AddRoot(id, /*is_manifest=*/false, Mode::kNormal),
+              IsOk());
+  EXPECT_THAT(store_->Roots(), IsOkAndHolds(ElementsAre(Root{.object = id})));
+}
+
+TEST_F(ModeTest, AnObjectIsDeepIfAnythingBelowItIs) {
+  ASSERT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  ASSERT_THAT(MakeFrom("abc", "abcd"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abx"), IsOk());
+  EXPECT_THAT(store_->IsDeep(IdOf("ab")), IsOkAndHolds(false));
+  EXPECT_THAT(store_->IsDeep(IdOf("abx")), IsOkAndHolds(false));
+  EXPECT_THAT(store_->IsDeep(IdOf("abc")), IsOkAndHolds(true));
+  EXPECT_THAT(store_->IsDeep(IdOf("abcd")), IsOkAndHolds(true));
+  EXPECT_THAT(Read("abcd"), IsOkAndHolds("abcd"));
+  // Its own bytes are read, whatever its recipe is.
+  ASSERT_THAT(store_->Restore(IdOf("abc")), IsOk());
+  EXPECT_THAT(store_->IsDeep(IdOf("abcd")), IsOkAndHolds(false));
+}
+
+TEST_F(ModeTest, WhatANormalRootNeedsDoesNotGetDeep) {
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("abc", "abcde"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abcde")), IsOk());
+  // Something deep that also needs it changes nothing.
+  ASSERT_THAT(CommitOne(Deep("abc", "abcd")), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abcd"), /*is_manifest=*/false, Mode::kDeep),
+              IsOk());
+  EXPECT_THAT(FunctionThatMakes("abcd"), IsOkAndHolds("deep-append"));
+  EXPECT_THAT(store_->NeededByNormal(),
+              IsOkAndHolds(
+                  UnorderedElementsAre(IdOf("a"), IdOf("abc"), IdOf("abcde"))));
+
+  EXPECT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("append"));
+  // Nor by a recipe that is not deep itself, but of something that is.
+  EXPECT_THAT(MakeFrom("abcd", "abcde"), IsOk());
+  EXPECT_THAT(store_->IsDeep(IdOf("abcde")), IsOkAndHolds(false));
+
+  // The deep archive takes both.
+  ASSERT_THAT(store_->SetMode(IdOf("abcde"), Mode::kDeep), IsOk());
+  EXPECT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("deep-append"));
+  EXPECT_THAT(MakeFrom("abcd", "abcde"), IsOk());
+  EXPECT_THAT(store_->IsDeep(IdOf("abcde")), IsOkAndHolds(true));
+  EXPECT_THAT(Read("abcde"), IsOkAndHolds("abcde"));
+}
+
+TEST_F(ModeTest, StoredBytesOfANormalRootStay) {
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  EXPECT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("none"));
+  EXPECT_THAT(store_->FindFormer(IdOf("abc")), IsOkAndHolds(std::nullopt));
+}
+
+TEST_F(ModeTest, ALocatedFileOfANormalRootStays) {
+  std::string outside = path_ + ".outside";
+  ASSERT_THAT(bedrock::WriteStringToFile(outside, "abc"), IsOk());
+  ASSERT_THAT(store_->Locate(outside), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc")), IsOk());
+  EXPECT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("none"));
+
+  // It is lost, and better deep than not at all.
+  ASSERT_THAT(bedrock::syscalls::unlink(outside), IsOk());
+  EXPECT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+// Its bytes are all that lets a normal root read it without a long wait.
+TEST_F(ModeTest, FreeAndRemoveStoredKeepTheOnlyFastForm) {
+  ASSERT_THAT(Put("abc"), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc"), /*is_manifest=*/false, Mode::kDeep),
+              IsOk());
+  ASSERT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  EXPECT_THAT(SpareIds(), ElementsAre(IdOf("abc")));
+
+  ASSERT_THAT(store_->SetMode(IdOf("abc"), Mode::kNormal), IsOk());
+  EXPECT_THAT(SpareIds(), IsEmpty());
+  EXPECT_THAT(Free(), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(store_->RemoveStored(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("a normal root needs it")));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(true));
+
+  // Nobody asked for the bytes, so in the deep archive they may still go.
+  ASSERT_THAT(store_->SetMode(IdOf("abc"), Mode::kDeep), IsOk());
+  EXPECT_THAT(Free(), IsOkAndHolds(ElementsAre(IsFreed("abc", true))));
+  EXPECT_THAT(store_->IsStored(IdOf("abc")), IsOkAndHolds(false));
+  EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
+}
+
+TEST_F(ModeTest, UndoDoesNotGoBackToADeepForm) {
+  ASSERT_THAT(CommitOne(Deep("ab", "abc")), IsOk());
+  ASSERT_THAT(store_->AddRoot(IdOf("abc"), /*is_manifest=*/false, Mode::kDeep),
+              IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(store_->SetMode(IdOf("abc"), Mode::kNormal), IsOk());
+  EXPECT_THAT(store_->Undo(IdOf("abc")),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("deep archive")));
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("append"));
+  ASSERT_THAT(store_->SetMode(IdOf("abc"), Mode::kDeep), IsOk());
+  EXPECT_THAT(store_->Undo(IdOf("abc")), IsOk());
+  EXPECT_THAT(FunctionThatMakes("abc"), IsOkAndHolds("deep-append"));
 }
 
 }  // namespace

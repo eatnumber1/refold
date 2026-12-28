@@ -2,6 +2,7 @@
 #include "refold/upgrade.h"
 
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,6 +22,8 @@
 #include "refold/container_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
+#include "refold/core/hash_tree.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/recipe.h"
 #include "refold/object_plan.h"
@@ -80,8 +83,10 @@ class Usage {
 
   // What Undo needs.
   using Before = std::vector<std::pair<ObjectId, Form>>;
-  // As if the plan were taken.
-  absl::StatusOr<Before> Take(const ObjectPlan &plan) {
+  // As if the plan were taken. Those of `normal` stay as they are where it
+  // would make them deep (Store::Commit).
+  absl::StatusOr<Before> Take(const ObjectPlan &plan,
+                              const absl::flat_hash_set<ObjectId> &normal) {
     ASSIGN_OR_RETURN(
         absl::flat_hash_set<ObjectId> circular,
         plan.MadeFromPlanned(
@@ -93,6 +98,10 @@ class Usage {
     std::vector<std::pair<ObjectId, Form>> changed;
     for (ObjectPlan::Part &part : plan.Parts()) {
       // The store writes it into each recipe.
+      if (part.is_deep && normal.contains(part.id)) {
+        ASSIGN_OR_RETURN(const Form *now, FormOf(part.id));
+        if (now->bytes != 0) continue;
+      }
       if (part.is_made) part.stored_bytes += store_->version().size();
       Form form = {.bytes = part.stored_bytes,
                    .restored = 0,
@@ -123,6 +132,15 @@ class Usage {
                                  : std::exchange(forms_[id], std::move(form)));
       before.emplace_back(id, std::move(old));
     }
+    return before;
+  }
+  // As if the object had its bytes, and no recipe.
+  absl::StatusOr<Before> TakeBytes(const ObjectId &id, uint64_t size) {
+    ASSIGN_OR_RETURN(Form old, Change(id, {.bytes = size + TreeBytes(size),
+                                           .restored = 0,
+                                           .inputs = {}}));
+    Before before;
+    before.emplace_back(id, std::move(old));
     return before;
   }
   absl::Status Undo(Before before) {
@@ -201,15 +219,20 @@ class Upgrader {
   static constexpr uint64_t kLeastSaved = 256;
 
   Upgrader(Store &store, const std::vector<Candidate> &candidates,
-           const UpgradeOptions &options, Usage usage)
+           const UpgradeOptions &options, Usage usage,
+           absl::flat_hash_set<ObjectId> normal)
       : store_(store),
         candidates_(candidates),
         options_(options),
-        usage_(std::move(usage)) {}
+        usage_(std::move(usage)),
+        normal_(std::move(normal)) {}
 
   bool IsNeeded(const ObjectId &id) const { return usage_.IsNeeded(id); }
   absl::StatusOr<bool> IsUntried(const ObjectId &id) {
+    ASSIGN_OR_RETURN(bool is_too_deep, IsTooDeep(id));
+    if (is_too_deep) return true;
     for (const Candidate &candidate : candidates_) {
+      if (!IsFor(candidate, id)) continue;
       ASSIGN_OR_RETURN(bool was_tried, WasTried(id, candidate));
       if (!was_tried) return true;
     }
@@ -220,12 +243,21 @@ class Upgrader {
     Upgraded result;
     result.id = id;
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, store_.Get(id));
+    ASSIGN_OR_RETURN(bool is_too_deep, IsTooDeep(id));
+    const uint64_t kBefore = usage_.bytes();
     std::optional<ObjectPlan> best;
+    // With that one.
+    uint64_t least = kBefore;
+    if (is_too_deep) {
+      // Without a better plan it is stored as it is.
+      ASSIGN_OR_RETURN(least, BytesAfter(usage_.TakeBytes(id, bytes->size())));
+    }
     std::vector<const Candidate *> tried;
     const Candidate *best_candidate = nullptr;
     for (const Candidate &candidate : candidates_) {
+      if (!IsFor(candidate, id)) continue;
       ASSIGN_OR_RETURN(bool was_tried, WasTried(id, candidate));
-      if (was_tried) continue;
+      if (was_tried && !is_too_deep) continue;
       ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
                        PlanOf(candidate, bytes));
       tried.push_back(&candidate);
@@ -234,23 +266,34 @@ class Upgrader {
         return absl::InternalError(
             absl::StrCat(candidate.name, " made a plan of another object"));
       }
-      uint64_t before = usage_.bytes();
-      ASSIGN_OR_RETURN(Usage::Before changes, usage_.Take(*plan));
-      uint64_t after = usage_.bytes();
-      RETURN_IF_ERROR(usage_.Undo(std::move(changes)));
-      if (before < after + kLeastSaved * plan->Parts().size() ||
-          before - after <= result.saved) {
+      ASSIGN_OR_RETURN(uint64_t after, BytesAfter(usage_.Take(*plan, normal_)));
+      if (after >= least ||
+          (!is_too_deep &&
+           kBefore < after + kLeastSaved * plan->Parts().size())) {
         continue;
       }
-      result.saved = before - after;
-      result.candidate = candidate.name;
+      least = after;
       best = std::move(plan);
       best_candidate = &candidate;
     }
     if (best.has_value()) {
       RETURN_IF_ERROR(options_.apply ? best->Commit(store_) : best->Try());
-      RETURN_IF_ERROR(usage_.Take(*best).status());
+      RETURN_IF_ERROR(usage_.Take(*best, normal_).status());
+      result.candidate = best_candidate->name;
+      if (normal_.contains(id)) {
+        for (const ObjectPlan::Part &part : best->Parts()) {
+          normal_.insert(part.id);
+        }
+      }
+    } else if (is_too_deep) {
+      if (options_.apply) {
+        ASSIGN_OR_RETURN(ObjectId stored, store_.Put(*bytes));
+        RETURN_IF_ERROR(store_.KeepOnlyBytes(stored));
+      }
+      RETURN_IF_ERROR(usage_.TakeBytes(id, bytes->size()).status());
     }
+    if (least < kBefore) result.saved = kBefore - least;
+    if (least > kBefore) result.added = least - kBefore;
     // Only now: if it is stopped before, it is tried again.
     for (const Candidate *candidate : tried) Note(id, *candidate, result);
     if (best.has_value()) {
@@ -266,6 +309,22 @@ class Upgrader {
   }
 
  private:
+  bool IsFor(const Candidate &candidate, const ObjectId &id) const {
+    return candidate.mode == Mode::kNormal || !normal_.contains(id);
+  }
+  // What a normal root needs, and takes any time to read by its own recipe.
+  absl::StatusOr<bool> IsTooDeep(const ObjectId &id) const {
+    if (!normal_.contains(id)) return false;
+    return store_.IsMadeDeep(id);
+  }
+  // How many bytes all that is needed takes with these changes, which are then
+  // undone.
+  absl::StatusOr<uint64_t> BytesAfter(absl::StatusOr<Usage::Before> changes) {
+    RETURN_IF_ERROR(changes.status());
+    uint64_t bytes = usage_.bytes();
+    RETURN_IF_ERROR(usage_.Undo(*std::move(changes)));
+    return bytes;
+  }
   void Note(const ObjectId &id, const Candidate &candidate, Upgraded &result) {
     tried_[id][candidate.name] = candidate.number;
     if (options_.apply) {
@@ -295,6 +354,8 @@ class Upgrader {
   const std::vector<Candidate> &candidates_;
   const UpgradeOptions &options_;
   Usage usage_;
+  // What normal roots need, or did before a better form was taken.
+  absl::flat_hash_set<ObjectId> normal_;
   // As in the store, and with what was tried since.
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };
@@ -313,6 +374,31 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
   return plan;
 }
 
+struct Needs {
+  Usage usage;
+  // What is to be tried, each before what it is made from.
+  std::vector<ObjectId> order;
+  absl::flat_hash_set<ObjectId> normal;
+};
+absl::StatusOr<Needs> NeedsOf(const Store &store,
+                              const UpgradeOptions &options) {
+  ASSIGN_OR_RETURN(std::vector<ObjectId> asked_for, store.AskedFor());
+  ASSIGN_OR_RETURN(Usage usage, Usage::Of(store, asked_for));
+  if (!options.roots.empty()) {
+    asked_for.clear();
+    for (const ObjectId &root : options.roots) {
+      ASSIGN_OR_RETURN(std::vector<ObjectId> of_root, store.AskedForBy(root));
+      absl::c_copy(of_root, std::back_inserter(asked_for));
+    }
+  }
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> normal,
+                   store.NeededByNormal(options.modes));
+  std::vector<ObjectId> order = usage.InOrder(asked_for);
+  return Needs{.usage = std::move(usage),
+               .order = std::move(order),
+               .normal = std::move(normal)};
+}
+
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
@@ -320,13 +406,17 @@ std::vector<Candidate> AllCandidates() {
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(
-    const Store &store, const std::vector<Candidate> &candidates) {
-  ASSIGN_OR_RETURN(std::vector<ObjectId> asked_for, store.AskedFor());
-  ASSIGN_OR_RETURN(Usage usage, Usage::Of(store, asked_for));
+    const Store &store, const std::vector<Candidate> &candidates,
+    const UpgradeOptions &options) {
+  ASSIGN_OR_RETURN(Needs needs, NeedsOf(store, options));
   std::vector<Untried> untried;
-  for (const ObjectId &id : usage.InOrder(asked_for)) {
+  for (const ObjectId &id : needs.order) {
+    bool is_normal = needs.normal.contains(id);
     ASSIGN_OR_RETURN(Tried tried, store.FindTried(id));
-    if (absl::c_all_of(candidates, [&](const Candidate &candidate) {
+    ASSIGN_OR_RETURN(bool is_made_deep, store.IsMadeDeep(id));
+    if (!(is_normal && is_made_deep) &&
+        absl::c_all_of(candidates, [&](const Candidate &candidate) {
+          if (is_normal && candidate.mode == Mode::kDeep) return true;
           auto number = tried.candidates.find(candidate.name);
           return number != tried.candidates.end() &&
                  number->second >= candidate.number;
@@ -345,11 +435,10 @@ absl::Status Upgrade(
     absl::FunctionRef<absl::Status(const ObjectId &id,
                                    const absl::StatusOr<Upgraded> &result)>
         report) {
-  ASSIGN_OR_RETURN(std::vector<ObjectId> asked_for, store.AskedFor());
-  ASSIGN_OR_RETURN(Usage usage, Usage::Of(store, asked_for));
-  std::vector<ObjectId> order = usage.InOrder(asked_for);
-  Upgrader upgrader(store, candidates, options, std::move(usage));
-  for (const ObjectId &id : order) {
+  ASSIGN_OR_RETURN(Needs needs, NeedsOf(store, options));
+  Upgrader upgrader(store, candidates, options, std::move(needs.usage),
+                    std::move(needs.normal));
+  for (const ObjectId &id : needs.order) {
     if (!upgrader.IsNeeded(id)) continue;
     ASSIGN_OR_RETURN(bool is_untried, upgrader.IsUntried(id));
     if (!is_untried) continue;

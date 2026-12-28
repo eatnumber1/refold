@@ -19,6 +19,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -221,7 +222,9 @@ std::string Frames(size_t size) {
 
 // Such blocks are only tried on a sample. What is best for them is known from
 // packing them in each way.
-TEST(XzBlocksTest, ALongBlockIsPackedAboutAsWellAsAnyWayCan) {
+// No proof: none was tried, as a prover would have to follow liblzma's search
+// for matches through each byte of a block, three times.
+TEST(XzBlocksTest, ABlockIsPackedAboutAsWellAsAnyWayCan) {
   constexpr size_t kMebibyte = size_t{1} << 20;
   std::string scattered(8 * kMebibyte, '\0');
   constexpr size_t kLong = kMebibyte * 7 / 8;
@@ -232,6 +235,14 @@ TEST(XzBlocksTest, ALongBlockIsPackedAboutAsWellAsAnyWayCan) {
   for (int i = 0; i < 6; ++i) {
     units += MachineCode(kMebibyte / 32) + Frames(kMebibyte * 7 / 32);
   }
+  constexpr size_t kFew = size_t{1} << 16;
+  constexpr size_t kSome = size_t{1} << 18;
+  constexpr uint64_t kSquares = 30'000;
+  std::string squares;
+  for (uint64_t i = 0; i < kSquares; ++i) {
+    absl::StrAppend(&squares, i * i, " ");
+  }
+  std::string numbers = squares.substr(squares.size() - kFew);
   const std::pair<std::string_view, std::string> kContents[] = {
       {"code", MachineCode(2 * kMebibyte)},
       {"frames", Frames(2 * kMebibyte)},
@@ -240,6 +251,12 @@ TEST(XzBlocksTest, ALongBlockIsPackedAboutAsWellAsAnyWayCan) {
        MachineCode(5 * kMebibyte) + Frames(kMebibyte * 7 / 8)},
       {"units", units},
       {"frames between zeros", scattered},
+      {"little code", MachineCode(kSome)},
+      {"squares", squares},
+      // As a program has: its middle is not like its ends.
+      {"code between numbers", numbers + MachineCode(kSome) + numbers},
+      // One way is the best for all of these, and not for any part.
+      {"few squares", squares.substr(0, kFew)},
   };
   for (const auto &[name, content] : kContents) {
     SCOPED_TRACE(name);

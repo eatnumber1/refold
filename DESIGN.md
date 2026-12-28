@@ -1094,9 +1094,15 @@ archive among them is planned in the same way, and all the rest is packed
 together as an `.xz` file in blocks of 64 MiB: in the order of the archive,
 and within a block like beside like, so that who reads the archive from
 front to back decodes each block once. The files of a GameCube disc are packed
-in the same way. Each block is packed by LZMA in three ways, and the smallest is
-kept: with xz's own settings, with those and the filter for x86 code, and with
-settings for data of 8-byte units (lc=1, lp=3, pb=3).
+in the same way. Each block is packed by LZMA in the best of three ways: with
+xz's own settings, with those and the filter for x86 code, or with settings for
+data of 8-byte units (lc=1, lp=3, pb=3). A block of up to 128 KiB is packed in
+all three. For a longer one a sample from all over it chooses: a quarter of it
+up to 1 MiB, and a sixteenth of what is longer. On 250 blocks of 128 KiB to 1
+MiB from pictures, source code, programs and sound, that made at most 0.05% more
+of each kind than packing them in all three ways, in 53 to 65% of the time
+(2026-12-28). Data that is very regular can come out much larger: 400 KB of
+numbers in equal steps took 38 KB instead of 21 KB.
 
 These were chosen by measurement (2026-12-28), on 3,030 MiB of files of four
 real GameCube discs. Samples of each kind of file were packed with nine

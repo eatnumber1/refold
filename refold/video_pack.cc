@@ -16,7 +16,8 @@
 #include "bedrock/status.h"
 #include "refold/core/bytes.h"
 #include "refold/h264_pack.h"
-#include "refold/h264_slice.h"
+#include "refold/h265_headers.h"
+#include "refold/h265_pack.h"
 
 namespace refold {
 namespace {
@@ -29,15 +30,6 @@ constexpr uint64_t kLook = uint64_t{64} << 10;
 constexpr size_t kMostStreams = 16;
 // How much before what was asked for is read too, for who goes back.
 constexpr uint64_t kBefore = uint64_t{1} << 20;
-
-// The profiles that there are (profile_idc, ITU-T H.264, annex A, G and H).
-constexpr std::array<uint8_t, 14> kProfiles = {66, 77, 88, 100, 110, 122, 244,
-                                               44, 83, 86, 118, 128, 138, 144};
-
-bool IsSequenceSet(std::span<const uint8_t> unit) {
-  return unit.size() >= 5 && (unit[0] & 0x9F) == 7 &&
-         absl::c_linear_search(kProfiles, unit[1]) && unit.back() != 0;
-}
 
 uint64_t NumberAt(std::span<const uint8_t> bytes, size_t count) {
   uint64_t number = 0;
@@ -70,58 +62,200 @@ class Window {
   std::vector<uint8_t> bytes_;
 };
 
-// What a decoder configuration record (ISO/IEC 14496-15, 5.3.3.1) says.
+// What a unit is for, as its first bytes say.
+enum class UnitKind : uint8_t {
+  kOther,
+  kSlice,
+  kSequenceSet,
+  kPictureSet,
+};
+
+// What a decoder configuration record says.
+template <class Stream>
 struct Configuration {
-  H264Stream stream;
+  Stream stream;
   // How many bytes it is.
   size_t size = 0;
 };
 
-// nullopt if `bytes` do not begin with one.
-std::optional<Configuration> ReadConfiguration(std::span<const uint8_t> bytes) {
-  // Its version, and the sequence set's profile, flags and level, which that
-  // has too.
-  if (bytes.size() < 12 || bytes[0] != 1 || (bytes[8] & 0x9F) != 7 ||
-      !std::ranges::equal(bytes.subspan(1, 3), bytes.subspan(9, 3))) {
-    return std::nullopt;
-  }
-  Configuration configuration;
-  size_t count = bytes[5] & 31U;
-  if (count == 0) return std::nullopt;
-  size_t at = 6;
-  for (bool is_sequence : {true, false}) {
-    if (!is_sequence) {
-      if (at == bytes.size()) return std::nullopt;
-      count = bytes[at++];
+// Shows `stream` the sets that `bytes` begin with, each behind its length in
+// two bytes: `count` of the kind `kind`. Returns how many bytes they are, or
+// nothing if one is none of its kind.
+template <class Codec>
+std::optional<size_t> ShowSets(std::span<const uint8_t> bytes, size_t count,
+                               UnitKind kind, typename Codec::Stream &stream) {
+  size_t at = 0;
+  for (; count > 0; --count) {
+    if (bytes.size() - at < 2) return std::nullopt;
+    size_t size = NumberAt(bytes.subspan(at), 2);
+    at += 2;
+    if (size == 0 || size > bytes.size() - at) return std::nullopt;
+    std::span<const uint8_t> set = bytes.subspan(at, size);
+    if (Codec::KindOf(set) != kind ||
+        (kind == UnitKind::kSequenceSet && !Codec::IsSequenceSet(set)) ||
+        !stream.Show(set)) {
+      return std::nullopt;
     }
-    for (; count > 0; --count) {
-      if (bytes.size() - at < 2) return std::nullopt;
-      size_t size = NumberAt(bytes.subspan(at), 2);
-      at += 2;
-      if (size == 0 || size > bytes.size() - at) return std::nullopt;
-      std::span<const uint8_t> set = bytes.subspan(at, size);
-      if (is_sequence ? !IsSequenceSet(set) : (set[0] & 0x9F) != 8) {
-        return std::nullopt;
-      }
-      if (!configuration.stream.Show(set)) return std::nullopt;
-      at += size;
-    }
+    at += size;
   }
-  configuration.size = at;
-  return configuration;
+  return at;
 }
+
+struct H264Codec {
+  using Stream = H264Stream;
+  using Writer = H264PackWriter;
+
+  // How many bytes KindOf() needs.
+  static constexpr size_t kUnitHeader = 1;
+
+  static UnitKind KindOf(std::span<const uint8_t> unit) {
+    switch (unit[0] & 0x9F) {
+      case 1:
+      case 5:
+        return UnitKind::kSlice;
+      case 7:
+        return UnitKind::kSequenceSet;
+      case 8:
+        return UnitKind::kPictureSet;
+      default:
+        return UnitKind::kOther;
+    }
+  }
+
+  // Whether a unit, or its first bytes, looks like a sequence set.
+  static constexpr size_t kSequenceBeginning = 5;
+  static bool IsSequenceSet(std::span<const uint8_t> unit) {
+    // The profiles that there are (profile_idc, ITU-T H.264, annex A, G and H).
+    constexpr std::array<uint8_t, 14> kProfiles = {
+        66, 77, 88, 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 144};
+    return unit.size() >= kSequenceBeginning &&
+           KindOf(unit) == UnitKind::kSequenceSet &&
+           absl::c_linear_search(kProfiles, unit[1]) && unit.back() != 0;
+  }
+
+  // nullopt if `bytes` do not begin with one (ISO/IEC 14496-15, 5.3.3.1).
+  static std::optional<Configuration<Stream>> ReadConfiguration(
+      std::span<const uint8_t> bytes) {
+    // Its version, and the sequence set's profile, flags and level, which that
+    // has too.
+    if (bytes.size() < 12 || bytes[0] != 1 || (bytes[8] & 0x9F) != 7 ||
+        !std::ranges::equal(bytes.subspan(1, 3), bytes.subspan(9, 3))) {
+      return std::nullopt;
+    }
+    Configuration<Stream> configuration;
+    size_t count = bytes[5] & 31U;
+    if (count == 0) return std::nullopt;
+    size_t at = 6;
+    for (UnitKind kind : {UnitKind::kSequenceSet, UnitKind::kPictureSet}) {
+      if (kind == UnitKind::kPictureSet) {
+        if (at == bytes.size()) return std::nullopt;
+        count = bytes[at++];
+      }
+      std::optional<size_t> size = ShowSets<H264Codec>(
+          bytes.subspan(at), count, kind, configuration.stream);
+      if (!size.has_value()) return std::nullopt;
+      at += *size;
+    }
+    configuration.size = at;
+    return configuration;
+  }
+};
+
+struct H265Codec {
+  using Stream = H265Stream;
+  using Writer = H265PackWriter;
+
+  static constexpr size_t kUnitHeader = H265UnitHeader::kSize;
+
+  static UnitKind KindOf(std::span<const uint8_t> unit) {
+    std::optional<H265UnitHeader> header = ReadH265UnitHeader(unit);
+    if (!header.has_value() || header->layer != 0) return UnitKind::kOther;
+    if (header->is_slice()) return UnitKind::kSlice;
+    if (header->type == kH265SequenceSet) return UnitKind::kSequenceSet;
+    if (header->type == kH265PictureSet) return UnitKind::kPictureSet;
+    return UnitKind::kOther;
+  }
+
+  // The byte after the ids has the profile (profile_tier_level, ITU-T H.265,
+  // 7.3.3), of which there are 11 (annex A, G, H and I).
+  static constexpr size_t kSequenceBeginning = 4;
+  static bool IsSequenceSet(std::span<const uint8_t> unit) {
+    return unit.size() >= kSequenceBeginning &&
+           KindOf(unit) == UnitKind::kSequenceSet && (unit[2] >> 1 & 7) != 7 &&
+           unit[3] >> 6 == 0 && unit[3] % 32 <= 11;
+  }
+
+  // ISO/IEC 14496-15, 8.3.3.1
+  static std::optional<Configuration<Stream>> ReadConfiguration(
+      std::span<const uint8_t> bytes) {
+    constexpr size_t kFixed = 23;
+    // Its version and the profile.
+    if (bytes.size() < kFixed || bytes[0] != 1 || bytes[1] >> 6 != 0 ||
+        bytes[1] % 32 > 11) {
+      return std::nullopt;
+    }
+    Configuration<Stream> configuration;
+    size_t arrays = bytes[kFixed - 1];
+    // More than any file needs. Otherwise a crafted file could have each of its
+    // bytes begin thousands of them.
+    constexpr size_t kMostUnits = 64;
+    size_t units = 0;
+    size_t at = kFixed;
+    bool has_sequence = false;
+    bool has_picture = false;
+    for (; arrays > 0; --arrays) {
+      if (bytes.size() - at < 3) return std::nullopt;
+      uint32_t type = bytes[at] & 63U;
+      size_t count = NumberAt(bytes.subspan(at + 1), 2);
+      at += 3;
+      units += count;
+      if (units > kMostUnits) return std::nullopt;
+      bool is_sequence = type == kH265SequenceSet;
+      if (is_sequence || type == kH265PictureSet) {
+        std::optional<size_t> size = ShowSets<H265Codec>(
+            bytes.subspan(at), count,
+            is_sequence ? UnitKind::kSequenceSet : UnitKind::kPictureSet,
+            configuration.stream);
+        // The profile is that of the sequence set too.
+        if (!size.has_value() ||
+            (is_sequence && count > 0 && bytes[at + 2 + 3] != bytes[1])) {
+          return std::nullopt;
+        }
+        at += *size;
+        (is_sequence ? has_sequence : has_picture) |= count > 0;
+        continue;
+      }
+      // The video parameter set, and messages.
+      for (; count > 0; --count) {
+        if (bytes.size() - at < 2) return std::nullopt;
+        size_t size = NumberAt(bytes.subspan(at), 2);
+        at += 2;
+        if (size < kUnitHeader || size > bytes.size() - at ||
+            (bytes[at] >> 1 & 63U) != type) {
+          return std::nullopt;
+        }
+        at += size;
+      }
+    }
+    if (!has_sequence || !has_picture) return std::nullopt;
+    configuration.size = at;
+    return configuration;
+  }
+};
 
 // Whether the file is units with start codes. It begins with one, but so does
 // an MP4 file whose first box has a certain length. So a sequence set has to
 // come soon too.
+template <class Codec>
 absl::StatusOr<bool> IsStream(Window &window) {
+  constexpr size_t kBeginning = Codec::kSequenceBeginning;
   ASSIGN_OR_RETURN(std::span<const uint8_t> begin, window.At(0, kBefore));
   size_t zeros = 0;
   while (zeros < begin.size() && begin[zeros] == 0) ++zeros;
   if (zeros < 2 || zeros == begin.size() || begin[zeros] != 1) return false;
-  for (size_t i = zeros - 2; i + 8 <= begin.size(); ++i) {
+  for (size_t i = zeros - 2; i + 3 + kBeginning <= begin.size(); ++i) {
     if (NumberAt(begin.subspan(i), 3) == 1 &&
-        IsSequenceSet(begin.subspan(i + 3, 5))) {
+        Codec::IsSequenceSet(begin.subspan(i + 3, kBeginning))) {
       return true;
     }
   }
@@ -129,7 +263,7 @@ absl::StatusOr<bool> IsStream(Window &window) {
 }
 
 // Calls `found` with each configuration, until it returns false.
-template <class Found>
+template <class Codec, class Found>
 absl::Status FindConfigurations(Window &window, Found found) {
   constexpr uint64_t kMost = uint64_t{1} << 16;
   // Where the last one ended.
@@ -140,8 +274,9 @@ absl::Status FindConfigurations(Window &window, Found found) {
     size_t end = is_last ? block.size() : block.size() - kMost;
     for (size_t i = after > offset ? after - offset : 0; i < end; ++i) {
       if (block[i] != 1) continue;
-      std::optional<Configuration> configuration = ReadConfiguration(
-          block.subspan(i, std::min<size_t>(block.size() - i, kMost)));
+      std::optional<Configuration<typename Codec::Stream>> configuration =
+          Codec::ReadConfiguration(
+              block.subspan(i, std::min<size_t>(block.size() - i, kMost)));
       if (!configuration.has_value()) continue;
       if (!found(configuration->stream)) return absl::OkStatus();
       i += configuration->size - 1;
@@ -152,14 +287,17 @@ absl::Status FindConfigurations(Window &window, Found found) {
   return absl::OkStatus();
 }
 
+template <class Codec>
 class Packer {
  public:
-  Packer(const Bytes &file, const VideoPackOptions &options,
-         H264PackWriter &writer)
+  using Stream = typename Codec::Stream;
+  using Writer = typename Codec::Writer;
+
+  Packer(const Bytes &file, const VideoPackOptions &options, Writer &writer)
       : options_(options), window_(file), writer_(writer) {}
 
   absl::StatusOr<uint64_t> Pack() {
-    ASSIGN_OR_RETURN(bool is_stream, IsStream(window_));
+    ASSIGN_OR_RETURN(bool is_stream, IsStream<Codec>(window_));
     RETURN_IF_ERROR(is_stream ? PackStream() : PackUnits());
     RETURN_IF_ERROR(RestUpTo(window_.size()));
     return wasted_;
@@ -206,24 +344,22 @@ class Packer {
     return distance < kSoon || distance > kLong;
   }
 
-  absl::StatusOr<bool> TakeOf(H264Stream &stream, uint64_t offset,
-                              uint64_t size, size_t length_bytes) {
+  absl::StatusOr<bool> TakeOf(Stream &stream, uint64_t offset, uint64_t size,
+                              size_t length_bytes) {
     // A file could have what looks like the start of a unit in every place. No
     // more is looked at in vain than is quick beside packing.
     if (wasted_ > options_.most_waste * offset + options_.free_waste) {
       return false;
     }
     // Sound is full of bytes that could begin a unit, and most would be long.
-    for (uint64_t looked = H264PackWriter::kMostHeader; looked < size;
-         looked *= 8) {
+    for (uint64_t looked = Writer::kMostHeader; looked < size; looked *= 8) {
       ASSIGN_OR_RETURN(std::span<const uint8_t> begin,
                        window_.At(offset, looked));
-      H264SliceBeginning beginning =
-          H264PackWriter::Look(stream, begin, LooksOnlyForNext(offset));
+      auto beginning = writer_.Look(stream, begin, LooksOnlyForNext(offset));
       if (!beginning.may_go_on) {
         // To refuse a header takes about as long as to read so many bytes.
-        constexpr size_t kHeader = 8;
-        wasted_ += std::max(beginning.read, kHeader);
+        constexpr size_t kRefusal = 8;
+        wasted_ += std::max(beginning.read, kRefusal);
         return false;
       }
     }
@@ -240,14 +376,13 @@ class Packer {
     if (streams_.front().Has(unit)) return;
     // It may be of another stream than the last slice, so that one is kept too.
     if (last_new_ != last_taken_) {
-      streams_.insert(streams_.begin(), H264Stream(streams_.front()));
+      streams_.insert(streams_.begin(), Stream(streams_.front()));
       last_new_ = last_taken_;
     }
     streams_.front().Show(unit);
-    auto same = std::find_if(streams_.begin() + 1, streams_.end(),
-                             [&](const H264Stream &stream) {
-                               return stream.IsLike(streams_.front());
-                             });
+    auto same = std::find_if(
+        streams_.begin() + 1, streams_.end(),
+        [&](const Stream &stream) { return stream.IsLike(streams_.front()); });
     if (same != streams_.end()) {
       std::rotate(streams_.begin(), same, same + 1);
       streams_.erase(streams_.begin() + 1);
@@ -297,14 +432,15 @@ class Packer {
 
   // With their lengths.
   absl::Status PackUnits() {
-    RETURN_IF_ERROR(FindConfigurations(window_, [&](const H264Stream &found) {
-      if (absl::c_none_of(streams_, [&](const H264Stream &stream) {
-            return stream.IsLike(found);
-          })) {
-        streams_.push_back(found);
-      }
-      return streams_.size() < kMostStreams;
-    }));
+    RETURN_IF_ERROR(
+        FindConfigurations<Codec>(window_, [&](const Stream &found) {
+          if (absl::c_none_of(streams_, [&](const Stream &stream) {
+                return stream.IsLike(found);
+              })) {
+            streams_.push_back(found);
+          }
+          return streams_.size() < kMostStreams;
+        }));
     if (streams_.empty()) return absl::OkStatus();
     // Where a unit that was taken, or a set, ended.
     uint64_t last_end = 0;
@@ -315,13 +451,15 @@ class Packer {
       size_t at = 0;
       uint64_t size = 0;
       size_t length_bytes = 0;
-      for (size_t i = 4; i < block.size() && size == 0; ++i) {
-        uint32_t type = block[i] & 0x9FU;
-        if (type != 1 && type != 5 && type != 7 && type != 8) continue;
+      constexpr size_t kHeader = Codec::kUnitHeader;
+      for (size_t i = 4; i + kHeader <= block.size() && size == 0; ++i) {
+        if (Codec::KindOf(block.subspan(i, kHeader)) == UnitKind::kOther) {
+          continue;
+        }
         // Matroska may leave out a first byte that is always the same.
         length_bytes = block[i - 4] == 0 && offset + i - 4 >= given_ ? 4 : 3;
         uint64_t length = NumberAt(block.subspan(i - 3), 3);
-        if (length < 2 || length > window_.size() - offset - i ||
+        if (length < kHeader + 1 || length > window_.size() - offset - i ||
             offset + i - length_bytes < given_) {
           continue;
         }
@@ -330,27 +468,29 @@ class Packer {
       }
       if (size == 0) {
         if (offset + block.size() == window_.size()) break;
-        offset += block.size() - 4;
+        offset += block.size() - 3 - kHeader;
         continue;
       }
       uint64_t begin = offset + at;
-      uint32_t type = block[at] & 31U;
+      UnitKind kind = Codec::KindOf(block.subspan(at, kHeader));
       // The next is looked for from the place after this one, or after it.
       offset = begin - 3;
-      if (type == 1 || type == 5) {
+      if (kind == UnitKind::kSlice) {
         ASSIGN_OR_RETURN(bool is_taken, Take(begin, size, length_bytes));
         if (is_taken) last_end = offset = begin + size;
       } else if (size <= kMostSet) {
         ASSIGN_OR_RETURN(std::span<const uint8_t> unit,
-                         window_.At(begin, size + length_bytes + 1));
+                         window_.At(begin, size + length_bytes + kHeader));
         // Other bytes that are taken for a set would hide the right one. So a
         // sequence set has to have a picture set behind it, and a picture set
         // has to follow another unit.
         bool has_next =
-            unit.size() == size + length_bytes + 1 && (unit.back() & 0x9F) == 8;
+            unit.size() == size + length_bytes + kHeader &&
+            Codec::KindOf(unit.last(kHeader)) == UnitKind::kPictureSet;
         unit = unit.first(size);
-        if (type == 7 ? has_next && IsSequenceSet(unit)
-                      : begin - length_bytes == last_end) {
+        if (kind == UnitKind::kSequenceSet
+                ? has_next && Codec::IsSequenceSet(unit)
+                : begin - length_bytes == last_end) {
           Show(unit);
           last_end = offset = begin + size;
         }
@@ -361,9 +501,9 @@ class Packer {
 
   const VideoPackOptions options_;
   Window window_;
-  H264PackWriter &writer_;
+  Writer &writer_;
   // The one of the last slice that was taken is first.
-  std::vector<H264Stream> streams_;
+  std::vector<Stream> streams_;
   // Where that slice ended.
   uint64_t last_taken_ = 0;
   // What `last_taken_` was when the first stream was made for a new set.
@@ -374,24 +514,40 @@ class Packer {
   uint64_t wasted_ = 0;
 };
 
+template <class Codec>
+absl::StatusOr<bool> HasVideo(const Bytes &file) {
+  Window window(file);
+  ASSIGN_OR_RETURN(bool is_stream, IsStream<Codec>(window));
+  if (is_stream) return true;
+  bool has_any = false;
+  RETURN_IF_ERROR(
+      FindConfigurations<Codec>(window, [&](const typename Codec::Stream &) {
+        has_any = true;
+        return false;
+      }));
+  return has_any;
+}
+
 }  // namespace
 
 absl::StatusOr<bool> HasH264(const Bytes &file) {
-  Window window(file);
-  ASSIGN_OR_RETURN(bool is_stream, IsStream(window));
-  if (is_stream) return true;
-  bool has_any = false;
-  RETURN_IF_ERROR(FindConfigurations(window, [&](const H264Stream &) {
-    has_any = true;
-    return false;
-  }));
-  return has_any;
+  return HasVideo<H264Codec>(file);
+}
+
+absl::StatusOr<bool> HasH265(const Bytes &file) {
+  return HasVideo<H265Codec>(file);
 }
 
 absl::StatusOr<uint64_t> PackVideo(const Bytes &file,
                                    const VideoPackOptions &options,
                                    H264PackWriter &writer) {
-  return Packer(file, options, writer).Pack();
+  return Packer<H264Codec>(file, options, writer).Pack();
+}
+
+absl::StatusOr<uint64_t> PackVideo(const Bytes &file,
+                                   const VideoPackOptions &options,
+                                   H265PackWriter &writer) {
+  return Packer<H265Codec>(file, options, writer).Pack();
 }
 
 }  // namespace refold

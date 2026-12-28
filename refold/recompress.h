@@ -113,8 +113,8 @@ struct StoredContainer {
 // Of a disc, as an image or as a GCZ: see gamecube_plan.h. One that no plan can
 // be made for is stored as it is.
 //
-// Of a video, its H.264 slices are stored in less than they take, and all else
-// as it is.
+// Of a video, its H.264 or H.265 slices are stored in less than they take, and
+// all else as it is.
 //
 // The store proves that the file comes back byte for byte before it takes any
 // recipe, and a dry run compares the same; the file itself stays where it is.

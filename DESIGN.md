@@ -1031,18 +1031,49 @@ What is overlooked costs space and no data. Not found so far are the slices of
 AVI, and of files with lengths of two bytes or whose sets are only
 among the units.
 
+**H.265 video** is stored in the same way, by `h265-pack` and a model of its own
+(`refold/h265_model.h`). What its slices were left with, in percent of their
+bytes, in seven public clips (2026-12-28):
+
+| Clip | Encoder | Left |
+|---|---|---|
+| Tears of Steel, 1080p | x265 | 80.0 |
+| Cosmos Laundromat | x265 | 87.8 |
+| Sparks | x265 | 91.6 |
+| A street | SVT-HEVC | 92.6 |
+| Sol Levante | x265 | 94.1 |
+| A dinner | HM | 95.6 |
+| Meridian | x265 | 95.7 |
+
+One core reads about 370 kB a second, between 220 and 475. So a film in 1080p at
+5 Mbit/s needs about two cores to play, and one in 4K at 20 Mbit/s about seven.
+A read at a new place took 1.2 to 1.8 s, and up to 2.5 s where the picture
+hardly changes. For that a chunk ends not only by its bytes, as one of H.264
+does, but also after 40 million cells of 4 by 4 samples, some 270 pictures of
+1080p. A chunk has at most 4 MiB of the file, a record of 8 MiB and 80 million
+cells, and its reader refuses more.
+
+It knows version 1 of the standard, and of the range extensions the other
+formats of colour (4:0:0, 4:2:2 and 4:4:4), up to 16 bits, quantizers of chroma
+by the block and larger blocks without a transform. A stream with another tool
+of theirs, or with one of a later version, stays as it is. Tiles, wavefronts and
+dependent slices are known too. The sizes of the parts of a slice are not
+stored, if they are those that its parts have. Slices of other layers stay in
+the rest. The parameter sets may also be among the units, as in a transport
+stream.
+
 **Transport streams** (`.ts`, and `.m2ts` as on a Blu-ray disc) cut everything
 into packets of 188 bytes, each with a header, so no slice lies in one piece.
 `transport-stream` (`refold/transport_pack.h`) makes the file from three objects:
 the **video**, which is the largest video stream without any headers, and is planned
-as any other file, so its H.264 is found; the **rest**, with all other streams and
-what is no packet, stored as it is; and the **record**, with the headers of the
+as any other file, so its H.264 or H.265 is found; the **rest**, with all other
+streams and what is no packet, stored as it is; and the **record**, with the headers of the
 packets, those of the video's PES packets, and the times at which a Blu-ray disc
 has its packets arrive. Each part of a header is foreseen from those of the packets
 before it. In two files that FFmpeg made, the headers were 2.4% of a `.ts` and
 4.8% of an `.m2ts`, and their records 0.08% and 0.10%
 (2026-12-28); the times on a real disc are less even, so there it will be more. That
-part is saved whatever the video is, so also for H.265 and VC-1. A chunk of the
+part is saved whatever the video is, so also for VC-1. A chunk of the
 record has 4096 packets, some 770 kB, and says where its bytes of the video begin. So
 a read makes the chunks that it touches, and the video's behind them. Bytes that are
 no packets cost only their place, and a file is taken if it begins with packets.
@@ -1645,6 +1676,12 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    (`h264_pack.cc`) has no proof either, for the same reason: it is coded with
    the same model. Its table of chunks is the one that deflate's and RAR's
    records have, and its reader refuses what does not add up.
+   H.265's arithmetic decoder and its bytes are H.264's, so those proofs hold
+   for it. Its model (`h265_model.cc`) and record (`h265_pack.cc`) are built as
+   H.264's are: the same lines walk a slice for whoever reads and whoever
+   writes, and a slice is taken only if the walk gives its bytes again. Tests
+   have slices of random elements that no encoder makes, and FFmpeg finds the
+   same samples in them.
    The model for data of any kind (`general_model.cc`) is as that one is: one class
    writes and reads, all in integers. That its arithmetic is defined for all values,
    and that no number leaves its range, is proven (`general_seen_proof.cc`,

@@ -27,6 +27,7 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/exact_float.h"
 #include "refold/file_bytes.h"
@@ -83,9 +84,7 @@ class TestPacker {
       length += static_cast<char>(unit.size() >> (8 * (i - 1)));
     }
     stream_.Show(unit);
-    absl::StatusOr<bool> is_slice = writer_.Slice(stream_, unit, length_bytes_);
-    EXPECT_THAT(is_slice, IsOk());
-    if (is_slice.value_or(false)) {
+    if (ValueOrFailure(writer_.Slice(stream_, unit, length_bytes_))) {
       file_ += length;
       file_.append(unit.begin(), unit.end());
       return true;

@@ -46,6 +46,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::bedrock::DirFd;
 using ::testing::AllOf;
@@ -155,7 +156,7 @@ TEST_F(RecordTest, TheSameTreeGivesTheSameManifest) {
   ASSERT_OK_AND_ASSIGN(Tree first, Record());
   ASSERT_OK_AND_ASSIGN(std::string manifest, EncodeManifest(first));
   ASSERT_OK_AND_ASSIGN(Tree second, Record());
-  EXPECT_EQ(EncodeManifest(second).value_or(""), manifest);
+  EXPECT_THAT(EncodeManifest(second), IsOkAndHolds(manifest));
 }
 
 TEST_F(RecordTest, HasWhatStatSays) {
@@ -366,8 +367,7 @@ TEST_F(RecordTest, APathMayBeLongerThanTheKernelTakes) {
                                                    O_RDONLY | O_DIRECTORY));
     directories.push_back(std::move(directory));
   }
-  EXPECT_THAT(Record(), absl_testing::IsOkAndHolds(
-                            Field(&Tree::nodes, SizeIs(kDepth + 1))));
+  EXPECT_THAT(Record(), IsOkAndHolds(Field(&Tree::nodes, SizeIs(kDepth + 1))));
   // Whoever removes the test's directory may not take such a path either.
   for (; directories.size() > 1; directories.pop_back()) {
     ASSERT_THAT(bedrock::syscalls::unlinkat(directories[directories.size() - 2],

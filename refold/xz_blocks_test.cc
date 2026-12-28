@@ -25,6 +25,7 @@
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/packing_ways.h"
@@ -164,7 +165,7 @@ TEST(XzBlocksTest, ABlockEndsWithEachGroup) {
 
 uint64_t SizeBy(std::string_view name, std::span<const uint8_t> data) {
   for (const PackingWay &way : PackingWays()) {
-    if (way.name == name) return way.packed_size(data).value_or(0);
+    if (way.name == name) return ValueOrFailure(way.packed_size(data));
   }
   ADD_FAILURE() << "no way " << name;
   return 0;
@@ -245,7 +246,10 @@ TEST(XzBlocksTest, DamageIsAnErrorAndNeverOtherBytes) {
       std::string bad = packed;
       bad[at] = static_cast<char>(bad[at] ^ 1 << bit);
       absl::StatusOr<std::shared_ptr<const Bytes>> bytes = Unpack(bad);
-      if (!bytes.ok()) continue;
+      if (!bytes.ok()) {
+        EXPECT_THAT(bytes, StatusIs(absl::StatusCode::kDataLoss)) << at;
+        continue;
+      }
       absl::StatusOr<std::string> read = ReadAll(**bytes);
       EXPECT_FALSE(read.ok()) << at;
     }

@@ -7,6 +7,16 @@ package(
 )
 
 cc_library(
+    name = "answers",
+    hdrs = ["answers.h"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "memory_bytes",
     srcs = ["memory_bytes.cc"],
     hdrs = ["memory_bytes.h"],

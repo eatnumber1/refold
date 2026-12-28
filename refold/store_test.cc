@@ -36,6 +36,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/hash.h"
 
@@ -561,13 +562,15 @@ TEST_F(StoreTest, VerifiesALocatedFileThatHasADamagedRecipeToo) {
   ASSERT_THAT(bedrock::WriteStringToFile(FileOf("objects", "ab"), "xy"),
               IsOk());
   std::vector<ObjectId> bad;
-  ASSERT_THAT(
-      store_->VerifyEach(std::vector<ObjectId>{IdOf("ab"), IdOf("abc")},
-                         [&](const ObjectId &id, const absl::Status &status) {
-                           if (!status.ok()) bad.push_back(id);
-                           return absl::OkStatus();
-                         }),
-      IsOk());
+  ASSERT_THAT(store_->VerifyEach(
+                  std::vector<ObjectId>{IdOf("ab"), IdOf("abc")},
+                  [&](const ObjectId &id, const absl::Status &status) {
+                    if (status.ok()) return absl::OkStatus();
+                    EXPECT_THAT(status, StatusIs(absl::StatusCode::kDataLoss));
+                    bad.push_back(id);
+                    return absl::OkStatus();
+                  }),
+              IsOk());
   EXPECT_THAT(bad, ElementsAre(IdOf("ab")));
 }
 
@@ -785,13 +788,15 @@ TEST_F(StoreTest, ACircleThatWasPutThereIsAnError) {
                 StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
     std::vector<ObjectId> both = {IdOf(first), IdOf(second)};
     size_t failed = 0;
-    ASSERT_THAT(
-        store_->VerifyEach(both,
-                           [&](const ObjectId &, const absl::Status &s) {
-                             if (!s.ok()) ++failed;
-                             return absl::OkStatus();
-                           }),
-        IsOk());
+    ASSERT_THAT(store_->VerifyEach(
+                    both,
+                    [&](const ObjectId &, const absl::Status &s) {
+                      if (s.ok()) return absl::OkStatus();
+                      EXPECT_THAT(s, StatusIs(absl::StatusCode::kDataLoss));
+                      ++failed;
+                      return absl::OkStatus();
+                    }),
+                IsOk());
     EXPECT_EQ(failed, 2);
     ASSERT_THAT(store_->Put(*InMemory(first)), IsOk());
     EXPECT_THAT(store_->RemoveStored(IdOf(first)),
@@ -1078,11 +1083,9 @@ class FreeTest : public StoreTest {
     return freed;
   }
   std::vector<ObjectId> SpareIds() {
-    absl::StatusOr<std::vector<Store::Spare>> spares = store_->FindSpare();
-    EXPECT_THAT(spares, IsOk());
+    std::vector<Store::Spare> spares = ValueOrFailure(store_->FindSpare());
     std::vector<ObjectId> ids;
-    if (!spares.ok()) return ids;
-    for (const Store::Spare &spare : *spares) ids.push_back(spare.id);
+    for (const Store::Spare &spare : spares) ids.push_back(spare.id);
     return ids;
   }
 };

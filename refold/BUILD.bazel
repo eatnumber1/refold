@@ -3058,6 +3058,7 @@ cc_library(
         ":opened_objects",
         ":packed_objects",
         ":planner",
+        ":read_limits",
         ":read_time",
         ":scratch",
         ":store",
@@ -3119,7 +3120,7 @@ cc_library(
         ":gcz",
         ":object_plan",
         ":rar3_pack",
-        ":read_time",
+        ":read_limits",
         ":scratch",
         ":store",
         "//refold/core:bytes",
@@ -3148,7 +3149,7 @@ cc_test(
         ":functions",
         ":join_function",
         ":object_plan",
-        ":read_time",
+        ":read_limits",
         ":scratch",
         ":store",
         ":upgrade",
@@ -3188,7 +3189,7 @@ cc_library(
         ":opened_objects",
         ":packed_objects",
         ":rar_archive",
-        ":read_time",
+        ":read_limits",
         ":scratch",
         ":store",
         ":xz_blocks",
@@ -3235,6 +3236,7 @@ commit_header(
             ":functions",
             ":ingest",
             ":materialize",
+            ":read_limits",
             ":recompress",
             ":store",
             ":upgrade",
@@ -3253,6 +3255,7 @@ commit_header(
             "@absl//absl/status:statusor",
             "@absl//absl/strings",
             "@absl//absl/strings:str_format",
+            "@absl//absl/time",
             "@bedrock//bedrock:escape",
             "@bedrock//bedrock:status",
             "@bedrock//bedrock:syscalls",
@@ -5105,7 +5108,7 @@ cc_test(
         ":join_function",
         ":object_plan",
         ":packed_objects",
-        ":read_time",
+        ":read_limits",
         ":scratch",
         ":store",
         "//refold/core:bytes",
@@ -7848,11 +7851,42 @@ counted_test(
 )
 
 cc_library(
+    name = "read_limits",
+    srcs = ["read_limits.cc"],
+    hdrs = ["read_limits.h"],
+    deps = [
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:escape",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "read_limits_test",
+    size = "small",
+    srcs = ["read_limits_test.cc"],
+    deps = [
+        ":read_limits",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "read_time",
     srcs = ["read_time.cc"],
     hdrs = ["read_time.h"],
     deps = [
         ":chunk_table",
+        ":read_limits",
         "//refold/core:bytes",
         "//refold/core:hash_tree",
         "//refold/core:pieces",

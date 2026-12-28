@@ -526,6 +526,18 @@ alone takes too long, and then as many as it needs of those that take the
 most, the lowest first. A video in a RAR is so no longer stored as a video,
 but the RAR is still made from it.
 
+**Each store may have limits of its own** (russ, 2026-12-28: "Like an
+administrator sets the time bounds themselves"). `refold limits` shows and
+changes them. They are in the file `limits` of the store, one in a line, and
+what the file does not name is as usual: `open 10s`, `play 5s` for sound and
+films, and `cores 4`. All that packs files into the store keeps them:
+`recompress` and `upgrade`. (`ingest` chooses nothing but checkpoints, for
+which it has flags of its own.) A read never looks at them, so what is stored
+stays readable whatever they are. A change says nothing about what is stored
+already, and starts no work. But `upgrade` tries again what other limits held
+back. The seconds are still those of the reference
+machine, whatever machine the store is on.
+
 The times of a step were measured on the reference machine while other
 programs kept both threads of each core busy. Two threads do at most 1.3
 times the work of one, by Intel's account, so the calculation takes 0.7 of
@@ -2290,6 +2302,8 @@ Changing what is stored:
   changes the mode of the roots that are named, and never that of all.
   `put`, `locate` and `ingest` take it for what they store.
 - `roots`: each file and tree that was asked for, and its mode.
+- `limits`: how long a read may take in what the store packs from now on.
+  `--open=TIME`, `--play=TIME` and `--cores=NUMBER` change them.
 - `gc`: list the cache entries, former forms and objects that nothing needs,
   and with `--delete` remove them (section 6.8).
 

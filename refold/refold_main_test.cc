@@ -891,6 +891,70 @@ TEST_F(RefoldTest, ListsTheFunctionsThatTheStoreNeeds) {
             "\"known\":true}\n");
 }
 
+// Not a proof, as it is about files, flags and what the program prints.
+TEST_F(RefoldTest, KeepsWhatItStoresWithinTheLimitsOfTheStore) {
+  // Looking makes no store.
+  ASSERT_OK_AND_ASSIGN(Result limits, Refold({"limits"}));
+  EXPECT_EQ(limits.status, 2);
+  ASSERT_OK_AND_ASSIGN(limits, Refold({"--open=1ns", "limits"}));
+  EXPECT_EQ(limits.status, 0);
+  EXPECT_EQ(limits.output, "{\"open\":\"1ns\",\"play\":\"5s\",\"cores\":4}\n");
+  ASSERT_OK_AND_ASSIGN(
+      limits, Refold({"--dry_run", "--play=9s", "--cores=2", "limits"}));
+  EXPECT_EQ(limits.output, "{\"open\":\"1ns\",\"play\":\"9s\",\"cores\":2}\n");
+  ASSERT_OK_AND_ASSIGN(limits, Refold({"limits"}));
+  EXPECT_EQ(limits.output, "{\"open\":\"1ns\",\"play\":\"5s\",\"cores\":4}\n");
+
+  std::string text;
+  for (int i = 0; i < 5000; ++i) absl::StrAppend(&text, i * i, "\n");
+  ASSERT_OK_AND_ASSIGN(Result put, Refold({"put", File(text)}));
+  EXPECT_EQ(put.status, 0);
+  ASSERT_OK_AND_ASSIGN(Result upgrade, Refold({"--dry_run", "upgrade"}));
+  EXPECT_THAT(upgrade.output, HasSubstr("\"applied\":false,\"saved\":0,"));
+  const std::string kZip = "refold/testonly/torrentzip.zip";
+  ASSERT_OK_AND_ASSIGN(Result slow, Refold({"--dry_run", "recompress", kZip}));
+  ASSERT_OK_AND_ASSIGN(limits, Refold({"--open=10s", "limits"}));
+  EXPECT_EQ(limits.status, 0);
+  ASSERT_OK_AND_ASSIGN(upgrade, Refold({"--dry_run", "upgrade"}));
+  EXPECT_THAT(upgrade.output, Not(HasSubstr("\"applied\":false,\"saved\":0,")));
+  ASSERT_OK_AND_ASSIGN(Result fast, Refold({"--dry_run", "recompress", kZip}));
+  EXPECT_NE(slow.output, fast.output);
+}
+
+TEST_F(RefoldTest, RefusesLimitsThatItDoesNotUnderstand) {
+  ASSERT_NO_FATAL_FAILURE(CommitAJoin());
+  for (const std::vector<std::string> &arguments :
+       {std::vector<std::string>{"--open=0", "limits"},
+        {"--cores=0", "limits"}}) {
+    ASSERT_OK_AND_ASSIGN(Result result, Refold(arguments));
+    EXPECT_EQ(result.status, 1);
+  }
+  ASSERT_OK_AND_ASSIGN(Result result, Refold({"--open=9s", "roots"}));
+  EXPECT_EQ(result.status, 2);
+
+  // Written by hand.
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(root_ + "/store/limits", "open soon\n"),
+      IsOk());
+  const std::string kZip = "refold/testonly/torrentzip.zip";
+  for (const std::vector<std::string> &arguments :
+       {std::vector<std::string>{"limits"},
+        {"--open=9s", "limits"},
+        {"recompress", kZip},
+        {"upgrade"}}) {
+    ASSERT_OK_AND_ASSIGN(result, Refold(arguments));
+    EXPECT_EQ(result.status, 1);
+  }
+  // What is stored can still be read, and all three make the file anew.
+  ASSERT_OK_AND_ASSIGN(result, Refold({"cat", whole_}));
+  EXPECT_EQ(result.output, "abcdef");
+  ASSERT_OK_AND_ASSIGN(
+      result, Refold({"--open=9s", "--play=4s", "--cores=1", "limits"}));
+  EXPECT_EQ(result.status, 0);
+  ASSERT_OK_AND_ASSIGN(result, Refold({"limits"}));
+  EXPECT_EQ(result.output, "{\"open\":\"9s\",\"play\":\"4s\",\"cores\":1}\n");
+}
+
 TEST_F(RefoldTest, SaysWhenItIsNotUnderstood) {
   ASSERT_NO_FATAL_FAILURE(CommitAJoin());
   for (const std::vector<std::string> &arguments :

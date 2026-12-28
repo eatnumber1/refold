@@ -1602,6 +1602,17 @@ class ModeTest : public FreeTest {
   }
 };
 
+TEST_F(StoreTest, KeepsItsLimits) {
+  EXPECT_THAT(store_->ReadLimitsFile(), IsOkAndHolds(""));
+  ASSERT_THAT(store_->WriteLimitsFile("open 20s\n"), IsOk());
+  ASSERT_THAT(store_->WriteLimitsFile("open 3s\n"), IsOk());
+  ASSERT_THAT(Reopen(), IsOk());
+  EXPECT_THAT(store_->ReadLimitsFile(), IsOkAndHolds("open 3s\n"));
+  ASSERT_THAT(store_->WriteLimitsFile(std::string(4097, 'x')), IsOk());
+  EXPECT_THAT(store_->ReadLimitsFile(),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+}
+
 TEST_F(ModeTest, IsThatOfTheRootUntilItIsChanged) {
   ObjectId id = IdOf("ab");
   EXPECT_THAT(store_->SetMode(id, Mode::kDeep),

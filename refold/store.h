@@ -165,6 +165,10 @@ class Store {
   // it is no root.
   absl::Status RemoveRoot(const ObjectId &id);
   absl::StatusOr<std::vector<Root>> Roots() const;
+  // The text of the store's own limits (refold/read_limits.h), empty if it has
+  // none. People may write the file too, so the text may be anything.
+  absl::StatusOr<std::string> ReadLimitsFile() const;
+  absl::Status WriteLimitsFile(std::string_view text);
   // The roots, the files of their manifests, and all that these are made from
   // by their recipes, also what the store has nothing of.
   absl::StatusOr<absl::flat_hash_set<ObjectId>> Needed() const;

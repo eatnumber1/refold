@@ -21,6 +21,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/read_limits.h"
 
 namespace refold {
 
@@ -72,15 +73,6 @@ struct FormWork {
 };
 // Of all functions but those of the deep archive.
 std::span<const FormWork> FormWorks();
-
-struct ReadLimits {
-  // The longest wait for the first byte at a new place.
-  double seconds = 10;
-  // The same where some of what the read needs is sound or a film.
-  double playing_seconds = 5;
-  // On how many cores one read may make chunks at the same time.
-  size_t cores = 4;
-};
 
 // How an object is made, or that it is stored as it is.
 struct HowMade {

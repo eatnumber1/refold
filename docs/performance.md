@@ -10,7 +10,8 @@ today is at the end. They hold for normal mode. [The
 design](/DESIGN.md#60-constant-cost) says besides that a read may not get slower
 with the size of the object, and how refold calculates the slowest read of a
 file before it stores it. A layer that would take longer than the limits for
-starting and jumping is stored in a faster way.
+starting and jumping is stored in a faster way. The limits for starting and
+jumping can be changed for a store, with `refold limits`.
 
 "One core" on this page is a whole core with both of its threads. So half of the
 reference machine is two cores.

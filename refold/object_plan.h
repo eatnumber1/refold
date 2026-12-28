@@ -21,7 +21,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/planner.h"
-#include "refold/read_time.h"
+#include "refold/read_limits.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -94,6 +94,8 @@ class ObjectPlan {
   // that is what takes long, kept as it is. Of a deep plan nothing changes.
   absl::StatusOr<ObjectPlan> WithinLimits(std::span<const ObjectId> roots,
                                           const ReadLimits &limits) const;
+  // Whether that changed anything: with other limits it might be smaller.
+  bool IsHeldBack() const { return is_held_back_; }
 
   // Makes every object that has a recipe from the objects before it, and
   // compares it byte for byte. kDataLoss, or the error of the function, if one
@@ -143,6 +145,7 @@ class ObjectPlan {
   absl::flat_hash_set<ObjectId> sharable_;
   // What Without packed.
   absl::flat_hash_set<ObjectId> short_;
+  bool is_held_back_ = false;
 };
 
 }  // namespace refold

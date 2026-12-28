@@ -155,8 +155,8 @@ class H264Rebuilder : public ChunkRebuilder {
         is_deep_(is_deep) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    const Chunk &chunk = table_->chunks()[index];
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     std::vector<uint8_t> rest(chunk.contents_size);
     RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
@@ -230,7 +230,7 @@ class H264Packer : public Function {
   }
   // Version 1 of h264-pack had another coder. It was taken out, as no store has
   // it.
-  uint32_t version() const override { return is_deep_ ? 1 : 2; }
+  uint32_t version() const override { return is_deep_ ? 2 : 3; }
   bool keeps_work() const override { return true; }
   bool is_deep() const override { return is_deep_; }
 

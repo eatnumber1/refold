@@ -1818,6 +1818,16 @@ cc_library(
 )
 
 cc_library(
+    name = "all_chunks",
+    hdrs = ["all_chunks.h"],
+    deps = [
+        "//refold:chunk_table",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "read_cost",
     srcs = ["read_cost.cc"],
     hdrs = ["read_cost.h"],

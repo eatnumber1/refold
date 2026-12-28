@@ -212,7 +212,7 @@ absl::StatusOr<Made> MakeWholeDeflatePack() {
 
 absl::StatusOr<Made> MakeDeflatePackOfSmallStreams(size_t times) {
   std::string content = Text(30'000);
-  return DeflatePackOf(content, ZlibDeflate(content, 1), 160 * times);
+  return DeflatePackOf(content, ZlibDeflate(content, 1), 280 * times);
 }
 
 struct RarFiles {
@@ -246,7 +246,9 @@ RarFiles PackRarFiles(size_t count, RarKind kind) {
 }
 
 absl::StatusOr<Made> Rar4PackOf(size_t times, RarKind kind) {
-  RarFiles files = PackRarFiles(8 * times, kind);
+  // With this many, some reads are of a chunk that goes on with the PPMd of the
+  // one before it. With 32 every one begins a model.
+  RarFiles files = PackRarFiles(36 * times, kind);
   ASSIGN_OR_RETURN(bedrock::FileDescriptor contents, EmptyFile());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
   Rar3PackWriter writer(contents, record, {.usual_size = 15'000});
@@ -885,7 +887,7 @@ absl::StatusOr<Made> SoundOf(size_t parts, size_t frames, size_t chunk_frames) {
 }
 
 absl::StatusOr<Made> MakeSoundRecord(size_t times) {
-  return SoundOf(4 * times, 2048, 2048);
+  return SoundOf(8 * times, 2048, 2048);
 }
 // The last chunk may be half as long again.
 absl::StatusOr<Made> MakeWholeSound() {
@@ -928,10 +930,16 @@ absl::StatusOr<Made> MakeAdx(size_t times) { return AdxPackOf(8 * times, 128); }
 absl::StatusOr<Made> MakeWholeAdx() {
   return AdxPackOf(1, AdpcmPackOptions().chunk_frames);
 }
+// A read of the larger one looks at three places more in the list of a
+// ChunkTable, and the numbers in a group are longer. To look at each chunk, 56
+// more or many times so, would take more.
+constexpr Cost kChunkSearch = {
+    .steps = 80, .copied = 280, .most_memory = 256, .input_bytes = 80};
 
 // A new function has to be here, with something that makes such objects, each
 // of the same thing over and over. The larger one needs at least 32 chunks more
-// than the smaller one, or a look at each of them does not show.
+// than the smaller one, or a look at each of them does not show;
+// and the smaller one 8, a whole group of a ChunkTable.
 constexpr Form kForms[] = {
     {.name = "Join",
      .function = "join 1",
@@ -959,33 +967,36 @@ constexpr Form kForms[] = {
      .known = Known::kOpenGrows,
      .most_million_steps = 450},
     {.name = "DeflatePack",
-     .function = "deflate-pack 1",
+     .function = "deflate-pack 2",
      .make = MakeDeflatePack,
      .make_whole = MakeWholeDeflatePack,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 500},
     {.name = "DeflatePackOfSmallStreams",
-     .function = "deflate-pack 1",
+     .function = "deflate-pack 2",
      .make = MakeDeflatePackOfSmallStreams,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 20},
     {.name = "Rar4Pack",
-     .function = "rar4-pack 1",
+     .function = "rar4-pack 2",
      .make = MakeRar4Pack,
      .make_whole = MakeWholeRar4Pack,
      .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 750},
     {.name = "Rar4PackWithPpmd",
-     .function = "rar4-pack 1",
+     .function = "rar4-pack 2",
      .make = MakeRar4PackWithPpmd,
      .make_whole = MakeWholeRar4PackWithPpmd,
      .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 900},
     {.name = "Rar4PackWithFilters",
-     .function = "rar4-pack 1",
+     .function = "rar4-pack 2",
      .make = MakeRar4PackWithFilters,
      .make_whole = MakeWholeRar4PackWithFilters,
      .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 550},
     {.name = "Unrar4",
      .function = "unrar4 1",
@@ -1058,70 +1069,70 @@ constexpr Form kForms[] = {
      .known = Known::kOpenGrows,
      .most_million_steps = 1},
     {.name = "H264Pack",
-     .function = "h264-pack 2",
+     .function = "h264-pack 3",
      .make = MakeH264Pack,
      .make_whole = MakeWholeH264Pack,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 250},
     {.name = "H265Pack",
-     .function = "h265-pack 1",
+     .function = "h265-pack 2",
      .make = MakeH265Pack,
      .make_whole = MakeWholeH265Pack,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 360},
     {.name = "JpegPack",
-     .function = "jpeg-pack 1",
+     .function = "jpeg-pack 2",
      .make = MakeJpegPack,
      .make_whole = MakeWholeJpegPack,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 560},
     {.name = "SensorPicture",
-     .function = "sensor-picture 1",
+     .function = "sensor-picture 2",
      .make = MakeSensor,
      .make_whole = MakeWholeSensor,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 130},
     {.name = "LensPicture",
-     .function = "lens-picture 1",
+     .function = "lens-picture 2",
      .make = MakeLens,
      .make_whole = MakeWholeLens,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 80},
     {.name = "LosslessTiles",
-     .function = "lossless-tiles 1",
+     .function = "lossless-tiles 2",
      .make = MakeLosslessTiles,
      .make_whole = MakeWholeLosslessTiles,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 450},
     {.name = "TransportStream",
-     .function = "transport-stream 1",
+     .function = "transport-stream 2",
      .make = MakeTransportStream,
      .make_whole = MakeWholeTransportStream,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 4},
     {.name = "ProgramStream",
-     .function = "program-stream 1",
+     .function = "program-stream 2",
      .make = MakeProgramStream,
      .make_whole = MakeWholeProgramStream,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 4},
     {.name = "Sound",
-     .function = "sound 1",
+     .function = "sound 2",
      .make = MakeSoundRecord,
      .make_whole = MakeWholeSound,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 2000},
     {.name = "Adpcm",
-     .function = "adpcm 1",
+     .function = "adpcm 2",
      .make = MakeAdpcm,
      .make_whole = MakeWholeAdpcm,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 280},
     {.name = "Adx",
-     .function = "adx 1",
+     .function = "adx 2",
      .make = MakeAdx,
      .make_whole = MakeWholeAdx,
-     .known = Known::kOpenGrows,
+     .search = kChunkSearch,
      .most_million_steps = 420},
 };
 
@@ -1141,27 +1152,27 @@ absl::StatusOr<Made> InRar4(std::string_view contents) {
 
 constexpr FormOnForm kFormsOnForms[] = {
     {.name = "SoundInDeflate",
-     .below = "sound 1",
+     .below = "sound 2",
      .make_below = MakeMuchSound,
-     .function = "deflate-pack 1",
+     .function = "deflate-pack 2",
      .make = InDeflate,
      .most_million_steps = 3400},
     {.name = "SoundInRar4",
-     .below = "sound 1",
+     .below = "sound 2",
      .make_below = MakeMuchSound,
-     .function = "rar4-pack 1",
+     .function = "rar4-pack 2",
      .make = InRar4,
      .most_million_steps = 7500},
     {.name = "VideoInDeflate",
-     .below = "h264-pack 2",
+     .below = "h264-pack 3",
      .make_below = MakeMuchVideo,
-     .function = "deflate-pack 1",
+     .function = "deflate-pack 2",
      .make = InDeflate,
      .most_million_steps = 2600},
     {.name = "VideoInRar4",
-     .below = "h264-pack 2",
+     .below = "h264-pack 3",
      .make_below = MakeMuchVideo,
-     .function = "rar4-pack 1",
+     .function = "rar4-pack 2",
      .make = InRar4,
      .most_million_steps = 6000},
 };

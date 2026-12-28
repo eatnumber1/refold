@@ -17,6 +17,7 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
 
 namespace refold {
@@ -67,11 +68,12 @@ TEST(SliceChunksTest, AChunkWithALongRecordIsRest) {
                        BorrowFile(record));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const ChunkTable> table,
                        ChunkTable::Open(contents, table_bytes));
-  ASSERT_THAT(table->chunks(), SizeIs(3));
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> stored, AllChunks(*table));
+  ASSERT_THAT(stored, SizeIs(3));
   constexpr std::array<size_t, 3> kRecords = {100, 0, 100};
   constexpr std::array<size_t, 3> kRests = {5, 14, 5};
   for (size_t i = 0; i < 3; ++i) {
-    const Chunk &chunk = table->chunks()[i];
+    const Chunk &chunk = stored[i];
     EXPECT_THAT(chunk.record_size, Eq(kRecords[i]));
     EXPECT_THAT(chunk.contents_size, Eq(kRests[i]));
     EXPECT_THAT(chunk.packed_size, Eq(14U));

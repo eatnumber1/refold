@@ -35,6 +35,7 @@
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
 #include "refold/hash.h"
+#include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
@@ -278,9 +279,10 @@ TEST(H264PackTest, AChunkIsAsLongAsItShouldBe) {
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const ChunkTable> table,
       ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
-  EXPECT_THAT(table->chunks(), SizeIs(Ge(all.file.size() / kUsual / 4)));
-  EXPECT_THAT(table->chunks(), SizeIs(Le(all.file.size() / kUsual + 1)));
-  for (const Chunk &chunk : table->chunks()) {
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
+  EXPECT_THAT(chunks, SizeIs(Ge(all.file.size() / kUsual / 4)));
+  EXPECT_THAT(chunks, SizeIs(Le(all.file.size() / kUsual + 1)));
+  for (const Chunk &chunk : chunks) {
     EXPECT_THAT(chunk.packed_size, Le(4 * kUsual + 4 * longest));
   }
   EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
@@ -352,11 +354,11 @@ absl::StatusOr<std::string> RebuildChanged(
     bool is_deep = false) {
   ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
                    ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
-  EXPECT_THAT(table->chunks(), SizeIs(1));
-  Chunk chunk = table->chunks()[0];
+  EXPECT_EQ(table->count(), 1);
+  ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(0));
   std::string sets(table->file_record());
+  ASSIGN_OR_RETURN(std::string record, table->RecordOf(chunk));
   change(chunk, sets);
-  ASSIGN_OR_RETURN(std::string record, table->RecordOf(0));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out,
                    OpenBytes("", testing::TempDir()));
   ChunkTableWriter writer(out);
@@ -417,8 +419,9 @@ TEST(H264PackTest, AChunkEndsAlsoWithoutAPicture) {
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const ChunkTable> table,
       ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
-  EXPECT_THAT(table->chunks().size(), Ge(2U));
-  for (const Chunk &chunk : table->chunks()) {
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
+  EXPECT_THAT(chunks.size(), Ge(2U));
+  for (const Chunk &chunk : chunks) {
     EXPECT_THAT(chunk.packed_size, Lt(20'000 + longest));
   }
   EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
@@ -668,7 +671,7 @@ TEST(H264PackTest, TheRecordNeverChanges) {
   hash.Update(bedrock::BlobOf(all.record));
   EXPECT_THAT(
       hash.Hex(),
-      Eq("3f9c09a6cadd508514209dfec5ce9d43733548b4fdc1b6e0db38e530a472ff0e"));
+      Eq("72e6c9334f8fff6d92b8ff3cffa25ab4cddfb6c8d850d2eb7ed21e27e816fa48"));
 }
 
 // The same for "h264-deep-pack".
@@ -679,7 +682,7 @@ TEST(H264DeepPackRecordTest, TheRecordNeverChanges) {
   hash.Update(bedrock::BlobOf(all.record));
   EXPECT_THAT(
       hash.Hex(),
-      Eq("a9d8a043e02b422053c2a704ff7e90c18d90a16fb316e76bcda60a94284cb3bc"));
+      Eq("5a739f9d2ec070f86536350331ef86cb270858aa776d992d12e1c36827594b2a"));
 }
 
 TEST(H264PackTest, NothingComesFromNothing) {

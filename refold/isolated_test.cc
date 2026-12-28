@@ -157,6 +157,27 @@ TEST(IsolatedTest, PassesParametersAndErrors) {
   EXPECT_EQ(one[0], 'a');
 }
 
+TEST(IsolatedTest, AnErrorAboutPartsIsForWhoeverReadsThere) {
+  const absl::Status kDamaged = absl::DataLossError("the first part");
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+                       OpenIsolated([&](std::string_view, Inputs) -> Opened {
+                         return std::make_shared<ReadDoes>(
+                             4,
+                             [](uint64_t, std::span<uint8_t> out) {
+                               std::ranges::fill(out, uint8_t{'a'});
+                               return absl::OkStatus();
+                             },
+                             [&](uint64_t offset, size_t) -> Parts {
+                               if (offset < 2) return kDamaged;
+                               return std::vector<uint64_t>{2, 4};
+                             });
+                       }));
+  std::array<uint8_t, 1> one = {};
+  EXPECT_THAT(bytes->ReadAt(3, one), IsOk());
+  EXPECT_EQ(one[0], 'a');
+  EXPECT_THAT(bytes->ReadAt(0, one), StatusIs(absl::StatusCode::kDataLoss));
+}
+
 TEST(IsolatedTest, OneMayReadAnother) {
   auto join =
       Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {

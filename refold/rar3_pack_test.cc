@@ -26,6 +26,7 @@
 #include "refold/file_bytes.h"
 #include "refold/rar3_chunk_coder.h"
 #include "refold/rar3_chunks.h"
+#include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/rar/real_rars.h"
 #include "refold/testonly/rar3_encoder.h"
@@ -171,7 +172,7 @@ size_t ChunksOf(const Packed &packed) {
   auto table =
       ChunkTable::Open(InMemory(packed.contents), InMemory(packed.record));
   EXPECT_THAT(table, IsOk());
-  return table.ok() ? (*table)->chunks().size() : 0;
+  return table.ok() ? (*table)->count() : 0;
 }
 
 TEST(Rar3PackTest, SmallFilesShareAChunk) {
@@ -439,7 +440,8 @@ TEST(Rar3PackTest, AChunkDoesNotGoOnWithTheModelOfAnotherFile) {
       ChunkTable::Open(InMemory(packed.contents), InMemory(packed.record)));
   std::vector<uint64_t> begins;
   uint64_t end = 0;
-  for (const Chunk &chunk : table->chunks()) {
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
+  for (const Chunk &chunk : chunks) {
     begins.push_back(end);
     end += chunk.packed_size;
   }

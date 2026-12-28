@@ -164,6 +164,79 @@ core_proof(
 )
 
 core_proof(
+    name = "chunk_places",
+    src = "//refold:chunk_places.cc",
+    lib = "//refold:chunk_places",
+    parts = [
+        "reached_accepted",
+        "reached_layout",
+    ],
+    plants = [
+        (
+            "a_gap_before_a_chunk",
+            "no-gap",
+            ".packed_offset = before.packed,",
+            ".packed_offset = before.packed | 1,",
+        ),
+        (
+            "an_empty_chunk",
+            "no-gap",
+            "chunk.packed_size == 0 ||",
+            "",
+        ),
+        (
+            "contents_not_looked_at",
+            "inside",
+            "!InRange(most.contents, chunk.contents_offset, chunk.contents_size) ||",
+            "",
+        ),
+        (
+            "a_record_not_looked_at",
+            "inside",
+            "!InRange(most.records, chunk.record_offset, chunk.record_size)",
+            "false",
+        ),
+        (
+            "a_record_that_begins_too_far",
+            "inside",
+            "!InRange(most.records, chunk.record_offset, chunk.record_size)",
+            "chunk.record_size > most.records - chunk.record_offset",
+        ),
+        (
+            "a_distance_from_the_front",
+            "accepted",
+            "PlaceAt(before.contents, numbers.distance)",
+            "PlaceAt(0, numbers.distance)",
+        ),
+        (
+            "a_list_longer_than_the_file",
+            "parts",
+            "if (listed > list_end / kGroupPlaceBytes) return std::nullopt;",
+            "",
+        ),
+        (
+            "records_in_the_list",
+            "parts",
+            "if (records_end > groups_end)",
+            "if (records_end > list_end)",
+        ),
+        (
+            "a_last_group_left_out",
+            "groups",
+            "(count % kGroupChunks == 0 ? 0 : 1)",
+            "0",
+        ),
+        (
+            "a_place_too_far",
+            "in-the-list",
+            "(index - 1) * kGroupPlaceBytes",
+            "index * kGroupPlaceBytes",
+        ),
+    ],
+    source = "chunk_places_proof.cc",
+)
+
+core_proof(
     name = "choice_number",
     src = "//refold:choice_number.h",
     lib = "//refold:choice_number",

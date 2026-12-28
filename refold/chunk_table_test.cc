@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// That a chunk comes back from its numbers and that none leads outside of the
+// files is proven (refold/core/proof/chunk_places_proof.cc), and so are the
+// search and the numbers' bytes. What is left is that they are written to a
+// file and read from one in the same order, and that checksums find damage.
+// crux-llvm runs no system call, and a checksum of any bytes is a formula that
+// no solver ends with, so these are tests.
 #include "refold/chunk_table.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,8 +28,11 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
+#include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/sdk.h"
 #include "refold/shared_blocks.h"
 #include "refold/testonly/fake_zip.h"
 
@@ -32,8 +42,10 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::AnyOf;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using ::testing::SizeIs;
 
 constexpr std::string_view kContents = "abcdefghij";
 // Of the chunks below, the first four.
@@ -47,8 +59,8 @@ class Rebuilder : public ChunkRebuilder {
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     made_.push_back(index);
-    const Chunk &chunk = table_->chunks()[index];
-    ASSIGN_OR_RETURN(std::string packed, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string packed, table_->RecordOf(chunk));
     ASSIGN_OR_RETURN(std::string contents,
                      ReadText(table_->contents(), chunk.contents_offset,
                               chunk.contents_size));
@@ -113,7 +125,8 @@ TEST(ChunkTableTest, EachChunkIsAPart) {
       RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
                     std::make_shared<SharedBlocks>(kKeptBytes));
   std::vector<uint64_t> ends = {0};
-  for (const Chunk &chunk : table->chunks()) {
+  for (uint64_t i = 0; i < table->count(); ++i) {
+    ASSERT_OK_AND_ASSIGN(Chunk chunk, table->ChunkAt(i));
     ends.push_back(ends.back() + chunk.packed_size);
   }
   EXPECT_THAT(packed->PartsFrom(0, 100), IsOkAndHolds(ends));
@@ -125,33 +138,272 @@ TEST(ChunkTableTest, EachChunkIsAPart) {
   EXPECT_THAT(made, IsEmpty());
 }
 
+// `count` chunks of one or two bytes.
+absl::StatusOr<std::string> WriteMany(size_t count, std::string &packed) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  ChunkTableWriter writer(file);
+  for (size_t i = 0; i < count; ++i) {
+    std::string record(1, static_cast<char>('A' + i));
+    size_t size = i % 3 == 0 ? 1 : 0;
+    std::string chunk =
+        absl::StrCat(record, kContents.substr(i % kContents.size(), size));
+    RETURN_IF_ERROR(
+        writer.Add(i % kContents.size(), size, bedrock::BlobOf(chunk), record));
+    packed += chunk;
+  }
+  RETURN_IF_ERROR(writer.Finish("of the file").status());
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> OpenPacked(
+    std::string_view contents, std::string_view record,
+    std::vector<size_t> &made) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
+                   ChunkTable::Open(InMemory(contents), InMemory(record)));
+  return RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
+                       std::make_shared<SharedBlocks>(0));
+}
+
+// The table is in groups, of which the last may be full or not.
+TEST(ChunkTableTest, EachByteIsFoundInATableOfAnyLength) {
+  for (size_t count = 0; count <= 40; ++count) {
+    std::string expected;
+    ASSERT_OK_AND_ASSIGN(std::string record, WriteMany(count, expected));
+    for (size_t i = 0; i < expected.size(); ++i) {
+      // Nothing at hand.
+      std::vector<size_t> made;
+      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                           OpenPacked(kContents, record, made));
+      ASSERT_EQ(packed->size(), expected.size());
+      EXPECT_THAT(ReadText(*packed, i, 1),
+                  IsOkAndHolds(std::string(1, expected[i])));
+      EXPECT_THAT(made, SizeIs(1));
+    }
+    std::vector<size_t> made;
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                         OpenPacked(kContents, record, made));
+    EXPECT_THAT(ReadAll(*packed), IsOkAndHolds(expected));
+    EXPECT_THAT(made, SizeIs(count));
+  }
+}
+
 TEST(ChunkTableTest, NoDamageIsMissed) {
-  ASSERT_OK_AND_ASSIGN(std::string whole, WriteRecord());
+  std::string expected;
+  ASSERT_OK_AND_ASSIGN(std::string whole, WriteMany(20, expected));
+  std::vector<size_t> made;
   for (size_t i = 0; i < whole.size(); ++i) {
     std::string record = whole;
     record[i] = static_cast<char>(record[i] ^ 1);
-    absl::StatusOr<std::shared_ptr<const ChunkTable>> table =
-        ChunkTable::Open(InMemory(kContents), InMemory(record));
-    if (!table.ok()) {
-      EXPECT_THAT(table, StatusIs(absl::StatusCode::kDataLoss));
+    absl::StatusOr<std::shared_ptr<const Bytes>> packed =
+        OpenPacked(kContents, record, made);
+    if (!packed.ok()) {
+      EXPECT_THAT(packed, StatusIs(absl::StatusCode::kDataLoss));
       continue;
     }
-    // Of a chunk's own record, which only its packed bytes tell.
-    EXPECT_LT(i, 6);
-    std::vector<size_t> made;
-    EXPECT_THAT(ReadAll(*RebuiltChunks(
-                    *table, std::make_unique<Rebuilder>(*table, made),
-                    std::make_shared<SharedBlocks>(kKeptBytes))),
-                StatusIs(absl::StatusCode::kDataLoss));
+    EXPECT_THAT(ReadAll(**packed), StatusIs(absl::StatusCode::kDataLoss)) << i;
+    // What does not need the damaged part still comes back, and is right.
+    for (size_t at = 0; at < expected.size(); ++at) {
+      ASSERT_OK_AND_ASSIGN(packed, OpenPacked(kContents, record, made));
+      EXPECT_THAT(ReadText(**packed, at, 1),
+                  AnyOf(IsOkAndHolds(std::string(1, expected[at])),
+                        StatusIs(absl::StatusCode::kDataLoss)));
+    }
   }
   for (size_t size = 0; size < whole.size(); ++size) {
-    EXPECT_THAT(
-        ChunkTable::Open(InMemory(kContents), InMemory(whole.substr(0, size))),
-        StatusIs(absl::StatusCode::kDataLoss));
+    EXPECT_THAT(OpenPacked(kContents, whole.substr(0, size), made),
+                StatusIs(absl::StatusCode::kDataLoss));
   }
   // The contents of another file.
-  EXPECT_THAT(ChunkTable::Open(InMemory("abc"), InMemory(whole)),
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                       OpenPacked("abc", whole, made));
+  EXPECT_THAT(ReadAll(*packed), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// A record as it lies in the file, put together here on its own, with right
+// checksums whatever the numbers are.
+struct Form {
+  struct Group {
+    std::vector<uint64_t> begin;
+    // Of each chunk: how far its contents are from those of the one before it,
+    // how many they are, its packed bytes, those of its record, its CRC-32.
+    std::vector<std::array<uint64_t, 5>> chunks;
+  };
+  std::string records;
+  std::vector<Group> groups;
+  // Of each group but the first. The second number is where it is in the file,
+  // and what is here is added to it.
+  std::vector<std::array<uint64_t, 2>> list;
+  std::string file_record;
+  // How many chunks, packed bytes and bytes of records.
+  std::array<uint64_t, 3> head = {};
+
+  std::string Bytes() const {
+    std::string bytes = records;
+    std::string places;
+    for (size_t i = 0; i < groups.size(); ++i) {
+      if (i > 0) {
+        AppendNumber(places, list[i - 1][0]);
+        AppendNumber(places, bytes.size() + list[i - 1][1]);
+      }
+      std::string group;
+      for (uint64_t number : groups[i].begin) AppendShortNumber(group, number);
+      for (const auto &chunk : groups[i].chunks) {
+        for (uint64_t number : chunk) AppendShortNumber(group, number);
+      }
+      bytes += group;
+      std::string checked;
+      AppendNumber(checked, i == 0 ? 0 : list[i - 1][0]);
+      Crc32 crc32;
+      crc32.Update(bedrock::BlobOf(checked + group));
+      for (int shift = 0; shift < 32; shift += 8) {
+        bytes += static_cast<char>(crc32.value() >> shift);
+      }
+    }
+    std::string end;
+    AppendText(end, file_record);
+    for (uint64_t number : head) AppendShortNumber(end, number);
+    AppendNumber(end, end.size());
+    AppendHash(end);
+    return bytes + places + end;
+  }
+};
+
+// That of WriteMany.
+Form FormOfMany(size_t count) {
+  Form form;
+  form.file_record = "of the file";
+  uint64_t packed_size = 0;
+  uint64_t contents_end = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (i % 8 == 0) {
+      if (i > 0) form.list.push_back({packed_size, 0});
+      form.groups.push_back({.begin = {i, i}, .chunks = {}});
+      contents_end = 0;
+    }
+    std::string packed(1, static_cast<char>('A' + i));
+    form.records += packed;
+    uint64_t offset = i % kContents.size();
+    uint64_t size = i % 3 == 0 ? 1 : 0;
+    packed += kContents.substr(offset, size);
+    Crc32 crc32;
+    crc32.Update(bedrock::BlobOf(packed));
+    form.groups.back().chunks.push_back({DistanceOf(contents_end, offset), size,
+                                         packed.size(), 1, crc32.value()});
+    contents_end = offset + size;
+    packed_size += packed.size();
+  }
+  form.head = {count, packed_size, count};
+  return form;
+}
+
+// Stores have it. If this changes, each function that has such a table needs
+// another version.
+TEST(ChunkTableTest, TheFormNeverChanges) {
+  for (size_t count : {0U, 1U, 8U, 9U, 20U}) {
+    std::string packed;
+    ASSERT_OK_AND_ASSIGN(std::string record, WriteMany(count, packed));
+    EXPECT_EQ(record, FormOfMany(count).Bytes()) << count;
+  }
+}
+
+// Whoever writes it can say anything, with right checksums.
+TEST(ChunkTableTest, WrongNumbersNeverGiveOtherBytes) {
+  std::string expected;
+  ASSERT_OK_AND_ASSIGN(std::string whole, WriteMany(20, expected));
+  Form form = FormOfMany(20);
+  std::vector<uint64_t *> numbers;
+  for (Form::Group &group : form.groups) {
+    for (uint64_t &number : group.begin) numbers.push_back(&number);
+    for (auto &chunk : group.chunks) {
+      for (uint64_t &number : chunk) numbers.push_back(&number);
+    }
+  }
+  for (auto &place : form.list) {
+    for (uint64_t &number : place) numbers.push_back(&number);
+  }
+  for (uint64_t &number : form.head) numbers.push_back(&number);
+
+  std::vector<size_t> made;
+  for (uint64_t *number : numbers) {
+    const uint64_t right = *number;
+    for (uint64_t wrong :
+         {right + 1, right - 1, right + 8, right + 512, uint64_t{1} << 32,
+          uint64_t{1} << 61, uint64_t{1} << 63, ~uint64_t{0}}) {
+      *number = wrong;
+      absl::StatusOr<std::shared_ptr<const Bytes>> packed =
+          OpenPacked(kContents, form.Bytes(), made);
+      if (!packed.ok()) {
+        EXPECT_THAT(packed, StatusIs(absl::StatusCode::kDataLoss));
+        continue;
+      }
+      // Not to read all that it may claim to have.
+      EXPECT_THAT(
+          ReadText(**packed, 0, expected.size()),
+          AnyOf(IsOkAndHolds(expected), StatusIs(absl::StatusCode::kDataLoss),
+                StatusIs(absl::StatusCode::kOutOfRange)));
+      for (size_t at = 0; at < expected.size(); ++at) {
+        EXPECT_THAT(ReadText(**packed, at, 1),
+                    AnyOf(IsOkAndHolds(std::string(1, expected[at])),
+                          StatusIs(absl::StatusCode::kDataLoss),
+                          StatusIs(absl::StatusCode::kOutOfRange)));
+      }
+    }
+    *number = right;
+  }
+  EXPECT_EQ(form.Bytes(), whole);
+}
+
+// A list that leads to another group, whole and right in itself.
+TEST(ChunkTableTest, DamageIsOnlyForThoseThatNeedIt) {
+  std::string expected;
+  ASSERT_OK_AND_ASSIGN(std::string record, WriteMany(20, expected));
+  Form form = FormOfMany(20);
+  // Behind the records of the chunks is the first group.
+  record[form.records.size()] ^= 1;
+  std::vector<size_t> made;
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                       OpenPacked(kContents, record, made));
+  const auto kDamage = StatusIs(absl::StatusCode::kDataLoss);
+  EXPECT_THAT(packed->PartsFrom(0, 1), kDamage);
+  const uint64_t second = form.list[0][0];
+  EXPECT_THAT(packed->PartsFrom(second, 100), IsOkAndHolds(SizeIs(13)));
+
+  record[form.records.size()] ^= 1;
+  // The last group ends before the list of two, the head and its end.
+  size_t head = form.file_record.size() + 8 + 3 + 8 + 32;
+  record[record.size() - head - 32 - 1] ^= 1;
+  ASSERT_OK_AND_ASSIGN(packed, OpenPacked(kContents, record, made));
+  // Up to the end of the second group.
+  EXPECT_THAT(packed->PartsFrom(second, 100), IsOkAndHolds(SizeIs(9)));
+  EXPECT_THAT(packed->PartsFrom(expected.size() - 1, 1), kDamage);
+}
+
+TEST(ChunkTableTest, AGroupInThePlaceOfAnotherIsDamage) {
+  std::string expected;
+  ASSERT_OK_AND_ASSIGN(std::string whole, WriteMany(40, expected));
+  Form form = FormOfMany(40);
+  // It has as many packed bytes, but other ones.
+  form.groups[1] = form.groups[4];
+  std::vector<size_t> made;
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                       OpenPacked(kContents, form.Bytes(), made));
+  EXPECT_THAT(ReadText(*packed, form.list[0][0], 1),
               StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(ChunkTableTest, AGroupOfAnyOtherLengthIsDamage) {
+  Form form = FormOfMany(20);
+  std::vector<size_t> made;
+  for (uint64_t more = 1; more < 300; ++more) {
+    // The second group begins later, up to behind the end of it.
+    form.list[0][1] = more;
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> packed,
+                         OpenPacked(kContents, form.Bytes(), made));
+    EXPECT_THAT(ReadText(*packed, form.list[0][0], 1),
+                StatusIs(absl::StatusCode::kDataLoss));
+  }
 }
 
 TEST(ChunkTableTest, AnEmptyChunkIsRefused) {

@@ -43,6 +43,62 @@ enum class H264Block : uint8_t {
   kLuma8x8,
 };
 
+// How many coefficients a block has room for. `rows` is how many rows of 4x4
+// blocks the chroma has.
+constexpr uint32_t H264SpotsOf(H264Block kind, uint32_t rows) {
+  switch (kind) {
+    case H264Block::kLumaDc:
+    case H264Block::kLuma4x4:
+      return 16;
+    case H264Block::kLumaAc:
+    case H264Block::kChromaAc:
+      return 15;
+    case H264Block::kChromaDc:
+      return rows * 2;
+    case H264Block::kLuma8x8:
+      return 64;
+  }
+}
+
+// The coefficients of a block that are not 0, from the last one in scanning
+// order to the first.
+struct H264Levels {
+  static constexpr uint32_t kMost = 64;
+
+  uint32_t count = 0;
+  // Which are negative: a bit for each, the lowest for the last one.
+  uint64_t signs = 0;
+  // Only the first `count` of these are set.
+  std::array<uint8_t, kMost> spots;
+  std::array<uint32_t, kMost> sizes;
+
+  // Each stands before those that are here. `size` is not 0.
+  void Add(uint32_t spot, uint32_t size, bool is_negative) {
+    spots[count] = static_cast<uint8_t>(spot);
+    sizes[count] = size;
+    signs |= uint64_t{is_negative} << count;
+    ++count;
+  }
+  bool IsNegative(uint32_t i) const { return (signs >> i & 1) != 0; }
+
+  // From and to all of a block in scanning order. Those that are not here are
+  // left as they are.
+  void TakeFrom(std::span<const int32_t> values) {
+    for (size_t i = values.size(); i-- > 0;) {
+      int32_t value = values[i];
+      if (value == 0) continue;
+      auto size = static_cast<uint32_t>(value);
+      Add(static_cast<uint32_t>(i), value < 0 ? 0U - size : size, value < 0);
+    }
+  }
+  void PutInto(std::span<int32_t> values) const {
+    for (uint32_t i = 0; i < count; ++i) {
+      auto size = static_cast<int32_t>(sizes[i]);
+      values[spots[i]] = IsNegative(i) ? -size : size;
+    }
+  }
+};
+
 // The standard's contexts for the coefficients of an 8x8 block of a frame
 // (table 9-43), by the place in scanning order.
 inline constexpr std::array<uint8_t, 63> kH264Significant8x8 = {
@@ -178,10 +234,10 @@ class H264Syntax {
   uint8_t HasChroma(const H264Place &, uint32_t near, uint32_t near_all,
                     uint8_t value);
   int32_t QuantizerChange(const H264Place &, bool after_change, int32_t value);
-  // The coefficients of a block, in scanning order, and whether there are any.
-  // `rows` is how many rows of 4x4 blocks the chroma has.
-  bool Coefficients(const H264Place &, H264Block kind, uint32_t near,
-                    uint32_t rows, std::span<int32_t> values);
+  // The coefficients of a block. One that reads gets none in `levels`. `rows`
+  // is how many rows of 4x4 blocks the chroma has.
+  void Levels(const H264Place &, H264Block kind, uint32_t near, uint32_t rows,
+              H264Levels &levels);
 
  private:
   bool is_b() const { return type_ == H264SliceType::kB; }
@@ -375,69 +431,69 @@ int32_t H264Syntax<Bits>::QuantizerChange(const H264Place &, bool after_change,
 }
 
 template <class Bits>
-bool H264Syntax<Bits>::Coefficients(const H264Place &, H264Block kind,
-                                    uint32_t near, uint32_t rows,
-                                    std::span<int32_t> values) {
+void H264Syntax<Bits>::Levels(const H264Place &, H264Block kind, uint32_t near,
+                              uint32_t rows, H264Levels &levels) {
   // The first contexts of each kind but the last, less those of the first.
   static constexpr std::array<uint32_t, 5> kPlaces = {0, 15, 29, 44, 47};
   static constexpr std::array<uint32_t, 5> kSizes = {0, 10, 20, 30, 39};
   bool is_8x8 = kind == H264Block::kLuma8x8;
   auto number = static_cast<size_t>(kind);
-  size_t last = 0;
-  bool has_any = false;
-  if constexpr (!Bits::kReads) {
-    for (size_t i = 0; i < values.size(); ++i) {
-      if (values[i] != 0) last = i;
-      has_any |= values[i] != 0;
-    }
-  } else {
-    std::ranges::fill(values, 0);
-  }
-  if (!is_8x8 &&
-      !Decision(static_cast<uint32_t>(85 + 4 * number) + near, has_any)) {
-    return false;
+  if (!is_8x8 && !Decision(static_cast<uint32_t>(85 + 4 * number) + near,
+                           levels.count > 0)) {
+    return;
   }
   uint32_t significant = is_8x8 ? 402 : 105 + kPlaces[number];
   uint32_t ends = is_8x8 ? 417 : 166 + kPlaces[number];
-  std::array<uint8_t, 64> places;
-  size_t count = 0;
+  uint32_t last = H264SpotsOf(kind, rows) - 1;
+  // Of one that writes, how many of them are not written yet. One that reads
+  // gets the spots the wrong way round.
+  uint32_t left = levels.count;
+  std::array<uint8_t, 64> spots;
+  uint32_t count = 0;
   bool ended = false;
-  for (size_t i = 0; i + 1 < values.size() && !ended; ++i) {
-    auto place = static_cast<uint32_t>(i);
-    uint32_t end_place = place;
+  for (uint32_t i = 0; i < last; ++i) {
+    uint32_t place = i;
+    uint32_t end_place = i;
     if (is_8x8) {
       place = kH264Significant8x8[i];
       end_place = kH264Last8x8[i];
     } else if (kind == H264Block::kChromaDc) {
-      place = end_place = std::min(place / (rows / 2), uint32_t{2});
+      place = end_place = std::min(i / (rows / 2), uint32_t{2});
     }
-    if (!Decision(significant + place, values[i] != 0)) continue;
-    places[count++] = static_cast<uint8_t>(i);
-    ended = Decision(ends + end_place, i == last);
+    bool is_here = !Bits::kReads && levels.spots[left - 1] == i;
+    if (!Decision(significant + place, is_here)) continue;
+    if constexpr (!Bits::kReads) --left;
+    spots[count++] = static_cast<uint8_t>(i);
+    ended = Decision(ends + end_place, left == 0);
+    if (ended) break;
   }
-  if (!ended) places[count++] = static_cast<uint8_t>(values.size() - 1);
+  if (!ended) spots[count++] = static_cast<uint8_t>(last);
 
   uint32_t sizes = is_8x8 ? 426 : 227 + kSizes[number];
   uint32_t most_above = kind == H264Block::kChromaDc ? 3 : 4;
   uint32_t ones = 0;
   uint32_t above = 0;
-  while (count-- > 0) {
-    int32_t &value = values[places[count]];
-    int32_t size = std::abs(value);
-    int32_t result = 1;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t size = Bits::kReads ? 0 : levels.sizes[i];
+    uint32_t result = 1;
     uint32_t context = above > 0 ? 0 : std::min(1 + ones, uint32_t{4});
     if (Decision(sizes + context, size > 1)) {
       context = 5 + std::min(above, most_above);
       result = 2;
       while (result < 15 && Decision(sizes + context, size > result)) ++result;
-      if (result == 15) result += Suffix(0, size - 15);
+      if (result == 15) {
+        result += static_cast<uint32_t>(
+            Suffix(0, static_cast<int32_t>(size) - 15));
+      }
       ++above;
     } else {
       ++ones;
     }
-    value = bits_.Bypass(value < 0) ? -result : result;
+    bool is_negative = bits_.Bypass(!Bits::kReads && levels.IsNegative(i));
+    if constexpr (Bits::kReads) {
+      levels.Add(spots[count - 1 - i], result, is_negative);
+    }
   }
-  return true;
 }
 
 }  // namespace refold

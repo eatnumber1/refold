@@ -93,12 +93,12 @@ cc_library(
         ":config",
         ":x264_config",
     ],
+    includes = ["."],
     # These are included by others of them, once for each number of bits.
     textual_hdrs = glob([
         "common/*.c",
         "encoder/*.c",
     ]),
-    includes = ["."],
 )
 
 # Its code is compiled once for samples of 8 bits and once for more.

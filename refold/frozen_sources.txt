@@ -1,2 +1,3 @@
 # The hash of each borrowed library that a released function is made of
-# (README.md, "Freezing"). Nothing is frozen yet.
+# (README.md, "Freezing"). Nothing is frozen yet. A freeze adds rows.
+# shrink-only: no

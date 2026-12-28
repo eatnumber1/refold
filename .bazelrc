@@ -55,13 +55,20 @@ build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-thread-safety-negative
 # mains of programs only.
 build --per_file_copt=.*_(test|main)\\.cc,-external/.*,-\\x40.*@-Wno-global-constructors
 
-# No step uses a program of the machine (//tools:host_programs.bzl).
-build --aspects=//tools:host_programs.bzl%no_host_programs
+# A warning of the linker is an error too.
+build --linkopt=-Wl,--fatal-warnings
 # The checks of the shared rules, on each target that is built, and what they
 # let pass (README.md, "The checks of the shared rules").
 build --aspects=@bedrock//checks:defs.bzl%source_checks
 build --@bedrock//checks:exceptions=//:source_checks.txt
-# Nor its C library, which a program that is linked dynamically loads. The
+# What the programs link of other projects, by its licence, and the programs
+# that nobody gets from us.
+build --@bedrock//checks:licenses=//tools:licenses
+build --@bedrock//checks:not_shipped=//refold:measure_7z
+build --@bedrock//checks:not_shipped=//refold:measure_packing
+build --@bedrock//checks:not_shipped=//tools
+# They refuse a step that uses a program of the machine. None uses its C
+# library either, which a program that is linked dynamically loads. The
 # program that people run is linked without this (//refold:refold).
 build --features=fully_static_link
 build --host_features=fully_static_link

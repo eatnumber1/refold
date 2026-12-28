@@ -21,7 +21,7 @@ inline constexpr unsigned int kStatMask =
 absl::StatusOr<struct statx> StatOf(const bedrock::FileDescriptor &file);
 
 // What `stat` says. What it does not is left out: names, contents and all that
-// ReadMetadata adds.
+// the functions below read.
 Inode InodeOf(const struct statx &stat);
 
 // Whether `now` is still what was recorded, but for the time of the last

@@ -1,0 +1,33 @@
+# The names of other projects and of standards that the comments of our C++
+# write, for the check comment_names: `NAME<tab>where it comes from`. The check
+# refuses a row that no comment uses. The list grows with the names that
+# comments cite.
+# shrink-only: no
+ChromaArrayType	ITU-T H.265, 7.4.3.2.1
+CrucibleHavocMemory	bedrock, bedrock/proof/crucible.h
+CuQpDeltaVal	ITU-T H.265, 7.4.9
+DiffPicOrderCnt	ITU-T H.264, 8.2.1
+DistScaleFactor	ITU-T H.264, 8.4.1.2.3
+EmptyStream	7-Zip, DOC/7zFormat.txt
+FilesInfo	7-Zip, DOC/7zFormat.txt
+FrameHeightInMbs	ITU-T H.264, 7.4.2.1.1
+FrameNum	ITU-T H.264, 8.2.4.1
+FrameNumOffset	ITU-T H.264, 8.2.1.2
+LevelScale	ITU-T H.264, 8.5.9
+LongTermFrameIdx	ITU-T H.264, 8.2.5
+LongTermPicNum	ITU-T H.264, 8.2.4.1
+MainStreamsInfo	7-Zip, DOC/7zFormat.txt
+MaxLongTermFrameIdx	ITU-T H.264, 8.2.5
+NumPicTotalCurr	ITU-T H.265, 7.4.7.2
+OpenH264	Cisco's H.264 library, third_party/openh264
+OriginalRawFileData	Adobe's DNG specification, a tag
+PackInfo	7-Zip, DOC/7zFormat.txt
+PartMode	ITU-T H.265, 7.4.9.5
+PicOrderCnt	ITU-T H.264, 8.2.1
+PicOrderCntVal	ITU-T H.265, 8.3.1
+PrevRefFrameNum	ITU-T H.264, 7.4.3
+RomVault	a program that sorts and packs games
+SliceAddrRs	ITU-T H.265, 7.4.7.1
+TemporalId	ITU-T H.265, 7.4.2.2
+UnpackInfo	7-Zip, DOC/7zFormat.txt
+WiaAndRvz	Dolphin, docs/WiaAndRvz.md

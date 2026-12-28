@@ -9,6 +9,7 @@ def _rar_program_impl(ctx):
     )
     ctx.extract("data.tar.gz")
     ctx.symlink(ctx.attr.build_file, "BUILD.bazel")
+    return ctx.repo_metadata(reproducible = True)
 
 rar_program = repository_rule(
     implementation = _rar_program_impl,

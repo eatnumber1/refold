@@ -1,0 +1,33 @@
+# The suppressions of warnings in our code that stay (suppress-narrowly.md of
+# bedrock). Each row allows one flag, or one whole pragma, on one line of its
+# file, and a row whose line is gone is refused.
+# FORMAT: path | flag or pragma | scope | reason
+# A warning that contradicts how we write may get a row when a compiler brings
+# it.
+# shrink-only: no
+.bazelrc | -Wno-c++98-compat | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-c++98-compat-pedantic | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-pre-c++14-compat | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-pre-c++17-compat | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-pre-c++20-compat | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-pre-c++20-compat-pedantic | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-pre-c++23-compat | every compile of ours | The deny-list, each with its reason. The code is C++23: these say that it is not an older C++
+.bazelrc | -Wno-padded | every compile of ours | No rule asks for padding to be explicit
+.bazelrc | -Wno-nullability-extension | every compile of ours | absl_nonnull and absl_nullable are what clang calls an extension
+.bazelrc | -Wno-nrvo | every compile of ours | It names a copy that was not elided, never a bug
+.bazelrc | -Wno-switch-default | every compile of ours | On an enum a default hides -Wswitch for an enumerator someone adds
+.bazelrc | -Wno-c2y-extensions | every compile of ours | __COUNTER__ inside the Abseil macros
+.bazelrc | -Wno-lifetime-safety-invalidation | every compile of ours | New in clang 23, and still wrong about a parameter that is a reference to a container, as bedrock found too. The suggestions only ask for more attributes
+.bazelrc | -Wno-lifetime-safety-suggestions | every compile of ours | as -Wlifetime-safety
+.bazelrc | -Wno-thread-safety-negative | every compile of ours | It wants !mutex_ in the attribute, and absl::Mutex has no operator!
+.bazelrc | -Wno-global-constructors | tests and the mains of programs | TEST() and ABSL_FLAG expand to a global constructor
+refold/isolated.cc | #pragma clang diagnostic push | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
+refold/isolated.cc | #pragma clang diagnostic ignored "-Wdisabled-macro-expansion" | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
+refold/isolated.cc | #pragma clang diagnostic pop | the one call of socket() | glibc defines SOCK_STREAM as itself, beside the enumerator
+refold/packing_ways.cc | #pragma clang diagnostic push | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
+refold/packing_ways.cc | #pragma clang diagnostic ignored "-Wmissing-noreturn" | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
+refold/packing_ways.cc | #pragma clang diagnostic pop | libzpaq::error | libzpaq calls it and its header, which comes first, does not say that it never returns
+refold/testonly/work_meter.cc | #pragma clang diagnostic push | the functions of that file | the names are the compiler's and the linker's (--wrap)
+refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wreserved-identifier" | the functions of that file | the names are the compiler's and the linker's (--wrap)
+refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wmissing-prototypes" | the functions of that file | the names are the compiler's and the linker's (--wrap)
+refold/testonly/work_meter.cc | #pragma clang diagnostic pop | the functions of that file | the names are the compiler's and the linker's (--wrap)

@@ -3,7 +3,7 @@
 // each from more of what came before: from the elements around it in this
 // picture and in the one before.
 //
-// It is a side of WalkH264Slice (refold/h264_slice.h), and one class both ways:
+// It is a side of H264Walk (refold/h264_slice.h), and one class both ways:
 // with a MixingCoder that writes it takes the elements that the walk gives it,
 // and with one that reads it gives them. What it foresees may be wrong and
 // costs only space; but it must be the same both ways, so all of it follows

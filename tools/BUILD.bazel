@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
-load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
-load("@bedrock//tools:run_program.bzl", "run_program")
+load("@bedrock//checks:linked_licenses.bzl", "licenses")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":changed_code.bzl", "changed_code")
-load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
+load(":for_the_build.bzl", "for_the_build")
 load(":source_hashes.bzl", "source_hashes")
 load(":type_names.bzl", "type_lists")
 
@@ -13,13 +11,6 @@ package(
     default_visibility = ["//:__subpackages__"],
     features = ["layering_check"],
 )
-
-# A package that MODULE.bazel installs, by the name of its own repository: the
-# names in @dos_packages are only aliases, and none is of a file.
-_BASH = "@@rules_distroless++apt+trixie_bash-amd64_5.2.37-2-b10//"
-
-# Another genrule of another module, that Bazel always has.
-_GENRULE = "@@bazel_tools//tools/osx:xcode-locator-genrule"
 
 # What run_in_directory.bzl runs.
 cc_binary(
@@ -376,110 +367,6 @@ cc_test(
     ],
 )
 
-# What the check of host_programs.bzl has to find. They are manual, because
-# with it they do not build.
-genrule(
-    name = "a_genrule",
-    outs = ["a_genrule.txt"],
-    cmd = "touch $@",
-    tags = ["manual"],
-)
-
-runs(
-    name = "a_shell",
-    program = "/bin/sh",
-    tags = ["manual"],
-)
-
-runs(
-    name = "a_name",
-    program = "python3",
-    tags = ["manual"],
-)
-
-# A guest's scripts: packed for it, packed by another program, and run to pack
-# them.
-[
-    run_program(
-        name = name,
-        srcs = ["workspace_status.sh"] if script_in_srcs else [],
-        outs = [name + ".txt"],
-        arguments = [],
-        program = program,
-        tags = ["manual"],
-        tools = [] if script_in_srcs else ["workspace_status.sh"],
-    )
-    for name, program, script_in_srcs in [
-        ("a_guests_script", "@bedrock//test/qemu:make_scripts_archive", True),
-        ("a_guests_script_elsewhere", ":verdict", True),
-        ("a_guests_tool", "@bedrock//test/qemu:make_scripts_archive", False),
-    ]
-]
-
-run_binary(
-    name = "a_source",
-    outs = ["a_source.txt"],
-    args = ["$(execpath a_source.txt)"],
-    tags = ["manual"],
-    tool = "workspace_status.sh",
-)
-
-writes_script(
-    name = "a_script",
-    tags = ["manual"],
-)
-
-filegroup(
-    name = "a_package_of_debian",
-    # A file, not the step that makes it. rules_distroless repacks each package
-    # in a genrule. Nothing here runs it: debian_files of bedrock's reads the
-    # genrule's inputs.
-    srcs = [_BASH + ":content.tar.gz"],
-    tags = ["manual"],
-)
-
-# The package's genrule never runs for this, and the other one does.
-filegroup(
-    name = "a_package_and_a_genrule",
-    srcs = [
-        ":a_package_of_debian",
-        _GENRULE,
-    ],
-    tags = ["manual"],
-)
-
-debian_files(
-    name = "files_of_debian",
-    packages = ":a_package_and_a_genrule",
-    tags = ["manual"],
-)
-
-[
-    found_test(
-        name = name + "_found_test",
-        size = "small",
-        finds = finds,
-        target = name,
-    )
-    for name, finds in {
-        "a_guests_script": [],
-        "a_guests_script_elsewhere": ["workspace_status.sh is a script"],
-        "a_guests_tool": ["workspace_status.sh is a script"],
-        "a_genrule": ["a genrule runs its command in the host's shell"],
-        "a_package_of_debian": [
-            _BASH + ":data: a genrule runs its command in the host's shell",
-        ],
-        "files_of_debian": [
-            _GENRULE + ": a genrule runs its command in the host's shell",
-        ],
-        "a_script": ["a_script.sh is a script for /bin/sh"],
-        "a_name": ["Action runs python3 of the host"],
-        "a_shell": ["Action runs /bin/sh of the host"],
-        "a_source": ["workspace_status.sh is a script"],
-        "verdict": [],
-    }.items()
-]
-
 for_the_build(
     name = "run_in_directory_of_the_build",
     program = ":run_in_directory",
@@ -525,4 +412,29 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+# What the programs link of other projects, for the checks of the shared rules.
+licenses(
+    name = "licenses",
+    testonly = False,
+    declared = {
+        "@@+http_archive+libchdr": "BSD-3-Clause",
+        "@@+http_archive+libchdr//:deps/lzma-25.01/": "LicenseRef-Public-Domain",
+        "@@+http_archive+libchdr//:deps/miniz-3.1.1/": "MIT",
+        "@@+http_archive+lzma_sdk": "LicenseRef-Public-Domain",
+        "@@+http_archive+preflate": "Apache-2.0",
+        "@@+http_archive+softfloat": "BSD-3-Clause",
+        "@@blake3+": "CC0-1.0",
+        "@@bzip2+": "bzip2-1.0.6",
+        "@@flac+": "BSD-3-Clause",
+        "@@libarchive+": "BSD-2-Clause",
+        "@@lz4+": "BSD-2-Clause",
+        "@@nlohmann_json+": "MIT",
+        "@@ogg+": "BSD-3-Clause",
+        # Only liblzma, which is in the public domain.
+        "@@xz+": "LicenseRef-Public-Domain",
+        # Or GPL-2.0, as one likes.
+        "@@zstd+": "BSD-3-Clause",
+    },
 )

@@ -8,6 +8,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -65,19 +66,20 @@ class ReadAheadBytes : public Bytes {
  public:
   using Part = PartThreads::Part;
 
-  ReadAheadBytes(std::shared_ptr<const Bytes> source,
-                 std::shared_ptr<PartThreads> threads,
+  ReadAheadBytes(std::unique_ptr<const Bytes> source, PartThreads &threads,
                  std::function<void()> stop)
       : source_(std::move(source)),
-        threads_(std::move(threads)),
+        threads_(threads),
         stop_(std::move(stop)),
-        owner_(threads_->kept_.NewOwner()) {}
+        owner_(threads_.kept_.NewOwner()) {}
 
   ~ReadAheadBytes() override;
 
   // Makes one that no longer waits, and keeps it. It lets go of the mutex for
   // that time.
-  void Make(Part &part) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_);
+  void Make(Part &part) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_);
+  // One is done, and no read takes its bytes any more: they are kept.
+  void Leave(Part &part) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_);
 
   uint64_t size() const override { return source_->size(); }
 
@@ -98,10 +100,7 @@ class ReadAheadBytes : public Bytes {
         absl::MutexLock lock(whole_);
         RETURN_IF_ERROR(source_->ReadAt(offset, out.first(count)));
       } else {
-        ASSIGN_OR_RETURN(SharedBlocks::Block data, Get(offset, kEnd, places));
-        absl::c_copy(std::span(*data).subspan(
-                         static_cast<size_t>(offset - places[0].begin), count),
-                     out.begin());
+        RETURN_IF_ERROR(Get(offset, kEnd, places, out.first(count)));
       }
       offset += count;
       out = out.subspan(count);
@@ -121,9 +120,9 @@ class ReadAheadBytes : public Bytes {
   // The part with `offset`, and as many of the next ones as may be made at the
   // same time. None if there are no parts.
   absl::StatusOr<std::vector<Place>> PlacesFrom(uint64_t offset) const {
-    const size_t kCount = threads_->count_ + 1;
+    const size_t kCount = threads_.count_ + 1;
     {
-      absl::MutexLock lock(threads_->mutex_);
+      absl::MutexLock lock(threads_.mutex_);
       if (has_no_parts_) return std::vector<Place>();
       std::vector<Place> places = KnownFrom(offset, kCount);
       if (places.size() == kCount ||
@@ -139,14 +138,14 @@ class ReadAheadBytes : public Bytes {
          absl::c_adjacent_find(ends, std::greater_equal<>()) != ends.end())) {
       return NoSense();
     }
-    absl::MutexLock lock(threads_->mutex_);
+    absl::MutexLock lock(threads_.mutex_);
     has_no_parts_ = ends.empty();
     ends_ = std::move(ends);
     return KnownFrom(offset, kCount);
   }
 
   std::vector<Place> KnownFrom(uint64_t offset, size_t most) const
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     std::vector<Place> places;
     auto end = absl::c_upper_bound(ends_, offset);
     if (end == ends_.begin()) return places;
@@ -156,11 +155,12 @@ class ReadAheadBytes : public Bytes {
     return places;
   }
 
-  // The first of `places`. Whoever wants it reads up to `end`.
-  absl::StatusOr<SharedBlocks::Block> Get(uint64_t offset, uint64_t end,
-                                          std::span<const Place> places) const {
+  // Fills `out` from `offset` in the first of `places`. Whoever wants it reads
+  // up to `end`.
+  absl::Status Get(uint64_t offset, uint64_t end, std::span<const Place> places,
+                   std::span<uint8_t> out) const {
     const Place &place = places[0];
-    absl::MutexLock lock(threads_->mutex_);
+    absl::MutexLock lock(threads_.mutex_);
     bool goes_on = last_.begin <= offset && offset <= last_.end;
     if (!goes_on) {
       parts_in_a_row_ = 0;
@@ -173,30 +173,42 @@ class ReadAheadBytes : public Bytes {
       last_ = place;
     }
     std::shared_ptr<Part> part;
-    SharedBlocks::Block kept = threads_->kept_.Find(owner_, place.begin);
-    if (kept == nullptr) part = Need(place);
+    std::optional<uint64_t> kept = threads_.kept_.SizeOf(owner_, place.begin);
+    if (!kept.has_value()) part = Need(place);
     // Whoever makes the parts may say another thing each time.
-    if ((kept != nullptr ? kept->size() : part->size) != place.size()) {
+    if (kept.value_or(part == nullptr ? 0 : part->size) != place.size()) {
       return NoSense();
     }
     PrepareNext(end, places.subspan(1));
-    if (kept != nullptr) return kept;
+    if (kept.has_value()) {
+      // It is there still: this holds the mutex, without which none is kept.
+      threads_.kept_.Read(owner_, place.begin, offset - place.begin, out);
+      return absl::OkStatus();
+    }
 
+    ++part->readers;
     if (part->state == Part::State::kWaits) {
-      threads_->Forget(part);
+      threads_.Forget(part);
       Make(*part);
     }
     while (part->state != Part::State::kDone) {
-      threads_->has_part_.Wait(&threads_->mutex_);
+      threads_.has_part_.Wait(&threads_.mutex_);
     }
-    RETURN_IF_ERROR(part->status);
-    return part->data;
+    if (part->status.ok()) {
+      absl::c_copy(
+          std::span<const uint8_t>(part->data)
+              .subspan(static_cast<size_t>(offset - place.begin), out.size()),
+          out.begin());
+    }
+    absl::Status status = part->status;
+    if (--part->readers == 0) Leave(*part);
+    return status;
   }
 
   // Begins those that are read next: the ones before `end`, and after them the
   // more the longer somebody has read on.
   void PrepareNext(uint64_t end, std::span<const Place> places) const
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     uint64_t bytes = 0;
     // The first that is needed is to be the first of those that wait.
     std::vector<std::shared_ptr<Part>> needed;
@@ -206,9 +218,9 @@ class ReadAheadBytes : public Bytes {
       bool is_needed = place.begin < end;
       if (bytes > kMostAhead || place.size() > kMostPart ||
           (!is_needed && (i >= 2 * (parts_in_a_row_ - 1) ||
-                          bytes_in_a_row_ < threads_->begins_after_)))
+                          bytes_in_a_row_ < threads_.begins_after_)))
         break;
-      if (threads_->kept_.Find(owner_, place.begin) != nullptr) continue;
+      if (threads_.kept_.SizeOf(owner_, place.begin).has_value()) continue;
       auto found = parts_.find(place.begin);
       if (found != parts_.end()) {
         found->second->is_needed |= is_needed;
@@ -219,17 +231,17 @@ class ReadAheadBytes : public Bytes {
       if (is_needed) {
         needed.push_back(std::move(part));
       } else {
-        threads_->waiting_.push_back(std::move(part));
+        threads_.waiting_.push_back(std::move(part));
       }
       StartThread();
     }
-    threads_->waiting_.insert(threads_->waiting_.begin(), needed.begin(),
-                              needed.end());
-    threads_->has_work_.SignalAll();
+    threads_.waiting_.insert(threads_.waiting_.begin(), needed.begin(),
+                             needed.end());
+    threads_.has_work_.SignalAll();
   }
 
-  void StartThread() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
-    PartThreads *threads = threads_.get();
+  void StartThread() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
+    PartThreads *threads = &threads_;
     if (threads->threads_.size() >= threads->count_) return;
     absl::StatusOr<bedrock::Thread> thread = bedrock::Thread::Start(
         {.name = "refold-part"}, [threads] { threads->Run(); });
@@ -238,7 +250,7 @@ class ReadAheadBytes : public Bytes {
   }
 
   std::shared_ptr<Part> Need(const Place &place) const
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     auto found = parts_.find(place.begin);
     std::shared_ptr<Part> part =
         found != parts_.end() ? found->second : Add(place);
@@ -247,7 +259,7 @@ class ReadAheadBytes : public Bytes {
   }
 
   std::shared_ptr<Part> Add(const Place &place) const
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     auto part = std::make_shared<Part>();
     part->owner = this;
     part->begin = place.begin;
@@ -258,7 +270,7 @@ class ReadAheadBytes : public Bytes {
 
   void NeedNone(uint64_t begin, uint64_t end) const {
     if (begin == end) return;
-    absl::MutexLock lock(threads_->mutex_);
+    absl::MutexLock lock(threads_.mutex_);
     for (auto place = parts_.lower_bound(begin);
          place != parts_.end() && place->first < end; ++place) {
       place->second->is_needed = false;
@@ -266,62 +278,68 @@ class ReadAheadBytes : public Bytes {
   }
 
   // Somebody reads elsewhere, so nobody may come for what was read ahead.
-  void GiveUpOthers() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_->mutex_) {
+  void GiveUpOthers() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     std::erase_if(parts_, [&](const auto &place) {
-      threads_->mutex_.AssertHeld();
+      threads_.mutex_.AssertHeld();
       const std::shared_ptr<Part> &part = place.second;
       if (part->is_needed || part->state != Part::State::kWaits) return false;
-      threads_->Forget(part);
+      threads_.Forget(part);
       return true;
     });
   }
 
-  const std::shared_ptr<const Bytes> source_;
-  const std::shared_ptr<PartThreads> threads_;
+  const std::unique_ptr<const Bytes> source_;
+  PartThreads &threads_;
   const std::function<void()> stop_;
   const uint64_t owner_;
 
-  mutable bool has_no_parts_ ABSL_GUARDED_BY(threads_->mutex_) = false;
+  mutable bool has_no_parts_ ABSL_GUARDED_BY(threads_.mutex_) = false;
   // Where some of the parts begin, and where the last of those ends.
-  mutable std::vector<uint64_t> ends_ ABSL_GUARDED_BY(threads_->mutex_);
+  mutable std::vector<uint64_t> ends_ ABSL_GUARDED_BY(threads_.mutex_);
   // By where they begin: those that wait or are being made.
   mutable std::map<uint64_t, std::shared_ptr<Part>> parts_
-      ABSL_GUARDED_BY(threads_->mutex_);
+      ABSL_GUARDED_BY(threads_.mutex_);
   // The part that was read last, and how many were, one after the other.
-  mutable Place last_ ABSL_GUARDED_BY(threads_->mutex_);
-  mutable size_t parts_in_a_row_ ABSL_GUARDED_BY(threads_->mutex_) = 0;
-  mutable uint64_t bytes_in_a_row_ ABSL_GUARDED_BY(threads_->mutex_) = 0;
+  mutable Place last_ ABSL_GUARDED_BY(threads_.mutex_);
+  mutable size_t parts_in_a_row_ ABSL_GUARDED_BY(threads_.mutex_) = 0;
+  mutable uint64_t bytes_in_a_row_ ABSL_GUARDED_BY(threads_.mutex_) = 0;
   // Held to read what is no part.
   mutable absl::Mutex whole_;
 };
 
 ReadAheadBytes::~ReadAheadBytes() {
   {
-    absl::MutexLock lock(threads_->mutex_);
+    absl::MutexLock lock(threads_.mutex_);
     std::erase_if(parts_, [&](const auto &place) {
-      threads_->mutex_.AssertHeld();
-      threads_->Forget(place.second);
+      threads_.mutex_.AssertHeld();
+      threads_.Forget(place.second);
       return place.second->state == Part::State::kWaits;
     });
   }
   stop_();
-  absl::MutexLock lock(threads_->mutex_);
-  while (!parts_.empty()) threads_->has_part_.Wait(&threads_->mutex_);
-  threads_->kept_.Drop(owner_);
+  absl::MutexLock lock(threads_.mutex_);
+  while (!parts_.empty()) threads_.has_part_.Wait(&threads_.mutex_);
+  threads_.kept_.Drop(owner_);
 }
 
 void ReadAheadBytes::Make(Part &part) const {
   part.state = Part::State::kRuns;
-  threads_->mutex_.unlock();
-  auto data = std::make_shared<std::vector<uint8_t>>(part.size);
-  absl::Status status = source_->ReadAt(part.begin, *data);
-  threads_->mutex_.lock();
+  threads_.mutex_.unlock();
+  // Nobody else looks at the bytes of a part that is made.
+  part.data.resize(part.size);
+  absl::Status status = source_->ReadAt(part.begin, part.data);
+  threads_.mutex_.lock();
   part.state = Part::State::kDone;
   part.status = std::move(status);
-  part.data = std::move(data);
-  if (part.status.ok()) threads_->kept_.Keep(owner_, part.begin, part.data);
-  threads_->has_part_.SignalAll();
-  // The last, as the object may go once there is none.
+  if (part.readers == 0) Leave(part);
+  // The last, as the object may go once there is no part.
+  threads_.has_part_.SignalAll();
+}
+
+void ReadAheadBytes::Leave(Part &part) const {
+  if (part.status.ok()) {
+    threads_.kept_.Keep(owner_, part.begin, std::move(part.data));
+  }
   parts_.erase(part.begin);
 }
 
@@ -333,15 +351,15 @@ void PartThreads::Run() {
     std::shared_ptr<Part> part = std::move(waiting_.front());
     waiting_.pop_front();
     // These are the threads of its owner.
-    part->owner->threads_->mutex_.AssertHeld();
+    part->owner->threads_.mutex_.AssertHeld();
     part->owner->Make(*part);
   }
 }
 
-std::shared_ptr<const Bytes> ReadAhead(std::shared_ptr<const Bytes> source,
-                                       std::shared_ptr<PartThreads> threads,
+std::unique_ptr<const Bytes> ReadAhead(std::unique_ptr<const Bytes> source,
+                                       PartThreads &threads,
                                        std::function<void()> stop) {
-  return std::make_shared<ReadAheadBytes>(std::move(source), std::move(threads),
+  return std::make_unique<ReadAheadBytes>(std::move(source), threads,
                                           std::move(stop));
 }
 

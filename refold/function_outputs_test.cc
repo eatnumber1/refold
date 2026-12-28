@@ -130,8 +130,10 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnpack() {
           bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                     O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
       std::string parameters = UnpackParameters(*block, size);
-      RETURN_IF_ERROR(
-          WriteUnpackCheckpoints(parameters, {bytes}, kSpacing, file).status());
+      RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters,
+                                             Borrowed(std::array{bytes}),
+                                             kSpacing, file)
+                          .status());
       ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
       ASSIGN_OR_RETURN(std::string checkpoints, ReadAll(*written));
       uses.push_back(
@@ -184,9 +186,9 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnrar4() {
         bedrock::FileDescriptor file,
         bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                   O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
-    RETURN_IF_ERROR(WriteUnrar4Checkpoints(use.parameters,
-                                           {InMemory(use.inputs.at(0))},
-                                           kSpacing, file)
+    std::unique_ptr<const Bytes> input = InMemory(use.inputs.at(0));
+    RETURN_IF_ERROR(WriteUnrar4Checkpoints(
+                        use.parameters, std::array{input.get()}, kSpacing, file)
                         .status());
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*written));
@@ -220,9 +222,9 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnrar5() {
         bedrock::FileDescriptor file,
         bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                   O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
-    RETURN_IF_ERROR(WriteUnrar5Checkpoints(use.parameters,
-                                           {InMemory(use.inputs.at(0))},
-                                           kSpacing, file)
+    std::unique_ptr<const Bytes> input = InMemory(use.inputs.at(0));
+    RETURN_IF_ERROR(WriteUnrar5Checkpoints(
+                        use.parameters, std::array{input.get()}, kSpacing, file)
                         .status());
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*written));
@@ -1442,8 +1444,9 @@ TEST(FunctionOutputsTest, NeverChange) {
         Add(inputs, input);
         opened.push_back(InMemory(input));
       }
-      ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                           function->Open(use.parameters, std::move(opened)));
+      ASSERT_OK_AND_ASSIGN(
+          std::shared_ptr<const Bytes> bytes,
+          OpenKeeping(function, use.parameters, std::move(opened)));
       // Those that only put bytes in another order need no process.
       bool has_process = !ChildrenOf(starter[0]).empty();
       EXPECT_EQ(has_process, !kInThisProcess.contains(function->name()));

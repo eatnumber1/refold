@@ -110,12 +110,10 @@ class DeepTwice : public Function {
   std::string_view name() const override { return "deep-twice"; }
   uint32_t version() const override { return 1; }
   bool is_deep() const override { return true; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view /*parameters*/,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/, Inputs inputs) const override {
     if (inputs.size() != 1) return absl::DataLossError("Not one input");
-    inputs.push_back(inputs[0]);
-    return Join(std::move(inputs));
+    return Join(std::array{inputs[0], inputs[0]});
   }
 };
 

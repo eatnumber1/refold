@@ -47,8 +47,9 @@ TEST_P(ReadCostTest, DoesNotGrow) {
   std::vector<Cost> read;
   for (size_t times : {size_t{1}, size_t{8}}) {
     ASSERT_OK_AND_ASSIGN(Made made, GetParam().make(times));
-    ASSERT_OK_AND_ASSIGN(ReadCost cost, MeasureReads(*function, made.parameters,
-                                                     InputsOf(made), times));
+    ASSERT_OK_AND_ASSIGN(ReadCost cost,
+                         MeasureReads(*function, made.parameters,
+                                      Borrowed(InputsOf(made)), times));
     // An index is a small part of what there is.
     uint64_t input_bytes = 0;
     for (const std::string &input : made.inputs) input_bytes += input.size();

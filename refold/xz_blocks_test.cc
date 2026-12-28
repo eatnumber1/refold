@@ -50,7 +50,7 @@ absl::StatusOr<std::string> Pack(std::string_view content,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Unpack(std::string_view packed) {
-  return UnxzFunction()->Open("", {InMemory(packed)});
+  return OpenKeeping(UnxzFunction(), "", {InMemory(packed)});
 }
 
 std::string Lines(size_t count) {
@@ -158,7 +158,7 @@ TEST(XzBlocksTest, WhoeverGoesBackAndForthDecodesEachBlockOnce) {
       Pack(content, {third, third, content.size() - 2 * third}));
   auto file = std::make_shared<CountedBytes>(packed);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       UnxzFunction()->Open("", {file}));
+                       OpenKeeping(UnxzFunction(), "", {file}));
   ASSERT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
   int reads = file->reads();
   for (uint64_t offset : {uint64_t{0}, 2 * third, third, uint64_t{5}}) {

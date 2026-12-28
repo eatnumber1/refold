@@ -42,7 +42,7 @@ using Gaps = FakeGameCube::Gaps;
 absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(
     std::string_view map, std::vector<std::shared_ptr<const Bytes>> data) {
   data.insert(data.begin(), InMemory(map));
-  return GameCubeDiscFunction()->Open("", std::move(data));
+  return OpenKeeping(GameCubeDiscFunction(), "", std::move(data));
 }
 
 // The data, one part after another.
@@ -281,9 +281,9 @@ TEST(GameCubeDiscTest, FindsDamageInTheMap) {
     EXPECT_THAT(Rebuild(split.map.substr(0, i), split.data),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(GameCubeDiscFunction()->Open("x", {InMemory(split.map)}),
+  EXPECT_THAT(OpenKeeping(GameCubeDiscFunction(), "x", {InMemory(split.map)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(GameCubeDiscFunction()->Open("", {}),
+  EXPECT_THAT(OpenKeeping(GameCubeDiscFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

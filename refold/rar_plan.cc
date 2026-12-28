@@ -58,7 +58,7 @@ class RarPlanner {
   absl::Status Unpack(const bedrock::FileDescriptor &contents,
                       const bedrock::FileDescriptor &record);
   // Unpacks members that belong together.
-  absl::Status UnpackRun(std::span<const RarMember * absl_nonnull const> run,
+  absl::Status UnpackRun(std::span<const RarMember *absl_nonnull const> run,
                          Rar3PackWriter &writer);
   void CountRefused(const absl::Status &why, uint64_t members);
   absl::StatusOr<std::optional<ObjectPlan>> PlanInner(
@@ -70,8 +70,8 @@ class RarPlanner {
   ObjectPlan plan_;
   RarArchive archive_;
   // Each in the order of the archive.
-  std::vector<const RarMember * absl_nonnull> rebuilt_;
-  std::vector<const RarMember * absl_nonnull> stored_;
+  std::vector<const RarMember *absl_nonnull> rebuilt_;
+  std::vector<const RarMember *absl_nonnull> stored_;
   // All that is of no member of these, as one of the contents.
   BytesPointer headers_;
 };
@@ -108,7 +108,7 @@ void RarPlanner::CountRefused(const absl::Status &why, uint64_t members) {
 }
 
 absl::Status RarPlanner::UnpackRun(
-    std::span<const RarMember * absl_nonnull const> run,
+    std::span<const RarMember *absl_nonnull const> run,
     Rar3PackWriter &writer) {
   if (run.empty()) return absl::OkStatus();
   std::vector<Rar3PackedFile> files;
@@ -134,7 +134,7 @@ absl::Status RarPlanner::UnpackRun(
 absl::Status RarPlanner::Unpack(const bedrock::FileDescriptor &contents,
                                 const bedrock::FileDescriptor &record) {
   Rar3PackWriter writer(contents, record);
-  std::vector<const RarMember * absl_nonnull> run;
+  std::vector<const RarMember *absl_nonnull> run;
   // Whether a solid member has all those before it that it needs.
   bool can_go_on = false;
   for (const RarMember &member : archive_.members) {
@@ -172,7 +172,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::PlanInner(
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
-  std::vector<const Bytes * absl_nonnull> volumes;
+  std::vector<const Bytes *absl_nonnull> volumes;
   for (const BytesPointer &volume : volumes_) volumes.push_back(volume.get());
   absl::StatusOr<RarArchive> archive = ReadRarArchive(volumes);
   if (absl::IsInvalidArgument(archive.status())) return std::nullopt;
@@ -274,7 +274,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
   if (!rebuilt_.empty()) {
     ASSIGN_OR_RETURN(BytesPointer packed, Join(std::move(packed_members)));
     // The rest of what there is to look at is for ObjectPlan.
-    RETURN_IF_ERROR(CheckRar3Pack(unpacked, record, *packed));
+    RETURN_IF_ERROR(CheckRar3Pack(*unpacked, *record, *packed));
     ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
     ASSIGN_OR_RETURN(ObjectId packed_id,
                      plan_.Make({.function = Rar4PackFunction(),

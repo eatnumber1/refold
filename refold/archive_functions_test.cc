@@ -56,25 +56,25 @@ absl::StatusOr<std::shared_ptr<const Bytes>> OpenArchive(
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Unpack(
     std::shared_ptr<const Bytes> archive, std::string_view parameters) {
-  return UnpackFunction(testing::TempDir())
-      ->Open(parameters, {std::move(archive)});
+  return OpenKeeping(UnpackFunction(testing::TempDir()), parameters,
+                     {std::move(archive)});
 }
 
 TEST(SliceFunctionTest, IsAStretchOfItsInput) {
   std::shared_ptr<const Function> slice = SliceFunction();
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> bytes,
-      slice->Open(SliceParameters(2, 3), {InMemory("abcdefg")}));
+      OpenKeeping(slice, SliceParameters(2, 3), {InMemory("abcdefg")}));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("cde"));
-  EXPECT_THAT(slice->Open(SliceParameters(6, 2), {InMemory("abcdefg")}),
+  EXPECT_THAT(OpenKeeping(slice, SliceParameters(6, 2), {InMemory("abcdefg")}),
               StatusIs(absl::StatusCode::kOutOfRange));
-  EXPECT_THAT(slice->Open("abc", {InMemory("abcdefg")}),
+  EXPECT_THAT(OpenKeeping(slice, "abc", {InMemory("abcdefg")}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(slice->Open(SliceParameters(0, 0), {}),
+  EXPECT_THAT(OpenKeeping(slice, SliceParameters(0, 0), {}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(
-      slice->Open(absl::StrCat(SliceParameters(0, 0), "a"), {InMemory("")}),
-      StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(OpenKeeping(slice, absl::StrCat(SliceParameters(0, 0), "a"),
+                          {InMemory("")}),
+              StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(GatherFunctionTest, IsStretchesOfItsInputs) {
@@ -85,14 +85,14 @@ TEST(GatherFunctionTest, IsStretchesOfItsInputs) {
                              GatheredPart{0, 1, 1}};
   std::string parameters = GatherParameters(kParts);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       gather->Open(parameters, inputs));
+                       OpenKeeping(gather, parameters, inputs));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("fg0123b"));
-  EXPECT_THAT(gather->Open(parameters, {inputs[0]}),
+  EXPECT_THAT(OpenKeeping(gather, parameters, {inputs[0]}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(gather->Open(absl::StrCat(parameters, "a"), inputs),
+  EXPECT_THAT(OpenKeeping(gather, absl::StrCat(parameters, "a"), inputs),
               StatusIs(absl::StatusCode::kDataLoss));
   const std::array kBeyond = {GatheredPart{1, 3, 2}};
-  EXPECT_THAT(gather->Open(GatherParameters(kBeyond), inputs),
+  EXPECT_THAT(OpenKeeping(gather, GatherParameters(kBeyond), inputs),
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
@@ -106,17 +106,17 @@ TEST(ShortGatherFunctionTest, IsStretchesOfItsInputs) {
   std::string parameters = ShortGatherParameters(kParts);
   EXPECT_EQ(parameters.size(), 3 * kParts.size());
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       gather->Open(parameters, inputs));
+                       OpenKeeping(gather, parameters, inputs));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("fg123abc4g"));
-  EXPECT_THAT(gather->Open(parameters, {inputs[0]}),
+  EXPECT_THAT(OpenKeeping(gather, parameters, {inputs[0]}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(gather->Open(absl::StrCat(parameters, "a"), inputs),
+  EXPECT_THAT(OpenKeeping(gather, absl::StrCat(parameters, "a"), inputs),
               StatusIs(absl::StatusCode::kDataLoss));
   const std::array kBeyond = {GatheredPart{1, 3, 2}};
-  EXPECT_THAT(gather->Open(ShortGatherParameters(kBeyond), inputs),
+  EXPECT_THAT(OpenKeeping(gather, ShortGatherParameters(kBeyond), inputs),
               StatusIs(absl::StatusCode::kOutOfRange));
   // It begins one before the first byte.
-  EXPECT_THAT(gather->Open(std::string("\0\1\1", 3), inputs),
+  EXPECT_THAT(OpenKeeping(gather, std::string("\0\1\1", 3), inputs),
               StatusIs(absl::StatusCode::kOutOfRange));
 }
 
@@ -130,21 +130,22 @@ TEST(UnrarFunctionTest, BeginsAtAMember) {
   uint64_t end = archive.header_ends.at(0);
   uint64_t member = archive.members.at(1).parts.at(0).header;
   std::shared_ptr<const Function> unrar = UnrarFunction(testing::TempDir());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       unrar->Open(UnrarParameters(9, end, member), {file}));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> bytes,
+      OpenKeeping(unrar, UnrarParameters(9, end, member), {file}));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("secondthi"));
   // More than there is.
-  ASSERT_OK_AND_ASSIGN(bytes,
-                       unrar->Open(UnrarParameters(12, end, member), {file}));
+  ASSERT_OK_AND_ASSIGN(
+      bytes, OpenKeeping(unrar, UnrarParameters(12, end, member), {file}));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kDataLoss));
   std::string parameters = UnrarParameters(9, end, member);
   for (const std::string &damaged :
        {std::string(), absl::StrCat(parameters, "a"),
         UnrarParameters(9, end, file->size() + 1)}) {
-    EXPECT_THAT(unrar->Open(damaged, {file}),
+    EXPECT_THAT(OpenKeeping(unrar, damaged, {file}),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(unrar->Open(parameters, {}),
+  EXPECT_THAT(OpenKeeping(unrar, parameters, {}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -168,9 +169,9 @@ TEST(Unrar4FunctionTest, PassesOverMembersWithoutContents) {
       contents += file.contents;
     }
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                         Unrar4Function(testing::TempDir())
-                             ->Open(Unrar4Parameters(contents.size(), members),
-                                    {InMemory(volume)}));
+                         OpenKeeping(Unrar4Function(testing::TempDir()),
+                                     Unrar4Parameters(contents.size(), members),
+                                     {InMemory(volume)}));
     ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*bytes));
     EXPECT_TRUE(made == contents) << seed;
   }
@@ -202,16 +203,16 @@ TEST(Unrar5FunctionTest, MakesTheSameAsLibarchive) {
     }
     ASSERT_OK_AND_ASSIGN(
         std::shared_ptr<const Bytes> ours,
-        Unrar5Function(testing::TempDir())
-            ->Open(Unrar5Parameters(contents.size(), kRar5FilesDictionary,
-                                    members),
-                   {archive}));
+        OpenKeeping(
+            Unrar5Function(testing::TempDir()),
+            Unrar5Parameters(contents.size(), kRar5FilesDictionary, members),
+            {archive}));
     ASSERT_OK_AND_ASSIGN(
         std::shared_ptr<const Bytes> libarchives,
-        UnrarFunction(testing::TempDir())
-            ->Open(UnrarParameters(contents.size(), read.header_ends.at(0),
-                                   read.members.at(0).parts.at(0).header),
-                   {archive}));
+        OpenKeeping(UnrarFunction(testing::TempDir()),
+                    UnrarParameters(contents.size(), read.header_ends.at(0),
+                                    read.members.at(0).parts.at(0).header),
+                    {archive}));
     for (const std::shared_ptr<const Bytes> &made : {ours, libarchives}) {
       ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*made));
       EXPECT_TRUE(bytes == contents) << seed << (made == ours ? " ours" : "");
@@ -238,24 +239,26 @@ TEST(Unrar5FunctionTest, TakesALargeDictionaryThatIsNotUsed) {
   EXPECT_EQ(member.dictionary, uint64_t{4} << 30);
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> bytes,
-      Unrar5Function(testing::TempDir())
-          ->Open(Unrar5Parameters(
-                     contents.size(), member.dictionary,
-                     std::array{PackedRarMember{
-                         .size = contents.size(),
-                         .parts = {{.offset = member.parts.at(0).offset,
-                                    .size = member.parts.at(0).size}}}}),
-                 {archive}));
+      OpenKeeping(
+          Unrar5Function(testing::TempDir()),
+          Unrar5Parameters(contents.size(), member.dictionary,
+                           std::array{PackedRarMember{
+                               .size = contents.size(),
+                               .parts = {{.offset = member.parts.at(0).offset,
+                                          .size = member.parts.at(0).size}}}}),
+          {archive}));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(contents));
 }
 
 TEST(Unrar5FunctionTest, RefusesADictionaryThatIsTooLarge) {
   std::shared_ptr<const Function> unrar = Unrar5Function(testing::TempDir());
   constexpr uint64_t kSize = uint64_t{1} << 40;
-  EXPECT_THAT(unrar->Open(Unrar5Parameters(kSize, uint64_t{1} << 30, {}), {}),
-              IsOk());
   EXPECT_THAT(
-      unrar->Open(Unrar5Parameters(kSize, (uint64_t{1} << 30) + 1, {}), {}),
+      OpenKeeping(unrar, Unrar5Parameters(kSize, uint64_t{1} << 30, {}), {}),
+      IsOk());
+  EXPECT_THAT(
+      OpenKeeping(unrar, Unrar5Parameters(kSize, (uint64_t{1} << 30) + 1, {}),
+                  {}),
       StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -316,6 +319,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> WithCheckpoints(
     const PackedFiles &files, const CheckpointSpacing &spacing,
     std::vector<uint64_t> &parts) {
   std::shared_ptr<const Bytes> volume = InMemory(files.volume);
+  const std::array<const Bytes *absl_nonnull, 1> volumes = {volume.get()};
   ASSIGN_OR_RETURN(
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
@@ -323,14 +327,14 @@ absl::StatusOr<std::shared_ptr<const Bytes>> WithCheckpoints(
   ASSIGN_OR_RETURN(
       parts,
       files.is_rar5
-          ? WriteUnrar5Checkpoints(files.parameters, {volume}, spacing, file)
-          : WriteUnrar4Checkpoints(files.parameters, {volume}, spacing, file));
+          ? WriteUnrar5Checkpoints(files.parameters, volumes, spacing, file)
+          : WriteUnrar4Checkpoints(files.parameters, volumes, spacing, file));
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> checkpoints,
                    BytesOfFile(std::move(file)));
   std::shared_ptr<const Function> unrar =
       files.is_rar5 ? CheckpointedUnrar5Function(testing::TempDir())
                     : CheckpointedUnrar4Function(testing::TempDir());
-  return unrar->Open(files.parameters, {volume, checkpoints});
+  return OpenKeeping(unrar, files.parameters, {volume, checkpoints});
 }
 
 class CheckpointedUnrarTest
@@ -501,8 +505,8 @@ TEST(CheckpointedUnrar4FunctionTest, TakesAMemberWithDamageBehindItsEnd) {
       PackedFiles files = WithStoredBehind(first, damaged);
       ASSERT_OK_AND_ASSIGN(
           std::shared_ptr<const Bytes> bytes,
-          Unrar4Function(testing::TempDir())
-              ->Open(files.parameters, {InMemory(files.volume)}));
+          OpenKeeping(Unrar4Function(testing::TempDir()), files.parameters,
+                      {InMemory(files.volume)}));
       absl::StatusOr<std::string> made = ReadAll(*bytes);
       if (!made.ok() || *made != files.contents) continue;
       ++good;
@@ -582,11 +586,11 @@ TEST(CheckpointedUnrar4FunctionTest, RefusesWhatIsNoCheckpoint) {
   std::shared_ptr<const Function> unrar =
       CheckpointedUnrar4Function(testing::TempDir());
   std::shared_ptr<const Bytes> volume = InMemory(files.volume);
-  EXPECT_THAT(unrar->Open(files.parameters, {}),
+  EXPECT_THAT(OpenKeeping(unrar, files.parameters, {}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(unrar->Open(files.parameters, {volume}),
+  EXPECT_THAT(OpenKeeping(unrar, files.parameters, {volume}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(unrar->Open(files.parameters, {volume, InMemory("short")}),
+  EXPECT_THAT(OpenKeeping(unrar, files.parameters, {volume, InMemory("short")}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -613,23 +617,24 @@ TEST(Unrar4FunctionTest, SurvivesAnyDamagedByteOfItsParameters) {
   std::shared_ptr<const Function> unrar = Unrar4Function(testing::TempDir());
   std::string parameters = Unrar4Parameters(contents.size(), members);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       unrar->Open(parameters, {InMemory(volume)}));
+                       OpenKeeping(unrar, parameters, {InMemory(volume)}));
   ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*bytes));
   EXPECT_TRUE(made == contents);
   for (size_t i = 0; i < parameters.size(); ++i) {
     std::string damaged = parameters;
     damaged[i] ^= 1;
     absl::StatusOr<std::shared_ptr<const Bytes>> other =
-        unrar->Open(damaged, {InMemory(volume)});
+        OpenKeeping(unrar, damaged, {InMemory(volume)});
     // Any answer will do, whatever the size that it says.
     if (other.ok() && (*other)->size() >= 1000) {
       ReadText(**other, 0, 1000).IgnoreError();
     }
   }
-  EXPECT_THAT(unrar->Open(parameters, {}),
+  EXPECT_THAT(OpenKeeping(unrar, parameters, {}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(unrar->Open(absl::StrCat(parameters, "a"), {InMemory(volume)}),
-              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(
+      OpenKeeping(unrar, absl::StrCat(parameters, "a"), {InMemory(volume)}),
+      StatusIs(absl::StatusCode::kDataLoss));
 }
 
 struct MethodCase {

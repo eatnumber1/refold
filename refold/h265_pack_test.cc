@@ -162,7 +162,7 @@ absl::StatusOr<std::string> Rebuild(std::string_view rest,
                                     std::string_view record) {
   ASSIGN_OR_RETURN(
       std::shared_ptr<const Bytes> file,
-      H265PackFunction()->Open("", {InMemory(rest), InMemory(record)}));
+      OpenKeeping(H265PackFunction(), "", {InMemory(rest), InMemory(record)}));
   return ReadAll(*file);
 }
 
@@ -267,8 +267,10 @@ TEST(H265PackTest, SetsMayBeElsewhere) {
 }
 
 absl::StatusOr<std::vector<Chunk>> ChunksOf(const Packed &all) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                   ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.rest);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents_bytes.get(), *record_bytes));
   return AllChunks(*table);
 }
 
@@ -457,9 +459,9 @@ TEST(H265PackTest, SlicesWithTheSetsOfOthersStayAsTheyAre) {
 
 TEST(H265PackTest, AReadNeedsOnlyItsChunk) {
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("fine", {.usual_chunk = 30'000}));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> file,
-      H265PackFunction()->Open("", {InMemory(all.rest), InMemory(all.record)}));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file,
+                       OpenKeeping(H265PackFunction(), "",
+                                   {InMemory(all.rest), InMemory(all.record)}));
   std::mt19937 random(1);
   for (int i = 0; i < 20; ++i) {
     size_t offset = random() % (all.file.size() - 100);
@@ -472,8 +474,10 @@ TEST(H265PackTest, AReadNeedsOnlyItsChunk) {
 absl::StatusOr<std::string> RebuildChanged(
     const Packed &all,
     absl::FunctionRef<void(Chunk &chunk, std::string &sets)> change) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                   ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
+  std::unique_ptr<const Bytes> contents_bytes = InMemory(all.rest);
+  std::unique_ptr<const Bytes> record_bytes = InMemory(all.record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents_bytes.get(), *record_bytes));
   EXPECT_EQ(table->count(), 1);
   ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(0));
   std::string sets(table->file_record());
@@ -520,10 +524,11 @@ TEST(H265PackTest, RefusesWhatDoesNotAddUp) {
             all, [&](Chunk &, std::string &all_sets) { all_sets = sets; }),
         IsDamaged());
   }
-  EXPECT_THAT(
-      H265PackFunction()->Open("a", {InMemory(all.rest), InMemory(all.record)}),
-      IsDamaged());
-  EXPECT_THAT(H265PackFunction()->Open("", {InMemory(all.rest)}), IsDamaged());
+  EXPECT_THAT(OpenKeeping(H265PackFunction(), "a",
+                          {InMemory(all.rest), InMemory(all.record)}),
+              IsDamaged());
+  EXPECT_THAT(OpenKeeping(H265PackFunction(), "", {InMemory(all.rest)}),
+              IsDamaged());
 }
 
 // So that no read takes longer than one of the largest chunk that is written.

@@ -143,14 +143,13 @@ using Index = std::unique_ptr<lzma_index, IndexDeleter>;
 
 class XzBytes : public Bytes {
  public:
-  XzBytes(std::shared_ptr<const Bytes> file, Index index,
-          std::shared_ptr<SharedBlocks> blocks)
-      : file_(std::move(file)),
+  XzBytes(const Bytes &file, Index index, SharedBlocks &blocks)
+      : file_(file),
         index_(std::move(index)),
         size_(lzma_index_uncompressed_size(index_.get())),
-        blocks_(std::move(blocks)),
-        owner_(blocks_->NewOwner()) {}
-  ~XzBytes() override { blocks_->Drop(owner_); }
+        blocks_(blocks),
+        owner_(blocks_.NewOwner()) {}
+  ~XzBytes() override { blocks_.Drop(owner_); }
 
   uint64_t size() const override { return size_; }
 
@@ -162,19 +161,19 @@ class XzBytes : public Bytes {
       lzma_index_iter place;
       lzma_index_iter_init(&place, index_.get());
       if (lzma_index_iter_locate(&place, read.offset)) return Damaged();
-      SharedBlocks::Block block =
-          blocks_->Find(owner_, place.block.number_in_file);
-      if (block == nullptr) {
-        // Two readers may both decode it.
-        ASSIGN_OR_RETURN(ByteVector decoded, Decode(place));
-        block = std::make_shared<const ByteVector>(std::move(decoded));
-        blocks_->Keep(owner_, place.block.number_in_file, block);
-      }
       uint64_t begin = place.block.uncompressed_file_offset;
-      JoinedRead::Turn turn = read.Step(begin, begin + block->size());
-      std::ranges::copy(
-          std::span<const uint8_t>(*block).subspan(turn.from, turn.count),
-          out.begin());
+      JoinedRead::Turn turn =
+          read.Step(begin, begin + place.block.uncompressed_size);
+      std::span<uint8_t> part = out.first(turn.count);
+      uint64_t number = place.block.number_in_file;
+      if (!blocks_.Read(owner_, number, turn.from, part)) {
+        // Two readers may both decode it.
+        ASSIGN_OR_RETURN(ByteVector block, Decode(place));
+        std::ranges::copy(
+            std::span<const uint8_t>(block).subspan(turn.from, part.size()),
+            part.begin());
+        blocks_.Keep(owner_, number, std::move(block));
+      }
       out = out.subspan(turn.count);
     }
     return absl::OkStatus();
@@ -201,7 +200,7 @@ class XzBytes : public Bytes {
       return Damaged();
     }
     ByteVector packed(place.block.total_size);
-    RETURN_IF_ERROR(file_->ReadAt(place.block.compressed_file_offset, packed));
+    RETURN_IF_ERROR(file_.ReadAt(place.block.compressed_file_offset, packed));
 
     Filters filters;
     lzma_block block{};
@@ -231,10 +230,10 @@ class XzBytes : public Bytes {
     return unpacked;
   }
 
-  std::shared_ptr<const Bytes> file_;
+  const Bytes &file_;
   Index index_;
   uint64_t size_;
-  std::shared_ptr<SharedBlocks> blocks_;
+  SharedBlocks &blocks_;
   uint64_t owner_;
 };
 
@@ -276,21 +275,18 @@ class Unxz : public Function {
   // The blocks that were decoded last.
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) {
       return absl::DataLossError("a damaged recipe for an .xz file");
     }
     ASSIGN_OR_RETURN(Index index, ReadIndex(*inputs[0]));
-    return std::make_shared<XzBytes>(std::move(inputs[0]), std::move(index),
-                                     blocks_);
+    return std::make_unique<XzBytes>(*inputs[0], std::move(index), blocks_);
   }
 
  private:
   // A read through a container and its headers, inside another, needs four.
-  std::shared_ptr<SharedBlocks> blocks_ =
-      std::make_shared<SharedBlocks>(4 * kXzBlockBytes);
+  mutable SharedBlocks blocks_{4 * kXzBlockBytes};
 };
 
 }  // namespace

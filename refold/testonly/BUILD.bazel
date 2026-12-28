@@ -1005,8 +1005,6 @@ cc_library(
 cc_binary(
     name = "make_gamecube",
     srcs = ["make_gamecube_main.cc"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
     deps = [
         ":fake_gamecube",
         "@absl//absl/status",
@@ -1169,8 +1167,6 @@ cc_library(
 cc_binary(
     name = "make_video",
     srcs = ["make_video_main.cc"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
     deps = [
         "@absl//absl/status",
         "@absl//absl/strings",
@@ -1200,8 +1196,6 @@ cc_binary(
 cc_binary(
     name = "make_h264",
     srcs = ["make_h264_main.cc"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
     deps = [
         ":h264_payloads",
         ":h264_random_elements",
@@ -1733,8 +1727,6 @@ cc_library(
 cc_binary(
     name = "make_h265",
     srcs = ["make_h265_main.cc"],
-    # Static, so that it loads nothing of the machine that it runs on.
-    linkopts = ["-static"],
     deps = [
         ":h265_payloads",
         ":h265_random_elements",

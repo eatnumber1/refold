@@ -90,15 +90,14 @@ namespace {
 
 class ChunkedBytes : public Bytes {
  public:
-  ChunkedBytes(std::shared_ptr<const ChunkTable> table,
-               std::unique_ptr<ChunkRebuilder> rebuilder,
-               std::shared_ptr<SharedBlocks> kept)
+  ChunkedBytes(std::unique_ptr<const ChunkTable> table,
+               std::unique_ptr<ChunkRebuilder> rebuilder, SharedBlocks &kept)
       : table_(std::move(table)),
-        kept_(std::move(kept)),
-        owner_(kept_->NewOwner()),
+        kept_(kept),
+        owner_(kept_.NewOwner()),
         rebuilder_(std::move(rebuilder)) {}
 
-  ~ChunkedBytes() override { kept_->Drop(owner_); }
+  ~ChunkedBytes() override { kept_.Drop(owner_); }
 
   uint64_t size() const override { return table_->packed_size(); }
 
@@ -116,10 +115,8 @@ class ChunkedBytes : public Bytes {
         return Damaged();
       }
       JoinedRead::Turn turn = read.Step(chunk.packed_offset, end);
-      ASSIGN_OR_RETURN(SharedBlocks::Block packed, Get(index, chunk));
-      std::ranges::copy(
-          std::span<const uint8_t>(*packed).subspan(turn.from, turn.count),
-          out.begin());
+      RETURN_IF_ERROR(
+          ReadChunk(index, chunk, turn.from, out.first(turn.count)));
       out = out.subspan(turn.count);
     }
     return absl::OkStatus();
@@ -143,22 +140,22 @@ class ChunkedBytes : public Bytes {
 
  private:
   // Two readers of one chunk wait for the one that makes it.
-  absl::StatusOr<SharedBlocks::Block> Get(uint64_t index,
-                                          const Chunk &chunk) const {
+  absl::Status ReadChunk(uint64_t index, const Chunk &chunk, uint64_t from,
+                         std::span<uint8_t> out) const {
     absl::MutexLock lock(mutex_);
-    SharedBlocks::Block found = kept_->Find(owner_, index);
-    if (found != nullptr) return found;
+    if (kept_.Read(owner_, index, from, out)) return absl::OkStatus();
     ASSIGN_OR_RETURN(std::vector<uint8_t> made, rebuilder_->Rebuild(index));
     if (!IsPackedOf(chunk, made)) {
       return absl::DataLossError("Packed bytes did not come out as they were");
     }
-    auto packed = std::make_shared<const std::vector<uint8_t>>(std::move(made));
-    kept_->Keep(owner_, index, packed);
-    return packed;
+    std::ranges::copy(std::span<const uint8_t>(made).subspan(from, out.size()),
+                      out.begin());
+    kept_.Keep(owner_, index, std::move(made));
+    return absl::OkStatus();
   }
 
-  std::shared_ptr<const ChunkTable> table_;
-  std::shared_ptr<SharedBlocks> kept_;
+  std::unique_ptr<const ChunkTable> table_;
+  SharedBlocks &kept_;
   uint64_t owner_;
   mutable absl::Mutex mutex_;
   std::unique_ptr<ChunkRebuilder> rebuilder_ ABSL_GUARDED_BY(mutex_);
@@ -237,24 +234,23 @@ absl::StatusOr<uint64_t> ChunkTableWriter::Finish(
   return size_;
 }
 
-absl::StatusOr<std::shared_ptr<const ChunkTable>> ChunkTable::Open(
-    std::shared_ptr<const Bytes> contents,
-    std::shared_ptr<const Bytes> record) {
+absl::StatusOr<std::unique_ptr<const ChunkTable>> ChunkTable::Open(
+    const Bytes *absl_nullable contents, const Bytes &record) {
   constexpr uint64_t kEndBytes = kNumberBytes + kHashBytes;
-  if (record->size() < kEndBytes) return Damaged();
-  uint64_t head_end = record->size() - kEndBytes;
+  if (record.size() < kEndBytes) return Damaged();
+  uint64_t head_end = record.size() - kEndBytes;
   ASSIGN_OR_RETURN(std::string size_text,
-                   TextAt(*record, head_end, kNumberBytes));
+                   TextAt(record, head_end, kNumberBytes));
   uint64_t head_size = Decoder{.left = size_text}.Number();
   if (head_size > head_end) return Damaged();
-  ASSIGN_OR_RETURN(std::string text, TextAt(*record, head_end - head_size,
-                                            head_size + kEndBytes));
+  ASSIGN_OR_RETURN(std::string text,
+                   TextAt(record, head_end - head_size, head_size + kEndBytes));
   std::string_view head = text;
   if (!TakeHash(head)) return Damaged();
   head.remove_suffix(kNumberBytes);
 
   // The constructor is private.
-  std::shared_ptr<ChunkTable> opened(new ChunkTable);
+  std::unique_ptr<ChunkTable> opened(new ChunkTable(contents, record));
   Decoder decoder = {.left = head};
   opened->file_record_ = std::string(decoder.Text());
   opened->count_ = decoder.ShortNumber();
@@ -267,8 +263,6 @@ absl::StatusOr<std::shared_ptr<const ChunkTable>> ChunkTable::Open(
     return Damaged();
   }
   opened->layout_ = *layout;
-  opened->contents_ = std::move(contents);
-  opened->record_ = std::move(record);
   return opened;
 }
 
@@ -279,39 +273,39 @@ absl::StatusOr<ChunkTable::Place> ChunkTable::PlaceOf(uint64_t index) const {
   }
   // Not a string, as a search takes several of these.
   std::array<uint8_t, kGroupPlaceBytes> bytes;
-  RETURN_IF_ERROR(record_->ReadAt(PlaceInList(layout_, index), bytes));
+  RETURN_IF_ERROR(record_.ReadAt(PlaceInList(layout_, index), bytes));
   auto text = std::bit_cast<std::array<char, kGroupPlaceBytes>>(bytes);
   Decoder decoder = {.left = std::string_view(text.data(), text.size())};
   uint64_t packed_offset = decoder.Number();
   return Place{.packed_offset = packed_offset, .offset = decoder.Number()};
 }
 
-absl::StatusOr<std::shared_ptr<const ChunkTable::Group>> ChunkTable::ReadGroup(
-    uint64_t index) const {
+absl::StatusOr<ChunkTable::Group> ChunkTable::ReadGroup(uint64_t index) const {
   ASSIGN_OR_RETURN(Place begin, PlaceOf(index));
   ASSIGN_OR_RETURN(Place end, PlaceOf(index + 1));
   // Far too many if it ends before it begins.
   uint64_t size = end.offset - begin.offset;
   if (size < kCrcBytes || size > kMostGroupBytes) return Damaged();
-  ASSIGN_OR_RETURN(std::string bytes, TextAt(*record_, begin.offset, size));
+  ASSIGN_OR_RETURN(std::string bytes, TextAt(record_, begin.offset, size));
   std::string_view text = bytes;
   std::string_view crc32 = text.substr(text.size() - kCrcBytes);
   text.remove_suffix(kCrcBytes);
   if (crc32 != CheckOf(begin.packed_offset, text)) return Damaged();
 
-  auto group = std::make_shared<Group>();
+  Group group;
   Decoder decoder = {.left = text};
-  group->first = decoder.ShortNumber();
+  group.first = decoder.ShortNumber();
   // The first one says how far it is from the front.
   ChunkEnds before = {.packed = begin.packed_offset,
                       .contents = 0,
                       .records = decoder.ShortNumber()};
-  const ChunkEnds most = {.packed = end.packed_offset,
-                          .contents = contents_->size(),
-                          .records = records_end_};
+  const ChunkEnds most = {
+      .packed = end.packed_offset,
+      .contents = contents_ == nullptr ? 0 : contents_->size(),
+      .records = records_end_};
   // The list may lead to another group.
-  if (group->first != index * kGroupChunks) return Damaged();
-  uint64_t count = std::min(kGroupChunks, count_ - group->first);
+  if (group.first != index * kGroupChunks) return Damaged();
+  uint64_t count = std::min(kGroupChunks, count_ - group.first);
   for (uint64_t i = 0; i < count; ++i) {
     ChunkNumbers numbers = {.distance = decoder.ShortNumber(),
                             .contents_size = decoder.ShortNumber(),
@@ -319,7 +313,7 @@ absl::StatusOr<std::shared_ptr<const ChunkTable::Group>> ChunkTable::ReadGroup(
                             .record_size = decoder.ShortNumber()};
     std::optional<ChunkPlaces> chunk = PlacesOf(before, most, numbers);
     if (!chunk.has_value()) return Damaged();
-    group->chunks.push_back(
+    group.chunks.push_back(
         {*chunk, static_cast<uint32_t>(decoder.ShortNumber())});
     before = EndsOf(*chunk);
   }
@@ -329,22 +323,28 @@ absl::StatusOr<std::shared_ptr<const ChunkTable::Group>> ChunkTable::ReadGroup(
   return group;
 }
 
-absl::StatusOr<std::shared_ptr<const ChunkTable::Group>> ChunkTable::GroupAt(
-    uint64_t index) const {
+absl::Status ChunkTable::UseGroup(
+    uint64_t index, absl::FunctionRef<void(const Group &)> use) const {
   {
     absl::MutexLock lock(mutex_);
-    if (last_ != nullptr && last_->first == index * kGroupChunks) return last_;
+    if (last_.has_value() && last_->first == index * kGroupChunks) {
+      use(*last_);
+      return absl::OkStatus();
+    }
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Group> group, ReadGroup(index));
+  ASSIGN_OR_RETURN(Group group, ReadGroup(index));
+  use(group);
   absl::MutexLock lock(mutex_);
-  last_ = group;
-  return group;
+  last_ = std::move(group);
+  return absl::OkStatus();
 }
 
 absl::StatusOr<Chunk> ChunkTable::ChunkAt(uint64_t index) const {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Group> group,
-                   GroupAt(index / kGroupChunks));
-  return group->chunks[index % kGroupChunks];
+  Chunk chunk;
+  RETURN_IF_ERROR(UseGroup(index / kGroupChunks, [&](const Group &group) {
+    chunk = group.chunks[index % kGroupChunks];
+  }));
+  return chunk;
 }
 
 absl::StatusOr<uint64_t> ChunkTable::Find(uint64_t offset) const {
@@ -355,24 +355,27 @@ absl::StatusOr<uint64_t> ChunkTable::Find(uint64_t offset) const {
     ASSIGN_OR_RETURN(Place end, PlaceOf(Middle(range) + 1));
     range = Narrow(range, end.packed_offset > offset);
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Group> group, GroupAt(range.first));
-  auto found = std::ranges::find_if(group->chunks, [&](const Chunk &chunk) {
-    return offset < chunk.packed_offset + chunk.packed_size;
-  });
-  if (found == group->chunks.end()) return Damaged();
-  return group->first + static_cast<uint64_t>(found - group->chunks.begin());
+  std::optional<uint64_t> index;
+  RETURN_IF_ERROR(UseGroup(range.first, [&](const Group &group) {
+    auto found = std::ranges::find_if(group.chunks, [&](const Chunk &chunk) {
+      return offset < chunk.packed_offset + chunk.packed_size;
+    });
+    if (found == group.chunks.end()) return;
+    index = group.first + static_cast<uint64_t>(found - group.chunks.begin());
+  }));
+  if (!index.has_value()) return Damaged();
+  return *index;
 }
 
 absl::StatusOr<std::string> ChunkTable::RecordOf(const Chunk &chunk) const {
-  return TextAt(*record_, chunk.record_offset, chunk.record_size);
+  return TextAt(record_, chunk.record_offset, chunk.record_size);
 }
 
-std::shared_ptr<const Bytes> RebuiltChunks(
-    std::shared_ptr<const ChunkTable> table,
-    std::unique_ptr<ChunkRebuilder> rebuilder,
-    std::shared_ptr<SharedBlocks> kept) {
-  return std::make_shared<ChunkedBytes>(std::move(table), std::move(rebuilder),
-                                        std::move(kept));
+std::unique_ptr<const Bytes> RebuiltChunks(
+    std::unique_ptr<const ChunkTable> table,
+    std::unique_ptr<ChunkRebuilder> rebuilder, SharedBlocks &kept) {
+  return std::make_unique<ChunkedBytes>(std::move(table), std::move(rebuilder),
+                                        kept);
 }
 
 }  // namespace refold

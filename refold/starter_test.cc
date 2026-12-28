@@ -34,7 +34,7 @@ void Body(bedrock::FileDescriptor socket) {
 }
 
 TEST(StarterTest, ASignalMixesNoAnswers) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Starter> starter, Starter::Start(Body));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Starter> starter, Starter::Start(Body));
   // A system call that waits fails when this comes.
   struct sigaction action = {};
 #pragma clang diagnostic push

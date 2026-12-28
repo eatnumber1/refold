@@ -34,3 +34,6 @@ refold/testonly/work_meter.cc | #pragma clang diagnostic push | the functions of
 refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wreserved-identifier" | the functions of that file | the names are the compiler's and the linker's (--wrap)
 refold/testonly/work_meter.cc | #pragma clang diagnostic ignored "-Wmissing-prototypes" | the functions of that file | the names are the compiler's and the linker's (--wrap)
 refold/testonly/work_meter.cc | #pragma clang diagnostic pop | the functions of that file | the names are the compiler's and the linker's (--wrap)
+third_party/leaks_allowed.cc | #pragma clang diagnostic push | the one function of that file | AddressSanitizer looks for a function of this name
+third_party/leaks_allowed.cc | #pragma clang diagnostic ignored "-Wreserved-identifier" | the one function of that file | AddressSanitizer looks for a function of this name
+third_party/leaks_allowed.cc | #pragma clang diagnostic pop | the one function of that file | AddressSanitizer looks for a function of this name

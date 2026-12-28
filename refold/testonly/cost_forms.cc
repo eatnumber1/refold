@@ -340,9 +340,9 @@ absl::StatusOr<Made> MakeUnrar4(size_t times) {
 absl::StatusOr<Made> WithUnrar4Checkpoints(Made made,
                                            const CheckpointSpacing &spacing) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  std::unique_ptr<const Bytes> input = InMemory(made.inputs.at(0));
   RETURN_IF_ERROR(WriteUnrar4Checkpoints(made.parameters,
-                                         {InMemory(made.inputs.at(0))}, spacing,
-                                         out)
+                                         std::array{input.get()}, spacing, out)
                       .status());
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
   return made;
@@ -408,9 +408,9 @@ absl::StatusOr<Made> MakeUnrar5(size_t times) {
 absl::StatusOr<Made> WithUnrar5Checkpoints(Made made,
                                            const CheckpointSpacing &spacing) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  std::unique_ptr<const Bytes> input = InMemory(made.inputs.at(0));
   RETURN_IF_ERROR(WriteUnrar5Checkpoints(made.parameters,
-                                         {InMemory(made.inputs.at(0))}, spacing,
-                                         out)
+                                         std::array{input.get()}, spacing, out)
                       .status());
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
   return made;
@@ -475,7 +475,8 @@ absl::StatusOr<Made> MakeUnpackWithCheckpoints(size_t times) {
   std::string parameters =
       UnpackParameters(made.block, made.block.unpacked_size());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters, {InMemory(made.packed)},
+  std::unique_ptr<const Bytes> input = InMemory(made.packed);
+  RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters, std::array{input.get()},
                                          {.bytes = 100'000}, out)
                       .status());
   ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
@@ -512,8 +513,9 @@ absl::StatusOr<Made> MakeWholeUnpackWithCheckpoints() {
   std::string parameters = UnpackParameters(block, contents.size());
   std::string archive(packed.begin(), packed.end());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  std::unique_ptr<const Bytes> input = InMemory(archive);
   RETURN_IF_ERROR(
-      WriteUnpackCheckpoints(parameters, {InMemory(archive)}, {}, out)
+      WriteUnpackCheckpoints(parameters, std::array{input.get()}, {}, out)
           .status());
   ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
   return Made{.parameters = parameters, .inputs = {archive, checkpoints}};

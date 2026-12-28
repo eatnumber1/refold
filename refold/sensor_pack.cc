@@ -91,17 +91,16 @@ class SampleBytes {
 
 class PictureRebuilder : public ChunkRebuilder {
  public:
-  PictureRebuilder(std::shared_ptr<const ChunkTable> table, size_t width,
-                   bool has_lenses)
-      : table_(std::move(table)), width_(width), has_lenses_(has_lenses) {}
+  PictureRebuilder(const ChunkTable &table, size_t width, bool has_lenses)
+      : table_(table), width_(width), has_lenses_(has_lenses) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     SampleBytes form(has_lenses_);
     uint64_t row_bytes = form.InRow(width_);
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     uint64_t size = chunk.packed_size;
     if (size % row_bytes != 0) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     ASSIGN_OR_RETURN(
         std::vector<uint16_t> samples,
         ReadSensorChunk(record, width_, size / row_bytes, has_lenses_));
@@ -109,7 +108,7 @@ class PictureRebuilder : public ChunkRebuilder {
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   size_t width_;
   bool has_lenses_;
 };
@@ -124,30 +123,27 @@ class PictureMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) return Damaged();
     // A record has all that a picture is made from, so there are no contents.
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> nothing, Join({}));
-    ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                     ChunkTable::Open(nothing, std::move(inputs[0])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(/*contents=*/nullptr, *inputs[0]));
     Decoder decoder = {.left = table->file_record()};
     uint64_t width = decoder.ShortNumber();
     if (!decoder.ok || !decoder.left.empty() ||
         !SampleBytes(has_lenses_).CanBeWidth(width)) {
       return Damaged();
     }
-    return RebuiltChunks(
-        table, std::make_unique<PictureRebuilder>(table, width, has_lenses_),
-        kept_);
+    auto rebuilder =
+        std::make_unique<PictureRebuilder>(*table, width, has_lenses_);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
   bool has_lenses_;
   // Some chunks of a large picture.
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(uint64_t{32} << 20);
+  mutable SharedBlocks kept_{uint64_t{32} << 20};
 };
 
 }  // namespace

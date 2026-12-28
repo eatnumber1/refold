@@ -27,7 +27,7 @@ class ChdReader {
  public:
   // kInvalidArgument if `file` is not a CHD of a CD, kUnimplemented for one
   // that needs a parent or is not compressed, and for a version before 5.
-  static absl::StatusOr<ChdReader> Open(std::shared_ptr<const Bytes> file);
+  static absl::StatusOr<ChdReader> Open(const Bytes &file);
 
   std::span<const ChdTrack> tracks() const { return tracks_; }
   uint64_t image_bytes() const { return image_bytes_; }
@@ -54,7 +54,7 @@ class ChdReader {
  private:
   // What libchdr reads the file through.
   struct Input {
-    std::shared_ptr<const Bytes> file;
+    const Bytes &file;
     uint64_t position = 0;
     // The first error that libchdr only sees as a short read.
     absl::Status status = absl::OkStatus();

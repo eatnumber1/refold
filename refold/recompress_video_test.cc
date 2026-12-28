@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -26,11 +27,13 @@
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 #include "refold/testonly/test_videos.h"
+#include "refold/transport_plan.h"
 
 namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::Eq;
 using ::testing::Gt;
@@ -105,6 +108,43 @@ TEST_F(RecompressVideoTest, SoIsOneInAZip) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
   StoreAndRead(Zip(std::array{ZippedFile{.name = "a.mkv", .contents = video}},
                    ZipProgram::kInfoZip, {"-X"}));
+}
+
+// Its headers take little room, and its video is found in it.
+TEST_F(RecompressVideoTest, ATransportStreamIsStoredInLess) {
+  ASSERT_OK_AND_ASSIGN(std::string alone, Video("high.264"));
+  for (std::string_view name : {"high.ts", "high.m2ts"}) {
+    ASSERT_OK_AND_ASSIGN(std::string video, Video(name));
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(video));
+    ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                         Recompress(video, /*dry_run=*/true));
+    const TransportFacts &facts = stored.facts.transports;
+    EXPECT_THAT(facts.files, Eq(1U));
+    EXPECT_THAT(facts.record_bytes, Lt(facts.header_bytes / 4));
+    EXPECT_THAT(stored.stored_bytes, Lt(video.size() - facts.header_bytes));
+    uint64_t saved = 0;
+    ASSERT_NO_FATAL_FAILURE(TryDeep(video, 30, saved));
+    EXPECT_THAT(saved, Gt(0U));
+  }
+}
+
+// Then only its headers take less, as with video of H.265.
+TEST_F(RecompressVideoTest, SoIsATransportStreamWithoutH264) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.m2ts"));
+  // Without its parameters no slice can be read.
+  constexpr std::string_view kParameters("\0\0\1\x67", 4);
+  for (size_t at = video.find(kParameters); at != std::string::npos;
+       at = video.find(kParameters, at)) {
+    video[at + 3] = '\x0C';
+  }
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  EXPECT_THAT(stored.facts.videos.files, Eq(0U));
+  const TransportFacts &facts = stored.facts.transports;
+  EXPECT_THAT(stored.stored_bytes, Lt(video.size() - facts.header_bytes / 2));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                       store_->Get(stored.id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
 }
 
 TEST_F(RecompressVideoTest, TheDeepArchiveTakesLess) {

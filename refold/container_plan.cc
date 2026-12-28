@@ -20,6 +20,7 @@
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
 #include "refold/scratch.h"
+#include "refold/transport_plan.h"
 #include "refold/video_plan.h"
 #include "refold/zip_plan.h"
 
@@ -60,6 +61,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       std::optional<ObjectPlan> photo,
       PlanRawPhoto(content.bytes, scratch, plan_inner, facts.photos));
   if (photo.has_value()) return photo;
+  ASSIGN_OR_RETURN(
+      std::optional<ObjectPlan> transport,
+      PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
+  if (transport.has_value()) return transport;
   return PlanVideo(content.bytes, mode, scratch, facts.videos);
 }
 

@@ -272,6 +272,13 @@ void AddVideoFacts(const VideoFacts &facts, Json &line) {
   line["video_records_size"] = facts.record_bytes;
 }
 
+void AddTransportFacts(const TransportFacts &facts, Json &line) {
+  if (facts.files == 0) return;
+  line["transport_streams"] = facts.files;
+  line["transport_headers_size"] = facts.header_bytes;
+  line["transport_records_size"] = facts.record_bytes;
+}
+
 void AddPhotoFacts(const RawPhotoFacts &facts, Json &line) {
   if (facts.files + facts.other_pictures == 0) return;
   line["raw_photos"] = facts.files;
@@ -374,6 +381,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   AddGameCubeFacts(facts.gamecube, line);
   AddCdImageFacts(facts.cds, line);
   AddPhotoFacts(facts.photos, line);
+  AddTransportFacts(facts.transports, line);
   AddVideoFacts(facts.videos, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
@@ -402,6 +410,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddGameCubeFacts(rar->facts.gamecube, line);
   AddCdImageFacts(rar->facts.cds, line);
   AddPhotoFacts(rar->facts.photos, line);
+  AddTransportFacts(rar->facts.transports, line);
   AddVideoFacts(rar->facts.videos, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);

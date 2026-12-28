@@ -33,7 +33,7 @@ class JpegQuickModel {
   JpegQuickModel &operator=(const JpegQuickModel &) = delete;
 
   // As JpegModel::Code().
-  void Code(JpegMcuRow &row);
+  bool Code(JpegMcuRow &row, uint64_t &numbers_left);
 
   // What was written, at the end.
   std::vector<uint8_t> Finish();

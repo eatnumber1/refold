@@ -40,9 +40,33 @@ constexpr size_t kMostWorkers = 8;
 constexpr uint64_t kMostWaste = 4;
 constexpr uint64_t kFreeWaste = uint64_t{1} << 22;
 
+// What is no picture has to fit into a chunk, too.
+static_assert(kMostJpegOther <= MostJpegChunk(JpegLevel::kSmall));
+
+// How much there is of what a reader takes only so much of.
+struct Load {
+  uint64_t bytes = 0;
+  uint64_t blocks = 0;
+  uint64_t numbers = 0;
+
+  void Add(const Load &other) {
+    bytes += other.bytes;
+    blocks += other.blocks;
+    numbers += other.numbers;
+  }
+};
+
+// Whether a reader takes both together.
+bool Fit(JpegLevel level, const Load &one, const Load &other = {}) {
+  return one.bytes + other.bytes <= MostJpegChunk(level) &&
+         one.blocks + other.blocks <= kMostJpegChunkBlocks &&
+         one.numbers + other.numbers <= kMostJpegChunkNumbers;
+}
+
 // Some rows of a scan.
 struct Part {
   JpegRows rows;
+  Load load;
   std::vector<JpegMcuRow> blocks;
   std::vector<uint8_t> packed;
   std::string record;
@@ -51,17 +75,14 @@ struct Part {
 template <class Model>
 std::vector<uint8_t> CodeRows(const JpegLayout &layout, Part &part) {
   Model model(layout, part.rows.table_bits);
-  for (JpegMcuRow &row : part.blocks) model.Code(row);
+  uint64_t numbers_left = part.rows.numbers;
+  for (JpegMcuRow &row : part.blocks) model.Code(row, numbers_left);
   return model.Finish();
-}
-
-// Whether a reader takes the part with so many bytes more.
-bool FitsBehind(const Part &part, size_t size) {
-  return part.packed.size() + size <= kMostJpegChunk;
 }
 
 void WriteRecord(JpegLevel level, const JpegLayout &layout, Part &part) {
   part.rows.rows = static_cast<uint32_t>(part.blocks.size());
+  part.rows.numbers = part.load.numbers;
   // Some 64 bytes of memory for each byte with the small one, and some 4 with
   // the quick one. More is no better.
   auto size_bits = static_cast<uint32_t>(std::bit_width(part.packed.size()));
@@ -136,18 +157,21 @@ class Writer {
         ASSIGN_OR_RETURN(is_same, IsNext(packed));
       }
       if (!is_same) break;
-      if (begins || !FitsBehind(parts.back(), packed.size())) {
+      Load load = {.bytes = packed.size(),
+                   .blocks = row_blocks,
+                   .numbers = row.Numbers()};
+      if (begins || !Fit(options_.level, parts.back().load, load)) {
         JpegRows &rows = parts.emplace_back().rows;
         rows.first_row = number;
         rows.state = before;
       }
       Part &part = parts.back();
       part.rows.state.fills_with_ones = state.fills_with_ones;
+      part.load.Add(load);
       looked_ += packed.size();
       absl::c_copy(packed, std::back_inserter(part.packed));
       part.blocks.push_back(std::move(row));
-      begins =
-          options_.IsFull(part.packed.size(), part.blocks.size() * row_blocks);
+      begins = options_.IsFull(part.load.bytes, part.load.blocks);
       if (begins && parts.size() > kMostWorkers) {
         // The last one is kept, as only a short one may follow.
         RETURN_IF_ERROR(WriteParts(layout, parts, parts.size() - 1));
@@ -155,13 +179,13 @@ class Writer {
     }
     if (parts.empty()) wasted_ += row_blocks;
     if (parts.size() > 1 &&
-        options_.IsShort(parts.back().packed.size(),
-                         parts.back().blocks.size() * row_blocks) &&
-        FitsBehind(parts[parts.size() - 2], parts.back().packed.size())) {
+        options_.IsShort(parts.back().load.bytes, parts.back().load.blocks) &&
+        Fit(options_.level, parts[parts.size() - 2].load, parts.back().load)) {
       Part last = std::move(parts.back());
       parts.pop_back();
       Part &before = parts.back();
       before.rows.state.fills_with_ones = last.rows.state.fills_with_ones;
+      before.load.Add(last.load);
       absl::c_move(last.blocks, std::back_inserter(before.blocks));
       absl::c_copy(last.packed, std::back_inserter(before.packed));
     }
@@ -189,7 +213,7 @@ class Writer {
       left = left.subspan(now.size());
       std::vector<std::thread> threads;
       for (Part &part : now) {
-        if (part.packed.size() > kMostJpegChunk) continue;
+        if (!Fit(options_.level, part.load)) continue;
         threads.emplace_back([this, &layout, &part] {
           WriteRecord(options_.level, layout, part);
         });
@@ -202,8 +226,8 @@ class Writer {
   }
 
   absl::Status WritePart(const Part &part) {
-    // A single row may be too long.
-    if (part.packed.size() > kMostJpegChunk ||
+    // A single row may be too much.
+    if (!Fit(options_.level, part.load) ||
         part.record.size() + kJpegChunkCost >= part.packed.size()) {
       return rest_.Others(part.packed);
     }

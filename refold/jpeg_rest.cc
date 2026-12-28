@@ -22,8 +22,6 @@ namespace {
 
 // How much of a file is looked at at once.
 constexpr uint64_t kLook = uint64_t{1} << 20;
-// The most that a chunk of other bytes has.
-constexpr size_t kMostOther = size_t{1} << 20;
 
 // Whether a segment with this marker is one that a scan takes.
 bool IsForScan(uint8_t marker) {
@@ -71,11 +69,11 @@ absl::Status JpegRestWriter::OthersUpTo(uint64_t end) {
 absl::Status JpegRestWriter::Others(std::span<const uint8_t> bytes) {
   given_ += bytes.size();
   while (!bytes.empty()) {
-    size_t size = std::min(bytes.size(), kMostOther - others_.size());
+    size_t size = std::min(bytes.size(), kMostJpegOther - others_.size());
     others_.insert(others_.end(), bytes.begin(),
                    bytes.begin() + static_cast<ptrdiff_t>(size));
     bytes = bytes.subspan(size);
-    if (others_.size() == kMostOther) RETURN_IF_ERROR(EndOthers());
+    if (others_.size() == kMostJpegOther) RETURN_IF_ERROR(EndOthers());
   }
   return absl::OkStatus();
 }

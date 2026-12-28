@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // That storing something takes no more work than its choices need. The work is
 // counted, and not timed. No proof was tried: a prover would have to go through
-// each step of liblzma, or of the model of sound, for a mebibyte of data.
+// each step of liblzma, or of the models of sound and pictures.
 #include <fcntl.h>
 #include <lzma.h>
 #include <sched.h>
@@ -23,10 +23,14 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/exact_float.h"
 #include "refold/fast_coder.h"
 #include "refold/fast_contexts.h"
 #include "refold/h264_fast_model.h"
 #include "refold/h264_headers.h"
+#include "refold/jpeg_blocks.h"
+#include "refold/jpeg_model.h"
+#include "refold/jpeg_quick_model.h"
 #include "refold/sound_matches.h"
 #include "refold/sound_model.h"
 #include "refold/testonly/fake_sound.h"
@@ -168,6 +172,46 @@ TEST(ShrinkWorkTest, SettingsForSoundAreChosenFromSomeOfIt) {
   StartWork();
   ASSERT_OK_AND_ASSIGN(SoundSettings settings, FitSound(kChannels, samples));
   EXPECT_THAT(WorkSoFar().steps, Lt(4 * once));
+}
+
+// The steps that a grey picture takes whose blocks are all this one.
+template <class Model>
+uint64_t StepsToCode(const JpegBlock &block) {
+  constexpr uint16_t kQuantizer = 8;
+  constexpr uint32_t kBlocksAcross = 64;
+  constexpr uint32_t kRows = 16;
+  constexpr uint32_t kTableBits = 12;
+  constexpr uint64_t kEnough = uint64_t{1} << 20;
+  JpegComponent component = {.across = 1, .down = 1};
+  component.quantizers.fill(kQuantizer);
+  JpegLayout layout = {.mcus_across = kBlocksAcross,
+                       .mcu_rows = kRows,
+                       .components = {component}};
+  uint64_t numbers_left = kEnough;
+  StartWork();
+  Model model(layout, kTableBits);
+  for (uint32_t i = 0; i < layout.mcu_rows; ++i) {
+    JpegMcuRow row(layout);
+    for (JpegBlock &each : row.blocks[0]) each = block;
+    EXPECT_TRUE(model.Code(row, numbers_left));
+  }
+  model.Finish();
+  return WorkSoFar().steps;
+}
+
+template <class Model>
+class JpegWorkTest : public testing::Test {};
+using JpegModels =
+    testing::Types<JpegModel<ExactFloat>, JpegQuickModel<ExactFloat>>;
+TYPED_TEST_SUITE(JpegWorkTest, JpegModels);
+
+// The last number of a block that is not 0 is the last that takes work, also
+// where that is none.
+TYPED_TEST(JpegWorkTest, BlocksOfZerosTakeLittle) {
+  JpegBlock full = {};
+  full.back() = 1;
+  EXPECT_THAT(10 * StepsToCode<TypeParam>({}),
+              Lt(StepsToCode<TypeParam>(full)));
 }
 
 }  // namespace

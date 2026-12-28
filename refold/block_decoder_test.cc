@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/block_decoder.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -41,9 +44,9 @@ absl::StatusOr<OpenArchive> OpenFirstBlock(std::string_view name) {
   return OpenArchive{.file = std::move(file), .block = std::move(block)};
 }
 
-absl::StatusOr<std::string> Unpack(const OpenArchive &archive) {
-  ASSIGN_OR_RETURN(std::unique_ptr<ByteSource> source,
-                   OpenBlock(archive.file, archive.block));
+absl::StatusOr<std::string> Unpack(
+    absl::StatusOr<std::unique_ptr<ByteSource>> opened) {
+  ASSIGN_OR_RETURN(std::unique_ptr<ByteSource> source, std::move(opened));
   std::string bytes;
   // An odd size, so that the pieces do not end where the decoders' do.
   std::vector<uint8_t> buffer(10'007);
@@ -53,6 +56,10 @@ absl::StatusOr<std::string> Unpack(const OpenArchive &archive) {
     bytes.append(buffer.begin(),
                  buffer.begin() + static_cast<ptrdiff_t>(count));
   }
+}
+
+absl::StatusOr<std::string> Unpack(const OpenArchive &archive) {
+  return Unpack(OpenBlock(archive.file, archive.block));
 }
 
 struct MethodCase {
@@ -105,6 +112,44 @@ TEST_P(BlockDecoderTest, AStreamThatIsCutIsAnError) {
     return;
   }
   EXPECT_THAT(unpacked, StatusIs(absl::StatusCode::kDataLoss));
+}
+
+// Gives these bytes, and then fails.
+class FailingSource : public ByteSource {
+ public:
+  explicit FailingSource(std::span<const uint8_t> bytes) : left_(bytes) {}
+  absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
+    if (left_.empty())
+      return absl::UnavailableError("The disk does not answer");
+    size_t count = std::min(out.size(), left_.size());
+    std::ranges::copy(left_.first(count), out.begin());
+    left_ = left_.subspan(count);
+    return count;
+  }
+
+ private:
+  std::span<const uint8_t> left_;
+};
+
+// Damage would stay, and whoever is told of it stores the archive as it is.
+// There is no proof, as crux-llvm does not follow the decoders of the SDK.
+TEST_P(BlockDecoderTest, AReadThatFailsIsNotCalledDamage) {
+  std::string name = absl::StrCat(GetParam().archive, ".7z");
+  ASSERT_OK_AND_ASSIGN(OpenArchive archive, OpenFirstBlock(name));
+  ASSERT_OK_AND_ASSIGN(std::string file,
+                       bedrock::ReadFileToString(TestFilePath(name)));
+  constexpr size_t kPlaces = 100;
+  for (size_t place = 0; place < kPlaces; ++place) {
+    auto open = [&](size_t index) -> std::unique_ptr<ByteSource> {
+      const CoderInput &input = archive.block.inputs[index];
+      return std::make_unique<FailingSource>(bedrock::BlobOf(file).subspan(
+          static_cast<size_t>(input.offset),
+          static_cast<size_t>(input.size * place / kPlaces)));
+    };
+    EXPECT_THAT(Unpack(OpenBlock(archive.block, open)),
+                StatusIs(absl::StatusCode::kUnavailable))
+        << place;
+  }
 }
 
 TEST(OpenBlockTest, NamesAMethodThatItDoesNotDecode) {

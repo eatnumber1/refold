@@ -80,7 +80,11 @@ class PpmdSource : public ByteSource {
     while (count < out.size() && !forgot_) {
       const Byte *contexts = model_.HiUnit;
       int symbol = Ppmd7z_DecodeSymbol(&model_);
-      if (symbol < 0) return absl::DataLossError("Damaged PPMd stream");
+      if (symbol < 0) {
+        // Zeros stood in for what could not be read.
+        RETURN_IF_ERROR(input_.status);
+        return absl::DataLossError("Damaged PPMd stream");
+      }
       out[count++] = static_cast<uint8_t>(symbol);
       // It grows downwards until the model begins anew, for want of memory.
       forgot_ = stops_when_it_forgets_ && model_.HiUnit > contexts;
@@ -159,11 +163,10 @@ class PpmdSource : public ByteSource {
       if (!input.status.ok()) return 0;
       absl::StatusOr<size_t> count = input.packed->Read(input.buffer);
       input.status = count.status();
-      if (!count.ok()) return 0;
-      if (*count == 0) {
+      if (count.ok() && *count == 0) {
         input.status = absl::DataLossError("The PPMd stream ends too early");
-        return 0;
       }
+      if (!input.status.ok()) return 0;
       input.next = 0;
       input.end = *count;
     }

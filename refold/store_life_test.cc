@@ -297,9 +297,9 @@ class StoreLifeTest : public testing::Test {
   }
 
   absl::StatusOr<std::unique_ptr<Store>> Open() {
-    return Store::Open(
-        path_, {std::make_shared<Append>(), std::make_shared<DeepAppend>(),
-                std::make_shared<Joiner>()});
+    return Store::Open(path_, Functions(std::make_unique<Append>(),
+                                        std::make_unique<DeepAppend>(),
+                                        std::make_unique<Joiner>()));
   }
   // `emptied` are directories that have no file of these, or are among those
   // that have.

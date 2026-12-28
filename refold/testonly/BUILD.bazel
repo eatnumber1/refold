@@ -721,6 +721,20 @@ cc_library(
 )
 
 cc_library(
+    name = "own",
+    srcs = ["own.cc"],
+    hdrs = ["own.h"],
+    deps = [
+        "//refold:function_set",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "file_bytes",
     srcs = ["file_bytes.cc"],
     hdrs = ["file_bytes.h"],
@@ -1903,6 +1917,7 @@ cc_library(
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:no_destructor",
         "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:statusor",

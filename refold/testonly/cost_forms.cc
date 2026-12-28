@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/no_destructor.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -1265,9 +1266,7 @@ std::span<const FormOnForm> CostFormsOnForms() { return kFormsOnForms; }
 
 Functions FunctionsHere() {
   Functions functions = DecodingFunctions(testing::TempDir());
-  for (const auto &function : OrderingFunctions()) {
-    functions.push_back(function);
-  }
+  functions.Add(OrderingFunctions());
   return functions;
 }
 
@@ -1275,15 +1274,15 @@ std::string NameOf(const Function &function) {
   return absl::StrCat(function.name(), " ", function.version());
 }
 
-std::shared_ptr<const Function> FindFunction(std::string_view name) {
-  Functions all = FunctionsHere();
+const Function *FindFunction(std::string_view name) {
+  static const absl::NoDestructor<Functions> all(FunctionsHere());
   auto found = absl::c_find_if(
-      all, [&](const auto &one) { return NameOf(*one) == name; });
-  return found == all.end() ? nullptr : *found;
+      *all, [&](const auto &one) { return NameOf(*one) == name; });
+  return found == all->end() ? nullptr : found->get();
 }
 
-std::vector<std::shared_ptr<const Bytes>> InputsOf(const Made &made) {
-  std::vector<std::shared_ptr<const Bytes>> inputs;
+std::vector<std::unique_ptr<const Bytes>> InputsOf(const Made &made) {
+  std::vector<std::unique_ptr<const Bytes>> inputs;
   for (const std::string &input : made.inputs)
     inputs.push_back(InMemory(input));
   return inputs;

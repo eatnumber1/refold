@@ -191,7 +191,7 @@ class UpgradeTest : public testing::Test {
   void Open() {
     store_.reset();
     Functions functions = AllFunctions(root_);
-    functions.push_back(std::make_shared<DeepTwice>());
+    functions.Add(std::make_unique<DeepTwice>());
     ASSERT_OK_AND_ASSIGN(store_,
                          Store::Open(root_ + "/store", std::move(functions)));
   }

@@ -193,9 +193,10 @@ class StoreTest : public testing::Test {
     return absl::OkStatus();
   }
   Functions OurFunctions() {
-    return {std::make_shared<Keeping>(opened_),
-            std::make_shared<Append>(broken_, reads_),
-            std::make_shared<MakeUnread>(), std::make_shared<DeepAppend>()};
+    return Functions(std::make_unique<Keeping>(opened_),
+                     std::make_unique<Append>(broken_, reads_),
+                     std::make_unique<MakeUnread>(),
+                     std::make_unique<DeepAppend>());
   }
 
   std::string FileOf(std::string_view kind, std::string_view object) {

@@ -86,37 +86,42 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Lt;
 
-// Makes its parameters, and says whether there was a file at `path` whenever
-// they were read.
+// Whether there was a file at `path` whenever a Watcher's object was read.
+struct Seen {
+  std::string path;
+  std::set<bool> was_there;
+};
+
+// Makes its parameters.
 class Watcher : public Function {
  public:
+  explicit Watcher(Seen &seen) : seen_(seen) {}
   std::string_view name() const override { return "watcher"; }
   uint32_t version() const override { return 1; }
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
       std::string_view parameters, Inputs /*inputs*/) const override {
-    return std::make_unique<Watched>(*this, parameters);
+    return std::make_unique<Watched>(seen_, parameters);
   }
-
-  std::string path;
-  mutable std::set<bool> was_there;
 
  private:
   class Watched : public Bytes {
    public:
-    Watched(const Watcher &watcher, std::string_view text)
-        : watcher_(watcher), bytes_(InMemory(text)) {}
+    Watched(Seen &seen, std::string_view text)
+        : seen_(seen), bytes_(InMemory(text)) {}
     uint64_t size() const override { return bytes_->size(); }
     absl::Status ReadAt(uint64_t offset,
                         std::span<uint8_t> out) const override {
-      watcher_.was_there.insert(
-          bedrock::syscalls::fstatat(DirFd::kCwd, watcher_.path).ok());
+      seen_.was_there.insert(
+          bedrock::syscalls::fstatat(DirFd::kCwd, seen_.path).ok());
       return bytes_->ReadAt(offset, out);
     }
 
    private:
-    const Watcher &watcher_;
+    Seen &seen_;
     std::shared_ptr<const Bytes> bytes_;
   };
+
+  Seen &seen_;
 };
 
 class MaterializeTest : public testing::Test {
@@ -126,7 +131,7 @@ class MaterializeTest : public testing::Test {
         root_, bedrock::MakeTempDirectory(testing::TempDir(), "materialize"));
     ASSERT_THAT(bedrock::MakeDirectory(At("")), IsOk());
     Functions functions = AllFunctions(root_);
-    functions.push_back(watcher_);
+    functions.Add(std::make_unique<Watcher>(seen_));
     ASSERT_OK_AND_ASSIGN(store_,
                          Store::Open(root_ + "/store", std::move(functions)));
   }
@@ -200,7 +205,7 @@ class MaterializeTest : public testing::Test {
   }
 
   std::string root_;
-  std::shared_ptr<Watcher> watcher_ = std::make_shared<Watcher>();
+  Seen seen_;
   std::unique_ptr<Store> store_;
 };
 
@@ -637,10 +642,10 @@ TEST_F(MaterializeTest, AFileHasItsNameOnlyOnceItsBytesWereChecked) {
                            .original = nullptr};
   ASSERT_THAT(store_->Commit(std::span(&conversion, 1)), IsOk());
   ASSERT_THAT(store_->RemoveStored(*file.content), IsOk());
-  watcher_->path = Copy("file");
-  watcher_->was_there.clear();
+  seen_.path = Copy("file");
+  seen_.was_there.clear();
   ASSERT_THAT(MaterializeOne(file), IsOk());
-  EXPECT_THAT(watcher_->was_there, ElementsAre(false));
+  EXPECT_THAT(seen_.was_there, ElementsAre(false));
   EXPECT_THAT(bedrock::ReadFileToString(Copy("file")),
               IsOkAndHolds("some bytes"));
 }

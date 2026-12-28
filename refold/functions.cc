@@ -13,6 +13,7 @@
 #include "refold/core/pieces.h"
 #include "refold/deflate_pack.h"
 #include "refold/disc_functions.h"
+#include "refold/function_set.h"
 #include "refold/gamecube_disc.h"
 #include "refold/gcz.h"
 #include "refold/general_pack.h"
@@ -27,7 +28,6 @@
 #include "refold/rar3_pack.h"
 #include "refold/sensor_pack.h"
 #include "refold/sound_pack.h"
-#include "refold/store.h"
 #include "refold/transport_pack.h"
 #include "refold/xz_blocks.h"
 
@@ -42,48 +42,29 @@ Functions AllFunctions(const std::string &scratch) {
   Functions functions =
       Isolated(DecodingFunctions(scratch), kMostWaiting,
                cores <= 1 ? 0 : std::min(cores, kMostThreads));
-  for (const auto &function : OrderingFunctions()) {
-    functions.push_back(function);
-  }
+  functions.Add(OrderingFunctions());
   return functions;
 }
 
 Functions DecodingFunctions(const std::string &scratch) {
-  return {ChdImageFunction(),
-          UnpackFunction(scratch),
-          CheckpointedUnpackFunction(scratch),
-          UnrarFunction(scratch),
-          Unrar5Function(scratch),
-          CheckpointedUnrar5Function(scratch),
-          Unrar4Function(scratch),
-          CheckpointedUnrar4Function(scratch),
-          UnxzFunction(),
-          DeflatePackFunction(),
-          Rar4PackFunction(),
-          SubchannelFunction(),
-          GameCubeDiscFunction(),
-          GczFunction(),
-          CdImageFunction(),
-          H264PackFunction(),
-          H264DeepPackFunction(),
-          H265PackFunction(),
-          JpegPackFunction(),
-          JpegScansFunction(),
-          SensorPictureFunction(),
-          LosslessTilesFunction(),
-          LensPictureFunction(),
-          TransportStreamFunction(),
-          ProgramStreamFunction(),
-          SoundFunction(),
-          DeepSoundFunction(),
-          AdpcmFunction(),
-          AdxFunction(),
-          GeneralDeepPackFunction()};
+  return Functions(
+      ChdImageFunction(), UnpackFunction(scratch),
+      CheckpointedUnpackFunction(scratch), UnrarFunction(scratch),
+      Unrar5Function(scratch), CheckpointedUnrar5Function(scratch),
+      Unrar4Function(scratch), CheckpointedUnrar4Function(scratch),
+      UnxzFunction(), DeflatePackFunction(), Rar4PackFunction(),
+      SubchannelFunction(), GameCubeDiscFunction(), GczFunction(),
+      CdImageFunction(), H264PackFunction(), H264DeepPackFunction(),
+      H265PackFunction(), JpegPackFunction(), JpegScansFunction(),
+      SensorPictureFunction(), LosslessTilesFunction(), LensPictureFunction(),
+      TransportStreamFunction(), ProgramStreamFunction(), SoundFunction(),
+      DeepSoundFunction(), AdpcmFunction(), AdxFunction(),
+      GeneralDeepPackFunction());
 }
 
 Functions OrderingFunctions() {
-  return {JoinFunction(), SliceFunction(), GatherFunction(),
-          ShortGatherFunction()};
+  return Functions(JoinFunction(), SliceFunction(), GatherFunction(),
+                   ShortGatherFunction());
 }
 
 }  // namespace refold

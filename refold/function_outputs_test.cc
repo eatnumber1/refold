@@ -70,6 +70,7 @@
 #include "refold/testonly/fake_disc.h"
 #include "refold/testonly/fake_gamecube.h"
 #include "refold/testonly/file_bytes.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/rar3_files.h"
 #include "refold/testonly/rar5_files.h"
 #include "refold/testonly/test_archives.h"
@@ -1527,14 +1528,14 @@ TEST(FunctionOutputsTest, NeverChange) {
     Blake3 outputs;
     for (const Use &use : uses[name]) {
       Add(inputs, use.parameters);
-      std::vector<std::shared_ptr<const Bytes>> opened;
+      std::vector<std::unique_ptr<const Bytes>> opened;
       for (const std::string &input : use.inputs) {
         Add(inputs, input);
         opened.push_back(InMemory(input));
       }
       ASSERT_OK_AND_ASSIGN(
-          std::shared_ptr<const Bytes> bytes,
-          OpenKeeping(function, use.parameters, std::move(opened)));
+          std::unique_ptr<const Bytes> bytes,
+          OpenOwning(*function, use.parameters, std::move(opened)));
       // Those that only put bytes in another order need no process.
       bool has_process = !ChildrenOf(starter[0]).empty();
       EXPECT_EQ(has_process, !kInThisProcess.contains(function->name()));

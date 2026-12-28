@@ -18,12 +18,12 @@
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
-#include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/exact_float.h"
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_model.h"
 #include "refold/jpeg_pack.h"
+#include "refold/jpeg_rest.h"
 #include "refold/jpeg_scan.h"
 #include "refold/jpeg_scan_reader.h"
 #include "refold/stream_parts.h"
@@ -31,13 +31,6 @@
 namespace refold {
 namespace {
 
-// How much of a file is looked at at once.
-constexpr uint64_t kLook = uint64_t{1} << 20;
-// The most that a chunk of other bytes has.
-constexpr size_t kMostOther = size_t{1} << 20;
-// About what the table has for a chunk, and the other chunk that it cuts in
-// two. A chunk that saves no more is stored as it is.
-constexpr size_t kChunkCost = 32;
 // How many chunks are coded at once at most. Each takes up to some 100 MiB.
 constexpr size_t kMostWorkers = 8;
 // How many blocks may be read, for each byte of the file up to there, of scans
@@ -51,19 +44,6 @@ struct Part {
   std::vector<JpegMcuRow> blocks;
   std::vector<uint8_t> packed;
   std::string record;
-};
-
-// Whether a segment with this marker is one that a scan takes. What is before
-// the first of them is left out of the headers, so that a small picture in
-// there, as cameras write one, is found too.
-bool IsForScan(uint8_t marker) {
-  return marker == 0xDB || marker == 0xC4 || marker == 0xDD || marker == 0xC0 ||
-         marker == 0xC1;
-}
-
-struct Headers {
-  std::vector<uint8_t> bytes;
-  JpegScan scan;
 };
 
 template <class Float>
@@ -96,89 +76,35 @@ class Writer {
   Writer(const JpegPackOptions &options, const Bytes &file,
          const bedrock::FileDescriptor &rest,
          const bedrock::FileDescriptor &record)
-      : options_(options), file_(file), rest_(rest), table_(record) {}
+      : options_(options), file_(file), rest_(file, rest, record) {}
 
   absl::StatusOr<JpegPackFacts> Write() {
-    while (true) {
-      ASSIGN_OR_RETURN(std::optional<Headers> headers, FindHeaders());
+    while (wasted_ <= kMostWaste * looked_ + kFreeWaste) {
+      std::optional<JpegScan> scan;
+      ASSIGN_OR_RETURN(
+          std::optional<std::vector<uint8_t>> headers,
+          FindJpegHeaders(file_, looked_, [&](std::span<const uint8_t> found) {
+            scan = ReadJpegHeaders(found);
+            return scan.has_value();
+          }));
       if (!headers.has_value()) break;
-      RETURN_IF_ERROR(WriteScan(*headers));
+      RETURN_IF_ERROR(WriteScan(*scan, headers->size()));
     }
-    RETURN_IF_ERROR(OthersUpTo(file_.size()));
-    RETURN_IF_ERROR(EndOthers());
-    RETURN_IF_ERROR(table_.Finish("").status());
+    RETURN_IF_ERROR(rest_.Finish());
     return facts_;
   }
 
  private:
-  // The next ones, from `looked_` on.
-  absl::StatusOr<std::optional<Headers>> FindHeaders() {
-    if (wasted_ > kMostWaste * looked_ + kFreeWaste) return std::nullopt;
-    while (looked_ < file_.size()) {
-      // The end of it is looked at again, unless it is that of the file.
-      ASSIGN_OR_RETURN(std::vector<uint8_t> bytes,
-                       ReadPart(file_, looked_, kLook + kMostJpegHeaders));
-      std::span<const uint8_t> block = bytes;
-      size_t end = std::min<size_t>(block.size(), kLook);
-      for (size_t i = 0; i < end; ++i) {
-        if (block[i] != 0xFF || i + 1 == block.size() ||
-            !IsForScan(block[i + 1])) {
-          continue;
-        }
-        std::optional<size_t> size = JpegHeadersSize(block.subspan(i));
-        if (!size.has_value()) continue;
-        std::optional<JpegScan> scan = ReadJpegHeaders(block.subspan(i, *size));
-        if (!scan.has_value()) continue;
-        std::span<const uint8_t> headers = block.subspan(i, *size);
-        looked_ += i + *size;
-        return Headers{.bytes = {headers.begin(), headers.end()},
-                       .scan = *std::move(scan)};
-      }
-      looked_ += end;
-    }
-    return std::nullopt;
-  }
-
-  // Gives what is not given yet to the rest.
-  absl::Status OthersUpTo(uint64_t end) {
-    while (given_ < end) {
-      ASSIGN_OR_RETURN(std::vector<uint8_t> bytes,
-                       ReadPart(file_, given_, std::min(end - given_, kLook)));
-      RETURN_IF_ERROR(Others(bytes));
-      given_ += bytes.size();
-    }
-    return absl::OkStatus();
-  }
-  absl::Status Others(std::span<const uint8_t> bytes) {
-    while (!bytes.empty()) {
-      size_t size = std::min(bytes.size(), kMostOther - others_.size());
-      others_.insert(others_.end(), bytes.begin(),
-                     bytes.begin() + static_cast<ptrdiff_t>(size));
-      bytes = bytes.subspan(size);
-      if (others_.size() == kMostOther) RETURN_IF_ERROR(EndOthers());
-    }
-    return absl::OkStatus();
-  }
-  absl::Status EndOthers() {
-    if (others_.empty()) return absl::OkStatus();
-    RETURN_IF_ERROR(
-        table_.Add(rest_.written(), others_.size(), others_, /*record=*/""));
-    rest_.Add(others_);
-    others_.clear();
-    return rest_.Write();
-  }
-
-  // Takes as much of a scan as can be stored.
-  absl::Status WriteScan(const Headers &headers) {
-    RETURN_IF_ERROR(OthersUpTo(looked_));
-    headers_place_ = {
-        .offset = rest_.written() + others_.size() - headers.bytes.size(),
-        .size = headers.bytes.size()};
-    const JpegLayout &layout = headers.scan.layout;
+  // Takes as much of a scan as can be stored. Its headers were just looked at.
+  absl::Status WriteScan(const JpegScan &scan, size_t headers_size) {
+    RETURN_IF_ERROR(rest_.OthersUpTo(looked_));
+    headers_place_ = {.offset = rest_.rest_size() - headers_size,
+                      .size = headers_size};
+    const JpegLayout &layout = scan.layout;
     uint64_t row_blocks = uint64_t{layout.mcus_across} * layout.BlocksInMcu();
     uint64_t scan_bytes = facts_.scan_bytes;
 
-    JpegScanReader reader(headers.scan, file_, looked_);
+    JpegScanReader reader(scan, file_, looked_);
     JpegScanState state;
     std::optional<bool> fills_with_ones;
     std::vector<Part> parts;
@@ -194,7 +120,7 @@ class Writer {
       }
       state.fills_with_ones = fills_with_ones.value_or(true);
       std::vector<uint8_t> packed;
-      bool is_same = WriteJpegRow(headers.scan, number, row, state, packed);
+      bool is_same = WriteJpegRow(scan, number, row, state, packed);
       if (is_same) {
         ASSIGN_OR_RETURN(is_same, IsNext(packed));
       }
@@ -209,8 +135,8 @@ class Writer {
       looked_ += packed.size();
       absl::c_copy(packed, std::back_inserter(part.packed));
       part.blocks.push_back(std::move(row));
-      begins = part.packed.size() >= options_.usual_chunk ||
-               part.blocks.size() * row_blocks >= options_.usual_blocks;
+      begins =
+          options_.IsFull(part.packed.size(), part.blocks.size() * row_blocks);
       if (begins && parts.size() > kMostWorkers) {
         // The last one is kept, as only a short one may follow.
         RETURN_IF_ERROR(WriteParts(layout, parts, parts.size() - 1));
@@ -218,8 +144,8 @@ class Writer {
     }
     if (parts.empty()) wasted_ += row_blocks;
     if (parts.size() > 1 &&
-        parts.back().packed.size() < options_.usual_chunk / 3 &&
-        parts.back().blocks.size() * row_blocks < options_.usual_blocks / 3 &&
+        options_.IsShort(parts.back().packed.size(),
+                         parts.back().blocks.size() * row_blocks) &&
         FitsBehind(parts[parts.size() - 2], parts.back().packed.size())) {
       Part last = std::move(parts.back());
       parts.pop_back();
@@ -263,31 +189,24 @@ class Writer {
   }
 
   absl::Status WritePart(const Part &part) {
-    given_ += part.packed.size();
     // A single row may be too long.
     if (part.packed.size() > kMostJpegChunk ||
-        part.record.size() + kChunkCost >= part.packed.size()) {
-      return Others(part.packed);
+        part.record.size() + kJpegChunkCost >= part.packed.size()) {
+      return rest_.Others(part.packed);
     }
     facts_.scan_bytes += part.packed.size();
     facts_.record_bytes += part.record.size();
-    RETURN_IF_ERROR(EndOthers());
-    return table_.Add(headers_place_.offset, headers_place_.size, part.packed,
-                      part.record);
+    return rest_.Add(headers_place_.offset, headers_place_.size, part.packed,
+                     part.record);
   }
 
   const JpegPackOptions options_;
   const Bytes &file_;
-  PartWriter rest_;
-  ChunkTableWriter table_;
+  JpegRestWriter rest_;
   JpegPackFacts facts_;
-  // Up to where headers were looked for in the file and pictures were read, and
-  // up to where it is in the rest or the record.
+  // Up to where headers were looked for in the file and pictures were read.
   uint64_t looked_ = 0;
-  uint64_t given_ = 0;
   uint64_t wasted_ = 0;
-  // What is not yet in the rest.
-  std::vector<uint8_t> others_;
   // Where the headers of the scan are in the rest.
   struct Place {
     uint64_t offset = 0;

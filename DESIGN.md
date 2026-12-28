@@ -450,6 +450,15 @@ implementation of a format begins, and is constant only for units of
 limited size. A format whose units can be long is finished when it has
 one of the three.
 
+`read_cost_test` counts what a read of each function does: the steps of
+the code, the bytes it copies and reads, and the memory. It compares an
+object with one of eight times its size, and fails for a function that it
+does not know. Its table says what still grows: `unpack`, `unrar` and
+`unrar4` decode all that is before a place, until they have checkpoints,
+and most of the others read their whole index when they are opened. It
+tries some places of made-up objects, so it finds mistakes and proves
+nothing.
+
 ### 6.1 Layers
 
 A source is a chain of layers. Each layer turns something below it into

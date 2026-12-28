@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/testonly/read_cost.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/status.h"
+#include "refold/core/bytes.h"
+#include "refold/core/pieces.h"
+#include "refold/testonly/work_meter.h"
+
+namespace refold {
+namespace {
+
+// Of the object's equal parts, how many are read, and in how many places.
+constexpr size_t kParts = 4;
+constexpr size_t kPlaces = 4;
+
+// Counts the bytes that are read of it.
+class CountedBytes : public Bytes {
+ public:
+  CountedBytes(std::shared_ptr<const Bytes> bytes, uint64_t &read)
+      : bytes_(std::move(bytes)), read_(read) {}
+
+  uint64_t size() const override { return bytes_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    read_ += out.size();
+    return bytes_->ReadAt(offset, out);
+  }
+
+ private:
+  std::shared_ptr<const Bytes> bytes_;
+  uint64_t &read_;
+};
+
+void TakeLarger(Cost &cost, const Cost &other) {
+  cost.steps = std::max(cost.steps, other.steps);
+  cost.copied = std::max(cost.copied, other.copied);
+  cost.most_memory = std::max(cost.most_memory, other.most_memory);
+  cost.input_bytes = std::max(cost.input_bytes, other.input_bytes);
+}
+
+}  // namespace
+
+absl::StatusOr<ReadCost> MeasureReads(
+    const Function &function, std::string_view parameters,
+    const std::vector<std::shared_ptr<const Bytes>> &inputs, size_t times) {
+  uint64_t input_bytes = 0;
+  std::vector<std::shared_ptr<const Bytes>> counted;
+  for (const std::shared_ptr<const Bytes> &input : inputs) {
+    counted.push_back(std::make_shared<CountedBytes>(input, input_bytes));
+  }
+  // What is done once in a process, such as making a table, is no cost.
+  {
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
+                     function.Open(parameters, counted));
+    std::array<uint8_t, 1> out{};
+    RETURN_IF_ERROR(object->ReadAt(0, out));
+  }
+  ReadCost cost;
+  for (size_t read = 0; read < kParts * kPlaces; ++read) {
+    std::vector<std::shared_ptr<const Bytes>> given = counted;
+    input_bytes = 0;
+    StartWork();
+    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
+                     function.Open(parameters, std::move(given)));
+    Work opened = WorkSoFar();
+    TakeLarger(cost.open, {.steps = opened.steps,
+                           .copied = opened.copied,
+                           .most_memory = opened.most_memory,
+                           .input_bytes = input_bytes});
+    cost.object_bytes = object->size();
+
+    uint64_t part_bytes = cost.object_bytes / times;
+    uint64_t part = (times - 1) * (read / kPlaces) / (kParts - 1);
+    // In the middle of a quarter of it.
+    uint64_t place = part_bytes * (2 * (read % kPlaces) + 1) / (2 * kPlaces);
+    std::array<uint8_t, 1> out{};
+    input_bytes = 0;
+    StartWork();
+    RETURN_IF_ERROR(object->ReadAt(part * part_bytes + place, out));
+    Work done = WorkSoFar();
+    TakeLarger(cost.read, {.steps = done.steps,
+                           .copied = done.copied,
+                           .most_memory = done.most_memory,
+                           .input_bytes = input_bytes});
+  }
+  return cost;
+}
+
+std::string GrowingParts(std::span<const Cost> costs) {
+  struct Part {
+    std::string_view name;
+    uint64_t Cost::*number;
+    // What three steps more of a binary search, and longer numbers, may take.
+    // It is less than a look at each chunk of 32 more.
+    uint64_t slack;
+  };
+  constexpr std::array kNumbers = {
+      Part{"steps", &Cost::steps, 20},
+      Part{"copied bytes", &Cost::copied, 40},
+      Part{"memory", &Cost::most_memory, 40},
+      Part{"input bytes", &Cost::input_bytes, 40},
+  };
+  std::string growing;
+  for (const Part &part : kNumbers) {
+    uint64_t before = costs.front().*part.number;
+    uint64_t after = costs.back().*part.number;
+    if (after <= before + part.slack) continue;
+    absl::StrAppend(&growing, growing.empty() ? "" : ", ", part.name, " ",
+                    before, " to ", after);
+  }
+  return growing;
+}
+
+}  // namespace refold

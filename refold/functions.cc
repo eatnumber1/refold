@@ -30,33 +30,40 @@ namespace refold {
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
   constexpr size_t kMostWaiting = 32;
-  Functions functions = Isolated({ChdImageFunction(),
-                                  UnpackFunction(scratch),
-                                  UnrarFunction(scratch),
-                                  Unrar4Function(scratch),
-                                  UnxzFunction(),
-                                  DeflatePackFunction(),
-                                  Rar4PackFunction(),
-                                  SubchannelFunction(),
-                                  GameCubeDiscFunction(),
-                                  GczFunction(),
-                                  CdImageFunction(),
-                                  H264PackFunction(),
-                                  H264DeepPackFunction(),
-                                  SensorPictureFunction(),
-                                  LosslessTilesFunction(),
-                                  LensPictureFunction(),
-                                  TransportStreamFunction(),
-                                  ProgramStreamFunction(),
-                                  SoundFunction(),
-                                  DeepSoundFunction(),
-                                  GeneralDeepPackFunction()},
-                                 kMostWaiting);
-  for (const auto &function : {JoinFunction(), SliceFunction(),
-                               GatherFunction(), ShortGatherFunction()}) {
+  Functions functions = Isolated(DecodingFunctions(scratch), kMostWaiting);
+  for (const auto &function : OrderingFunctions()) {
     functions.push_back(function);
   }
   return functions;
+}
+
+Functions DecodingFunctions(const std::string &scratch) {
+  return {ChdImageFunction(),
+          UnpackFunction(scratch),
+          UnrarFunction(scratch),
+          Unrar4Function(scratch),
+          UnxzFunction(),
+          DeflatePackFunction(),
+          Rar4PackFunction(),
+          SubchannelFunction(),
+          GameCubeDiscFunction(),
+          GczFunction(),
+          CdImageFunction(),
+          H264PackFunction(),
+          H264DeepPackFunction(),
+          SensorPictureFunction(),
+          LosslessTilesFunction(),
+          LensPictureFunction(),
+          TransportStreamFunction(),
+          ProgramStreamFunction(),
+          SoundFunction(),
+          DeepSoundFunction(),
+          GeneralDeepPackFunction()};
+}
+
+Functions OrderingFunctions() {
+  return {JoinFunction(), SliceFunction(), GatherFunction(),
+          ShortGatherFunction()};
 }
 
 }  // namespace refold

@@ -1063,3 +1063,41 @@ filegroup(
         allow_empty = True,
     ),
 )
+
+cc_library(
+    name = "work_meter",
+    srcs = ["work_meter.cc"],
+    hdrs = ["work_meter.h"],
+    linkopts = [
+        "-Wl,--wrap=" + function
+        for function in [
+            "aligned_alloc",
+            "bcmp",
+            "calloc",
+            "free",
+            "malloc",
+            "memchr",
+            "memcmp",
+            "memcpy",
+            "memmove",
+            "memset",
+            "posix_memalign",
+            "realloc",
+        ]
+    ],
+)
+
+cc_library(
+    name = "read_cost",
+    srcs = ["read_cost.cc"],
+    hdrs = ["read_cost.h"],
+    deps = [
+        ":work_meter",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)

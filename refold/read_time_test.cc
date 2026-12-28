@@ -30,6 +30,7 @@
 #include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/form_works.h"
 #include "refold/store.h"
 #include "refold/testonly/cost_forms.h"
 #include "refold/testonly/fake_zip.h"

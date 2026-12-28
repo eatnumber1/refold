@@ -14,7 +14,10 @@ package(default_visibility = ["//visibility:private"])
 
 # Lean's model of the store was written from it (core/proof/lean).
 exports_files(
-    ["store.cc"],
+    [
+        "read_time.cc",
+        "store.cc",
+    ],
     visibility = ["//refold/core/proof/lean:__pkg__"],
 )
 
@@ -7919,11 +7922,18 @@ cc_test(
 )
 
 cc_library(
+    name = "form_works",
+    srcs = ["form_works.cc"],
+    hdrs = ["form_works.h"],
+)
+
+cc_library(
     name = "read_time",
     srcs = ["read_time.cc"],
     hdrs = ["read_time.h"],
     deps = [
         ":chunk_table",
+        ":form_works",
         ":read_limits",
         "//refold/core:bytes",
         "//refold/core:hash_tree",
@@ -7949,6 +7959,7 @@ counted_test(
     deps = [
         ":archive_functions",
         ":file_bytes",
+        ":form_works",
         ":read_time",
         ":store",
         ":xz_blocks",

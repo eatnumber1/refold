@@ -21,58 +21,10 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/form_works.h"
 #include "refold/read_limits.h"
 
 namespace refold {
-
-// What the work of a function follows from. A step is what
-// refold/testonly/work_meter.h counts. read_time_test holds these numbers to
-// what is counted.
-struct FormWork {
-  // How a read finds what it needs.
-  enum class Reads : uint8_t {
-    // Bytes of the inputs are passed on, which takes some tenths of a second at
-    // most, and is not counted.
-    kThrough,
-    // By chunks of refold/chunk_table.h: the last input is the record, and the
-    // first, if there are two, the contents.
-    kChunks,
-    // By the parts that it tells of (Bytes::PartsFrom), from inputs that are
-    // stored as they are.
-    kParts,
-    // The same, but the inputs may be made themselves. To make a part only
-    // moves bytes, or packs zeros in no time, so it is tried what that reads.
-    kTriedParts,
-    // Perhaps all of the inputs.
-    kAll,
-  };
-
-  // The function's, and its version.
-  std::string_view function;
-  Reads reads = Reads::kChunks;
-  // Which input, from 0 on, says where the bytes of the others go, if one does.
-  // It is for kThrough and kTriedParts.
-  int map = -1;
-  // How much before its contents a chunk may need, as they were packed with it.
-  uint64_t window = 0;
-  // For each byte of a part or chunk that comes out.
-  double steps_per_packed = 0;
-  // For each byte of its contents, without the window, and of its record.
-  double steps_per_contents = 0;
-  double steps_per_record = 0;
-  // Instead of that for its contents if the record is less than a hundredth of
-  // what comes out: so are those of PPMd, which takes longer. 0 if it is the
-  // same.
-  double steps_per_contents_alone = 0;
-  double steps_more = 0;
-  // Of one core of the reference machine for a step, while the others are idle
-  // or do the same.
-  double nanoseconds = 0;
-  // Whether it is for sound or films.
-  bool plays = false;
-};
-// Of all functions but those of the deep archive.
-std::span<const FormWork> FormWorks();
 
 // How an object is made, or that it is stored as it is.
 struct HowMade {

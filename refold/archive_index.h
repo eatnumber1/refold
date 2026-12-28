@@ -71,6 +71,11 @@ class ArchiveIndex {
   // that has some of it. `id` is one that it has.
   size_t ArchiveOf(const ObjectId &id) const { return objects_.at(id).archive; }
 
+  // That object and all that it would be made from, with the archive.
+  absl::flat_hash_set<ObjectId> MadeFrom(const ObjectId &id) const {
+    return Closure({id}, /*whole=*/{});
+  }
+
   // All that Has is true of, each after what it is made from.
   const std::vector<ObjectId> &objects() const { return order_; }
 
@@ -99,6 +104,11 @@ class ArchiveIndex {
   absl::StatusOr<std::string> WhyMissing(const Bytes &content) const;
 
  private:
+  // `wanted` with what they are made from, but for what is in `whole`.
+  absl::flat_hash_set<ObjectId> Closure(
+      const absl::flat_hash_set<ObjectId> &wanted,
+      const absl::flat_hash_set<ObjectId> &whole) const;
+
   // How to make the checkpoints of a block, and another version of its function
   // that needs them behind the same inputs.
   struct Checkpointer {

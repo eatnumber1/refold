@@ -422,11 +422,13 @@ bazel run //refold -- --store=DIR upgrade [--dry_run|--apply] [--mode=normal|dee
 bazel run //refold -- --store=DIR roots
 ```
 
-With `--mode=deep`, `put`, `locate`, `ingest` and `recompress` mark what they store for the deep
-archive, where only the size counts and reading may take any time. `roots` lists what was
-asked for, with its mode, and `upgrade --apply --mode=deep OBJECT...` changes the mode of
-what is there: a file that the store has as normal already stays so if it is put again. `upgrade --apply` also gives
-what is in the deep archive its forms there, whichever command stored it.
+With `--mode=deep`, `put`, `locate`, `ingest` and `recompress` mark what they
+store for the deep archive, where only the size counts and reading may take any
+time. `roots` lists what was asked for, with its mode, and
+`upgrade --apply --mode=deep OBJECT...` changes the mode of what is there: a
+file that the store has as normal already stays so if it is put again.
+`upgrade --apply` also gives what is in the deep archive its forms there,
+whichever command stored it.
 
 A program over the library may use no codec or format library itself:
 `thin_test` (`refold/thin.bzl`) fails if one does.

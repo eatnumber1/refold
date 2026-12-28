@@ -39,7 +39,9 @@ struct StoredDisc {
   // Those that it names and that are not there, as it writes them, each once.
   std::vector<std::string> missing;
   // How many bytes the stored objects have that the files are made from. Those
-  // that the store had before are counted too.
+  // that the store had before are counted too. Of a part that something normal
+  // needs, its form in the deep archive is counted, though the store keeps the
+  // normal one.
   uint64_t stored_bytes = 0;
   // How many bytes of the files were made again from those objects and found to
   // be the same. The others are stored as they are.
@@ -94,7 +96,7 @@ struct StoredContainer {
   uint64_t size = 0;
   // How many bytes the objects have that the file is made from, with their
   // recipes. It is `size` if that would be no less: the file is stored as it is
-  // then.
+  // then. As in StoredDisc, of the deep archive.
   uint64_t stored_bytes = 0;
   // Those that no recipe makes, and their sizes: files may share some.
   std::vector<std::pair<ObjectId, uint64_t>> kept;

@@ -462,7 +462,9 @@ class Upgrader {
       // A plan that was not taken may have had better forms of its parts, so
       // only of this one they need not be tried.
       for (const ObjectPlan::Part &part : best->Parts()) {
-        if (part.id != id && usage_.IsNeeded(part.id)) {
+        // One that something normal needs did not get its deep form.
+        if (part.id != id && usage_.IsNeeded(part.id) &&
+            IsFor(*best_candidate, part.id)) {
           Note(part.id, *best_candidate, result);
         }
       }

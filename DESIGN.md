@@ -1551,21 +1551,20 @@ rebuilds, the checks of section 7.0 and the proofs are the same in both.
 The memory that reading takes must still be there: a form says how much it
 needs.
 
-The mode is a mark on a root. An object that a normal root needs is
-normal, whatever else needs it. The store holds to that: a function says
-whether it is only for the deep archive, no recipe with such a function
-anywhere below it is taken for an object that a normal root needs,
-unless nothing else is left to make it from, and `gc` keeps the bytes of
-an object that would be deep without them. An object that was deep
-before a normal root needed it stays so until the next `upgrade`, which
-gives it its smallest normal form, or its bytes if it has none, though
-that is larger. `recompress --mode=deep` plans for the deep archive only if
-no file that it stores together is there as normal or needed by something
-normal, and else plans them all as normal. To change the mode of a root is an upgrade like any
-other: `upgrade --mode=deep` takes the candidates that only a deep root
-may use, and `--mode=normal` goes back, by the same proof, former form
-and `gc`. A check of a deep object that reads a part makes all of what
-comes before it, so `verify` reads such an object once and whole.
+The mode is a mark on a root. An object that a normal root needs is normal,
+whatever else needs it. The store holds to that: a function says whether it is
+only for the deep archive, no recipe with such a function anywhere below it is
+taken for an object that a normal root needs, unless nothing else is left to
+make it from, and `gc` keeps the bytes of an object that would be deep without
+them. An object that was deep before a normal root needed it stays so until the
+next `upgrade`, which gives it its smallest normal form, or its bytes if it has
+none, though that is larger. `recompress --mode=deep` plans for the deep archive
+only if no file that it stores together is there as normal or needed by
+something normal, and else plans them all as normal. To change the mode of a
+root is an upgrade like any other: `upgrade --mode=deep` takes the candidates
+that only a deep root may use, and `--mode=normal` goes back, by the same proof,
+former form and `gc`. A check of a deep object that reads a part makes all of
+what comes before it, so `verify` reads such an object once and whole.
 
 **Models that use floating point,** such as neural predictors, are
 allowed as functions under these rules (russ, 2026-12-27: "I like your
@@ -1849,10 +1848,10 @@ no bytes. This holds for a library of any size and for faults that nobody
 thought of, which a bounded proof of the library would not; such a proof is
 still what shows that every sound input converts.
 
-The process stays for the next read of the object, with what it unpacked. Up to 32
-may wait. Of `general-deep-pack` each may keep 1 GiB, so those that wait keep no
-more than 4 GiB together. A read then starts one again whose process had to go, which
-is slow for the deep archive, but never wrong.
+The process stays for the next read of the object, with what it unpacked. Up to
+32 may wait. Of `general-deep-pack` each may keep 1 GiB, so those that wait keep
+no more than 4 GiB together. A read then starts one again whose process had to
+go, which is slow for the deep archive, but never wrong.
 
 What decides about deleting has to be sound itself. `gc` is a run of its own
 that never calls a borrowed codec in its own process, and it reads the

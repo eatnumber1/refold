@@ -4171,7 +4171,7 @@ cc_test(
 cc_test(
     name = "refold_main_test",
     size = "small",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["refold_main_test.cc"],
     data = [
         ":refold_for_tests",
@@ -4187,6 +4187,7 @@ cc_test(
         "//refold/testonly/rar:small",
         "//refold/testonly/rar:track",
     ],
+    shard_count = 6,
     deps = [
         ":functions",
         ":planner",
@@ -4618,11 +4619,12 @@ cc_test(
 cc_test(
     name = "recompress_video_test",
     size = "small",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["recompress_video_test.cc"],
-    shard_count = 5,
+    shard_count = 16,
     deps = [
         ":functions",
+        ":ingest",
         ":recompress",
         ":store",
         ":transport_plan",
@@ -4631,6 +4633,7 @@ cc_test(
         "//refold/core:mode",
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_cd_image",
         "//refold/testonly:real_rar",
         "//refold/testonly:real_zip",
         "//refold/testonly:test_archives",
@@ -6347,6 +6350,7 @@ cc_test(
         ":store",
         "//refold/core:bytes",
         "//refold/core:manifest",
+        "//refold/core:mode",
         "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_zip",

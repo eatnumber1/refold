@@ -175,6 +175,30 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
   absl::flat_hash_set<ObjectId> found;
   absl::flat_hash_set<ObjectId> wanted;
   absl::flat_hash_map<ObjectId, std::string> loose;
+  // Whether an archive is no way to make it: something on the way has a damaged
+  // recipe, or, for a normal tree, a form of the deep archive. The store may
+  // have it by one way, and the archives by another.
+  auto must_be_stored = [&](const ObjectId &id) -> absl::StatusOr<bool> {
+    absl::flat_hash_set<ObjectId> seen = index.MadeFrom(id);
+    seen.insert(id);
+    std::vector<ObjectId> next(seen.begin(), seen.end());
+    while (!next.empty()) {
+      ObjectId one = next.back();
+      next.pop_back();
+      ASSIGN_OR_RETURN(bool is_stored, store.IsStored(one));
+      if (is_stored) continue;
+      absl::StatusOr<std::optional<Recipe>> recipe = store.FindRecipe(one);
+      if (absl::IsDataLoss(recipe.status())) return true;
+      RETURN_IF_ERROR(recipe.status());
+      if (!recipe->has_value()) continue;
+      ASSIGN_OR_RETURN(bool is_deep, store.IsMadeDeep(one));
+      if (is_deep && options.mode != Mode::kDeep) return true;
+      for (const ObjectId &input : (*recipe)->inputs) {
+        if (seen.insert(input).second) next.push_back(input);
+      }
+    }
+    return false;
+  };
   auto keep = [&](const Bytes &content) -> absl::StatusOr<ObjectId> {
     ingested.bytes += content.size();
     if (!index.archives().empty()) {
@@ -182,7 +206,8 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
       if (index.Has(id)) {
         found.insert(id);
         ASSIGN_OR_RETURN(bool is_stored, store.IsStored(id));
-        if (!is_stored) {
+        ASSIGN_OR_RETURN(bool must_store, must_be_stored(id));
+        if (!is_stored && !must_store) {
           ingested.from_archives += content.size();
           wanted.insert(id);
           return id;

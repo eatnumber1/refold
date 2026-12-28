@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -98,7 +99,9 @@ absl::StatusOr<std::string> Video(std::string_view name) {
 }
 
 TEST_F(RecompressVideoTest, AVideoIsStoredInLess) {
-  for (std::string_view name : {"high.264", "high.mkv", "high.flv"}) {
+  for (std::string_view name :
+       {"high.264", "high.mkv", "high.flv", "h265_usual.265", "h265_usual.mkv",
+        "h265_usual.mp4"}) {
     ASSERT_OK_AND_ASSIGN(std::string video, Video(name));
     StoreAndRead(video);
   }
@@ -126,6 +129,35 @@ TEST_F(RecompressVideoTest, ATransportStreamIsStoredInLess) {
     ASSERT_NO_FATAL_FAILURE(TryDeep(video, 30, saved));
     EXPECT_THAT(saved, Gt(0U));
   }
+}
+
+TEST_F(RecompressVideoTest, SoIsOneWithH265) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("h265_usual.ts"));
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(video));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/true));
+  EXPECT_THAT(stored.facts.transports.files, Eq(1U));
+  EXPECT_THAT(stored.stored_bytes,
+              Lt(video.size() - stored.facts.transports.header_bytes));
+}
+
+// Each has its own form: of a file with both, the one that saves more is taken.
+TEST_F(RecompressVideoTest, AFileMayHaveBothFormats) {
+  ASSERT_OK_AND_ASSIGN(std::string h264, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(std::string h265, Video("h265_usual.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer both,
+                       Recompress(h264 + h265, /*dry_run=*/false));
+  uint64_t least = UINT64_MAX;
+  for (const std::string &alone : {h264, h265}) {
+    ASSERT_OK_AND_ASSIGN(StoredContainer one,
+                         Recompress(alone, /*dry_run=*/true));
+    least = std::min(
+        least, one.stored_bytes + h264.size() + h265.size() - alone.size());
+  }
+  // The table of the chunks is a little longer.
+  EXPECT_THAT(both.stored_bytes, Lt(least + 200));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(both.id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(h264 + h265));
 }
 
 TEST_F(RecompressVideoTest, SoIsAProgramStream) {
@@ -175,7 +207,7 @@ TEST_F(RecompressVideoTest, OtherStreamsArePacked) {
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
 }
 
-// Then only its headers take less, as with video of H.265.
+// Then only its headers take less, as with video of MPEG-2.
 TEST_F(RecompressVideoTest, SoIsATransportStreamWithoutH264) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.m2ts"));
   // Without its parameters no slice can be read.

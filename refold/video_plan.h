@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Plans a file with video as the rest of it and a record of its slices
-// (refold/h264_pack.h).
+// (refold/h264_pack.h and refold/h265_pack.h).
 #ifndef REFOLD_VIDEO_PLAN_H_
 #define REFOLD_VIDEO_PLAN_H_
 
@@ -26,9 +26,9 @@ struct VideoFacts {
 };
 
 // The plan makes the object that has the bytes of `file`. Whether that is any
-// smaller is for the caller to look at. For the deep archive it is the smaller
-// one of the two that H264PackWriter can write. nullopt if no H.264 is found in
-// it that a record can have. `scratch` is as in ObjectPlan.
+// smaller is for the caller to look at. It is the smallest of what there is for
+// the mode and the video. nullopt if no video is found in it that a record can
+// have. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(
     const std::shared_ptr<const Bytes> &file, Mode mode,
     const std::shared_ptr<Scratch> &scratch, VideoFacts &facts);

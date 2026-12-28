@@ -831,6 +831,33 @@ core_proof(
 )
 
 core_proof(
+    name = "ten_bits",
+    src = "//refold:ten_bits.h",
+    lib = "//refold:ten_bits",
+    plants = [
+        (
+            "a_low_bit_left_out",
+            "low",
+            "(samples[2] & 3U) << 4",
+            "(samples[2] & 1U) << 4",
+        ),
+        (
+            "a_high_byte_beside_its_place",
+            "high",
+            "sample(bytes[1], 2)",
+            "sample(bytes[0], 2)",
+        ),
+        (
+            "a_sample_of_more_bits",
+            "in-range",
+            "high << 2 |",
+            "high << 3 |",
+        ),
+    ],
+    source = "ten_bits_proof.cc",
+)
+
+core_proof(
     name = "mixing_step",
     src = "//refold:mixing_step.h",
     lib = "//refold:mixing_step",

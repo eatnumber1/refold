@@ -50,9 +50,9 @@ struct RawPhotoFacts {
 };
 
 // The plan makes the object that has the bytes of `file`. Whether that is any
-// smaller is for the caller to look at. nullopt if it is no TIFF with a picture
-// that a record can have. `scratch` is as in ObjectPlan, and `plan_inner` plans
-// the file inside.
+// smaller is for the caller to look at. nullopt if it is no TIFF and
+// no photo of a Lytro camera, or has no picture that a record can have.
+// `scratch` is as in ObjectPlan, and `plan_inner` plans the file inside.
 absl::StatusOr<std::optional<ObjectPlan>> PlanRawPhoto(
     const std::shared_ptr<const Bytes> &file,
     const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,

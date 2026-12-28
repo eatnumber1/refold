@@ -79,18 +79,23 @@ int32_t Rounded(double value, double most) {
 }
 
 // The sums for the weights of one set and colour.
+template <bool kHasLenses>
 struct Sums {
-  LeastSquares<kSensorNeighbours + 1> samples;
+  static constexpr size_t kTerms =
+      kSensorNeighbours + (kHasLenses ? kLensNeighbours : 0) + 1;
+  LeastSquares<kTerms> samples;
   LeastSquares<kSensorScaleTerms> errors;
 };
 
-void See(const SensorPlace &place, Sums &sums) {
+template <bool kHasLenses>
+void See(const SensorPlace &place, Sums<kHasLenses> &sums) {
   // In samples.
   double scale = std::max(place.scale / 4.0, 0.25);
   double error = place.error / 4.0;
   {
-    std::array<double, kSensorNeighbours + 1> terms;
-    std::ranges::copy(place.neighbours, terms.begin());
+    std::array<double, Sums<kHasLenses>::kTerms> terms;
+    auto lens = std::ranges::copy(place.neighbours, terms.begin()).out;
+    if constexpr (kHasLenses) std::ranges::copy(place.lens, lens);
     terms.back() = 1;
     // Where much noise is to be expected a sample says little, and an outlier
     // less.
@@ -106,7 +111,8 @@ void See(const SensorPlace &place, Sums &sums) {
 }
 
 // Takes the answers that a model can have; for others it keeps what it has.
-void Take(Sums &sums, bool with_errors, SensorWeights &weights) {
+template <bool kHasLenses>
+void Take(Sums<kHasLenses> &sums, bool with_errors, SensorWeights &weights) {
   constexpr double kMost = std::numeric_limits<int16_t>::max();
   SensorWeights better = weights;
   if (auto answer = sums.samples.Solve(); answer.has_value()) {
@@ -114,6 +120,12 @@ void Take(Sums &sums, bool with_errors, SensorWeights &weights) {
     for (size_t i = 0; i < kSensorNeighbours; ++i) {
       better.samples[i] =
           static_cast<int16_t>(Rounded((*answer)[i] * kOne, kMost));
+    }
+    if constexpr (kHasLenses) {
+      for (size_t i = 0; i < kLensNeighbours; ++i) {
+        better.lens[i] = static_cast<int16_t>(
+            Rounded((*answer)[kSensorNeighbours + i] * kOne, kMost));
+      }
     }
     better.more = Rounded(answer->back() * kOne, 1 << 26);
     if (better.AreSound()) weights = better;
@@ -130,11 +142,10 @@ void Take(Sums &sums, bool with_errors, SensorWeights &weights) {
   }
 }
 
-}  // namespace
-
-std::optional<SensorModel> FitSensorModel(size_t width,
-                                          std::span<const uint16_t> samples) {
-  SensorModel model;
+template <bool kHasLenses>
+std::optional<SensorModel> Fit(size_t width,
+                               std::span<const uint16_t> samples) {
+  SensorModel model = {.has_lenses = kHasLenses};
   uint32_t all = 0;
   for (uint16_t sample : samples) all |= sample;
   if (all != 0) model.zeros = static_cast<uint32_t>(std::countr_zero(all));
@@ -164,9 +175,9 @@ std::optional<SensorModel> FitSensorModel(size_t width,
   // Each round needs what the one before it found: the first has no classes,
   // and the second no good scales. One of so many samples is looked at: more
   // would say little that is new.
-  constexpr std::array<size_t, 3> kEvery = {11, 7, 3};
+  constexpr std::array<size_t, 3> kEvery = {11, 7, kHasLenses ? 5 : 3};
   for (size_t round = 0; round < kEvery.size(); ++round) {
-    std::vector<Sums> sums(kSensorSets * kSensorColours);
+    std::vector<Sums<kHasLenses>> sums(model.weights.size() * kSensorColours);
     std::vector<int32_t> unrests;
     VisitSensorSamples(
         model, width, samples, kEvery[round], [&](const SensorPlace &place) {
@@ -195,6 +206,14 @@ std::optional<SensorModel> FitSensorModel(size_t width,
     }
   }
   return model;
+}
+
+}  // namespace
+
+std::optional<SensorModel> FitSensorModel(size_t width,
+                                          std::span<const uint16_t> samples,
+                                          bool has_lenses) {
+  return has_lenses ? Fit<true>(width, samples) : Fit<false>(width, samples);
 }
 
 }  // namespace refold

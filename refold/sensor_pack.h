@@ -19,6 +19,11 @@
 namespace refold {
 
 struct SensorPackOptions {
+  // Whether it is of a camera with a small lens over every 14 or so samples,
+  // and written as Lytro's cameras do, with 4 samples of 10 bits in 5 bytes
+  // (refold/ten_bits.h). Otherwise each sample has 2 bytes, the lower one
+  // first.
+  bool has_lenses = false;
   // How many rows a chunk has; the last may have up to half as many more. This
   // is no part of how chunks are stored. A read makes a whole chunk. It is
   // even, so that each chunk begins with the same colours.
@@ -34,6 +39,8 @@ absl::StatusOr<bool> WriteSensorPicture(const SensorPackOptions &options,
 
 // "sensor-picture": the picture, from the record. It has no parameters.
 std::shared_ptr<const Function> SensorPictureFunction();
+// "lens-picture": the same, from a record that was written with has_lenses.
+std::shared_ptr<const Function> LensPictureFunction();
 
 }  // namespace refold
 

@@ -84,6 +84,22 @@ TEST_F(RecompressPhotoTest, AnUncompressedPhotoIsStoredInLess) {
   EXPECT_TRUE(all == photo);
 }
 
+TEST_F(RecompressPhotoTest, APhotoOfALytroCameraIsStoredInLess) {
+  constexpr FakeSensor kLenses = {
+      .width = 480, .rows = 320, .noise = 2, .has_lenses = true};
+  std::string photo = FakeLfr(kLenses);
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(photo, /*dry_run=*/false));
+  EXPECT_THAT(stored.stored_bytes, Lt(photo.size() * 7 / 10));
+  EXPECT_THAT(stored.facts.photos.files, Eq(1U));
+  EXPECT_THAT(stored.facts.photos.picture_bytes,
+              Eq(kLenses.width * kLenses.rows / 4 * 5));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                       store_->Get(stored.id));
+  ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
+  EXPECT_TRUE(all == photo);
+}
+
 // Its directories may say what is not so. Whatever comes of it is either
 // refused or comes back.
 TEST_F(RecompressPhotoTest, DamageInTheDirectoriesLosesNothing) {
@@ -237,11 +253,11 @@ class PlanRawPhotoTest : public testing::Test {
     ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
                      Scratch::Make(testing::TempDir(), most_unpacked));
     RawPhotoFacts facts;
-    RETURN_IF_ERROR(
-        PlanRawPhoto(
-            InMemory(photo), scratch,
-            [](std::span<const Content>) { return std::nullopt; }, facts)
-            .status());
+    RETURN_IF_ERROR(PlanRawPhoto(
+                        InMemory(photo), scratch,
+                        [](std::span<const Content>) { return std::nullopt; },
+                        facts)
+                        .status());
     return facts;
   }
   // How many pictures were looked at in vain.

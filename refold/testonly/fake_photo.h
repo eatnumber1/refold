@@ -24,6 +24,9 @@ struct FakeSensor {
   // that light: about 1 for a sensor that counts electrons.
   double noise = 1;
   uint32_t seed = 1;
+  // As Lytro's sensor: a small lens is over every 14 samples or so, under which
+  // it is darker at the edges. Samples have 10 bits.
+  bool has_lenses = false;
 };
 
 // The rows of samples of 14 bits, behind red, green, green and blue filters: a
@@ -50,6 +53,15 @@ std::string FakeTiffDirectory(std::span<const FakeTiffField> fields,
 // A file as a Sony camera writes it without compression: two directories, some
 // text, the picture, and more text.
 std::string FakeArw(const FakeSensor &sensor);
+
+// 4 samples of 10 bits in 5 bytes, as Lytro's cameras write them.
+std::string LensBytes(std::span<const uint16_t> samples);
+// A section of Lytro's files, or, if it is empty, its header.
+std::string FakeLytroSection(std::string_view contents);
+// An .lfr file of Lytro's Illum camera: the JSON that says how large a small
+// picture is, the samples of the sensor, and the JSON that says how many these
+// are. `sensor` has lenses, and a width that 4 divides.
+std::string FakeLfr(const FakeSensor &sensor);
 
 // A camera's own file as Adobe's DNG Converter puts it into a DNG
 // (refold/dng_original.h). The converter runs on Windows and macOS alone, and

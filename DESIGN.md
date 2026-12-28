@@ -877,6 +877,16 @@ seven public photos of a Sony A7S II, the records took 33.5% of the samples
 (2026-12-27). A median predictor as FFV1 has, with a perfect coder, would take 36.4%.
 Chunks of 512 rows save 0.1 points, and more neighbours or classes 0.3.
 
+A photo of a **Lytro Illum**, an `.lfr` file, has samples of 10 bits without
+compression, 4 in 5 bytes, beside JSON that says how many (`refold/lytro.h`). Over
+the sensor are small lenses, 14.3 samples apart, and a sample is much like the one at
+the same place under the lens before it or above it. So the model has 72 neighbours
+more, in 9 places around those, and the first 13 rows of a chunk, which have no lens
+above them, have weights of their own. On the one public photo that was measured the
+samples took 50% of their size, and with the model of other cameras 58% (2026-12-28).
+Two places more would save about 0.4 points, and the errors under the lens before 0.2.
+The files of Lytro's first camera, with 12 bits, stay as they are.
+
 A **DNG** of Adobe's DNG Converter can have the camera's own file inside, in blocks
 that zlib packed, and beside it the same picture again, as tiles of lossless JPEG.
 The file inside becomes an object, as if it lay beside the DNG, so the two share all.

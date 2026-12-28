@@ -35,6 +35,22 @@ void AppendNumber(uint32_t number, size_t size, bool is_big_endian,
   }
 }
 
+// How much of the light is left at a place under lenses of a radius of 7.15,
+// packed as tightly as circles can be. Near its edge a lens darkens fast.
+double LensLight(double across, double down) {
+  constexpr double kPitch = 14.3;
+  constexpr double kRows = 12.4;
+  double nearest = kPitch * kPitch;
+  for (double row : {std::floor(down / kRows), std::ceil(down / kRows)}) {
+    double shift = std::fmod(row, 2) * kPitch / 2;
+    double column = std::round((across - shift) / kPitch);
+    double x = across - shift - column * kPitch;
+    double y = down - row * kRows;
+    nearest = std::min(nearest, x * x + y * y);
+  }
+  return std::max(0.1, 1 - std::pow(nearest / 40, 3));
+}
+
 }  // namespace
 
 std::vector<uint16_t> MakeSensorPicture(const FakeSensor &sensor) {
@@ -52,11 +68,14 @@ std::vector<uint16_t> MakeSensorPicture(const FakeSensor &sensor) {
       // Tiles of another brightness.
       if ((x / 150 + y / 100) % 3 == 0) light *= 2.5;
       light *= kColours[(y & 1) * 2 + (x & 1)];
+      if (sensor.has_lenses) light *= LensLight(across, down);
       double sample = kBlack + light +
                       sensor.noise * std::sqrt(light + 20) * Normal(random);
       auto steps =
           static_cast<uint32_t>(std::clamp(sample, 0.0, kMost)) / sensor.step;
-      samples.push_back(static_cast<uint16_t>(steps * sensor.step));
+      uint32_t whole = steps * sensor.step;
+      if (sensor.has_lenses) whole /= 16;
+      samples.push_back(static_cast<uint16_t>(whole));
     }
   }
   return samples;
@@ -119,6 +138,43 @@ std::string FakeArw(const FakeSensor &sensor) {
   file += "of the camera...";
   file += SensorBytes(MakeSensorPicture(sensor));
   file += "after the picture";
+  return file;
+}
+
+std::string LensBytes(std::span<const uint16_t> samples) {
+  std::string bytes;
+  for (; !samples.empty(); samples = samples.subspan(4)) {
+    uint32_t low = 0;
+    for (size_t i = 0; i < 4; ++i) {
+      bytes.push_back(static_cast<char>(samples[i] / 4));
+      low += (samples[i] % 4U) << (2 * i);
+    }
+    bytes.push_back(static_cast<char>(low));
+  }
+  return bytes;
+}
+
+std::string FakeLytroSection(std::string_view contents) {
+  std::string section = "\x89LFC\r\n\x1A\n";
+  AppendNumber(0, 4, true, section);
+  AppendNumber(static_cast<uint32_t>(contents.size()), 4, true, section);
+  if (contents.empty()) return section;
+  section.append(80, 'h');
+  section += contents;
+  section.resize((section.size() + 15) / 16 * 16);
+  return section;
+}
+
+std::string FakeLfr(const FakeSensor &sensor) {
+  std::string file = "\x89LFP\r\n\x1A\n";
+  AppendNumber(1, 4, true, file);
+  AppendNumber(0, 4, true, file);
+  file += FakeLytroSection("");
+  file += FakeLytroSection("{\"thumbnail\": {\"width\": 64, \"height\": 48}}");
+  file += FakeLytroSection(LensBytes(MakeSensorPicture(sensor)));
+  file += FakeLytroSection(
+      "{\n  \"image\": {\n    \"width\" : " + std::to_string(sensor.width) +
+      ",\n    \"height\" : " + std::to_string(sensor.rows) + "\n  }\n}");
   return file;
 }
 

@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
@@ -114,9 +116,10 @@ Tree MakeTree(const ObjectId &contents, uint64_t size) {
                            {.name = "elsewhere", .inode = 4, .place = 4},
                            {.name = "hole", .inode = 5, .place = 8},
                            {.name = "link\xFF", .inode = 6, .place = 3},
-                           {.name = "pipe", .inode = 7, .place = 7},
-                           {.name = "socket", .inode = 8, .place = 6},
-                           {.name = "terminal", .inode = 9, .place = 5}};
+                           {.name = "long", .inode = 7, .place = 9},
+                           {.name = "pipe", .inode = 8, .place = 7},
+                           {.name = "socket", .inode = 9, .place = 6},
+                           {.name = "terminal", .inode = 10, .place = 5}};
   Inode &file = add(S_IFREG | 04640, 2);
   file.size = size;
   file.blocks = 8;
@@ -138,14 +141,18 @@ Tree MakeTree(const ObjectId &contents, uint64_t size) {
   elsewhere.content = ObjectId{};
   elsewhere.not_kept = "it stays where it is";
   elsewhere.shares = 1;
-  elsewhere.file_system = 1;
   Inode &hole = add(S_IFREG | 0600, 1);
   hole.size = uint64_t{5} << 40;
   hole.content = ObjectId{};
   hole.not_kept = "it is too long";
   hole.data.emplace();
   add(S_IFLNK | 0777, 1).target = "../a";
-  add(S_IFIFO | 0600, 1);
+  Inode &long_file = add(S_IFREG | 0600, 1);
+  long_file.size = (uint64_t{5} << 40) + 4096;
+  long_file.content = ObjectId{};
+  long_file.not_kept = "it is too long";
+  long_file.data = {{.offset = uint64_t{5} << 40, .size = 4096}};
+  add(S_IFIFO | 0600, 1).file_system = 1;
   add(S_IFSOCK | 02755, 1);
   Inode &terminal = add(S_IFCHR | 0620, 1);
   terminal.major = 4;
@@ -194,6 +201,14 @@ absl::Status Fill(Store &store, const std::string &outside,
       commit(Made("cde0123", "gather", 2, ShortGatherParameters(kParts),
                   {letters, digits})));
   RETURN_IF_ERROR(store.AddRoot(IdOfText("cde")));
+  // Stored itself, and then made in one way after another.
+  RETURN_IF_ERROR(put("bcd").status());
+  RETURN_IF_ERROR(
+      commit(Made("bcd", "slice", 1, SliceParameters(1, 3), {letters})));
+  const std::array kPart = {GatheredPart{0, 1, 3}};
+  RETURN_IF_ERROR(
+      commit(Made("bcd", "gather", 1, GatherParameters(kPart), {letters})));
+  RETURN_IF_ERROR(store.AddRoot(IdOfText("bcd")));
   RETURN_IF_ERROR(store.NoteTried(IdOfText("cde0123"), "contents", 9));
   RETURN_IF_ERROR(store.NoteTried(IdOfText("cde0123"), "another", 1));
   RETURN_IF_ERROR(
@@ -362,6 +377,16 @@ absl::StatusOr<std::vector<std::string>> DescribeStore(
   ASSIGN_OR_RETURN(std::vector<ObjectId> objects, store->List());
   for (const ObjectId &id : objects) {
     RETURN_IF_ERROR(DescribeObject(*store, id, lines));
+  }
+  ASSIGN_OR_RETURN(std::vector<ObjectId> asked_for, store->AskedFor());
+  ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> needed, store->Needed());
+  for (const ObjectId &id : objects) {
+    if (absl::c_linear_search(asked_for, id)) {
+      lines.push_back(absl::StrCat("asked-for ", id.Hex()));
+    }
+    if (needed.contains(id)) {
+      lines.push_back(absl::StrCat("needed ", id.Hex()));
+    }
   }
   ASSIGN_OR_RETURN(std::vector<Root> roots, store->Roots());
   for (const Root &root : roots) {

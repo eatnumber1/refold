@@ -1,0 +1,88 @@
+diff --git a/preflate_predictor_state.cpp b/preflate_predictor_state.cpp
+--- a/preflate_predictor_state.cpp
++++ b/preflate_predictor_state.cpp
+@@ -168,6 +168,7 @@
+     const unsigned char* match = input - chainIt.dist();
+ 
+     unsigned matchLength = prefixCompare(match, input, bestLen, h.maxLen);
++    searched += 1 + matchLength;
+     if (matchLength > bestLen) {
+       bestLen = matchLength;
+       bestMatch = PreflateToken(PreflateToken::REFERENCE, matchLength, chainIt.dist());
+@@ -232,6 +233,7 @@
+   unsigned bestSeqLen = std::min(curSeqLen, bestLen);
+ 
+   do {
++    ++searched;
+     if (chainIt.len() < bestSeqLen) {
+       // If we do not even meet the already matched number of sequence bytes,
+       // we can just skip this
+@@ -272,6 +274,7 @@
+       const unsigned char* match = input - bestDist;
+ 
+       unsigned matchLength = bestSeqLen + suffixCompare(match + bestSeqLen, input + bestSeqLen, std::max(bestLen, bestSeqLen) - bestSeqLen, h.maxLen - bestSeqLen);
++      searched += matchLength - bestSeqLen;
+       if (matchLength > bestLen) {
+         bestLen = matchLength;
+         bestMatch = PreflateToken(PreflateToken::REFERENCE, matchLength, bestDist);
+@@ -401,6 +404,7 @@
+     const unsigned char* match = input - chainIt.dist();
+ 
+     unsigned matchLength = prefixCompare(match, input, len - 1, len);
++    searched += 1 + matchLength;
+     if (matchLength >= len) {
+       return chainIt.dist();
+     }
+@@ -438,6 +442,7 @@
+     const unsigned char* match = input - chainIt.dist();
+ 
+     unsigned matchLength = prefixCompare(match, input - targetReference.dist, bestLen - 1, bestLen);
++    searched += 1 + matchLength;
+     if (matchLength >= bestLen) {
+       if (--todo == 0) {
+         return chainIt.dist();
+diff --git a/preflate_predictor_state.h b/preflate_predictor_state.h
+--- a/preflate_predictor_state.h
++++ b/preflate_predictor_state.h
+@@ -46,6 +46,8 @@
+   unsigned short windowBytes;
+   unsigned maxTokenCount;
+   const PreflateParserConfig& config;
++  // How many earlier places were tried, and bytes compared there.
++  uint64_t searched = 0;
+ 
+   PreflatePredictorState(const PreflateHashChainExt&,
+                          const PreflateSeqChain&,
+diff --git a/preflate_reencoder.cpp b/preflate_reencoder.cpp
+--- a/preflate_reencoder.cpp
++++ b/preflate_reencoder.cpp
+@@ -118,6 +118,7 @@
+     }
+     handler.markProgress();
+   } while (!eof);
++  searchedInAll = tokenPredictor.state.searched;
+   paddingBitCount = 0;
+   paddingBits = 0;
+   if (lastMetaBlock) {
+diff --git a/preflate_reencoder.h b/preflate_reencoder.h
+--- a/preflate_reencoder.h
++++ b/preflate_reencoder.h
+@@ -45,6 +45,10 @@
+   bool decodeAndRepredict();
+   bool reencode();
+ 
++  // How much decodeAndRepredict searched for matches: earlier places that were
++  // tried, and bytes that were compared there.
++  uint64_t searched() const { return searchedInAll; }
++
+   uint32_t id() {
+     return metaBlockId;
+   }
+@@ -59,6 +63,7 @@
+   PreflatePredictionDecoder pcodec;
+   size_t paddingBitCount;
+   size_t paddingBits;
++  uint64_t searchedInAll = 0;
+ };
+ 
+ bool preflate_reencode(std::vector<unsigned char>& deflate_raw,

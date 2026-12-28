@@ -514,6 +514,16 @@ machine. `read_time_test` makes every form and counts: the calculated steps
 are never fewer than the counted ones. Nothing is timed when a file is
 stored, so the same file always gets the same form.
 
+How long `deflate-pack` takes cannot be told from sizes. To make a stream
+again, matches are searched for as its packer did, and 512 KiB of a short
+pattern with a change now and then take a thousand times the work of noise.
+So the record of each chunk says how much is searched, which is counted when
+the chunk is checked, and the rule goes by that. It held for some 1,400 streams
+of made-up contents, which were looked for to break it: at least 11% too much,
+and mostly not over three times. The start of a stream counts as 1,000 of
+those, or a zip of tiny files would be calculated too low. Version 2 of the
+function had no such number, and is still read.
+
 A read is one part of 256 KiB that the store checks, by a reader that has
 nothing yet. What opening each object reads counts too, and so do the
 records of chunks. The parts that one call of a layer needs are made on four

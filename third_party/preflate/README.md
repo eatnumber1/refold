@@ -2,8 +2,9 @@
 
 Splits a Deflate stream into what it unpacks to and a small record of the
 choices that its packer made, and makes the same stream again from the two.
-`//refold:deflate_run` uses it, unmodified, one part of a stream at a time. The
-threads that it can start are never started: `deflate_run` does not call the
+`//refold:deflate_run` uses it one part of a stream at a time. It is unmodified
+but for `count_searches.patch`, which counts how much a stream needs searched for
+matches, and changes nothing that it makes. The threads that it can start are never started: `deflate_run` does not call the
 functions that do.
 
 ## Pin

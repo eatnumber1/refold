@@ -1114,9 +1114,7 @@ refold/deflate_find_test.cc|ZlibStream|misc-include-cleaner|3
 refold/deflate_pack.cc|<file scope>|misc-include-cleaner|1
 refold/deflate_pack.cc|CheckOf|modernize-return-braced-init-list|1
 refold/deflate_pack.cc|Damaged|status_without_builder|1
-refold/deflate_pack.cc|DeflatePackFunction|pointer_without_nullability|1
 refold/deflate_pack.cc|RebuildChunk|misc-include-cleaner|2
-refold/deflate_pack.h|<file scope>|pointer_without_nullability|1
 refold/deflate_pack_test.cc|<file scope>|misc-include-cleaner|2
 refold/deflate_pack_test.cc|Numbers|google-readability-braces-around-statements|1
 refold/deflate_pack_test.cc|Pack|misc-include-cleaner|3
@@ -1126,8 +1124,6 @@ refold/deflate_run.cc|<file scope>|bedrock-constant-comment|3
 refold/deflate_run.cc|<file scope>|misc-include-cleaner|1
 refold/deflate_run.cc|Preflate|cppcoreguidelines-avoid-magic-numbers|1
 refold/deflate_run.cc|Preflate|iterator_pair_algorithm|1
-refold/deflate_run.cc|RebuildRun|cppcoreguidelines-avoid-magic-numbers|1
-refold/deflate_run.cc|RecordOf|cppcoreguidelines-avoid-magic-numbers|1
 refold/deflate_run.cc|Splitting::EndRun|cppcoreguidelines-avoid-magic-numbers|1
 refold/deflate_run.cc|Splitting::EndRun|readability-math-missing-parentheses|1
 refold/deflate_run.cc|Splitting::NextBlock|bedrock-constant-comment|3
@@ -4505,7 +4501,6 @@ refold/read_time.cc|ReadTimes::Blame|readability-function-cognitive-complexity|1
 refold/read_time.cc|ReadTimes::CollectChecked|misc-no-recursion|1
 refold/read_time.cc|ReadTimes::CollectChecked|readability-math-missing-parentheses|1
 refold/read_time.cc|ReadTimes::CollectNeeds|bugprone-branch-clone|1
-refold/read_time.cc|ReadTimes::CollectNeeds|cppcoreguidelines-avoid-magic-numbers|1
 refold/read_time.cc|ReadTimes::CollectNeeds|failure_dropped|1
 refold/read_time.cc|ReadTimes::CollectNeeds|modernize-use-designated-initializers|1
 refold/read_time.cc|ReadTimes::CollectNoted|misc-no-recursion|1
@@ -5522,7 +5517,7 @@ refold/testonly/benchmark.cc|Benchmark|status_without_builder|2
 refold/testonly/benchmark.cc|RoundUp|cppcoreguidelines-avoid-magic-numbers|3
 refold/testonly/benchmark.cc|RoundUp|readability-math-missing-parentheses|2
 refold/testonly/cost_forms.cc|<file scope>|cppcoreguidelines-avoid-magic-numbers|3
-refold/testonly/cost_forms.cc|<file scope>|misc-include-cleaner|6
+refold/testonly/cost_forms.cc|<file scope>|misc-include-cleaner|5
 refold/testonly/cost_forms.cc|ChdOf|misc-include-cleaner|1
 refold/testonly/cost_forms.cc|Contents|misc-include-cleaner|1
 refold/testonly/cost_forms.cc|DeflateParts|misc-include-cleaner|2

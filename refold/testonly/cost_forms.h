@@ -95,6 +95,18 @@ struct FormOnForm {
 };
 std::span<const FormOnForm> CostFormsOnForms();
 
+// What packs any contents, to look for those that take the most.
+struct CostPacker {
+  // Of the test.
+  std::string_view name;
+  // The function's, and its version.
+  std::string_view function;
+};
+std::span<const CostPacker> CostPackers();
+// kNotFound for contents that the format is not for.
+absl::StatusOr<Made> PackWith(const CostPacker &packer,
+                              std::string_view contents);
+
 // As AllFunctions, but in this process, where the same work takes the same
 // number of steps. read_cost_meter_test has a function in a process of its own,
 // too.

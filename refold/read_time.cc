@@ -365,6 +365,24 @@ absl::Status ReadTimes::Collect(const ObjectId &id, Range range,
   return absl::OkStatus();
 }
 
+absl::StatusOr<uint64_t> ReadTimes::NumberInRecord(const Opened &opened,
+                                                   const Part &part,
+                                                   uint64_t offset) {
+  // What AppendShortNumber writes at most.
+  constexpr size_t kMostBytes = 10;
+  std::array<uint8_t, kMostBytes> room{};
+  uint64_t begin = std::min(part.record.end, part.record.begin + offset);
+  std::span<uint8_t> there = std::span(room).first(static_cast<size_t>(
+      std::min<uint64_t>(room.size(), part.record.end - begin)));
+  const NotedBytes &record = *opened.noted.back();
+  RETURN_IF_ERROR(record.ReadAt(begin, there));
+  // It is read with the rest of the chunk.
+  record.Take();
+  std::string text(there.begin(), there.end());
+  Decoder decoder = {.left = text};
+  return decoder.ShortNumber();
+}
+
 absl::StatusOr<uint64_t> ReadTimes::CollectNeeds(const Opened &opened,
                                                  const Part &part,
                                                  std::vector<Call> &calls) {
@@ -401,15 +419,8 @@ absl::StatusOr<uint64_t> ReadTimes::CollectNeeds(const Opened &opened,
   if (bytes == 0) return 0;
   uint64_t window = opened.work->window;
   if (opened.work->has_window_in_record) {
-    std::array<uint8_t, 8> room{};
-    std::span<uint8_t> start = std::span(room).first(static_cast<size_t>(
-        std::min<uint64_t>(room.size(), part.record.end - part.record.begin)));
-    const NotedBytes &record = *opened.noted.back();
-    RETURN_IF_ERROR(record.ReadAt(part.record.begin, start));
-    record.Take();
-    std::string text(start.begin(), start.end());
-    Decoder decoder = {.left = text};
-    window = std::min(window, decoder.ShortNumber());
+    ASSIGN_OR_RETURN(uint64_t said, NumberInRecord(opened, part, 0));
+    window = std::min(window, said);
   }
   window = std::min(window, part.contents.begin);
   RETURN_IF_ERROR(CollectChecked(
@@ -435,11 +446,17 @@ absl::StatusOr<const ReadTimes::Needs *absl_nonnull> ReadTimes::NeedsOf(
   ASSIGN_OR_RETURN(uint64_t contents, CollectNeeds(*opened, part, needs.calls));
   uint64_t record = part.record.end - part.record.begin;
   bool is_alone = form.steps_per_contents_alone > 0 && record < size / 100;
+  uint64_t searched = 0;
+  if (form.searched_at.has_value()) {
+    ASSIGN_OR_RETURN(searched,
+                     NumberInRecord(*opened, part, *form.searched_at));
+  }
   double steps =
       form.steps_more + form.steps_per_packed * static_cast<double>(size) +
       (is_alone ? form.steps_per_contents_alone : form.steps_per_contents) *
           static_cast<double>(contents) +
-      form.steps_per_record * static_cast<double>(record);
+      form.steps_per_record * static_cast<double>(record) +
+      (form.steps_per_searched * static_cast<double>(searched));
   needs.seconds =
       steps * form.nanoseconds * 1e-9 * TimesOf(limits_, form.function);
   return &opened->needs.emplace(index, std::move(needs)).first->second;

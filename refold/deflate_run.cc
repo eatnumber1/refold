@@ -154,32 +154,85 @@ std::optional<ByteVector> Preflate(std::span<const uint8_t> packed,
   return writer.Finish();
 }
 
+// By definition.
+constexpr unsigned kByteBits = 8;
+
+// Of a run, as DeflateRun::searched has it.
+constexpr uint64_t kStart = 1'000;
+
+struct MadeRun {
+  std::vector<uint8_t> packed;
+  // As in DeflateRun.
+  uint64_t searched = 0;
+};
+
+// As RebuildRun.
+absl::StatusOr<MadeRun> MakeRun(std::span<const uint8_t> unpacked,
+                                size_t window, std::string_view record) {
+  absl::Status damaged =
+      absl::DataLossError("A damaged record of a Deflate stream");
+  if (record.empty() || unpacked.size() < window) return damaged;
+  auto first = static_cast<uint8_t>(record.front());
+  record.remove_prefix(1);
+  unsigned bit_count = first & kBitsMask;
+  auto kind = static_cast<Kind>(first >> kKindShift);
+  if (kind == Kind::kPacked) {
+    return MadeRun{.packed = {record.begin(), record.end()}};
+  }
+  if (kind != Kind::kInside && kind != Kind::kLast) return damaged;
+
+  MemStream out;
+  BitOutputStream bits(out);
+  if (bit_count != 0) {
+    if (record.empty()) return damaged;
+    bits.put(static_cast<uint8_t>(record.front()), bit_count);
+    record.remove_prefix(1);
+  }
+  ByteVector choices(record.begin(), record.end());
+  bool is_last = kind == Kind::kLast;
+  RecordReader reader(choices, unpacked.size() - window, is_last, bits);
+  if (!reader.ok()) return damaged;
+  PreflateReencoderTask task(
+      reader, 0, ByteVector(unpacked.begin(), unpacked.end()), window, is_last);
+  if (!task.decodeAndRepredict() || !task.reencode()) return damaged;
+  bool has_part_of_byte = bits.bitPos() % kByteBits != 0;
+  bits.flush();
+  ByteVector packed = out.extractData();
+  if (!is_last && has_part_of_byte) packed.pop_back();
+  return MadeRun{.packed = std::move(packed),
+                 .searched = kStart + task.searched()};
+}
+
 // A run whose packed bytes are `packed`, all but the last if it ends inside it.
-std::string RecordOf(std::span<const uint8_t> packed, unsigned first_bit,
-                     uint64_t end_bit, bool is_last,
-                     std::span<const uint8_t> unpacked, size_t window) {
-  size_t whole = is_last ? packed.size() : end_bit / 8;
+DeflateRun RunOf(std::span<const uint8_t> packed, unsigned first_bit,
+                 uint64_t end_bit, bool is_last,
+                 std::span<const uint8_t> unpacked, size_t window) {
+  size_t whole = is_last ? packed.size() : end_bit / kByteBits;
   std::span<const uint8_t> made = packed.first(whole);
+  DeflateRun run = {.unpacked_size = unpacked.size() - window,
+                    .packed_size = whole};
   // Nothing to foresee, and preflate counts on something.
   if (unpacked.size() > window) {
     std::optional<ByteVector> choices =
         Preflate(packed, first_bit, end_bit, is_last, unpacked, window);
     if (choices.has_value() && choices->size() < whole) {
       Kind kind = is_last ? Kind::kLast : Kind::kInside;
-      std::string record(
-          1, static_cast<char>(static_cast<unsigned>(kind) << kKindShift |
-                               first_bit));
+      run.record = {static_cast<char>(
+          static_cast<unsigned>(kind) << kKindShift | first_bit)};
       if (first_bit != 0) {
-        record += static_cast<char>(packed[0] & ((1U << first_bit) - 1));
+        run.record += static_cast<char>(packed[0] & ((1U << first_bit) - 1));
       }
-      record.append(choices->begin(), choices->end());
-      absl::StatusOr<ByteVector> again = RebuildRun(unpacked, window, record);
-      if (again.ok() && absl::c_equal(*again, made)) return record;
+      run.record.append(choices->begin(), choices->end());
+      absl::StatusOr<MadeRun> again = MakeRun(unpacked, window, run.record);
+      if (again.ok() && absl::c_equal(again->packed, made)) {
+        run.searched = again->searched;
+        return run;
+      }
     }
   }
-  std::string record(1, static_cast<char>(Kind::kPacked));
-  record.append(made.begin(), made.end());
-  return record;
+  run.record = {static_cast<char>(Kind::kPacked)};
+  run.record.append(made.begin(), made.end());
+  return run;
 }
 
 class Splitting {
@@ -267,12 +320,9 @@ absl::Status Splitting::EndRun() {
   RETURN_IF_ERROR(packed_.ReadAt(begin_.byte, packed));
   std::span<const uint8_t> unpacked =
       std::span<const uint8_t>(unpacked_).first(end_unpacked_);
-  DeflateRun run = {
-      .unpacked_size = end_unpacked_ - window_,
-      .packed_size = (ended_ ? packed_end : end_.byte) - begin_.byte,
-      .record =
-          RecordOf(packed, begin_.bit, (end_.byte - begin_.byte) * 8 + end_.bit,
-                   ended_, unpacked, window_)};
+  DeflateRun run =
+      RunOf(packed, begin_.bit, (end_.byte - begin_.byte) * 8 + end_.bit,
+            ended_, unpacked, window_);
   split_.packed_size += run.packed_size;
   split_.unpacked_size += run.unpacked_size;
   RETURN_IF_ERROR(run_(std::move(run), unpacked.subspan(window_)));
@@ -316,37 +366,9 @@ absl::StatusOr<SplitStream> SplitDeflate(const Bytes &packed, RunVisitor run) {
 
 absl::StatusOr<std::vector<uint8_t>> RebuildRun(
     std::span<const uint8_t> unpacked, size_t window, std::string_view record) {
-  absl::Status damaged =
-      absl::DataLossError("A damaged record of a Deflate stream");
-  if (record.empty() || unpacked.size() < window) return damaged;
-  auto first = static_cast<uint8_t>(record.front());
-  record.remove_prefix(1);
-  unsigned bit_count = first & kBitsMask;
-  auto kind = static_cast<Kind>(first >> kKindShift);
-  if (kind == Kind::kPacked) {
-    return std::vector<uint8_t>(record.begin(), record.end());
-  }
-  if (kind != Kind::kInside && kind != Kind::kLast) return damaged;
-
-  MemStream out;
-  BitOutputStream bits(out);
-  if (bit_count != 0) {
-    if (record.empty()) return damaged;
-    bits.put(static_cast<uint8_t>(record.front()), bit_count);
-    record.remove_prefix(1);
-  }
-  ByteVector choices(record.begin(), record.end());
-  bool is_last = kind == Kind::kLast;
-  RecordReader reader(choices, unpacked.size() - window, is_last, bits);
-  if (!reader.ok()) return damaged;
-  PreflateReencoderTask task(
-      reader, 0, ByteVector(unpacked.begin(), unpacked.end()), window, is_last);
-  if (!task.decodeAndRepredict() || !task.reencode()) return damaged;
-  bool has_part_of_byte = bits.bitPos() % 8 != 0;
-  bits.flush();
-  ByteVector packed = out.extractData();
-  if (!is_last && has_part_of_byte) packed.pop_back();
-  return packed;
+  absl::StatusOr<MadeRun> made = MakeRun(unpacked, window, record);
+  if (!made.ok()) return made.status();
+  return std::move(made->packed);
 }
 
 }  // namespace refold

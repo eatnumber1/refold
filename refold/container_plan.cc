@@ -12,6 +12,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "refold/adpcm_find.h"
+#include "refold/adx_find.h"
 #include "refold/cd_image_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
@@ -100,7 +101,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   if (video.has_value() || depth > 0) return video;
   // Whoever has it in a container looks for sound in all of that at once.
   ASSIGN_OR_RETURN(std::vector<AdpcmSound> sounds, FindAdpcm(*content.bytes));
-  if (sounds.empty()) return std::nullopt;
+  ASSIGN_OR_RETURN(std::vector<AdxSound> of_adx, FindAdx(*content.bytes));
+  if (sounds.empty() && of_adx.empty()) return std::nullopt;
   ObjectPlan plan(scratch);
   RETURN_IF_ERROR(
       PlanContents(plan, std::span(&content, 1),

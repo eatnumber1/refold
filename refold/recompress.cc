@@ -367,8 +367,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
         "nor a file with JPEG pictures, "
         "nor another video with "
         "H.264 or H.265, nor a WAVE file that is known, nor one with sound "
-        "that is "
-        "packed as on a PlayStation");
+        "that is packed as on a PlayStation or as CRI ADX");
   }
   ASSIGN_OR_RETURN(StoredObjects objects,
                    StoreByPlan(store, std::span(&file, 1), std::move(plan),

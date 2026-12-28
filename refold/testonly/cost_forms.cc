@@ -27,6 +27,7 @@
 #include "lzma_sdk/LzmaEnc.h"
 #include "refold/adpcm_model.h"
 #include "refold/adpcm_pack.h"
+#include "refold/adx_model.h"
 #include "refold/archive_7z.h"
 #include "refold/archive_functions.h"
 #include "refold/cd_image_split.h"
@@ -68,6 +69,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/real_rar.h"
+#include "refold/testonly/test_sounds.h"
 #include "refold/testonly/test_videos.h"
 #include "refold/transport_pack.h"
 #include "refold/xz_blocks.h"
@@ -845,6 +847,25 @@ absl::StatusOr<Made> MakeWholeAdpcm() {
   return AdpcmPackOf(1, AdpcmPackOptions().chunk_frames);
 }
 
+// Two channels foresee each other, which takes longer than one.
+absl::StatusOr<Made> AdxPackOf(size_t chunks, size_t frames) {
+  constexpr size_t kPartFrames = 128;
+  ASSIGN_OR_RETURN(std::string file, ReadTestAdx(2));
+  std::string part =
+      file.substr(kTestAdxHeaderBytes, kPartFrames * kAdxFrameBytes);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteAdx(
+      {.chunk_frames = frames}, {.channels = 2, .last = 7334, .before = -3283},
+      *InMemory(Times(part, chunks * frames / kPartFrames)), out));
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+absl::StatusOr<Made> MakeAdx(size_t times) { return AdxPackOf(8 * times, 128); }
+absl::StatusOr<Made> MakeWholeAdx() {
+  return AdxPackOf(1, AdpcmPackOptions().chunk_frames);
+}
+
 // A new function has to be here, with something that makes such objects, each
 // of the same thing over and over. The larger one needs at least 32 chunks more
 // than the smaller one, or a look at each of them does not show.
@@ -1021,6 +1042,12 @@ constexpr Form kForms[] = {
      .make_whole = MakeWholeAdpcm,
      .known = Known::kOpenGrows,
      .most_million_steps = 280},
+    {.name = "Adx",
+     .function = "adx 1",
+     .make = MakeAdx,
+     .make_whole = MakeWholeAdx,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 420},
 };
 
 // More than any chunk of an archive needs.

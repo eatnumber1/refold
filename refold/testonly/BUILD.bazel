@@ -5,6 +5,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
+load(":sound.bzl", "adx_of")
 load(":video.bzl", "h264_of", "h265_of", "pictures_of", "stream_of")
 
 package(
@@ -738,6 +739,37 @@ cc_library(
     deps = [
         ":fake_zip",
         "@absl//absl/strings",
+    ],
+)
+
+adx_of(
+    name = "adx_of_one_channel",
+    out = "one_channel.adx",
+    channels = ["0.3"],
+    seconds = 3,
+)
+
+adx_of(
+    name = "adx_of_two_channels",
+    out = "two_channels.adx",
+    channels = [
+        "0.3",
+        "0.2",
+    ],
+    seconds = 3,
+)
+
+cc_library(
+    name = "test_sounds",
+    srcs = ["test_sounds.cc"],
+    hdrs = ["test_sounds.h"],
+    data = [
+        "one_channel.adx",
+        "two_channels.adx",
+    ],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:files",
     ],
 )
 
@@ -1776,9 +1808,11 @@ cc_library(
         ":rar3_encoder",
         ":read_cost",
         ":real_rar",
+        ":test_sounds",
         ":test_videos",
         "//refold:adpcm_model",
         "//refold:adpcm_pack",
+        "//refold:adx_model",
         "//refold:archive_7z",
         "//refold:archive_functions",
         "//refold:cd_image_split",

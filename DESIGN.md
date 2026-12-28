@@ -496,7 +496,8 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 7.2 to 13.3 | 7,100 |
 | `rar4-pack` over `h264-pack`: a video in one | 12 to 23 | 5,500 |
 
-Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million.
+Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
+and `adx` 370 million.
 A 7z of PPMD at its strongest setting that hardly shrinks takes 12 s
 (section 6.3), as shorter reads would need checkpoints larger than it. A
 whole photo of 12 megapixels takes 8 to 15 s to open, as its chunks are
@@ -947,6 +948,15 @@ the records took 25%, 33% and 18% less than xz (2026-12-28). A chunk is 256 KiB,
 and a read at a new place makes one, in about half a second. With one chunk for
 the whole file they were 0.5% smaller. Not known yet is sound whose channels
 take turns in a file: it is taken as one sound, and gets less from it.
+
+**CRI ADX**, which games for many machines have, is stored as `adx` under the
+same model (`refold/adx_model.h`). Its filter is the same for a whole sound, and
+a frame has a step of two bytes. It is found by its header
+(`refold/adx_find.h`). All sounds with the same filter and as many channels go
+into one record. The two channels of a sound foresee each other. Of five public
+recordings that FFmpeg packed so, the records took 26% (drums), 32% (a piano)
+and 20% (speech) less than xz, and in two channels 21% (a piano) and 24% (drums)
+less (2026-12-28).
 
 Not known yet are samples of 8 or 24 bits, more than two channels, and sound
 that is compressed in another way, such as FLAC or Monkey's Audio, which stays

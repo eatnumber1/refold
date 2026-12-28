@@ -63,6 +63,17 @@ std::string MakeJpeg(const FakeJpeg &picture) {
   compress.restart_interval = picture.restart_interval;
   compress.optimize_coding = picture.has_own_codes ? TRUE : FALSE;
   if (picture.is_progressive) jpeg_simple_progression(&compress);
+  std::array<jpeg_scan_info, MAX_COMPS_IN_SCAN> scans = {};
+  if (picture.has_scan_each) {
+    for (int i = 0; i < picture.components; ++i) {
+      jpeg_scan_info &scan = scans.at(static_cast<size_t>(i));
+      scan.comps_in_scan = 1;
+      scan.component_index[0] = i;
+      scan.Se = DCTSIZE2 - 1;
+    }
+    compress.scan_info = scans.data();
+    compress.num_scans = picture.components;
+  }
 
   jpeg_start_compress(&compress, TRUE);
   if (!picture.comment.empty()) {

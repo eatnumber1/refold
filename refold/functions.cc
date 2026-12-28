@@ -21,6 +21,7 @@
 #include "refold/isolated.h"
 #include "refold/join_function.h"
 #include "refold/jpeg_pack.h"
+#include "refold/jpeg_scans.h"
 #include "refold/lossless_tiles.h"
 #include "refold/program_stream_pack.h"
 #include "refold/rar3_pack.h"
@@ -67,6 +68,7 @@ Functions DecodingFunctions(const std::string &scratch) {
           H264DeepPackFunction(),
           H265PackFunction(),
           JpegPackFunction(),
+          JpegScansFunction(),
           SensorPictureFunction(),
           LosslessTilesFunction(),
           LensPictureFunction(),

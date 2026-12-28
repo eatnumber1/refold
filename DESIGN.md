@@ -91,8 +91,10 @@ Goals, in priority order:
 6. **Random access at constant cost.** A read at any offset costs at
    most a fixed amount of work, however large the file, the member or the
    solid block around it. The constant may be large; a cost that grows
-   with the size may not be (russ, 2026-12-26: "Any O(1) performance
-   overhead is acceptable"). Section 6.0 says what this asks of a format.
+   with the size may not be. Nor may it be so large that the files can't be
+   used (russ, 2026-12-28: "I want to be able to use this as a filesystem
+   and access my files still. Slow is fine. Unusably slow is not.").
+   Section 6.0 says what this asks of a format.
 7. **Bounded memory.** The target is a busy file server with little
    memory to spare. Resident memory must not grow with the number of
    files in a view (section 9).
@@ -459,6 +461,54 @@ that is before a place, and most of the others read their whole index
 when they are opened. It tries some places of made-up objects, so it
 finds mistakes and proves nothing.
 
+**The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
+constant big-oh isn't reasonable. I want to be able to use this as a
+filesystem and access my files still. Slow is fine. Unusably slow is
+not."). The working figures are ours and not russ's: a cold read of one
+byte in a new place takes 5 s at most on one processor, and sound and
+video play from the store on an ordinary computer, on several processors
+if they need it. `read_work_test` holds each format to a limit on the
+counted steps, and forms on forms too. The limits are what the formats
+take now and some tenths more. A format over the 5 s is reported to the
+owner, not dropped.
+
+Such a read of the largest chunks took so long (2026-12-28, one processor,
+made-up data; a slower machine of BuildBuddy took up to 6.7 s for
+`rar4-pack`):
+
+| Form | Seconds | Million steps |
+|---|---|---|
+| `rar4-pack` with PPMd | 0.9 to 4.6 | 800 |
+| `rar4-pack` without | 2.9 to 4.1 | 650 |
+| `unrar4` with checkpoints: PPMd that does not shrink | 4.1 to 5.5 | 2,190 |
+| `sound` | 3.8 | 1,810 |
+| `unxz`, a block of 64 MiB | 1.0 to 1.2 | 390 |
+| `deflate-pack` | 0.6 to 0.8 | 420 |
+| `lossless-tiles` | 0.7 | 380 |
+| `unpack` with checkpoints: LZMA that hardly shrinks | 2.7 | 830 |
+| `jpeg-pack`; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
+| `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
+| `h264-pack` | 0.5 | 220 |
+| `sensor-picture`, `lens-picture` | 0.4 | 110 |
+| `gcz`, blocks of 4 MiB | 0.2 | 110 |
+| `deflate-pack` over `sound`: a WAVE file in a zip | 3.8 to 6.3 | 3,040 |
+| `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
+| `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 7.2 to 13.3 | 7,100 |
+| `rar4-pack` over `h264-pack`: a video in one | 12 to 23 | 5,500 |
+
+Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million.
+A 7z of PPMD at its strongest setting that hardly shrinks takes 12 s
+(section 6.3), as shorter reads would need checkpoints larger than it. A
+whole photo of 12 megapixels takes 8 to 15 s to open, as its chunks are
+made one after another; russ chose so (2026-12-28).
+An archive over sound or video can be
+over the 5 s: one chunk of the zip lies on some chunks of what it holds,
+and one of the RAR needs up to 8 MB of it. Archives in archives multiply
+this once more for each layer, up to 8 deep, and are not measured. All
+this stays so until the chunks that one read needs are made on several
+processors at once, and a plan is refused that takes a read over the limit
+(section 6.5).
+
 ### 6.1 Layers
 
 A source is a chain of layers. Each layer turns something below it into
@@ -769,8 +819,9 @@ refold tries several candidates and keeps the smallest that passes the
 round trip, however long encoding takes. That means strong settings,
 large dictionaries, a codec made for the content where there is one
 (audio, images, machine code), and similar objects compressed together,
-also across archives. A slow decoder is no reason against a candidate. A
-decoder that has to start at the beginning is: each candidate is measured
+also across archives. A slow decoder is no reason against a candidate, up to
+the limit of section 6.0. A decoder that has to start at the beginning is:
+each candidate is measured
 with the blocks or checkpoints that make its reads constant (section
 6.0), index included. It also has to run in the memory that the operator
 allows (goal 7). One whose cost is extreme, in time or in memory, is not
@@ -1490,7 +1541,7 @@ turns the forms of the old one into its own.
 |---|---|---|
 | for | everything, unless said otherwise | roots that the owner picks |
 | packing | as slow as it takes | as slow as it takes |
-| reading | of constant cost (section 6.0), usable through the mount | without any bound |
+| reading | of constant cost, with a limit (section 6.0) | without any bound |
 | indexes, checkpoints, small blocks | kept, and counted as stored bytes | left out where the form is smaller without |
 | what decides | the size, among forms of constant cost | the size alone |
 

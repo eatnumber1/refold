@@ -191,6 +191,7 @@ cc_library(
     name = "deflate_run",
     srcs = ["deflate_run.cc"],
     hdrs = ["deflate_run.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
@@ -228,6 +229,7 @@ cc_library(
     name = "deflate_pack",
     srcs = ["deflate_pack.cc"],
     hdrs = ["deflate_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":deflate_run",
@@ -403,6 +405,7 @@ cc_library(
     name = "xz_blocks",
     srcs = ["xz_blocks.cc"],
     hdrs = ["xz_blocks.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":shared_blocks",
         "//refold/core:bytes",
@@ -421,6 +424,7 @@ cc_library(
     name = "archive_7z",
     srcs = ["archive_7z.cc"],
     hdrs = ["archive_7z.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":file_bytes",
         ":member_name",
@@ -699,6 +703,7 @@ cc_library(
     name = "h264_pack",
     srcs = ["h264_pack.cc"],
     hdrs = ["h264_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":deep_coder",
@@ -795,6 +800,7 @@ cc_library(
     name = "h265_pack",
     srcs = ["h265_pack.cc"],
     hdrs = ["h265_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":h264_nal",
@@ -904,6 +910,7 @@ cc_library(
     name = "lossless_jpeg",
     srcs = ["lossless_jpeg.cc"],
     hdrs = ["lossless_jpeg.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":jpeg_huffman",
         ":lossless_jpeg_step",
@@ -1009,6 +1016,7 @@ cc_library(
     name = "jpeg_writer",
     srcs = ["jpeg_writer.cc"],
     hdrs = ["jpeg_writer.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":exact_float",
@@ -1151,6 +1159,7 @@ cc_library(
     name = "lossless_tiles",
     srcs = ["lossless_tiles.cc"],
     hdrs = ["lossless_tiles.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":lossless_jpeg",
@@ -1357,6 +1366,7 @@ cc_library(
     name = "chd_writer",
     srcs = ["chd_writer.cc"],
     hdrs = ["chd_writer.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":byte_source",
         ":cd_sector",
@@ -1409,6 +1419,7 @@ cc_library(
     name = "checkpoints",
     srcs = ["checkpoints.cc"],
     hdrs = ["checkpoints.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":byte_source",
         ":file_bytes",
@@ -1665,6 +1676,7 @@ cc_library(
     name = "disc_functions",
     srcs = ["disc_functions.cc"],
     hdrs = ["disc_functions.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chd_reader",
         ":subchannel_codec",
@@ -1693,7 +1705,10 @@ cc_library(
     name = "gcz_table",
     srcs = ["gcz_table.cc"],
     hdrs = ["gcz_table.h"],
-    visibility = ["//refold/core/proof:__pkg__"],
+    visibility = [
+        "//refold/core/proof:__pkg__",
+        "//refold/testonly:__pkg__",
+    ],
 )
 
 cc_library(
@@ -1708,6 +1723,7 @@ cc_library(
     name = "gcz",
     srcs = ["gcz.cc"],
     hdrs = ["gcz.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":gcz_table",
         "//refold/core:bytes",
@@ -1741,6 +1757,7 @@ cc_library(
     name = "cd_image_split",
     srcs = ["cd_image_split.cc"],
     hdrs = ["cd_image_split.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":cd_runs",
         ":cd_sector",
@@ -1759,6 +1776,7 @@ cc_library(
     name = "gamecube_disc",
     srcs = ["gamecube_disc.cc"],
     hdrs = ["gamecube_disc.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":gamecube_map",
         ":gamecube_padding",
@@ -1812,6 +1830,7 @@ cc_library(
     name = "file_bytes",
     srcs = ["file_bytes.cc"],
     hdrs = ["file_bytes.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
@@ -1859,6 +1878,7 @@ cc_library(
     name = "store",
     srcs = ["store.cc"],
     hdrs = ["store.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":checked_bytes",
         ":directory",
@@ -1917,6 +1937,7 @@ cc_library(
     name = "archive_functions",
     srcs = ["archive_functions.cc"],
     hdrs = ["archive_functions.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":archive_7z",
         ":block_decoder",
@@ -2876,6 +2897,7 @@ cc_library(
     name = "sensor_pack",
     srcs = ["sensor_pack.cc"],
     hdrs = ["sensor_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":sensor_fit",
@@ -2944,6 +2966,7 @@ cc_library(
     name = "adpcm_model",
     srcs = ["adpcm_model.cc"],
     hdrs = ["adpcm_model.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":exact_float",
         ":mixing_coder",
@@ -2974,6 +2997,7 @@ cc_library(
     name = "adpcm_pack",
     srcs = ["adpcm_pack.cc"],
     hdrs = ["adpcm_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":adpcm_model",
         ":chunk_table",
@@ -3115,6 +3139,7 @@ cc_library(
     name = "sound_writer",
     srcs = ["sound_writer.cc"],
     hdrs = ["sound_writer.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":missing_values",
@@ -3349,6 +3374,7 @@ cc_library(
     name = "transport_pack",
     srcs = ["transport_pack.cc"],
     hdrs = ["transport_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":choice_coder",
         ":chunk_table",
@@ -3372,6 +3398,7 @@ cc_library(
     name = "program_stream_pack",
     srcs = ["program_stream_pack.cc"],
     hdrs = ["program_stream_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":choice_coder",
         ":chunk_table",
@@ -3470,6 +3497,7 @@ cc_library(
     name = "rar3_pack",
     srcs = ["rar3_pack.cc"],
     hdrs = ["rar3_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":byte_source",
         ":chunk_table",
@@ -3523,6 +3551,7 @@ cc_library(
     name = "rar3_chunks",
     srcs = ["rar3_chunks.cc"],
     hdrs = ["rar3_chunks.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":rar3_chunk_coder",
         ":rar3_format",
@@ -3705,6 +3734,7 @@ cc_library(
     name = "subchannel_codec",
     srcs = ["subchannel_codec.cc"],
     hdrs = ["subchannel_codec.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":byte_source",
         ":sdk",
@@ -6504,61 +6534,35 @@ counted_test(
     name = "read_cost_test",
     size = "medium",
     srcs = ["read_cost_test.cc"],
-    shard_count = 13,
+    shard_count = 30,
     deps = [
-        ":adpcm_model",
-        ":adpcm_pack",
-        ":archive_7z",
-        ":archive_functions",
-        ":cd_image_split",
-        ":cd_sector",
-        ":cd_sheet",
-        ":chd_track",
-        ":chd_writer",
-        ":deflate_pack",
-        ":deflate_run",
-        ":disc_functions",
-        ":file_bytes",
-        ":functions",
-        ":gamecube_disc",
-        ":gcz",
-        ":h264_pack",
-        ":h265_pack",
-        ":jpeg_writer",
-        ":lossless_jpeg",
-        ":lossless_tiles",
-        ":program_stream_pack",
-        ":rar3_chunks",
-        ":rar3_pack",
-        ":rar_archive",
-        ":sensor_pack",
-        ":sound_writer",
-        ":subchannel_codec",
-        ":transport_pack",
-        ":xz_blocks",
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
-        "//refold/testonly:fake_cd_image",
-        "//refold/testonly:fake_gamecube",
-        "//refold/testonly:fake_jpeg",
-        "//refold/testonly:fake_photo",
-        "//refold/testonly:fake_sound",
-        "//refold/testonly:fake_zip",
-        "//refold/testonly:rar3_encoder",
+        "//refold/testonly:cost_forms",
         "//refold/testonly:read_cost",
-        "//refold/testonly:real_rar",
-        "//refold/testonly:test_videos",
         "@absl//absl/algorithm:container",
-        "@absl//absl/cleanup",
-        "@absl//absl/status",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@bedrock//bedrock:span_of",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
-        "@zlib",
+    ],
+)
+
+counted_test(
+    name = "read_work_test",
+    # It packs a minute of sound, and 64 MiB of text.
+    size = "large",
+    srcs = ["read_work_test.cc"],
+    shard_count = 35,
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:cost_forms",
+        "//refold/testonly:read_cost",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
     ],
 )

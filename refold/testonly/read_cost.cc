@@ -53,48 +53,56 @@ void TakeLarger(Cost &cost, const Cost &other) {
 
 }  // namespace
 
-absl::StatusOr<ReadCost> MeasureReads(
+absl::StatusOr<ReadCost> MeasureRead(
     const Function &function, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs, size_t times) {
+    const std::vector<std::shared_ptr<const Bytes>> &inputs, double place) {
   uint64_t input_bytes = 0;
   std::vector<std::shared_ptr<const Bytes>> counted;
   for (const std::shared_ptr<const Bytes> &input : inputs) {
     counted.push_back(std::make_shared<CountedBytes>(input, input_bytes));
   }
+  ReadCost cost;
+  StartWork();
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
+                   function.Open(parameters, std::move(counted)));
+  Work opened = WorkSoFar();
+  cost.open = {.steps = opened.steps,
+               .copied = opened.copied,
+               .most_memory = opened.most_memory,
+               .input_bytes = input_bytes};
+  cost.object_bytes = object->size();
+  auto offset =
+      static_cast<uint64_t>(static_cast<double>(cost.object_bytes) * place);
+  std::array<uint8_t, 1> out{};
+  input_bytes = 0;
+  StartWork();
+  RETURN_IF_ERROR(object->ReadAt(offset, out));
+  Work done = WorkSoFar();
+  cost.read = {.steps = done.steps,
+               .copied = done.copied,
+               .most_memory = done.most_memory,
+               .input_bytes = input_bytes};
+  return cost;
+}
+
+absl::StatusOr<ReadCost> MeasureReads(
+    const Function &function, std::string_view parameters,
+    const std::vector<std::shared_ptr<const Bytes>> &inputs, size_t times) {
   // What is done once in a process, such as making a table, is no cost.
-  {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
-                     function.Open(parameters, counted));
-    std::array<uint8_t, 1> out{};
-    RETURN_IF_ERROR(object->ReadAt(0, out));
-  }
+  RETURN_IF_ERROR(MeasureRead(function, parameters, inputs, 0).status());
   ReadCost cost;
   for (size_t read = 0; read < kParts * kPlaces; ++read) {
-    std::vector<std::shared_ptr<const Bytes>> given = counted;
-    input_bytes = 0;
-    StartWork();
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> object,
-                     function.Open(parameters, std::move(given)));
-    Work opened = WorkSoFar();
-    TakeLarger(cost.open, {.steps = opened.steps,
-                           .copied = opened.copied,
-                           .most_memory = opened.most_memory,
-                           .input_bytes = input_bytes});
-    cost.object_bytes = object->size();
-
-    uint64_t part_bytes = cost.object_bytes / times;
-    uint64_t part = (times - 1) * (read / kPlaces) / (kParts - 1);
+    size_t part = (times - 1) * (read / kPlaces) / (kParts - 1);
     // In the middle of a quarter of it.
-    uint64_t place = part_bytes * (2 * (read % kPlaces) + 1) / (2 * kPlaces);
-    std::array<uint8_t, 1> out{};
-    input_bytes = 0;
-    StartWork();
-    RETURN_IF_ERROR(object->ReadAt(part * part_bytes + place, out));
-    Work done = WorkSoFar();
-    TakeLarger(cost.read, {.steps = done.steps,
-                           .copied = done.copied,
-                           .most_memory = done.most_memory,
-                           .input_bytes = input_bytes});
+    double place = static_cast<double>(2 * (read % kPlaces) + 1) /
+                   static_cast<double>(2 * kPlaces);
+    ASSIGN_OR_RETURN(ReadCost one,
+                     MeasureRead(function, parameters, inputs,
+                                 (static_cast<double>(part) + place) /
+                                     static_cast<double>(times)));
+    TakeLarger(cost.open, one.open);
+    TakeLarger(cost.read, one.read);
+    cost.object_bytes = one.object_bytes;
   }
   return cost;
 }

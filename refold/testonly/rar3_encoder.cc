@@ -752,10 +752,15 @@ void Rar3Encoder::AddPpmd(const Rar3Block &block, std::string_view bytes,
   } else {
     // An order of 2 to 16, or 19 and more in steps of 3.
     uint32_t order = 1 + Random(20);
+    if (block.order.has_value()) {
+      order =
+          *block.order <= 16 ? *block.order - 1 : 15 + (*block.order - 16) / 3;
+    }
     Bits(flags | 0x20 | order, 8);
     ++order;
     if (order > 16) order = 16 + (order - 16) * 3;
     uint32_t mebibytes = 1 + Random(8);
+    if (block.mebibytes.has_value()) mebibytes = *block.mebibytes;
     Bits(mebibytes - 1, 8);
     ABSL_CHECK(Ppmd7_Alloc(&model_, mebibytes << 20, SdkAllocator()));
     Ppmd7_Init(&model_, order);

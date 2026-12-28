@@ -568,8 +568,8 @@ what it does not see:
 - a theorem in Lean that says less;
 - an `Assume` of a harness that says more, or an input or a stand-in that is no
   longer any value;
-- a function that `read_cost_test` now lets grow (`Known`), or whose objects are
-  smaller;
+- a function that `read_cost_test` now lets grow (`Known`), that
+  `read_work_test` now lets take more, or whose objects are smaller;
 - a function that says less: `Check` itself, or one that a `Check` calls;
 - a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
   that expects less;
@@ -736,8 +736,10 @@ pictures of streams that no encoder writes, which refold's are compared with.
 
 `//refold:read_cost_test` compares the work of a read, which it counts instead of
 timing it (`tools/counted.bzl`), of a small object and of a large one. A new
-[function](DESIGN.md#60-constant-cost) of normal mode needs a line in its table, `kForms`, and code
-that makes such objects.
+function of normal mode ([constant cost](DESIGN.md#60-constant-cost)) needs a
+line in the table `kForms` (`refold/testonly/cost_forms.cc`), and code that makes
+such objects.
+`//refold:read_work_test` holds a read of each to the limit in that table.
 
 `//refold:shared_names_test` (`tools/type_names.bzl`) fails if two C++ types of
 what is linked together have one name. The linker takes the code of one for the

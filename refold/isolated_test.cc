@@ -59,6 +59,7 @@ class Does : public Function {
   std::string_view name() const override { return "does"; }
   uint32_t version() const override { return 7; }
   bool keeps_work() const override { return true; }
+  bool is_deep() const override { return true; }
   Opened Open(std::string_view parameters, Inputs inputs) const override {
     return open_(parameters, std::move(inputs));
   }
@@ -98,6 +99,7 @@ TEST(IsolatedTest, GivesWhatTheFunctionGives) {
   EXPECT_EQ(function->name(), "does");
   EXPECT_EQ(function->version(), 7);
   EXPECT_TRUE(function->keeps_work());
+  EXPECT_TRUE(function->is_deep());
 
   // More than goes in one message, both ways.
   std::string large;

@@ -526,6 +526,7 @@ class IsolatedFunction : public Function {
   std::string_view name() const override { return function_->name(); }
   uint32_t version() const override { return function_->version(); }
   bool keeps_work() const override { return function_->keeps_work(); }
+  bool is_deep() const override { return function_->is_deep(); }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
       std::string_view parameters,

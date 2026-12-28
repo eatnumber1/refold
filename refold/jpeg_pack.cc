@@ -23,6 +23,8 @@
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_coder.h"
 #include "refold/jpeg_model.h"
+#include "refold/jpeg_quick_coder.h"
+#include "refold/jpeg_quick_model.h"
 #include "refold/jpeg_scan.h"
 #include "refold/shared_blocks.h"
 #include "refold/stream_parts.h"
@@ -37,12 +39,12 @@ absl::Status Damaged() {
   return absl::DataLossError("A damaged record of JPEG pictures");
 }
 
-template <class Float>
+template <class Model>
 absl::StatusOr<std::vector<uint8_t>> MakeRows(const JpegScan &scan,
                                               const JpegRows &rows,
                                               std::span<const uint8_t> coded,
                                               uint64_t packed_size) {
-  JpegModel<Float> model(scan.layout, rows.table_bits, coded);
+  Model model(scan.layout, rows.table_bits, coded);
   JpegMcuRow row(scan.layout);
   JpegScanState state = rows.state;
   std::vector<uint8_t> packed;
@@ -58,7 +60,8 @@ absl::StatusOr<std::vector<uint8_t>> MakeRows(const JpegScan &scan,
 
 class JpegRebuilder : public ChunkRebuilder {
  public:
-  explicit JpegRebuilder(const ChunkTable &table) : table_(table) {}
+  JpegRebuilder(JpegLevel level, const ChunkTable &table)
+      : level_(level), table_(table) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
@@ -76,23 +79,35 @@ class JpegRebuilder : public ChunkRebuilder {
     if (!scan.has_value()) return Damaged();
     ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     Decoder decoder = {.left = record};
-    std::optional<JpegRows> rows = JpegRows::TakeFrom(scan->layout, decoder);
+    std::optional<JpegRows> rows =
+        JpegRows::TakeFrom(level_, scan->layout, decoder);
     if (!rows.has_value()) return Damaged();
-    return (HasExactFloats()
-                ? MakeRows<ExactFloat>
-                : MakeRows<SoftFloat>)(*scan, *rows,
-                                       bedrock::BlobOf(decoder.left),
-                                       chunk.packed_size);
+    auto make = [&]<class Exact, class Soft>() {
+      return (HasExactFloats() ? MakeRows<Exact>
+                               : MakeRows<Soft>)(*scan, *rows,
+                                                 bedrock::BlobOf(decoder.left),
+                                                 chunk.packed_size);
+    };
+    return level_ == JpegLevel::kSmall
+               ? make.template
+                 operator()<JpegModel<ExactFloat>, JpegModel<SoftFloat>>()
+               : make.template operator()<JpegQuickModel<ExactFloat>,
+                                          JpegQuickModel<SoftFloat>>();
   }
 
  private:
+  JpegLevel level_;
   const ChunkTable &table_;
 };
 
 class JpegPacker : public Function {
  public:
+  explicit JpegPacker(JpegLevel level) : level_(level) {}
+
   std::string_view name() const override { return "jpeg-pack"; }
-  uint32_t version() const override { return 2; }
+  uint32_t version() const override {
+    return level_ == JpegLevel::kSmall ? 2 : 3;
+  }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
@@ -101,11 +116,12 @@ class JpegPacker : public Function {
     ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
                      ChunkTable::Open(inputs[0], *inputs[1]));
     if (!table->file_record().empty()) return Damaged();
-    auto rebuilder = std::make_unique<JpegRebuilder>(*table);
+    auto rebuilder = std::make_unique<JpegRebuilder>(level_, *table);
     return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
+  JpegLevel level_;
   mutable SharedBlocks kept_{kMostKept};
 };
 
@@ -123,8 +139,15 @@ void JpegRows::AppendTo(const JpegLayout &layout, std::string &record) const {
   }
 }
 
-std::optional<JpegRows> JpegRows::TakeFrom(const JpegLayout &layout,
+std::optional<JpegRows> JpegRows::TakeFrom(JpegLevel level,
+                                           const JpegLayout &layout,
                                            Decoder &record) {
+  bool is_small = level == JpegLevel::kSmall;
+  uint32_t fewest_table_bits = is_small
+                                   ? JpegCoder<ExactFloat>::kFewestTableBits
+                                   : JpegQuickCoder::kFewestTableBits;
+  uint32_t most_table_bits = is_small ? JpegCoder<ExactFloat>::kMostTableBits
+                                      : JpegQuickCoder::kMostTableBits;
   JpegRows rows;
   uint64_t first_row = record.ShortNumber();
   uint64_t count = record.ShortNumber();
@@ -140,10 +163,9 @@ std::optional<JpegRows> JpegRows::TakeFrom(const JpegLayout &layout,
   uint64_t blocks = uint64_t{layout.mcus_across} * layout.BlocksInMcu();
   if (!record.ok || first_row >= layout.mcu_rows || count == 0 ||
       count > layout.mcu_rows - first_row ||
-      count * blocks > kMostJpegChunkBlocks ||
-      table_bits < JpegCoder<ExactFloat>::kFewestTableBits ||
-      table_bits > JpegCoder<ExactFloat>::kMostTableBits || fills > 1 ||
-      left_count >= 8 || left_bits >> left_count != 0) {
+      count * blocks > kMostJpegChunkBlocks || table_bits < fewest_table_bits ||
+      table_bits > most_table_bits || fills > 1 || left_count >= 8 ||
+      left_bits >> left_count != 0) {
     return std::nullopt;
   }
   rows.first_row = static_cast<uint32_t>(first_row);
@@ -156,7 +178,14 @@ std::optional<JpegRows> JpegRows::TakeFrom(const JpegLayout &layout,
 }
 
 std::unique_ptr<const Function> JpegPackFunction() {
-  return std::make_unique<JpegPacker>();
+  return std::make_unique<JpegPacker>(JpegLevel::kSmall);
+}
+std::unique_ptr<const Function> QuickJpegPackFunction() {
+  return std::make_unique<JpegPacker>(JpegLevel::kQuick);
+}
+std::unique_ptr<const Function> JpegPackFunctionOf(JpegLevel level) {
+  return level == JpegLevel::kSmall ? JpegPackFunction()
+                                    : QuickJpegPackFunction();
 }
 
 }  // namespace refold

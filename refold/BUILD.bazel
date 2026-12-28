@@ -1092,14 +1092,67 @@ cc_library(
 )
 
 cc_library(
+    name = "jpeg_solver",
+    hdrs = ["jpeg_solver.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+    ],
+)
+
+cc_library(
+    name = "jpeg_around",
+    hdrs = ["jpeg_around.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+        ":jpeg_blocks",
+    ],
+)
+
+cc_library(
     name = "jpeg_model",
     srcs = ["jpeg_model.cc"],
     hdrs = ["jpeg_model.h"],
     deps = [
         ":eight_floats",
         ":exact_float",
+        ":jpeg_around",
         ":jpeg_blocks",
         ":jpeg_coder",
+        ":jpeg_solver",
+    ],
+)
+
+cc_library(
+    name = "jpeg_quick_coder",
+    srcs = ["jpeg_quick_coder.cc"],
+    hdrs = ["jpeg_quick_coder.h"],
+    deps = [
+        ":bit_coder",
+        ":logits",
+    ],
+)
+
+cc_library(
+    name = "jpeg_quick_number",
+    hdrs = ["jpeg_quick_number.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = [":jpeg_blocks"],
+)
+
+cc_library(
+    name = "jpeg_quick_model",
+    srcs = ["jpeg_quick_model.cc"],
+    hdrs = ["jpeg_quick_model.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+        ":jpeg_around",
+        ":jpeg_blocks",
+        ":jpeg_quick_coder",
+        ":jpeg_quick_number",
+        ":jpeg_solver",
     ],
 )
 
@@ -1302,12 +1355,15 @@ cc_library(
     name = "jpeg_pack",
     srcs = ["jpeg_pack.cc"],
     hdrs = ["jpeg_pack.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_coder",
         ":jpeg_model",
+        ":jpeg_quick_coder",
+        ":jpeg_quick_model",
         ":jpeg_scan",
         ":shared_blocks",
         ":stream_parts",
@@ -1331,6 +1387,8 @@ cc_library(
         ":jpeg_blocks",
         ":jpeg_model",
         ":jpeg_pack",
+        ":jpeg_quick_coder",
+        ":jpeg_quick_model",
         ":jpeg_rest",
         ":jpeg_scan",
         ":jpeg_scan_reader",
@@ -1353,6 +1411,7 @@ cc_test(
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_model",
+        ":jpeg_quick_model",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -3300,6 +3359,7 @@ exports_files(
         "h264_transform_step.h",
         "mixing_step.h",
         "jpeg_part_step.h",
+        "jpeg_quick_number.h",
         "jpeg_run_ends.h",
         "lossless_jpeg_step.h",
         "nal_padding.h",
@@ -7578,7 +7638,7 @@ counted_test(
     size = "medium",
     timeout = "long",
     srcs = ["read_cost_test.cc"],
-    shard_count = 32,
+    shard_count = 33,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -7598,7 +7658,7 @@ counted_test(
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
     srcs = ["read_work_test.cc"],
-    shard_count = 38,
+    shard_count = 39,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",

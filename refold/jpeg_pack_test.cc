@@ -40,6 +40,7 @@ using ::testing::Lt;
 using ::testing::SizeIs;
 
 struct Packed {
+  JpegLevel level = JpegLevel::kQuick;
   JpegPackFacts facts;
   std::string rest;
   std::string record;
@@ -54,6 +55,7 @@ absl::StatusOr<Packed> Pack(std::string_view file,
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record,
                    OpenBytes("", testing::TempDir()));
   Packed packed;
+  packed.level = options.level;
   ASSIGN_OR_RETURN(packed.facts,
                    WriteJpegPack(options, *InMemory(file), rest, record));
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(rest));
@@ -64,7 +66,7 @@ absl::StatusOr<Packed> Pack(std::string_view file,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(const Packed &packed) {
-  return OpenKeeping(JpegPackFunction(), "",
+  return OpenKeeping(JpegPackFunctionOf(packed.level), "",
                      {InMemory(packed.rest), InMemory(packed.record)});
 }
 
@@ -80,7 +82,11 @@ size_t ScanBegin(std::string_view file) {
          static_cast<uint8_t>(file[scan + 3]);
 }
 
-TEST(JpegPackTest, PicturesOfAnyKindComeBack) {
+class JpegPackLevelTest : public testing::TestWithParam<JpegLevel> {};
+INSTANTIATE_TEST_SUITE_P(Levels, JpegPackLevelTest,
+                         testing::Values(JpegLevel::kQuick, JpegLevel::kSmall));
+
+TEST_P(JpegPackLevelTest, PicturesOfAnyKindComeBack) {
   std::vector<FakeJpeg> pictures = {
       {},
       {.components = 1, .across = 1, .down = 1},
@@ -107,8 +113,9 @@ TEST(JpegPackTest, PicturesOfAnyKindComeBack) {
     std::string file = MakeJpeg(pictures[i]);
     // One chunk, and one for each row.
     for (size_t usual_chunk : {1U << 20, 1U}) {
-      ASSERT_OK_AND_ASSIGN(Packed packed,
-                           Pack(file, {.usual_chunk = usual_chunk}));
+      ASSERT_OK_AND_ASSIGN(
+          Packed packed,
+          Pack(file, {.level = GetParam(), .usual_chunk = usual_chunk}));
       EXPECT_THAT(packed.facts.pictures, Eq(1U));
       EXPECT_THAT(Rebuild(packed), IsOkAndHolds(file));
       if (usual_chunk == 1) continue;
@@ -132,9 +139,9 @@ TEST(JpegPackTest, PicturesOfAnySizeComeBack) {
   }
 }
 
-TEST(JpegPackTest, APhotoTakesMuchLess) {
+TEST_P(JpegPackLevelTest, APhotoTakesMuchLess) {
   std::string file = MakeJpeg({.width = 800, .height = 600});
-  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(file));
+  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(file, {.level = GetParam()}));
   EXPECT_THAT(packed.size(), Lt(file.size() * 80 / 100));
 }
 
@@ -249,9 +256,9 @@ TEST(JpegPackTest, ScansThatEndInZerosComeBack) {
   EXPECT_THAT(ends, Gt(0));
 }
 
-TEST(JpegPackTest, DamageShows) {
+TEST_P(JpegPackLevelTest, DamageShows) {
   std::string file = MakeJpeg({});
-  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(file));
+  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(file, {.level = GetParam()}));
   auto damaged = StatusIs(absl::StatusCode::kDataLoss);
   std::mt19937 random(1);
   for (int i = 0; i < 100; ++i) {
@@ -260,11 +267,12 @@ TEST(JpegPackTest, DamageShows) {
     part[random() % part.size()] ^= static_cast<char>(1 + random() % 255);
     EXPECT_THAT(Rebuild(other), damaged) << i;
   }
-  EXPECT_THAT(OpenKeeping(JpegPackFunction(), "p",
+  EXPECT_THAT(OpenKeeping(JpegPackFunctionOf(GetParam()), "p",
                           {InMemory(packed.rest), InMemory(packed.record)}),
               damaged);
-  EXPECT_THAT(OpenKeeping(JpegPackFunction(), "", {InMemory(packed.rest)}),
-              damaged);
+  EXPECT_THAT(
+      OpenKeeping(JpegPackFunctionOf(GetParam()), "", {InMemory(packed.rest)}),
+      damaged);
 }
 
 // A record of one chunk whose table is right, and that says anything.
@@ -286,30 +294,49 @@ TEST(JpegPackTest, ChunksThatAreTooLargeAreRefused) {
   std::string zeros(kMostJpegChunk + 1, '\0');
   ASSERT_OK_AND_ASSIGN(std::string record,
                        Forged(kMostJpegChunk, kMostJpegChunk, ""));
-  EXPECT_THAT(Rebuild({.facts = {}, .rest = zeros, .record = record}),
+  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
+                       .facts = {},
+                       .rest = zeros,
+                       .record = record}),
               IsOkAndHolds(zeros.substr(1)));
   ASSERT_OK_AND_ASSIGN(record,
                        Forged(kMostJpegChunk + 1, kMostJpegChunk + 1, ""));
-  EXPECT_THAT(Rebuild({.facts = {}, .rest = zeros, .record = record}), damaged);
+  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
+                       .facts = {},
+                       .rest = zeros,
+                       .record = record}),
+              damaged);
   ASSERT_OK_AND_ASSIGN(record, Forged(kMostJpegChunk + 1, 1, ""));
-  EXPECT_THAT(Rebuild({.facts = {}, .rest = zeros, .record = record}), damaged);
+  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
+                       .facts = {},
+                       .rest = zeros,
+                       .record = record}),
+              damaged);
   ASSERT_OK_AND_ASSIGN(record, Forged(0, kMostJpegChunk + 1, "record"));
-  EXPECT_THAT(Rebuild({.facts = {}, .rest = zeros, .record = record}), damaged);
+  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
+                       .facts = {},
+                       .rest = zeros,
+                       .record = record}),
+              damaged);
   ASSERT_OK_AND_ASSIGN(record, Forged(0, 1, zeros));
-  EXPECT_THAT(Rebuild({.facts = {}, .rest = zeros, .record = record}), damaged);
+  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
+                       .facts = {},
+                       .rest = zeros,
+                       .record = record}),
+              damaged);
 }
 
-TEST(JpegPackTest, RowsThatThereCannotBeAreRefused) {
+TEST_P(JpegPackLevelTest, RowsThatThereCannotBeAreRefused) {
   JpegLayout layout = {.mcus_across = 1000,
                        .mcu_rows = 300,
                        .components = std::vector<JpegComponent>(1)};
   JpegRows good = {
-      .first_row = 200, .rows = 100, .state = {}, .table_bits = 15};
+      .first_row = 200, .rows = 100, .state = {}, .table_bits = 14};
   auto is_taken = [&](const JpegRows &rows) {
     std::string record;
     rows.AppendTo(layout, record);
     Decoder decoder = {.left = record};
-    return JpegRows::TakeFrom(layout, decoder).has_value();
+    return JpegRows::TakeFrom(GetParam(), layout, decoder).has_value();
   };
   EXPECT_TRUE(is_taken(good));
   std::vector<JpegRows> bad(8, good);
@@ -317,7 +344,7 @@ TEST(JpegPackTest, RowsThatThereCannotBeAreRefused) {
   bad[1].rows = 0;
   bad[2].rows = 101;
   bad[3].table_bits = 9;
-  bad[4].table_bits = 21;
+  bad[4].table_bits = GetParam() == JpegLevel::kSmall ? 21 : 15;
   bad[5].state.left = {.bits = 0, .count = 8};
   bad[6].state.left = {.bits = 4, .count = 2};
   // More blocks than a chunk may have.
@@ -328,7 +355,7 @@ TEST(JpegPackTest, RowsThatThereCannotBeAreRefused) {
   good.AppendTo(layout, record);
   record.pop_back();
   Decoder decoder = {.left = record};
-  EXPECT_FALSE(JpegRows::TakeFrom(layout, decoder).has_value());
+  EXPECT_FALSE(JpegRows::TakeFrom(GetParam(), layout, decoder).has_value());
 }
 
 }  // namespace

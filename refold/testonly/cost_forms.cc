@@ -51,6 +51,7 @@
 #include "refold/gcz_table.h"
 #include "refold/h264_pack.h"
 #include "refold/h265_pack.h"
+#include "refold/jpeg_pack.h"
 #include "refold/jpeg_scans_writer.h"
 #include "refold/jpeg_writer.h"
 #include "refold/lossless_jpeg.h"
@@ -699,13 +700,16 @@ absl::StatusOr<Made> JpegPackOf(const FakeJpeg &picture, size_t times,
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
   return made;
 }
+template <JpegLevel kLevel>
 absl::StatusOr<Made> MakeJpegPack(size_t times) {
   // Every row of a small picture is a chunk.
   return JpegPackOf({.width = 160, .height = 128, .quality = 95}, times,
-                    {.usual_chunk = 1});
+                    {.level = kLevel, .usual_chunk = 1});
 }
+template <JpegLevel kLevel>
 absl::StatusOr<Made> MakeWholeJpegPack() {
-  return JpegPackOf({.width = 2400, .height = 1600, .quality = 95}, 1, {});
+  return JpegPackOf({.width = 2400, .height = 1600, .quality = 95}, 1,
+                    {.level = kLevel});
 }
 
 absl::StatusOr<Made> JpegScansOf(const FakeJpeg &picture, size_t times,
@@ -1131,9 +1135,15 @@ constexpr Form kForms[] = {
      .search = kChunkSearch,
      .most_million_steps = 360},
     {.name = "JpegPack",
+     .function = "jpeg-pack 3",
+     .make = MakeJpegPack<JpegLevel::kQuick>,
+     .make_whole = MakeWholeJpegPack<JpegLevel::kQuick>,
+     .search = kChunkSearch,
+     .most_million_steps = 135},
+    {.name = "SmallJpegPack",
      .function = "jpeg-pack 2",
-     .make = MakeJpegPack,
-     .make_whole = MakeWholeJpegPack,
+     .make = MakeJpegPack<JpegLevel::kSmall>,
+     .make_whole = MakeWholeJpegPack<JpegLevel::kSmall>,
      .search = kChunkSearch,
      .most_million_steps = 560},
     {.name = "JpegScans",
@@ -1210,8 +1220,10 @@ absl::StatusOr<Made> MakePlainScan() {
   ASSIGN_OR_RETURN(Made scans, MakeWholeJpegScans());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  // The slower one.
   ASSIGN_OR_RETURN(JpegPackFacts facts,
-                   WriteJpegPack({}, *InMemory(scans.inputs[0]), rest, record));
+                   WriteJpegPack({.level = JpegLevel::kSmall},
+                                 *InMemory(scans.inputs[0]), rest, record));
   if (facts.pictures != 1) return absl::InternalError("not packed");
   Made made;
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));

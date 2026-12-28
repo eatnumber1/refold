@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -14,10 +17,46 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 
 namespace refold {
 
+namespace {
+
+absl::Status NoCheckpoints() {
+  return absl::UnimplementedError("A decoder has no checkpoints");
+}
+
+}  // namespace
+
 ByteSource::~ByteSource() = default;
+
+absl::Status ByteSource::Save(std::string & /*state*/, size_t & /*unread*/) {
+  return NoCheckpoints();
+}
+
+absl::Status ByteSource::SaveNeeded(std::string & /*needed*/) {
+  return NoCheckpoints();
+}
+
+absl::Status ByteSource::Restore(Decoder & /*state*/, Decoder & /*needed*/) {
+  return NoCheckpoints();
+}
+
+absl::Status SaveInput(ByteSource &input, std::span<const uint8_t> unread,
+                       std::string &state) {
+  size_t left = unread.size();
+  RETURN_IF_ERROR(input.Save(state, left));
+  std::span<const uint8_t> kept = unread.last(left);
+  AppendText(state, std::string(kept.begin(), kept.end()));
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::string_view> RestoreInput(ByteSource &input, Decoder &state,
+                                              Decoder &needed) {
+  RETURN_IF_ERROR(input.Restore(state, needed));
+  return state.Text();
+}
 
 absl::StatusOr<size_t> ReadUpTo(ByteSource &source, std::span<uint8_t> out) {
   size_t filled = 0;
@@ -46,7 +85,8 @@ absl::StatusOr<size_t> FileSource::Read(std::span<uint8_t> out) {
 
 BytesSource::BytesSource(const Bytes &bytes, uint64_t offset, uint64_t size)
     : bytes_(bytes),
-      offset_(std::min(offset, bytes.size())),
+      begin_(std::min(offset, bytes.size())),
+      offset_(begin_),
       left_(std::min(size, bytes.size() - offset_)) {}
 
 absl::StatusOr<size_t> BytesSource::Read(std::span<uint8_t> out) {
@@ -55,6 +95,25 @@ absl::StatusOr<size_t> BytesSource::Read(std::span<uint8_t> out) {
   offset_ += count;
   left_ -= count;
   return count;
+}
+
+absl::Status BytesSource::Save(std::string &state, size_t &unread) {
+  AppendNumber(state, offset_ - begin_ - std::exchange(unread, 0));
+  return absl::OkStatus();
+}
+
+absl::Status BytesSource::SaveNeeded(std::string & /*needed*/) {
+  return absl::OkStatus();
+}
+
+absl::Status BytesSource::Restore(Decoder &state, Decoder & /*needed*/) {
+  uint64_t used = state.Number();
+  if (used > left_) {
+    return absl::DataLossError("A checkpoint lies behind the packed bytes");
+  }
+  offset_ += used;
+  left_ -= used;
+  return absl::OkStatus();
 }
 
 }  // namespace refold

@@ -51,9 +51,11 @@
 #include "refold/byte_source.h"
 #include "refold/cd_image_split.h"
 #include "refold/chd_writer.h"
+#include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/disc_functions.h"
+#include "refold/file_bytes.h"
 #include "refold/functions.h"
 #include "refold/gamecube_disc.h"
 #include "refold/gcz.h"
@@ -96,6 +98,38 @@ absl::StatusOr<std::vector<Use>> UsesOfUnpack() {
       uses.push_back(
           {.parameters = UnpackParameters(*block, block->unpacked_size()),
            .inputs = {archive}});
+    }
+  }
+  return uses;
+}
+
+// The same with checkpoints. They are an input, so the pin of the inputs says
+// that they are still written as they were. If that changes, the old ones have
+// to be read still.
+absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnpack() {
+  constexpr CheckpointSpacing kSpacing = {.bytes = 100'000};
+  std::vector<Use> uses;
+  for (std::string_view name :
+       {"arm", "arm64", "armt", "bcj", "bcj2", "bcj_deflate", "copy", "deflate",
+        "deflate64", "delta", "end_mark", "ia64", "lzma", "lzma2", "mixed",
+        "ppc", "ppmd", "riscv", "sparc"}) {
+    ASSIGN_OR_RETURN(std::string archive,
+                     ReadTestFile(absl::StrCat(name, ".7z")));
+    std::shared_ptr<const Bytes> bytes = InMemory(archive);
+    ASSIGN_OR_RETURN(Archive7z read, ReadArchive7z(*bytes));
+    for (const absl::StatusOr<Block> &block : read.blocks) {
+      RETURN_IF_ERROR(block.status());
+      uint64_t size = block->unpacked_size();
+      ASSIGN_OR_RETURN(
+          bedrock::FileDescriptor file,
+          bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
+                                    O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
+      RETURN_IF_ERROR(
+          WriteBlockCheckpoints(*bytes, *block, size, kSpacing, file).status());
+      ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
+      ASSIGN_OR_RETURN(std::string checkpoints, ReadAll(*written));
+      uses.push_back({.parameters = UnpackParameters(*block, size),
+                      .inputs = {archive, checkpoints}});
     }
   }
   return uses;
@@ -1023,6 +1057,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
   ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
+  ASSIGN_OR_RETURN(uses["unpack 2"], UsesOfCheckpointedUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
   uses["unrar4 1"] = UsesOfUnrar4();
   ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
@@ -1115,6 +1150,9 @@ constexpr Pin kPins[] = {
     {"unpack 1",
      "5e2e723504705136901667a2336bd1ef968a4e376ca508ffc28d5cda547d87d7",
      "983103d9ea7e081e0da175abe358a036b3437d5164aee6424160713eb687f00d"},
+    {"unpack 2",
+     "2cec4eb4456df3091146e826b0091c7788248ecf61fbfaf1d7358303998e8a25",
+     "76f373af331d23af990c69c400f65b1573531dba71153c57487656b067f16907"},
     {"unrar 1",
      "934531b58e5ebd67c69a01521a23199b7e5dd85dcba85f6c1a5e6f59191de3e6",
      "67c6d415bbc885cf832d9892181878d5532ced57efdc20617cb7c62f2db0edd3"},

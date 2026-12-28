@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "refold/checkpoints.h"
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/store.h"
@@ -25,6 +26,8 @@ struct IngestOptions {
   bool dry_run = false;
   // Of the tree, as in Store::AddRoot.
   std::optional<Mode> mode = {};
+  // As in ArchiveIndex.
+  CheckpointSpacing checkpoint_spacing = {};
 };
 
 // An archive that was looked through for the files of the tree.
@@ -61,6 +64,9 @@ struct IngestedTree {
   std::vector<std::string> not_looked_for;
   // Of `bytes`, how many are made from archives. The rest is stored, or was.
   uint64_t from_archives = 0;
+  // What is stored beside the archives, so that a read in a long block need not
+  // unpack all that lies before it.
+  uint64_t checkpoint_bytes = 0;
   // In the order of their paths; none if no archives were given.
   std::vector<SearchedArchive> archives;
   std::vector<LooseFile> loose;

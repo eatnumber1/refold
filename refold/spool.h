@@ -3,6 +3,7 @@
 #ifndef REFOLD_SPOOL_H_
 #define REFOLD_SPOOL_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -14,6 +15,9 @@
 
 namespace refold {
 
+// How much is asked of a source at a time.
+inline constexpr size_t kSpoolBuffer = size_t{1} << 16;
+
 // Begins to decode the object. It may be called again after a failed read.
 using SourceOpener =
     absl::AnyInvocable<absl::StatusOr<std::unique_ptr<ByteSource>>()>;
@@ -24,7 +28,8 @@ using SourceOpener =
 // decoded fails, and what lies before that can be read.
 //
 // So the first read may take as long as all before it: this is the baseline of
-// DESIGN.md, "Constant cost", until there are checkpoints.
+// DESIGN.md, "Constant cost". refold/checkpoints.h makes a long stream of
+// stretches that are each such an object.
 absl::StatusOr<std::shared_ptr<const Bytes>> Spool(const std::string &directory,
                                                    uint64_t size,
                                                    SourceOpener open);

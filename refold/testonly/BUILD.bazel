@@ -354,6 +354,37 @@ ARCHIVES = {
         "-m0=PPMd",
         ["text.txt"],
     ),
+    # The model fills its memory several times, and each time begins anew.
+    "bcj_ppmd": (
+        "-m0=BCJ -m1=PPMd:mem=1m",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "bcj2_ppmd": (
+        "-m0=BCJ2 -m1=PPMd:mem=1m -m2=LZMA:d=64k -m3=LZMA:d=64k " +
+        "-mb0:1 -mb0s1:2 -mb0s2:3",
+        [
+            "code.bin",
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "delta_ppmd": (
+        "-m0=Delta:4 -m1=PPMd:mem=1m",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "ppmd_forgets": (
+        "-m0=PPMd:mem=1m",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
     "repeated": (
         "-m0=LZMA:d=1m",
         [

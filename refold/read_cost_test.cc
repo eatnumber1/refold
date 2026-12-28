@@ -165,28 +165,35 @@ absl::StatusOr<Made> DeflatePackOf(std::string_view content,
   return Made{.parameters = "", .inputs = {contents, record}};
 }
 
-// One stream, whose blocks are so long that each is a chunk.
-absl::StatusOr<Made> MakeDeflatePack(size_t times) {
-  std::string part = Times(Text(200), 5500);
-  std::string contents = Times(part, 8 * times);
+// One stream of `part` some times, each packed as the others and from a whole
+// byte on.
+absl::StatusOr<std::string> DeflateParts(const std::string &part, size_t times,
+                                         int level) {
   // Zlib does so if it is told to end a block after each part.
   z_stream zlib{};
-  if (deflateInit2(&zlib, 9, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) !=
-      Z_OK) {
+  if (deflateInit2(&zlib, level, Z_DEFLATED, -MAX_WBITS, 8,
+                   Z_DEFAULT_STRATEGY) != Z_OK) {
     return absl::InternalError("zlib");
   }
   absl::Cleanup end = [&] { deflateEnd(&zlib); };
   std::vector<uint8_t> in(part.begin(), part.end());
-  std::vector<uint8_t> stream(contents.size());
+  std::vector<uint8_t> stream(part.size() * times);
   zlib.next_out = stream.data();
   zlib.avail_out = static_cast<uInt>(stream.size());
-  for (size_t i = 0; i < 8 * times; ++i) {
+  for (size_t i = 0; i < times; ++i) {
     zlib.next_in = in.data();
     zlib.avail_in = static_cast<uInt>(in.size());
-    deflate(&zlib, i + 1 < 8 * times ? Z_FULL_FLUSH : Z_FINISH);
+    deflate(&zlib, i + 1 < times ? Z_FULL_FLUSH : Z_FINISH);
   }
   stream.resize(zlib.total_out);
-  return DeflatePackOf(contents, {stream.begin(), stream.end()}, 1);
+  return std::string(stream.begin(), stream.end());
+}
+
+// One stream, whose blocks are so long that each is a chunk.
+absl::StatusOr<Made> MakeDeflatePack(size_t times) {
+  std::string part = Times(Text(200), 5500);
+  ASSIGN_OR_RETURN(std::string stream, DeflateParts(part, 8 * times, 9));
+  return DeflatePackOf(Times(part, 8 * times), stream, 1);
 }
 
 absl::StatusOr<Made> MakeDeflatePackOfSmallStreams(size_t times) {
@@ -285,18 +292,40 @@ absl::StatusOr<Made> MakeUnrar(size_t times) {
       .inputs = {file}};
 }
 
-absl::StatusOr<Made> MakeUnpack(size_t times) {
-  std::string contents = Times(Text(100'000), 25 * times);
-  std::string packed = ZlibDeflate(contents, 1);
+struct PackedBlock {
+  std::string packed;
   Block block;
-  block.coders.push_back({.method = Method::kDeflate,
-                          .props = {},
-                          .unpacked_size = contents.size(),
-                          .inputs = {0}});
-  block.inputs.push_back(
-      {.coder = std::nullopt, .offset = 0, .size = packed.size()});
-  return Made{.parameters = UnpackParameters(block, contents.size()),
-              .inputs = {packed}};
+};
+absl::StatusOr<PackedBlock> MakeBlock(size_t times) {
+  std::string part = Times(Text(100'000), 25);
+  PackedBlock made;
+  ASSIGN_OR_RETURN(made.packed, DeflateParts(part, times, 1));
+  made.block.coders.push_back({.method = Method::kDeflate,
+                               .props = {},
+                               .unpacked_size = part.size() * times,
+                               .inputs = {0}});
+  made.block.inputs.push_back(
+      {.coder = std::nullopt, .offset = 0, .size = made.packed.size()});
+  return made;
+}
+
+absl::StatusOr<Made> MakeUnpack(size_t times) {
+  ASSIGN_OR_RETURN(PackedBlock made, MakeBlock(times));
+  return Made{
+      .parameters = UnpackParameters(made.block, made.block.unpacked_size()),
+      .inputs = {made.packed}};
+}
+
+absl::StatusOr<Made> MakeUnpackWithCheckpoints(size_t times) {
+  ASSIGN_OR_RETURN(PackedBlock made, MakeBlock(times));
+  uint64_t size = made.block.unpacked_size();
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteBlockCheckpoints(*InMemory(made.packed), made.block,
+                                        size, {.bytes = 100'000}, out)
+                      .status());
+  ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
+  return Made{.parameters = UnpackParameters(made.block, size),
+              .inputs = {made.packed, checkpoints}};
 }
 
 absl::StatusOr<Made> ChdOf(CdSheet::TrackType type, const std::string &image) {
@@ -602,6 +631,8 @@ struct Form {
   // Makes an object that is `times` the same, or nearly.
   absl::StatusOr<Made> (*make)(size_t times);
   Known known = Known::kConstant;
+  // What a binary search in the object, and not in memory, adds to a read.
+  Cost search = {};
 
   friend void PrintTo(const Form &form, std::ostream *out) {
     *out << form.function;
@@ -628,6 +659,12 @@ constexpr Form kForms[] = {
     {"Unrar4", "unrar4 1", MakeUnrar4, Known::kBothGrow},
     {"Unrar", "unrar 1", MakeUnrar, Known::kReadGrows},
     {"Unpack", "unpack 1", MakeUnpack, Known::kReadGrows},
+    {"UnpackWithCheckpoints",
+     "unpack 2",
+     MakeUnpackWithCheckpoints,
+     Known::kConstant,
+     // It reads three rows more of the table.
+     {.steps = 60, .copied = 48, .input_bytes = 48}},
     {"ChdOfData", "chd-image 1", MakeChdOfData, Known::kOpenGrows},
     {"ChdOfSound", "chd-image 1", MakeChdOfSound, Known::kOpenGrows},
     {"Subchannel", "subchannel 1", MakeSubchannel, Known::kOpenGrows},
@@ -711,6 +748,10 @@ TEST_P(ReadCostTest, DoesNotGrow) {
   } else {
     EXPECT_EQ(growing, "") << "to open it";
   }
+  // The larger one may be so much more.
+  read.front().steps += GetParam().search.steps;
+  read.front().copied += GetParam().search.copied;
+  read.front().input_bytes += GetParam().search.input_bytes;
   growing = GrowingParts(read);
   if (read_grows) {
     EXPECT_NE(growing, "") << kNoLonger;

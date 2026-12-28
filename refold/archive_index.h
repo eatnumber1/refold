@@ -20,10 +20,12 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/archive_7z.h"
+#include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/rar_archive.h"
+#include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/zip_archive.h"
 
@@ -31,8 +33,12 @@ namespace refold {
 
 class ArchiveIndex {
  public:
-  // `scratch` is as in AllFunctions.
-  explicit ArchiveIndex(const std::string &scratch);
+  // `scratch` is as in AllFunctions. A packed block or member of a 7z or zip
+  // archive that is longer than `spacing`, or takes longer to unpack, gets
+  // checkpoints, so that no read has to unpack much more. `spacing.bytes` is
+  // not 0.
+  explicit ArchiveIndex(const std::string &scratch,
+                        const CheckpointSpacing &spacing = {});
 
   struct Archive {
     // As it was given to Add.
@@ -71,6 +77,9 @@ class ArchiveIndex {
   struct Plan {
     // The archives that `wanted` is made from, as indexes into archives().
     std::vector<size_t> archives;
+    // What else they are made from, which the store has to have as it is: the
+    // checkpoints, packed.
+    std::vector<std::shared_ptr<const Bytes>> kept;
     // For Store::Commit.
     std::vector<Conversion> conversions;
   };
@@ -93,10 +102,12 @@ class ArchiveIndex {
   struct Object {
     size_t archive = 0;
     uint64_t size = 0;
-    // Of the archive itself, not used.
+    // Null for an archive itself, and for what is kept.
     std::shared_ptr<const Function> function;
     std::string parameters;
     std::vector<ObjectId> inputs;
+    // The bytes of what is not in an archive.
+    std::shared_ptr<const Bytes> kept = nullptr;
   };
   // An archive that is being read, whether one of archives_ or in one.
   struct Place {
@@ -122,15 +133,21 @@ class ArchiveIndex {
     // What they lie in.
     absl::flat_hash_set<const Bytes *> spools;
   };
+  // How an object is made from others.
+  struct Way {
+    std::shared_ptr<const Function> function;
+    std::string parameters;
+    std::vector<ObjectId> inputs;
+  };
   // Bytes that members lie in, one after another from `begin` on.
   struct Unpacked {
     std::shared_ptr<const Bytes> bytes;
     uint64_t begin = 0;
     // How to make the first bytes of them, up to a size; null if they are the
     // archive's own.
-    std::shared_ptr<const Function> function = nullptr;
-    std::function<std::string(uint64_t size)> parameters = nullptr;
-    std::vector<ObjectId> inputs = {};
+    std::function<absl::StatusOr<Way>(uint64_t size)> way = nullptr;
+    // Whether they lie in a file of their own.
+    bool is_spool = false;
   };
   // A member that cannot be read.
   struct Lost {
@@ -138,10 +155,13 @@ class ArchiveIndex {
     std::string why;
   };
 
-  // Adds what `function` makes of `inputs`, unless it is known already.
-  void AddObject(const ObjectId &id, uint64_t size,
-                 const std::shared_ptr<const Function> &function,
-                 std::string parameters, std::vector<ObjectId> inputs);
+  // Adds what is made in this way, unless it is known already.
+  void AddObject(const ObjectId &id, uint64_t size, Way way);
+  void AddNew(const ObjectId &id, Object object);
+  // How the first `size` bytes of the block are made. Unpacks it once more if
+  // it needs checkpoints.
+  absl::StatusOr<Way> WayOf(const Place &place, const Block &block,
+                            uint64_t size);
   // `place` is that of the archive, and `where` the part of it.
   void AddProblem(const Place &place, const std::string &where,
                   const absl::Status &why);
@@ -173,8 +193,13 @@ class ArchiveIndex {
                            std::span<const Member> members,
                            const std::string &where, Volumes &waiting);
 
+  const std::string directory_;
+  const CheckpointSpacing spacing_;
+  // For what is kept. Null before the first.
+  std::shared_ptr<Scratch> scratch_;
   std::shared_ptr<const Function> slice_;
   std::shared_ptr<const Function> unpack_;
+  std::shared_ptr<const Function> checkpointed_unpack_;
   std::shared_ptr<const Function> gather_;
   std::shared_ptr<const Function> unrar_;
   std::shared_ptr<const Function> unrar4_;

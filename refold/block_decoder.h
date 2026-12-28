@@ -44,19 +44,29 @@ absl::StatusOr<PpmdProps> ParsePpmdProps(std::span<const uint8_t> props);
 // what they hold, Deflate windows, and PPMd models.
 absl::StatusOr<uint64_t> DecoderMemory(const Block &block);
 
+// About how long a processor core takes to unpack so much of the block, for
+// `packed` and `unpacked` bytes of it: rather more than it takes.
+double DecodeSeconds(const Block &block, uint64_t packed, uint64_t unpacked);
+
+// Whether the sources have checkpoints (ByteSource::Save). zlib has none, so
+// Deflate is then decoded by DeflateSource.
+enum class Checkpoints : uint8_t { kNo, kYes };
+
 // Opens the packed bytes that Block::inputs[index] names.
 using PackedOpener =
     absl::FunctionRef<std::unique_ptr<ByteSource>(size_t index)>;
 
 // The input `index` of the block's coders, and the block's whole output.
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(const Block &block,
-                                                      size_t index,
-                                                      PackedOpener open_packed);
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Block &block,
-                                                      PackedOpener open_packed);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenInput(
+    const Block &block, size_t index, PackedOpener open_packed,
+    Checkpoints checkpoints = Checkpoints::kNo);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
+    const Block &block, PackedOpener open_packed,
+    Checkpoints checkpoints = Checkpoints::kNo);
 // The same, straight from the archive's file, which must outlive the source.
-absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(const Bytes &file,
-                                                      const Block &block);
+absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
+    const Bytes &file, const Block &block,
+    Checkpoints checkpoints = Checkpoints::kNo);
 absl::StatusOr<std::unique_ptr<ByteSource>> OpenBlock(
     const bedrock::FileDescriptor &file, const Block &block);
 

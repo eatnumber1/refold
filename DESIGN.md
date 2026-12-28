@@ -530,10 +530,10 @@ optimisations that must be provably equivalent (section 7).
 | zip: stored | member offset + file offset. About half of all zip members surveyed are stored |
 | zip: deflate, deflate64, bzip2, lzma, ppmd, and the legacy shrink and implode methods | per member, with the codec's scheme for large members; legacy methods baseline only |
 | 7z, non-solid (about half of those surveyed) | per member, as zip |
-| 7z solid, LZMA / LZMA2 | sparse checkpoints (6.3) |
+| 7z solid, LZMA / LZMA2, Deflate, Deflate64 | sparse checkpoints (6.3) |
 | 7z with BCJ, ARM64, Delta filters | filter state is a few bytes plus position; part of the checkpoint |
-| 7z BCJ2 (four streams) | baseline first; checkpoints only if a real set needs it |
-| 7z PPMD | baseline first; then checkpoints that hold the whole model, which is as large as its memory setting, so few of them |
+| 7z BCJ2 (four streams) | sparse checkpoints, with the state of all four decoders |
+| 7z PPMD | checkpoints where the model begins anew (6.3), as elsewhere they hold all of it, up to its memory setting |
 | rar (RAR4 and RAR5), stored (`m0`) | member offset + file offset |
 | rar, compressed, non-solid | per member, baseline (the format's decoder gives no cheaper way in) |
 | rar, solid | baseline |
@@ -663,10 +663,9 @@ the stream. So:
   before x, restore state, place the needed bytes at their positions in
   the dictionary buffer, decode forward to x. Bytes the segment itself
   produces are regenerated, so copies of copies need nothing extra.
-- Decoding past the next checkpoint: the decoder now holds everything
-  since its starting checkpoint but not the older bytes the next segment
-  needs. At each checkpoint boundary, merge in that checkpoint's needed
-  bytes before continuing.
+- Decoding past the next checkpoint: begin anew from that one. A decoder
+  lacks the older bytes that the next segment needs, so each segment is
+  decoded for itself.
 - The whole index is a **cache**: one sequential pass over the block
   produces every checkpoint, since the decoder sees each read as it
   happens. There is no smaller durable form worth keeping: a list of
@@ -697,18 +696,46 @@ the stream. So:
   dictionary read goes through, counting per checkpoint spacing the
   distinct earlier positions each segment reads.
 
-Policy for when to checkpoint (defaults to tune from measurements):
+Policy for when to checkpoint (`refold/checkpoints.h`):
 
-- A block whose unpacked size is at most the spacing gets no checkpoints:
-  the baseline decodes it in one go. Most blocks in the measured
-  collection are this small.
-- Default spacing 64 MiB of output; configurable per view.
-- LZMA2 note: its chunks can reset decoder state or the dictionary. A
-  checkpoint at a state-reset chunk boundary needs no probability
-  tables; at a dictionary reset it needs nothing at all. Prefer such
-  boundaries when one is near the target position. (**To verify** how
-  often 7-Zip's encoder emits them inside a solid block; usually only
-  state resets.)
+- What a reader waits for is time, and the same number of bytes takes some
+  LZMA streams 15 times as long as others: mostly the packed bytes cost it.
+  So a segment ends when it takes about 4 seconds of a processor core, by an
+  estimate from its packed and unpacked bytes and the method, and at 128 MiB
+  of output at the latest. Both are settings of ingest.
+- A block that is within both gets no checkpoints: the baseline decodes it in
+  one go. Most blocks in the measured collection are this small.
+- A PPMD model begins anew whenever its memory is full, and a checkpoint just
+  after that holds next to nothing, while one of the whole model may be
+  larger than the packed bytes that it saves decoding. So a segment ends at
+  such a place, once it is half as long as it may be, and only a segment that
+  takes 4 times the limit ends anywhere else.
+- LZMA2 note: its chunks can reset decoder state or the dictionary, and a
+  checkpoint at a dictionary reset would need nothing at all. The index is
+  small without that, so refold does not look for such places.
+
+**Measured** on 2026-12-28 with the above settings, on a cloud machine with 4
+cores of which 2 to 4 were at work: "source" is the first 400 MiB of the
+source of Linux 6.12 as a tar file (200 MiB for PPMD with 192 MiB), and
+"packed" is 34 to 90 MiB of what `xz` had made of it, which hardly shrinks. A
+read is from a checkpoint to the end of its segment, with nothing cached. The
+index is packed with xz, as refold stores it.
+
+| method | data | longest segment | longest read | index, of the archive |
+|---|---|---|---|---|
+| LZMA, 64 MiB dictionary | source | 128 MiB | 1.2 s | 3.0% |
+| LZMA, 64 MiB dictionary | packed | 44 MiB | 2.7 s | 0.06% |
+| Deflate | source | 128 MiB | 1.0 s | 0.01% |
+| PPMD, order 6, 16 MiB | source | 109 MiB | 1.4 s | 0.08% |
+| PPMD, order 6, 16 MiB | packed | 3 MiB | 1.8 s | 0.04% |
+| PPMD, order 32, 192 MiB | source | 18 MiB | 2.7 s | 0.12% |
+| PPMD, order 32, 192 MiB | packed | 10 MiB | 12 s | 0.01% |
+
+With PPMD checkpoints at a fixed distance instead, the index of the first
+400 MiB took 56% of the archive at 64 MiB, with reads of 3.2 s, and 27% at
+128 MiB, with reads of 8.8 s (order 6, 16 MiB). In the last row the model
+begins anew every 12 s; an index with shorter reads would be many times the
+size of the archive.
 
 ### 6.4 Block cache
 
@@ -2006,6 +2033,7 @@ command-line tool only; the daemon follows.
    does 3 for each transformation that exists; the build check of
    section 4.4 fails for a tool that uses a codec directly.
 3. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
+   Done for 7z and zip, with PPMD and BCJ2 too; rar is still to do.
    *Accept:* the equivalence proof of section 7 passes on every block of
    a real collection; random-read tests compare against the baseline
    byte for byte; the bytes decoded for a

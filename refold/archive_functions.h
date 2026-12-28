@@ -10,7 +10,11 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
+#include "bedrock/syscalls.h"
 #include "refold/archive_7z.h"
+#include "refold/checkpoints.h"
+#include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 
 namespace refold {
@@ -29,9 +33,19 @@ std::string SliceParameters(uint64_t offset, uint64_t size);
 // input.
 //
 // What it makes is kept in a file without a name in `directory`: see
-// refold/spool.h.
+// refold/spool.h. A read may take as long as all that lies before it.
 std::shared_ptr<const Function> UnpackFunction(std::string directory);
 std::string UnpackParameters(const Block &block, uint64_t size);
+
+// Version 2 of "unpack" gives the same at a constant cost: its second input is
+// what WriteBlockCheckpoints wrote for as many bytes.
+std::shared_ptr<const Function> CheckpointedUnpackFunction(
+    std::string directory);
+// Unpacks the block's first `size` bytes and writes their checkpoints to the
+// empty file `out`, as WriteCheckpoints (refold/checkpoints.h) does.
+absl::StatusOr<std::vector<uint64_t>> WriteBlockCheckpoints(
+    const Bytes &archive, const Block &block, uint64_t size,
+    const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
 
 // "gather": stretches of the inputs, one after another, as the parts of a file
 // that lies stored in several volumes. The parameters are each one's input,

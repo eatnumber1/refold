@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -99,6 +100,9 @@ class ArchiveIndexTest : public testing::Test {
     for (size_t archive : plan.archives) {
       ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
     }
+    for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+      ASSERT_THAT(store->Put(*bytes), IsOk());
+    }
     ASSERT_THAT(store->Commit(plan.conversions), IsOk());
     for (const std::string &content : contents) {
       ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> made,
@@ -119,6 +123,9 @@ class ArchiveIndexTest : public testing::Test {
     EXPECT_THAT(plan.conversions, SizeIs(expected_recipes));
     for (size_t archive : plan.archives) {
       ASSERT_THAT(store->Put(*index_->archives()[archive].bytes), IsOk());
+    }
+    for (const std::shared_ptr<const Bytes> &bytes : plan.kept) {
+      ASSERT_THAT(store->Put(*bytes), IsOk());
     }
     EXPECT_THAT(store->Commit(plan.conversions), IsOk());
   }
@@ -160,6 +167,45 @@ TEST_F(ArchiveIndexTest, FindsTheMembersOfAZip) {
     Make({long_text, "stored"}, 2);
     EXPECT_FALSE(index_->Has(Id("")));
   }
+}
+
+TEST_F(ArchiveIndexTest, LongBlocksGetCheckpoints) {
+  constexpr CheckpointSpacing kSpacing = {.bytes = 100'000};
+  // Noise of 200,000 bytes, and then text of 500,000 in the same block.
+  for (std::string_view name : {"lzma.7z", "lzma2.7z"}) {
+    index_ = std::make_unique<ArchiveIndex>(root_, kSpacing);
+    ASSERT_NO_FATAL_FAILURE(Add(name));
+    EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+    // The checkpoints, the block, and a slice of it for each.
+    Make({Text("noise.bin"), Text("text.txt")}, 4);
+    ASSERT_OK_AND_ASSIGN(ArchiveIndex::Plan plan,
+                         PlanOf({Id(Text("text.txt"))}));
+    EXPECT_THAT(plan.archives, ElementsAre(0));
+    EXPECT_THAT(plan.kept, SizeIs(1));
+    EXPECT_EQ(plan.conversions[1].recipe.version, 2);
+    // Known already, so not made again.
+    ASSERT_NO_FATAL_FAILURE(AddBytes("again.7z", Text(name) + "x"));
+    Make({Text("noise.bin"), Text("text.txt")}, 4);
+  }
+  // One that is slow to unpack.
+  index_ = std::make_unique<ArchiveIndex>(
+      root_, CheckpointSpacing{.bytes = 1'000'000, .seconds = 0.05});
+  ASSERT_NO_FATAL_FAILURE(Add("ppmd.7z"));
+  ASSERT_NO_FATAL_FAILURE(Add("lzma.7z"));
+  Make({Text("noise.bin"), Text("text.txt")}, 4);
+  // A member of a zip, one too short to need any, and an archive in an archive.
+  std::string text = Text("text.txt");
+  std::vector<ZippedFile> members = {
+      {.name = "a", .contents = text},
+      {.name = "b", .contents = std::string(kSpacing.bytes, 'b')}};
+  index_ = std::make_unique<ArchiveIndex>(root_, kSpacing);
+  ASSERT_NO_FATAL_FAILURE(AddBytes("a.zip", Zip(members, ZipProgram::k7Zip)));
+  Make({text, std::string(kSpacing.bytes, 'b')}, 3);
+  index_ = std::make_unique<ArchiveIndex>(root_, kSpacing);
+  ASSERT_NO_FATAL_FAILURE(Add("nested.7z"));
+  EXPECT_THAT(index_->archives()[0].problems, IsEmpty());
+  // One slice for the archive inside, and one of it.
+  Make({Text("noise.bin")}, 4);
 }
 
 TEST_F(ArchiveIndexTest, FindsWhatIsInArchivesInArchives) {

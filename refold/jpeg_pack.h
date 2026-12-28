@@ -23,11 +23,6 @@ namespace refold {
 // A chunk without a record is its contents. One with a record is some rows of
 // MCUs of a scan, whose headers are its contents. Each such begins to learn
 // anew.
-//
-// A chunk is made in memory, and takes the longer the more it has, so more than
-// this is damage.
-inline constexpr uint64_t kMostJpegChunk = uint64_t{1} << 22;
-inline constexpr uint64_t kMostJpegChunkBlocks = uint64_t{1} << 18;
 
 // What the numbers of the pictures are stored with.
 enum class JpegLevel : uint8_t {
@@ -37,10 +32,26 @@ enum class JpegLevel : uint8_t {
   kSmall,
 };
 
+// A chunk is made in memory, and takes the longer the more it has, so more
+// bytes of the file than this are damage, or more blocks. A read may take 10 s
+// (docs/performance.md): the small level takes some 9 s for a photo's 1 MiB on
+// the machine there, and the quick one some 8 s for 4.
+inline constexpr uint64_t kMostSmallJpegChunk = uint64_t{1} << 20;
+inline constexpr uint64_t kMostQuickJpegChunk = uint64_t{1} << 22;
+constexpr uint64_t MostJpegChunk(JpegLevel level) {
+  return level == JpegLevel::kSmall ? kMostSmallJpegChunk : kMostQuickJpegChunk;
+}
+// Twice what refold gives one (JpegPackOptions).
+inline constexpr uint64_t kMostJpegChunkBlocks = uint64_t{1} << 18;
+// JpegMcuRow::Numbers() of its rows.
+inline constexpr uint64_t kMostJpegChunkNumbers = uint64_t{1} << 22;
+
 // What a record begins with. What the model wrote follows.
 struct JpegRows {
   uint32_t first_row = 0;
   uint32_t rows = 0;
+  // JpegMcuRow::Numbers() of these. How long a read takes follows from it.
+  uint64_t numbers = 0;
   // Before the first row.
   JpegScanState state;
   // As the model takes it.
@@ -54,7 +65,7 @@ struct JpegRows {
 };
 
 // "jpeg-pack": the file, from the rest and the record, and has no parameters.
-// Version 2 is that of JpegLevel::kSmall, and 3 that of kQuick.
+// Version 4 is that of JpegLevel::kSmall, and 5 that of kQuick.
 std::unique_ptr<const Function> JpegPackFunction();
 std::unique_ptr<const Function> QuickJpegPackFunction();
 // The one of these for records of `level`.

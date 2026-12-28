@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// No proof: tried crux-llvm, which has no operator new, and a model allocates
+// its contexts. What is proved of its steps is in core/proof/jpeg_*_proof.cc.
 #include "refold/jpeg_model.h"
 
 #include <cstddef>
@@ -18,11 +20,13 @@
 namespace refold {
 namespace {
 
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
 constexpr uint32_t kTableBits = 12;
+constexpr uint64_t kManyNumbers = uint64_t{1} << 40;
 
 struct Picture {
   JpegLayout layout;
@@ -65,7 +69,10 @@ Picture RandomPicture(std::vector<JpegComponent> components, int32_t most,
 template <class Model>
 std::vector<uint8_t> Write(const Picture &picture) {
   Model model(picture.layout, kTableBits);
-  for (JpegMcuRow row : picture.rows) model.Code(row);
+  uint64_t numbers_left = kManyNumbers;
+  for (JpegMcuRow row : picture.rows) {
+    EXPECT_TRUE(model.Code(row, numbers_left));
+  }
   return model.Finish();
 }
 
@@ -74,9 +81,10 @@ std::vector<std::vector<std::vector<JpegBlock>>> Read(
     const JpegLayout &layout, std::span<const uint8_t> bytes) {
   Model model(layout, kTableBits, bytes);
   std::vector<std::vector<std::vector<JpegBlock>>> rows;
+  uint64_t numbers_left = kManyNumbers;
   JpegMcuRow row(layout);
   for (uint32_t i = 0; i < layout.mcu_rows; ++i) {
-    model.Code(row);
+    EXPECT_TRUE(model.Code(row, numbers_left));
     rows.push_back(row.blocks);
   }
   return rows;
@@ -164,6 +172,33 @@ TYPED_TEST(JpegModelTest, IntegersAloneMakeTheSame) {
       EXPECT_TRUE(Read<typename TypeParam::Soft>(picture.layout, bytes) ==
                   BlocksOf(picture));
     }
+  }
+}
+
+// A reader stops there, so that no record takes longer than it says. A count of
+// what came out would miss blocks that say too late that they end.
+TYPED_TEST(JpegModelTest, NoMoreNumbersAreCodedThanAreLeft) {
+  constexpr int32_t kMost = 20;
+  constexpr uint16_t kQuantizer = 1;
+  Picture picture = RandomPicture({Component(1, 1, kQuantizer)}, kMost, 1);
+  // Whose last block has some, and another none.
+  picture.rows[0].blocks[0][1] = {};
+  picture.rows[2].blocks[0].back()[1] = 1;
+  std::vector<uint8_t> bytes = Write<typename TypeParam::Exact>(picture);
+  uint64_t numbers = 0;
+  for (const JpegMcuRow &row : picture.rows) numbers += row.Numbers();
+  for (uint64_t given : {numbers - 1, numbers, numbers + 1}) {
+    SCOPED_TRACE(given);
+    typename TypeParam::Exact model(picture.layout, kTableBits, bytes);
+    uint64_t left = given;
+    std::vector<bool> are_whole;
+    are_whole.reserve(picture.rows.size());
+    JpegMcuRow row(picture.layout);
+    for (size_t i = 0; i < picture.rows.size(); ++i) {
+      are_whole.push_back(model.Code(row, left));
+    }
+    EXPECT_THAT(are_whole, ElementsAre(true, true, given >= numbers));
+    EXPECT_THAT(left, Eq(given > numbers ? 1U : 0U));
   }
 }
 

@@ -3239,7 +3239,6 @@ refold/jpeg_pack.cc|MakeRows|misc-include-cleaner|1
 refold/jpeg_pack.cc|QuickJpegPackFunction|pointer_without_nullability|1
 refold/jpeg_pack.cc|Rebuild|misc-include-cleaner|1
 refold/jpeg_pack.cc|Rebuild|readability-redundant-lambda-parameter-list|1
-refold/jpeg_pack.cc|version|cppcoreguidelines-avoid-magic-numbers|1
 refold/jpeg_pack.h|<file scope>|bedrock-constant-comment|1
 refold/jpeg_pack.h|<file scope>|pointer_without_nullability|3
 refold/jpeg_pack_test.cc|<file scope>|misc-include-cleaner|2
@@ -3259,7 +3258,7 @@ refold/jpeg_pack_test.cc|TEST_P|readability-math-missing-parentheses|1
 refold/jpeg_pack_test.cc|TEST|bugprone-random-generator-seed|2
 refold/jpeg_pack_test.cc|TEST|cert-msc32-c|2
 refold/jpeg_pack_test.cc|TEST|cert-msc51-cpp|2
-refold/jpeg_pack_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|23
+refold/jpeg_pack_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|18
 refold/jpeg_pack_test.cc|TEST|google-readability-braces-around-statements|1
 refold/jpeg_pack_test.cc|TEST|readability-function-cognitive-complexity|19
 refold/jpeg_pack_test.cc|TEST|readability-math-missing-parentheses|3

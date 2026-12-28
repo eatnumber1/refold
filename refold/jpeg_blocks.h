@@ -29,6 +29,17 @@ inline constexpr std::array<uint8_t, kJpegBlock> kJpegZigzag = {
     35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
     58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
 
+// The last in that order that is not 0, and 0 if none after the first is so.
+inline size_t LastJpegNumber(const JpegBlock &block) {
+  size_t last = kJpegBlock - 1;
+  while (last > 0 && block[kJpegZigzag[last]] == 0) --last;
+  return last;
+}
+// Sets those from `z` on to 0, in that order.
+inline void EndJpegBlock(JpegBlock &block, size_t z) {
+  for (; z < kJpegBlock; ++z) block[kJpegZigzag[z]] = 0;
+}
+
 struct JpegComponent {
   // How many blocks an MCU has of it, each 1 to 4.
   uint32_t across = 1;
@@ -76,6 +87,18 @@ struct JpegMcuRow {
                 uint32_t down) {
     return blocks[component]
                  [size_t{down} * layout.BlocksAcross(component) + across];
+  }
+
+  // How many numbers a model codes: of each block those up to the last that is
+  // not 0, and the first in any case.
+  uint64_t Numbers() const {
+    uint64_t numbers = 0;
+    for (const std::vector<JpegBlock> &component : blocks) {
+      for (const JpegBlock &block : component) {
+        numbers += LastJpegNumber(block) + 1;
+      }
+    }
+    return numbers;
   }
 
   std::vector<std::vector<JpegBlock>> blocks;

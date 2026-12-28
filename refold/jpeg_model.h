@@ -38,7 +38,11 @@ class JpegModel {
   // Codes the next row. When it reads, it sets `row` to what was written, whose
   // numbers are all less than kJpegLimit, up or down. Those that it writes must
   // be so too.
-  void Code(JpegMcuRow &row);
+  //
+  // Takes from `numbers_left` how many it coded, which is JpegMcuRow::Numbers()
+  // of what was written. If there are more, false: the others become 0, and
+  // take hardly any time.
+  bool Code(JpegMcuRow &row, uint64_t &numbers_left);
 
   // What was written, at the end.
   std::vector<uint8_t> Finish();

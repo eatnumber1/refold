@@ -79,10 +79,12 @@ class JpegModel<Float>::Impl {
     for (SizeWeights &weights : size_weights_) weights = kFirstSizeWeights;
   }
 
-  void Code(JpegMcuRow &row) {
+  bool Code(JpegMcuRow &row, uint64_t &numbers_left) {
+    bool is_whole = true;
     surroundings_.ForEachBlock(row, [&](JpegBlock &block, Around &around) {
-      return CodeBlock(block, around);
+      return CodeBlock(block, around, numbers_left, is_whole);
     });
+    return is_whole;
   }
 
   std::vector<uint8_t> Finish() { return coder_.Finish(); }
@@ -199,27 +201,26 @@ class JpegModel<Float>::Impl {
   // makes.
   class NumberCoder;
 
-  Known CodeBlock(JpegBlock &block, Around &around) {
+  Known CodeBlock(JpegBlock &block, Around &around, uint64_t &numbers_left,
+                  bool &is_whole) {
     BlockFloats<Float> errors = {};
     // When it reads, nothing of the block is known.
-    size_t last = 0;
-    if (!coder_.reads()) {
-      for (size_t z = 1; z < kJpegBlock; ++z) {
-        if (block[kJpegZigzag[z]] != 0) last = z;
-      }
-    }
+    size_t last = coder_.reads() ? 0 : LastJpegNumber(block);
     bool may_end = true;
     for (size_t z = 0; z < kJpegBlock; ++z) {
       size_t k = kJpegZigzag[z];
       Foreseen foreseen = Foresee(around, k);
       NumberCoder number(coder_, around, foreseen, z);
-      if (z > 0 && may_end && number.IsEnd(z > last)) {
-        for (; z < kJpegBlock; ++z) block[kJpegZigzag[z]] = 0;
+      bool is_end = z > 0 && may_end && number.IsEnd(z > last);
+      if (!is_end && numbers_left == 0) is_whole = false;
+      if (is_end || numbers_left == 0) {
+        EndJpegBlock(block, z);
         break;
       }
+      --numbers_left;
       int32_t value = number.Code(block[k]);
       block[k] = static_cast<int16_t>(value);
-      may_end = value != 0;
+      may_end = z == 0 || value != 0;
       Learn(around, foreseen, errors, k, value);
     }
     return Surroundings::KnownOf(around, errors);
@@ -381,8 +382,8 @@ template <class Float>
 JpegModel<Float>::~JpegModel() = default;
 
 template <class Float>
-void JpegModel<Float>::Code(JpegMcuRow &row) {
-  impl_->Code(row);
+bool JpegModel<Float>::Code(JpegMcuRow &row, uint64_t &numbers_left) {
+  return impl_->Code(row, numbers_left);
 }
 
 template <class Float>

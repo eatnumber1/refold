@@ -2304,6 +2304,7 @@ cc_library(
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",

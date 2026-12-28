@@ -694,7 +694,8 @@ that are missing, also of a function that is not frozen yet.
 commands that compile it or what it depends on. Both sides of the comparison above
 are made with today's, so these are compared by their sources. The test prints the
 new line of each. Then undo the change, give what wants the newer one a copy of its
-own, or prove it as above and put the printed lines, and no others, in
+own, or prove it as above (`third_party/zlib` has such a proof, of a real update
+of zlib) and put the printed lines, and no others, in
 `refold/frozen_sources.txt`, without the lines of libraries that are gone.
 
 The test does not see the compiler, its options, its C++ library, Abseil and

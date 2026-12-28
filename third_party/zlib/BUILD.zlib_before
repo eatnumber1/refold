@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The zlib that refold had before (README.md). Nothing is built of it but the
+# text that its proof reads.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "zlib",
+    # Without infback.c, which nothing calls: it has a function of the same name
+    # as one in inflate.c, and clang would give one of the two a number.
+    srcs = [
+        "adler32.c",
+        "compress.c",
+        "crc32.c",
+        "deflate.c",
+        "inffast.c",
+        "inflate.c",
+        "inftrees.c",
+        "trees.c",
+        "uncompr.c",
+        "zutil.c",
+    ],
+    # Its own ones too, which the predicates read.
+    hdrs = glob(["*.h"]),
+    includes = ["."],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)

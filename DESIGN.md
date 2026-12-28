@@ -1679,6 +1679,15 @@ distance, of which only some cases were run, and six planted bugs were found.
 zlib's fast loop and the making of its tables, and most of preflate, were not
 tried.
 
+Since 2026-12-28 there is a tool for this
+([bedrock/equivalence](https://github.com/eatnumber1/bedrock/blob/main/bedrock/equivalence/README.md)).
+It walks two versions of any C or C++ code side by side, from one turn of a loop
+to the next, and joins the steps itself. It was made for a real update, zlib
+1.3.1 to 1.3.2, and `//third_party/zlib:update_test` is that proof: all of zlib
+that refold calls, for input of any length, the fast loop and the tables among
+it. [Its page](/third_party/zlib/README.md) says what differs and what is taken
+for granted. Preflate has no such proof, since it had no update.
+
 `//refold:frozen_sources_test` fails if what a released function reads with
 changed ([README.md](/README.md#freezing)). Of refold's own code it compares what
 clang makes of the released version and of today's, not the text, so that a comment
@@ -2087,7 +2096,7 @@ Each proof states its bounds, and has a planted bug that it must find.
 | Not proven | Covered by |
 |---|---|
 | third-party units larger than the bounds | the commit gate refuses what came back wrong |
-| preflate, zlib, FLAC, libarchive and the LZMA libraries, at any size: nothing of them is proven yet, though point 6 asks for it. Nor is what refold does around them, such as where a run of a Deflate stream ends | the commit gate and the check of every read refuse whatever wrong bytes come out of them, and they run where they can reach nothing else (below). There are also tests of every stream of 2 bytes, of every wrong bit in a small zip and of random damage, which also ran under the address sanitizer; and when a file is made again, a hash is checked before preflate gets a record |
+| preflate, zlib, FLAC, libarchive and the LZMA libraries, at any size: nothing of them is proven yet, though point 6 asks for it. (That two versions of zlib do the same is proven, section 6.8, not that either is right.) Nor is what refold does around them, such as where a run of a Deflate stream ends | the commit gate and the check of every read refuse whatever wrong bytes come out of them, and they run where they can reach nothing else (below). There are also tests of every stream of 2 bytes, of every wrong bit in a small zip and of random damage, which also ran under the address sanitizer; and when a file is made again, a hash is checked before preflate gets a record |
 | that nothing else in the process that decides has a fault of memory: the hash, Abseil, the reading of recipes and notes | crux-llvm for the steps that are proven; tests |
 | that the premises and the models in Lean say what the C++ does | reading them beside each other; the full round trip of every conversion, before it commits |
 | that the bytes a `Bytes` reads are the same each time, and those of the file | the full round trip; the hash |

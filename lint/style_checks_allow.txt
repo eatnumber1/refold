@@ -1548,7 +1548,6 @@ refold/gcz.cc|ReadTable|misc-include-cleaner|1
 refold/gcz.cc|ReadTable|readability-math-missing-parentheses|1
 refold/gcz.cc|ReadTable|status_without_builder|4
 refold/gcz.cc|SplitGcz|status_without_builder|1
-refold/gcz.cc|Unpack|misc-include-cleaner|2
 refold/gcz.cc|data_at|readability-math-missing-parentheses|1
 refold/gcz.h|<file scope>|bedrock-constant-comment|1
 refold/gcz.h|<file scope>|pointer_without_nullability|1

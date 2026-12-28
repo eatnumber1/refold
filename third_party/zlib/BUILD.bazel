@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Whether zlib's newer version does what the older did (README.md).
+load(
+    "@bedrock//bedrock/equivalence:equivalence.bzl",
+    "equivalence_test",
+    "mutants_test",
+    "program_text",
+)
+load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_testonly = True)
+
+exports_files(["BUILD.zlib_before"])
+
+cc_library(
+    name = "predicates",
+    srcs = ["predicates.c"],
+    copts = [
+        # Only the proof calls them, by their names.
+        "-Wno-missing-prototypes",
+        # C has allowed this since 1999.
+        "-Wno-declaration-after-statement",
+        # Many comparisons in a row are easier to read without parentheses.
+        "-Wno-parentheses",
+        # C has no std::span, and they never run.
+        "-Wno-unsafe-buffer-usage",
+    ],
+    tags = NOT_BUILT_NATIVELY,
+    deps = ["@zlib_before//:zlib"],
+)
+
+program_text(
+    name = "before",
+    dep = ":predicates",
+)
+
+program_text(
+    name = "now",
+    dep = "@zlib",
+)
+
+equivalence_test(
+    name = "update_test",
+    before = ":before.ll",
+    now = ":now.ll",
+    spec = "update.txt",
+)
+
+# clang notes which way a function leaves a block, and nothing reads that where
+# all go the same way.
+_WAY_OUT = [
+    "1 is one more",
+    "the store is left out",
+]
+
+# Small wrong changes of the new version, each of which the proof has to find.
+# These functions take seconds; others, such as longest_match, take many
+# minutes. In `not_found` are changes that do no harm.
+[
+    mutants_test(
+        name = "%s_mutants_test" % function,
+        before = ":before.ll",
+        function = function,
+        not_found = not_found,
+        now = ":now.ll",
+        spec = "update.txt",
+    )
+    for function, not_found in {
+        # What is shifted has no sign, here and in bi_flush.
+        "_tr_stored_block": [
+            "if.then 38: ashr is lshr",
+            "if.then 57: ashr is lshr",
+            "if.end 21: ashr is lshr",
+            "if.end 53: ashr is lshr",
+        ],
+        "bi_flush": [
+            "if.then 20: ashr is lshr",
+            "if.then14 18: ashr is lshr",
+        ],
+        "bi_reverse": [],
+        # A way out, as above.
+        "flush_pending": ["if.end22 0: 0 is one more"],
+        "inflateResetKeep": [
+            "if.then 1: " + change
+            for change in _WAY_OUT
+        ] + [
+            # data_type, which `differs` in update.txt lets differ.
+            "if.end 18: 0 is one more",
+            "if.end 18: the store is left out",
+        ] + [
+            "if.end5 43: " + change
+            for change in _WAY_OUT
+        ],
+    }.items()
+]

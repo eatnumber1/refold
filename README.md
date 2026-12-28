@@ -565,6 +565,51 @@ one of those that build moves, `refold verify` reads the stores with the new
 program. If the commands of all libraries then change with it, that stands in
 place of the proof.
 
+## The archive
+
+What builds a refold may stop being downloadable, and a frozen function has to
+be built for as long as its data is there. So each freeze is archived: on
+GitHub, as the release `archive-DATE`, and in a copy that lies next to each
+store. To keep that copy, download all files of the release into one directory
+of the disk that has the store. To build refold from them, without a network:
+
+```bash
+sha256sum --check SHA256SUMS
+cat refold-archive.tar.part-* | tar --extract
+cd refold-archive
+git clone refold.bundle refold
+cd refold
+../bazel build --config=local --repository_cache="$PWD/../cache" \
+  --repo_contents_cache= //refold
+```
+
+It needs Linux on x86-64, git and Java 21 or later (`JAVA_HOME`).
+
+To make one, in a clean checkout of the commit that is frozen:
+
+1. Fetch what is downloaded for `refold` itself, which has no program that only
+   tests use. Both directories have to be new: what Bazel has already, it does
+   not put in the cache.
+
+   ```bash
+   bazel --output_base=NEW fetch --config=local \
+     --repository_cache=ARCHIVE/cache --repo_contents_cache= //refold
+   git bundle create ARCHIVE/refold.bundle HEAD
+   ```
+
+2. Add as `bazel` the release `bazel_nojdk` of the version in `.bazelversion`:
+   the usual one has a Java in it, whose source we would then have to publish
+   too.
+3. Some of the downloads are packages of Debian's under the GPL or the LGPL,
+   which may be published only with their source. Add the source packages, in
+   the same versions, from snapshot.debian.org as `debian-sources/`. Read the
+   licence of each download that the last archive did not have.
+4. Pack it with `tar`, `split` it in parts of less than 2 GiB, the most that
+   GitHub takes, and write their `SHA256SUMS`.
+5. Build from the parts as above, with a dead proxy in `HTTPS_PROXY` and an
+   `--output_base` that is new, and compare the program with the usual one's:
+   both have the same bytes.
+
 ## The bedrock pin
 
 [bedrock](https://github.com/eatnumber1/bedrock) is in no registry, so

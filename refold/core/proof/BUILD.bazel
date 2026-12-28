@@ -1036,6 +1036,79 @@ core_proof(
 )
 
 core_proof(
+    name = "jpeg_part_step",
+    src = "//refold:jpeg_part_step.h",
+    lib = "//refold:jpeg_part_step",
+    plants = [
+        (
+            "a_negative_number_rounded",
+            "known",
+            "return value >> low;",
+            "return low == 2 ? value / 4 : value >> low;",
+        ),
+        (
+            "a_first_number_too_large",
+            "refused",
+            "return std::abs(number) < kJpegLimit;",
+            "return low == 12 || std::abs(number) < kJpegLimit;",
+        ),
+        (
+            "another_number_too_large",
+            "other-limit",
+            "std::abs(number) + more >= kJpegLimit",
+            "std::abs(number) + more >= kJpegLimit + (low == 2)",
+        ),
+        (
+            "a_sign_forgotten",
+            "known",
+            "number < 0 ? number - more : number + more",
+            "number < 0 && low != 2 ? number - more : number + more",
+        ),
+        (
+            "a_run_one_shorter",
+            "run",
+            "(1U << bits) + more;",
+            "(1U << bits) + more - (bits == 2);",
+        ),
+    ],
+    source = "jpeg_part_step_proof.cc",
+    deps = ["//refold:jpeg_blocks"],
+)
+
+core_proof(
+    name = "jpeg_run_ends",
+    src = "//refold:jpeg_run_ends.h",
+    lib = "//refold:jpeg_run_ends",
+    plants = [
+        (
+            "the_block_with_too_many_bits_left",
+            "length",
+            "(many - run.begin()) + 1",
+            "(many - run.begin()) + (index != 1)",
+        ),
+        (
+            "bits_of_the_run_before",
+            "length",
+            "index == 0 ? 0 : bits[index - 1]",
+            "index != 1 ? 0 : bits[index - 1]",
+        ),
+        (
+            "the_end_of_the_scan_not_seen",
+            "end",
+            "next == blocks.scan_end",
+            "(next == blocks.scan_end && i != 0)",
+        ),
+        (
+            "a_restart_not_seen",
+            "end",
+            "blocks.restart_interval != 0",
+            "blocks.restart_interval > 2",
+        ),
+    ],
+    source = "jpeg_run_ends_proof.cc",
+)
+
+core_proof(
     name = "lossless_jpeg_step",
     src = "//refold:lossless_jpeg_step.h",
     lib = "//refold:lossless_jpeg_step",

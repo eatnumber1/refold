@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -21,10 +23,12 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/byte_source.h"
+#include "refold/core/encoding.h"
 #include "refold/rar3_filter_calls.h"
 #include "refold/rar3_filters.h"
 #include "refold/rar3_format.h"
 #include "refold/rar3_steps.h"
+#include "refold/window_reads.h"
 
 namespace refold {
 
@@ -45,6 +49,18 @@ class Rar3Decoder {
   // and else that of `packed`. The file cannot go on after one, nor can a solid
   // one behind it.
   absl::StatusOr<size_t> Read(std::span<uint8_t> out);
+
+  // As those of ByteSource, for the file that is being read and what a solid
+  // one behind it needs. The `packed` of Begin has to have them too. Restore
+  // is for a new decoder, with the same of a source that was just opened.
+  absl::Status Save(std::string &state);
+  absl::Status SaveNeeded(std::string &needed);
+  absl::Status Restore(ByteSource &packed, Decoder &state, Decoder &needed);
+  ByteSource::Forgets forgets() const;
+
+  // How many bytes PPMd took and made: it is far slower than the other method.
+  uint64_t ppmd_packed() const;
+  uint64_t ppmd_unpacked() const { return ppmd_unpacked_; }
 
   // Tells `listener`, which must outlive the decoder, or nobody if it is null,
   // what the files say from now on.
@@ -81,6 +97,8 @@ class Rar3Decoder {
   absl::Status UnpackPpmd(uint64_t goal);
   absl::Status ReadBlockHeader();
   absl::Status ReadCodes(Rar3LzHeader &header);
+  // From lengths_.
+  absl::Status InitCodes();
   // The low bits of a long distance, which have a code of their own.
   // `said_same` becomes true if that said that they are the last ones again.
   absl::StatusOr<uint32_t> LowDistance(bool &said_same);
@@ -97,6 +115,8 @@ class Rar3Decoder {
   }
   void Put(uint8_t byte);
   void Copy(uint64_t distance, uint64_t length);
+  // Notes that a copy is about to read what lies before a checkpoint.
+  void Note(uint64_t distance, uint64_t length);
 
   Rar3Listener *absl_nullable listener_ = nullptr;
   std::unique_ptr<Input> input_;
@@ -135,6 +155,10 @@ class Rar3Decoder {
   Rar3FilterCalls filter_calls_;
   std::deque<Rar3FilterUse> filters_;
   std::vector<uint8_t> filtered_;
+
+  // What was read since the last Save. None before the first.
+  std::optional<WindowReads> reads_;
+  uint64_t ppmd_unpacked_ = 0;
 };
 
 }  // namespace refold

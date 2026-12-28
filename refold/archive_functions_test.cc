@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/archive_functions.h"
 
+#include <fcntl.h>
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,11 +26,13 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
+#include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/rar_archive.h"
+#include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
 #include "refold/testonly/real_rar.h"
 #include "refold/testonly/test_archives.h"
@@ -37,6 +43,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::SizeIs;
 
 absl::StatusOr<std::shared_ptr<const Bytes>> OpenArchive(
     std::string_view name) {
@@ -163,6 +170,249 @@ TEST(Unrar4FunctionTest, PassesOverMembersWithoutContents) {
     ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*bytes));
     EXPECT_TRUE(made == contents) << seed;
   }
+}
+
+// What members of all kinds unpack to, and their volume.
+struct Rar4Files {
+  std::string contents;
+  std::string parameters;
+  std::string volume;
+};
+Rar4Files MixedRar4Files(uint32_t seed) {
+  Rar4Files files;
+  std::mt19937 random(seed);
+  std::vector<PackedRarMember> members;
+  auto add = [&](const std::string &contents, const std::string &packed,
+                 bool is_stored, bool solid) {
+    // In two parts, as if they lay in two volumes.
+    size_t half = packed.size() / 2;
+    members.push_back({.size = contents.size(),
+                       .is_stored = is_stored,
+                       .solid = solid,
+                       .parts = {{.offset = files.volume.size(), .size = half},
+                                 {.offset = files.volume.size() + half,
+                                  .size = packed.size() - half}}});
+    files.volume += packed;
+    files.contents += contents;
+  };
+  for (const Rar3File &file : RandomRar3Files(seed)) {
+    std::string stored(random() % 30'000, '\0');
+    for (char &c : stored) c = static_cast<char>(random());
+    if (random() % 2 == 0) add(stored, stored, true, random() % 2 == 0);
+    if (!file.contents.empty()) {
+      add(file.contents, file.packed, false, file.solid);
+    }
+  }
+  files.parameters = Unrar4Parameters(files.contents.size(), members);
+  return files;
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> WithCheckpoints(
+    const Rar4Files &files, const CheckpointSpacing &spacing,
+    std::vector<uint64_t> &parts) {
+  std::shared_ptr<const Bytes> volume = InMemory(files.volume);
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor file,
+      bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
+                                O_TMPFILE | O_RDWR | O_CLOEXEC, 0600));
+  ASSIGN_OR_RETURN(
+      parts, WriteUnrar4Checkpoints(files.parameters, {volume}, spacing, file));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> checkpoints,
+                   BytesOfFile(std::move(file)));
+  return CheckpointedUnrar4Function(testing::TempDir())
+      ->Open(files.parameters, {volume, checkpoints});
+}
+
+class CheckpointedUnrar4Test : public testing::TestWithParam<uint32_t> {};
+INSTANTIATE_TEST_SUITE_P(Seeds, CheckpointedUnrar4Test,
+                         testing::Range(uint32_t{0}, uint32_t{30}));
+
+TEST_P(CheckpointedUnrar4Test, EachStretchIsMadeWithoutThoseBeforeIt) {
+  Rar4Files files = MixedRar4Files(GetParam());
+  uint64_t size = files.contents.size();
+  // Not a multiple of anything, and one that is.
+  for (uint64_t spacing : {size / 40 + 1'009, uint64_t{65'536}}) {
+    std::vector<uint64_t> parts;
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+                         WithCheckpoints(files, {.bytes = spacing}, parts));
+    uint64_t count = (size - 1) / spacing;
+    EXPECT_THAT(parts, SizeIs(count + 1));
+    ASSERT_EQ(stream->size(), size);
+    // The last first, so that none goes on from another.
+    for (uint64_t i = count + 1; i-- != 0;) {
+      ASSERT_OK_AND_ASSIGN(
+          std::string stretch,
+          ReadText(*stream, i * spacing,
+                   static_cast<size_t>(std::min(spacing, size - i * spacing))));
+      EXPECT_TRUE(stretch == files.contents.substr(i * spacing, spacing))
+          << "from the checkpoint at " << i * spacing;
+    }
+  }
+}
+
+// A model has 1 MiB and more, which is not worth it where it is not used again.
+TEST(CheckpointedUnrar4FunctionTest, AModelIsSavedOnlyIfItIsUsed) {
+  for (bool is_used : {false, true}) {
+    std::mt19937 random(1);
+    Rar3Encoder encoder(1);
+    encoder.Begin(/*solid=*/false);
+    Rar4Files files;
+    for (int i = 0; i < 3; ++i) {
+      std::string part(100'000, ' ');
+      for (char &c : part) c = static_cast<char>('a' + random() % 26);
+      encoder.Add({.contents = part,
+                   .ppmd = i == 0 || (i == 2 && is_used),
+                   .keep_model = true});
+      files.contents += part;
+    }
+    files.volume = encoder.End();
+    files.parameters = Unrar4Parameters(
+        files.contents.size(),
+        std::array{PackedRarMember{
+            .size = files.contents.size(),
+            .parts = {{.offset = 0, .size = files.volume.size()}}}});
+    std::vector<uint64_t> parts;
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+                         WithCheckpoints(files, {.bytes = 150'000}, parts));
+    ASSERT_THAT(parts, SizeIs(2));
+    // It has the 50,000 bytes behind it at most.
+    EXPECT_EQ(parts[0] > 300'000, is_used) << parts[0];
+    EXPECT_THAT(ReadText(*stream, 150'000, 150'000),
+                IsOkAndHolds(files.contents.substr(150'000)));
+  }
+}
+
+std::string Letters(size_t size, uint32_t seed) {
+  std::mt19937 random(seed);
+  std::string letters(size, ' ');
+  for (char &c : letters) c = static_cast<char>('a' + random() % 26);
+  return letters;
+}
+
+// The model lives on from file to file, and each ends its block.
+TEST(CheckpointedUnrar4FunctionTest, WaitsForTheModelOfSmallFiles) {
+  Rar3Encoder encoder(1);
+  Rar4Files files;
+  std::vector<PackedRarMember> members;
+  const std::string text = Letters(3'000'000, 1);
+  constexpr size_t kEach = 20'000;
+  for (size_t i = 0; i < text.size(); i += kEach) {
+    encoder.Begin(/*solid=*/i > 0);
+    encoder.Add({.contents = std::string_view(text).substr(i, kEach),
+                 .ppmd = true,
+                 .keep_model = true});
+    std::string packed = encoder.End();
+    members.push_back(
+        {.size = kEach,
+         .solid = i > 0,
+         .parts = {{.offset = files.volume.size(), .size = packed.size()}}});
+    files.volume += packed;
+    files.contents += text.substr(i, kEach);
+    // Some are stored, which has nothing to do with the model.
+    if (members.size() % 10 != 0) continue;
+    std::string stored = Letters(1'000, 2);
+    members.push_back(
+        {.size = stored.size(),
+         .is_stored = true,
+         .parts = {{.offset = files.volume.size(), .size = stored.size()}}});
+    files.volume += stored;
+    files.contents += stored;
+  }
+  files.parameters = Unrar4Parameters(files.contents.size(), members);
+  std::vector<uint64_t> parts;
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+                       WithCheckpoints(files, {.seconds = 0.05}, parts));
+  EXPECT_GT(parts.size(), 2);
+  EXPECT_LT(*std::ranges::max_element(parts), 100'000);
+  ASSERT_OK_AND_ASSIGN(std::string made, ReadAll(*stream));
+  EXPECT_TRUE(made == files.contents);
+}
+
+// A packed member of `size` bytes, and a stored one that has a checkpoint.
+Rar4Files WithStoredBehind(std::string contents, const std::string &packed) {
+  std::string stored = Letters(200'000, 9);
+  Rar4Files files = {.contents = contents + stored,
+                     .parameters = {},
+                     .volume = packed + stored};
+  files.parameters = Unrar4Parameters(
+      files.contents.size(),
+      std::array{
+          PackedRarMember{.size = contents.size(),
+                          .parts = {{.offset = 0, .size = packed.size()}}},
+          PackedRarMember{
+              .size = stored.size(),
+              .is_stored = true,
+              .parts = {{.offset = packed.size(), .size = stored.size()}}}});
+  return files;
+}
+
+// Once its bytes are out, a member is read on for the next one only.
+TEST(CheckpointedUnrar4FunctionTest, KeepsNothingOfAMemberThatIsTooLong) {
+  Rar3Encoder encoder(1);
+  encoder.Begin(/*solid=*/false);
+  std::string text;
+  for (uint32_t i = 0; i < 4; ++i) {
+    std::string part = Letters(100'000, i);
+    encoder.Add({.contents = part, .filter = Rar3Filter::kDelta});
+    text += part;
+  }
+  Rar4Files files = WithStoredBehind(text.substr(0, 130'000), encoder.End());
+  std::vector<uint64_t> parts;
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> stream,
+                       WithCheckpoints(files, {.bytes = 200'000}, parts));
+  ASSERT_THAT(parts, SizeIs(2));
+  // Not the 70,000 bytes that its last filter made and nobody read.
+  EXPECT_LT(parts[0], 10'000);
+  EXPECT_THAT(ReadText(*stream, 200'000, 100'000),
+              IsOkAndHolds(files.contents.substr(200'000, 100'000)));
+}
+
+TEST(CheckpointedUnrar4FunctionTest, TakesAMemberWithDamageBehindItsEnd) {
+  std::string first = Letters(150'000, 1);
+  std::string second = Letters(100'000, 2);
+  int good = 0;
+  for (uint32_t seed = 0; seed < 6; ++seed) {
+    Rar3Encoder encoder(seed);
+    encoder.Begin(/*solid=*/false);
+    encoder.Add({.contents = first});
+    encoder.Add({.contents = second, .filter = Rar3Filter::kDelta, .lead = 10});
+    const std::string packed = encoder.End();
+    std::mt19937 random(seed);
+    for (int i = 0; i < 60; ++i) {
+      std::string damaged = packed;
+      size_t at = packed.size() * 6 / 10 - 3000 + random() % 6000;
+      for (size_t j = 0; j < 40; ++j) {
+        damaged[at + j] = static_cast<char>(random());
+      }
+      Rar4Files files = WithStoredBehind(first, damaged);
+      ASSERT_OK_AND_ASSIGN(
+          std::shared_ptr<const Bytes> bytes,
+          Unrar4Function(testing::TempDir())
+              ->Open(files.parameters, {InMemory(files.volume)}));
+      absl::StatusOr<std::string> made = ReadAll(*bytes);
+      if (!made.ok() || *made != files.contents) continue;
+      ++good;
+      std::vector<uint64_t> parts;
+      ASSERT_OK_AND_ASSIGN(bytes,
+                           WithCheckpoints(files, {.bytes = 200'000}, parts));
+      ASSERT_OK_AND_ASSIGN(*made, ReadAll(*bytes));
+      EXPECT_TRUE(*made == files.contents) << seed << " " << i;
+    }
+  }
+  EXPECT_GT(good, 50);
+}
+
+TEST(CheckpointedUnrar4FunctionTest, RefusesWhatIsNoCheckpoint) {
+  Rar4Files files = MixedRar4Files(1);
+  std::shared_ptr<const Function> unrar =
+      CheckpointedUnrar4Function(testing::TempDir());
+  std::shared_ptr<const Bytes> volume = InMemory(files.volume);
+  EXPECT_THAT(unrar->Open(files.parameters, {}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(unrar->Open(files.parameters, {volume}),
+              StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(unrar->Open(files.parameters, {volume, InMemory("short")}),
+              StatusIs(absl::StatusCode::kDataLoss));
 }
 
 TEST(Unrar4FunctionTest, SurvivesAnyDamagedByteOfItsParameters) {

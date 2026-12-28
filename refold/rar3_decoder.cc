@@ -7,11 +7,14 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -19,10 +22,13 @@
 #include "lzma_sdk/7zTypes.h"
 #include "lzma_sdk/Ppmd7.h"
 #include "refold/byte_source.h"
+#include "refold/core/encoding.h"
+#include "refold/ppmd_state.h"
 #include "refold/rar3_filter_calls.h"
 #include "refold/rar3_format.h"
 #include "refold/rar3_steps.h"
 #include "refold/sdk.h"
+#include "refold/window_reads.h"
 
 namespace refold {
 namespace {
@@ -87,6 +93,31 @@ class Rar3Decoder::Input {
     return absl::OkStatus();
   }
 
+  absl::Status Save(std::string &state) const {
+    RETURN_IF_ERROR(SaveInput(
+        source_, std::span(buffer_).subspan(next_, end_ - next_), state));
+    for (uint64_t number : {bits_, bit_count_, missing_}) {
+      AppendNumber(state, number);
+    }
+    return absl::OkStatus();
+  }
+  absl::Status Restore(Decoder &state, Decoder &needed) {
+    ASSIGN_OR_RETURN(std::string_view unread,
+                     RestoreInput(source_, state, needed));
+    bits_ = state.Number();
+    bit_count_ = state.Number();
+    missing_ = state.Number();
+    // As many as Peek() ever has.
+    constexpr uint64_t kMostBits = 24;
+    if (!state.ok || unread.size() > buffer_.size() || bit_count_ > kMostBits ||
+        8 * missing_ > bit_count_) {
+      return Damaged();
+    }
+    std::ranges::copy(unread, buffer_.begin());
+    end_ = unread.size();
+    return absl::OkStatus();
+  }
+
  private:
   static constexpr size_t kBuffer = size_t{64} << 10;
 
@@ -132,6 +163,8 @@ class Rar3Decoder::Ppmd {
 
   void Forget() {
     has_model_ = false;
+    is_owed_ = false;
+    was_used_ = false;
     escape_ = 2;
   }
 
@@ -148,9 +181,8 @@ class Rar3Decoder::Ppmd {
       uint32_t order = Rar3PpmdOrderOf(flags);
       if (order < PPMD7_MIN_ORDER) return Damaged();
       has_model_ = false;
-      if (!Ppmd7_Alloc(&model_, (mebibytes + 1) << 20, SdkAllocator())) {
-        return absl::ResourceExhaustedError("No memory for a PPMd model");
-      }
+      is_owed_ = false;
+      RETURN_IF_ERROR(Allocate(mebibytes));
       Ppmd7_Init(&model_, order);
       has_model_ = true;
     } else {
@@ -158,8 +190,11 @@ class Rar3Decoder::Ppmd {
         ASSIGN_OR_RETURN(escape_, input.Take(8));
       }
       if (!has_model_) return Damaged();
+      if (is_owed_) SaveModel(owed_);
+      is_owed_ = false;
     }
     header.escape = static_cast<uint8_t>(escape_);
+    was_used_ = true;
     reader_.input = &input;
     bool started = Ppmd7a_RangeDec_Init(&model_.rc.dec);
     RETURN_IF_ERROR(input.status());
@@ -167,27 +202,96 @@ class Rar3Decoder::Ppmd {
   }
 
   absl::StatusOr<uint8_t> Next(Input &input) {
+    const Byte *contexts = model_.HiUnit;
     int symbol = Ppmd7a_DecodeSymbol(&model_);
+    // It grows downwards until the model begins anew, for want of memory.
+    forgot_ = forgot_ || model_.HiUnit > contexts;
     RETURN_IF_ERROR(input.status());
     if (symbol < 0) return Damaged();
     return static_cast<uint8_t>(symbol);
   }
   uint32_t escape() const { return escape_; }
 
+  // Whether the model began anew since the last call of ClearForgot.
+  bool forgot() const { return forgot_; }
+  void ClearForgot() { forgot_ = false; }
+
+  // Whether there is a model that was used since the last Save.
+  bool was_used() const { return was_used_; }
+
+  uint64_t taken() const { return reader_.taken; }
+
+  // `is_in_use` says that a block goes on. If not, the model may be of no more
+  // use, though it can take many bytes: so it is saved with what the bytes
+  // after the checkpoint turn out to need.
+  void Save(bool is_in_use, std::string &state) {
+    AppendShortNumber(state, escape_);
+    owed_.clear();
+    was_used_ = is_in_use;
+    is_owed_ = !is_in_use && has_model_;
+    if (is_in_use) SaveModel(state);
+  }
+  void SaveNeeded(std::string &needed) const {
+    AppendShortNumber(needed, owed_.empty() ? 0 : 1);
+    needed += owed_;
+  }
+  absl::Status Restore(Input &input, bool is_in_use, Decoder &state,
+                       Decoder &needed) {
+    reader_.input = &input;
+    escape_ = static_cast<uint8_t>(state.ShortNumber());
+    if (is_in_use) RETURN_IF_ERROR(RestoreModel(state));
+    if (needed.ShortNumber() != 0) RETURN_IF_ERROR(RestoreModel(needed));
+    return absl::OkStatus();
+  }
+
  private:
   struct Reader {
     // First, so that the SDK's pointer to it is a pointer to the whole.
     IByteIn interface;
     Input *absl_nullable input;
+    uint64_t taken = 0;
   };
   static Byte ReadByte(IByteInPtr interface) {
-    return reinterpret_cast<Reader *>(const_cast<IByteIn *>(interface))
-        ->input->Byte();
+    auto &reader =
+        *reinterpret_cast<Reader *>(const_cast<IByteIn *>(interface));
+    ++reader.taken;
+    return reader.input->Byte();
+  }
+
+  // One less than it has, as the header of a block says it.
+  absl::Status Allocate(uint32_t mebibytes) {
+    uint32_t size = (mebibytes + 1) << 20;
+    bool is_new = model_.Base == nullptr || model_.Size != size;
+    if (!Ppmd7_Alloc(&model_, size, SdkAllocator())) {
+      return absl::ResourceExhaustedError("No memory for a PPMd model");
+    }
+    if (is_new) ClearPpmdMemory(model_);
+    return absl::OkStatus();
+  }
+  void SaveModel(std::string &out) const {
+    AppendShortNumber(out, (model_.Size >> 20) - 1);
+    SavePpmdModel(model_, out);
+  }
+  absl::Status RestoreModel(Decoder &from) {
+    uint64_t mebibytes = from.ShortNumber();
+    if (!from.ok || mebibytes > 0xFF) return Damaged();
+    RETURN_IF_ERROR(Allocate(static_cast<uint32_t>(mebibytes)));
+    Ppmd7_Init(&model_, PPMD7_MIN_ORDER);
+    RETURN_IF_ERROR(RestorePpmdModel(from, model_));
+    has_model_ = true;
+    return absl::OkStatus();
   }
 
   Reader reader_;
-  CPpmd7 model_;
+  // Zeroed, so that a checkpoint has nothing else that was in memory.
+  CPpmd7 model_{};
   bool has_model_ = false;
+  bool forgot_ = false;
+  bool was_used_ = false;
+  // Whether there was a checkpoint without the model, which was not used since,
+  // and if it was, the model as it was then.
+  bool is_owed_ = false;
+  std::string owed_;
   uint32_t escape_ = 2;
 };
 
@@ -252,11 +356,15 @@ absl::StatusOr<size_t> Rar3Decoder::Read(std::span<uint8_t> out) {
   if (out.empty()) return 0;
   if (read_ == size_) {
     // What is left can be of use to a solid file. Without it this one is whole.
+    ready_ = {};
     while (true) {
       absl::StatusOr<std::span<const uint8_t>> rest = Next();
       if (!rest.ok() || rest->empty()) break;
     }
     ended_ = true;
+    // It may have stopped at damage.
+    filters_.clear();
+    taken_ = unpacked_;
     return 0;
   }
   if (ready_.empty()) {
@@ -311,7 +419,10 @@ absl::StatusOr<std::span<const uint8_t>> Rar3Decoder::Next() {
 
 absl::Status Rar3Decoder::Unpack(uint64_t goal) {
   size_t filters = filters_.size();
-  while (unpacked_ < goal && !ended_ && filters_.size() == filters) {
+  // It stops where PPMd forgets, so that there can be a checkpoint.
+  ppmd_->ClearForgot();
+  while (unpacked_ < goal && !ended_ && filters_.size() == filters &&
+         !ppmd_->forgot()) {
     if (!in_block_) {
       RETURN_IF_ERROR(ReadBlockHeader());
     }
@@ -390,6 +501,10 @@ absl::Status Rar3Decoder::ReadCodes(Rar3LzHeader &header) {
     for (; count > 0 && i < lengths_.size(); --count) lengths_[i++] = length;
   }
 
+  return InitCodes();
+}
+
+absl::Status Rar3Decoder::InitCodes() {
   std::span<const uint8_t> rest = lengths_;
   auto take = [&rest](size_t count) {
     std::span<const uint8_t> front = rest.first(count);
@@ -502,7 +617,9 @@ absl::Status Rar3Decoder::UnpackLz(uint64_t goal) {
 }
 
 absl::Status Rar3Decoder::UnpackPpmd(uint64_t goal) {
-  while (unpacked_ < goal) {
+  uint64_t begin = unpacked_;
+  auto count = absl::MakeCleanup([&] { ppmd_unpacked_ += unpacked_ - begin; });
+  while (unpacked_ < goal && !ppmd_->forgot()) {
     ASSIGN_OR_RETURN(uint8_t byte, ppmd_->Next(*input_));
     if (byte != ppmd_->escape()) {
       Tell({.kind = Rar3Step::Kind::kPpmdLiteral, .value = byte, .length = 1});
@@ -619,11 +736,147 @@ void Rar3Decoder::Put(uint8_t byte) {
 }
 
 void Rar3Decoder::Copy(uint64_t distance, uint64_t length) {
+  if (reads_.has_value()) Note(distance, length);
   for (; length > 0; --length) {
     // RAR's own takes zeros for what is before the first file.
     bool is_there = distance <= unpacked_ - solid_begin_ && distance <= kRing;
     Put(is_there ? ring_[(unpacked_ - distance) % kRing] : uint8_t{0});
   }
+}
+
+void Rar3Decoder::Note(uint64_t distance, uint64_t length) {
+  uint64_t position = unpacked_;
+  // The rest is made of these again.
+  uint64_t end = position + std::min(distance, length);
+  // Zeros are for what is not there.
+  position = std::max(position, solid_begin_ + distance);
+  if (distance > kRing) return;
+  while (position < end) {
+    size_t begin = (position - distance) % kRing;
+    size_t count =
+        static_cast<size_t>(std::min<uint64_t>(end - position, kRing - begin));
+    reads_->OnRead(position, distance,
+                   std::span<const uint8_t>(ring_).subspan(begin, count));
+    position += count;
+  }
+}
+
+ByteSource::Forgets Rar3Decoder::forgets() const {
+  // Also behind a block, as the next one may go on with the model: each of many
+  // small files ends one. But a model may also have been left for good.
+  if (!ppmd_->was_used()) return ByteSource::Forgets::kNever;
+  return ppmd_->forgot() && ready_.empty() ? ByteSource::Forgets::kJustNow
+                                           : ByteSource::Forgets::kLater;
+}
+
+uint64_t Rar3Decoder::ppmd_packed() const { return ppmd_->taken(); }
+
+absl::Status Rar3Decoder::Save(std::string &state) {
+  RETURN_IF_ERROR(status_);
+  if (!reads_.has_value()) {
+    ASSIGN_OR_RETURN(reads_, WindowReads::Create(kRing));
+  }
+  reads_->Begin(unpacked_);
+  for (uint64_t number :
+       {solid_begin_, file_begin_, unpacked_, taken_, size_, read_,
+        uint64_t{ended_}, uint64_t{in_block_}, uint64_t{is_ppmd_},
+        uint64_t{length_}, uint64_t{low_distance_},
+        static_cast<uint64_t>(low_distance_repeats_)}) {
+    AppendShortNumber(state, number);
+  }
+  for (uint32_t distance : distances_) AppendShortNumber(state, distance);
+  state.append(lengths_.begin(), lengths_.end());
+  // Nothing more is read of a file that ended.
+  if (!ended_) RETURN_IF_ERROR(input_->Save(state));
+  ppmd_->Save(in_block_ && is_ppmd_, state);
+  filter_calls_.Save(state);
+  AppendShortNumber(state, filters_.size());
+  for (const Rar3FilterUse &filter : filters_) {
+    AppendShortNumber(state, static_cast<uint8_t>(filter.kind));
+    AppendShortNumber(state, filter.begin);
+    AppendShortNumber(state, filter.length);
+    for (uint32_t value : filter.registers) AppendShortNumber(state, value);
+  }
+  AppendText(state, std::string(ready_.begin(), ready_.end()));
+  // What waits for a filter.
+  for (uint64_t i = taken_; i < unpacked_; ++i) {
+    state.push_back(static_cast<char>(ring_[i % kRing]));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status Rar3Decoder::SaveNeeded(std::string &needed) {
+  RETURN_IF_ERROR(status_);
+  reads_->Save(needed);
+  ppmd_->SaveNeeded(needed);
+  return absl::OkStatus();
+}
+
+absl::Status Rar3Decoder::Restore(ByteSource &packed, Decoder &state,
+                                  Decoder &needed) {
+  for (uint64_t *absl_nonnull number :
+       {&solid_begin_, &file_begin_, &unpacked_, &taken_, &size_, &read_}) {
+    *number = state.ShortNumber();
+  }
+  ended_ = state.ShortNumber() != 0;
+  in_block_ = state.ShortNumber() != 0;
+  is_ppmd_ = state.ShortNumber() != 0;
+  uint64_t length = state.ShortNumber();
+  uint64_t low_distance = state.ShortNumber();
+  uint64_t repeats = state.ShortNumber();
+  for (uint32_t &distance : distances_) {
+    distance = static_cast<uint32_t>(state.ShortNumber());
+  }
+  std::string_view lengths = state.Bytes(lengths_.size());
+  // As long as any copy.
+  constexpr uint64_t kLongest = 0x1000;
+  // More than any disk has, and far from where numbers begin again at 0.
+  constexpr uint64_t kMostUnpacked = uint64_t{1} << 62;
+  if (!state.ok || solid_begin_ > unpacked_ || file_begin_ > taken_ ||
+      taken_ > unpacked_ || unpacked_ > kMostUnpacked ||
+      unpacked_ - taken_ > kRing || read_ > size_ || length > kLongest ||
+      low_distance >= kRar3SameLowSymbol || repeats > kRar3SameLowRepeats ||
+      absl::c_any_of(lengths, [](char bits) {
+        return static_cast<uint8_t>(bits) > kRar3LongestCode;
+      })) {
+    return Damaged();
+  }
+  length_ = static_cast<uint32_t>(length);
+  low_distance_ = static_cast<uint32_t>(low_distance);
+  low_distance_repeats_ = static_cast<int>(repeats);
+  absl::c_copy(lengths, lengths_.begin());
+  // Behind damage they may be no codes. The next block has its own.
+  if (in_block_ && !is_ppmd_) RETURN_IF_ERROR(InitCodes());
+  input_ = std::make_unique<Input>(packed);
+  RETURN_IF_ERROR(RestoreWindow(needed, unpacked_, ring_));
+  if (!ended_) RETURN_IF_ERROR(input_->Restore(state, needed));
+  RETURN_IF_ERROR(
+      ppmd_->Restore(*input_, in_block_ && is_ppmd_, state, needed));
+  RETURN_IF_ERROR(filter_calls_.Restore(state));
+  uint64_t before = taken_;
+  for (uint64_t left = state.ShortNumber(); state.ok && left > 0; --left) {
+    Rar3FilterUse filter;
+    uint64_t kind = state.ShortNumber();
+    filter.begin = state.ShortNumber();
+    filter.length = state.ShortNumber();
+    for (uint32_t &value : filter.registers) {
+      value = static_cast<uint32_t>(state.ShortNumber());
+    }
+    if (kind > static_cast<uint8_t>(Rar3FilterKind::kAudio)) return Damaged();
+    filter.kind = static_cast<Rar3FilterKind>(kind);
+    if (!IsRight(filter) || filter.begin < before) return Damaged();
+    before = filter.begin;
+    filters_.push_back(filter);
+  }
+  std::string_view ready = state.Text();
+  filtered_.assign(ready.begin(), ready.end());
+  ready_ = filtered_;
+  std::string_view waiting = state.Bytes(unpacked_ - taken_);
+  if (!state.ok) return Damaged();
+  for (size_t i = 0; i < waiting.size(); ++i) {
+    ring_[(taken_ + i) % kRing] = static_cast<uint8_t>(waiting[i]);
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace refold

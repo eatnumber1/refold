@@ -4,12 +4,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "refold/core/encoding.h"
 #include "refold/rar3_filters.h"
 #include "refold/sdk.h"
 
@@ -23,6 +26,8 @@ constexpr uint8_t kHasLength = 0x20;
 constexpr uint8_t kIsFar = 0x40;
 constexpr uint8_t kHasNumber = 0x80;
 constexpr uint32_t kFar = 258;
+// Any more would not be of use to a file, but take memory.
+constexpr size_t kMostPrograms = 1024;
 // What the low bits are if the size has one or two bytes of its own.
 constexpr uint8_t kSizeOfOne = 6;
 constexpr uint8_t kSizeOfTwo = 7;
@@ -86,6 +91,17 @@ size_t Rar3FilterCallSize(std::span<const uint8_t> head) {
   return size_t{2} + size;
 }
 
+bool IsRight(const Rar3FilterUse &filter) {
+  // RAR runs a filter in so much memory. Those that do not change the bytes in
+  // place have room for half as many.
+  constexpr uint64_t kFilterMemory = uint64_t{256} << 10;
+  bool in_place = filter.kind == Rar3FilterKind::kE8 ||
+                  filter.kind == Rar3FilterKind::kE8E9 ||
+                  filter.kind == Rar3FilterKind::kItanium;
+  return filter.length <= (in_place ? kFilterMemory : kFilterMemory / 2) &&
+         (filter.kind != Rar3FilterKind::kRgb || filter.registers[0] >= 3);
+}
+
 void Rar3FilterCalls::Forget() {
   programs_.clear();
   last_ = 0;
@@ -93,11 +109,6 @@ void Rar3FilterCalls::Forget() {
 
 absl::StatusOr<Rar3FilterUse> Rar3FilterCalls::Read(
     std::span<const uint8_t> call, uint64_t unpacked) {
-  // Any more would not be of use to a file, but take memory.
-  constexpr size_t kMostPrograms = 1024;
-  // RAR runs a filter in so much memory. Those that do not change the bytes in
-  // place have room for half as many.
-  constexpr uint64_t kFilterMemory = uint64_t{256} << 10;
   if (call.empty() || call.size() < Rar3FilterCallHead(call[0]) ||
       call.size() != Rar3FilterCallSize(call)) {
     return Damaged();
@@ -161,16 +172,35 @@ absl::StatusOr<Rar3FilterUse> Rar3FilterCalls::Read(
   Program &program = programs_[last_];
   program.last_length = length;
   filter.kind = program.kind;
-  bool in_place = filter.kind == Rar3FilterKind::kE8 ||
-                  filter.kind == Rar3FilterKind::kE8E9 ||
-                  filter.kind == Rar3FilterKind::kItanium;
-  if (filter.length > (in_place ? kFilterMemory : kFilterMemory / 2)) {
-    return Damaged();
-  }
-  if (filter.kind == Rar3FilterKind::kRgb && filter.registers[0] < 3) {
-    return Damaged();
-  }
+  if (!IsRight(filter)) return Damaged();
   return filter;
+}
+
+void Rar3FilterCalls::Save(std::string &state) const {
+  AppendShortNumber(state, last_);
+  AppendShortNumber(state, programs_.size());
+  for (const Program &program : programs_) {
+    AppendShortNumber(state, static_cast<uint8_t>(program.kind));
+    AppendShortNumber(state, program.last_length);
+  }
+}
+
+absl::Status Rar3FilterCalls::Restore(Decoder &state) {
+  Forget();
+  last_ = state.ShortNumber();
+  uint64_t count = state.ShortNumber();
+  if (count > kMostPrograms) return Damaged();
+  for (; state.ok && count > 0; --count) {
+    uint64_t kind = state.ShortNumber();
+    uint64_t length = state.ShortNumber();
+    if (kind > static_cast<uint8_t>(Rar3FilterKind::kAudio) ||
+        length > std::numeric_limits<uint32_t>::max()) {
+      return Damaged();
+    }
+    programs_.push_back({.kind = static_cast<Rar3FilterKind>(kind),
+                         .last_length = static_cast<uint32_t>(length)});
+  }
+  return state.ok ? absl::OkStatus() : Damaged();
 }
 
 }  // namespace refold

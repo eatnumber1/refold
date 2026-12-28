@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <random>
 #include <span>
 #include <string>
@@ -21,6 +23,9 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/byte_source.h"
+#include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
+#include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
 
@@ -30,6 +35,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::Not;
 
 class StringSource final : public ByteSource {
  public:
@@ -326,6 +332,97 @@ TEST(Rar3DecoderTest, ASolidFileNeedsTheOneBeforeIt) {
                        ::testing::HasSubstr("a file before it")));
   // One that is not solid begins anew.
   EXPECT_THAT(Unpack(decoder, first, text.size()), IsOkAndHolds(text));
+}
+
+// A decoder that goes on from a checkpoint in the middle of a file.
+class RestoredTest : public testing::Test {
+ protected:
+  static constexpr size_t kBefore = 70'000;
+  static constexpr size_t kAfter = 4'000;
+
+  void Begin(std::string contents, std::string packed) {
+    contents_ = std::move(contents);
+    packed_ = InMemory(std::move(packed));
+    BytesSource source(*packed_);
+    Rar3Decoder decoder;
+    decoder.Begin(source, contents_.size(), false);
+    ASSERT_THAT(ReadBytes(decoder, kBefore), IsOk());
+    ASSERT_THAT(decoder.Save(state_), IsOk());
+    ASSERT_THAT(ReadBytes(decoder, kAfter), IsOk());
+    ASSERT_THAT(decoder.SaveNeeded(needed_), IsOk());
+  }
+
+  absl::StatusOr<std::string> GoOn(std::string_view state,
+                                   std::string_view needed) {
+    BytesSource source(*packed_);
+    Rar3Decoder decoder;
+    Decoder state_decoder = {.left = state};
+    Decoder needed_decoder = {.left = needed};
+    RETURN_IF_ERROR(decoder.Restore(source, state_decoder, needed_decoder));
+    return ReadBytes(decoder, kAfter);
+  }
+
+  static absl::StatusOr<std::string> ReadBytes(Rar3Decoder &decoder,
+                                               size_t size) {
+    std::vector<uint8_t> bytes(size);
+    std::span<uint8_t> left = bytes;
+    while (!left.empty()) {
+      ASSIGN_OR_RETURN(size_t count, decoder.Read(left));
+      if (count == 0) return absl::OutOfRangeError("The end");
+      left = left.subspan(count);
+    }
+    return std::string(bytes.begin(), bytes.end());
+  }
+
+  std::string contents_;
+  std::shared_ptr<const Bytes> packed_;
+  std::string state_;
+  std::string needed_;
+};
+
+TEST_F(RestoredTest, SurvivesADamagedState) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i * i, " ");
+  Rar3Encoder encoder(1);
+  encoder.Begin(/*solid=*/false);
+  // Filters that wait for their bytes, and one that is known already.
+  std::string_view left = text;
+  for (Rar3Filter filter :
+       {Rar3Filter::kDelta, Rar3Filter::kE8, Rar3Filter::kRgb}) {
+    encoder.Add(
+        {.contents = left.substr(0, 30'000), .filter = filter, .lead = 5'000});
+    left.remove_prefix(30'000);
+  }
+  ASSERT_NO_FATAL_FAILURE(Begin(text.substr(0, 90'000), encoder.End()));
+  EXPECT_THAT(GoOn(state_, needed_),
+              IsOkAndHolds(contents_.substr(kBefore, kAfter)));
+  size_t step = std::max<size_t>(state_.size() / 1500, 1);
+  for (size_t i = 0; i < state_.size(); i += i < 1000 ? 1 : step) {
+    for (int bits : {1, 0x80, 0xFF}) {
+      std::string damaged = state_;
+      damaged[i] = static_cast<char>(damaged[i] ^ bits);
+      // Any answer will do.
+      GoOn(damaged, needed_).IgnoreError();
+    }
+  }
+  // One that has unpacked nearly as many bytes as a number can count.
+  std::string far;
+  uint64_t place = std::numeric_limits<uint64_t>::max() - 10;
+  for (uint64_t number : {place, place, place, place, uint64_t{90'000}}) {
+    AppendShortNumber(far, number);
+  }
+  Decoder numbers = {.left = state_};
+  for (int i = 0; i < 5; ++i) numbers.ShortNumber();
+  EXPECT_THAT(GoOn(absl::StrCat(far, numbers.left), needed_), Not(IsOk()));
+  for (size_t i = 0; i < std::min<size_t>(needed_.size(), 600); ++i) {
+    std::string damaged = needed_;
+    damaged[i] = static_cast<char>(damaged[i] ^ 0x81);
+    GoOn(state_, damaged).IgnoreError();
+    GoOn(state_, needed_.substr(0, i)).IgnoreError();
+  }
+  for (size_t size = 0; size < state_.size(); size += step) {
+    EXPECT_THAT(GoOn(state_.substr(0, size), needed_), Not(IsOk())) << size;
+  }
 }
 
 }  // namespace

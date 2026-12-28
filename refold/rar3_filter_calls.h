@@ -6,12 +6,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "refold/core/encoding.h"
 #include "refold/rar3_filters.h"
 
 namespace refold {
+
+// Whether a filter can be run: not longer than what RAR has room for, and with
+// registers that make sense.
+bool IsRight(const Rar3FilterUse &filter);
 
 // A call is its flags, 0 to 2 bytes for its size, and the rest. How many bytes
 // the first two have, by the flags, and how many it has in all, by those bytes.
@@ -29,6 +36,10 @@ class Rar3FilterCalls {
   // kUnimplemented for a program that is not RAR's own, and else kDataLoss.
   absl::StatusOr<Rar3FilterUse> Read(std::span<const uint8_t> call,
                                      uint64_t unpacked);
+
+  // What later calls hang on, for a checkpoint, and the same back.
+  void Save(std::string &state) const;
+  absl::Status Restore(Decoder &state);
 
  private:
   struct Program {

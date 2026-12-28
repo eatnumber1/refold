@@ -201,6 +201,7 @@ void H264Decoder::Enter(const H264Place &place) {
   is_prepared_ = false;
   luma_end_ = 0;
   has_chroma_ = false;
+  chroma_end_ = {};
   has_motion_ = false;
   has_direct_ = false;
 }
@@ -277,25 +278,30 @@ bool H264Decoder::Coefficients(const H264Place &place, H264Block kind, uint32_t,
 }
 
 // 8.3.1.1 and 8.3.2.1
-int8_t H264Decoder::IntraMode(const H264Place &place, int8_t value) {
+int8_t H264Decoder::ForeseeMode(const H264Place &place) const {
   uint32_t column = ColumnOf(place.block);
   uint32_t row = RowOf(place.block);
   size_t at = (row_ * 4 + row) * frame_->blocks_in_row + column_ * 4 + column;
   // -1 for one that makes the mean be foreseen.
   auto mode_of = [&](bool is_inside, int32_t columns, int32_t rows,
-                     size_t block) -> int32_t {
+                     size_t block) -> int8_t {
     if (!is_inside && At(columns, rows) == nullptr) return -1;
-    int32_t mode = modes_[block];
+    int8_t mode = modes_[block];
     if (mode >= 0) return mode;
     return slice_.parameters.has_constrained_intra
-               ? -1
-               : static_cast<int32_t>(H264Mode::kMean);
+               ? int8_t{-1}
+               : static_cast<int8_t>(H264Mode::kMean);
   };
-  int32_t left = mode_of(column > 0, -1, 0, at - 1);
-  int32_t above = mode_of(row > 0, 0, -1, at - frame_->blocks_in_row);
-  int32_t foreseen = left < 0 || above < 0
-                         ? static_cast<int32_t>(H264Mode::kMean)
-                         : std::min(left, above);
+  int8_t left = mode_of(column > 0, -1, 0, at - 1);
+  int8_t above = mode_of(row > 0, 0, -1, at - frame_->blocks_in_row);
+  return left < 0 || above < 0 ? static_cast<int8_t>(H264Mode::kMean)
+                               : std::min(left, above);
+}
+
+int8_t H264Decoder::IntraMode(const H264Place &place, int8_t value) {
+  size_t at = (row_ * 4 + RowOf(place.block)) * frame_->blocks_in_row +
+              column_ * 4 + ColumnOf(place.block);
+  int32_t foreseen = ForeseeMode(place);
   int32_t mode = value < 0 ? foreseen : value < foreseen ? value : value + 1;
   uint32_t size = now_->has_8x8 ? 2 : 1;
   for (uint32_t y = 0; y < size; ++y) {
@@ -368,16 +374,21 @@ H264Vector H264Decoder::Foresee(size_t list, int32_t reference,
 
 void H264Decoder::SetMotion(size_t list, const Part &part, int32_t reference,
                             H264Vector vector) {
-  uint64_t picture =
-      reference < 0
-          ? 0
-          : lists_[list][static_cast<size_t>(reference)].frame->number;
+  uint64_t picture = 0;
+  int32_t order = 0;
+  if (reference >= 0) {
+    const H264Frame &frame =
+        *lists_[list][static_cast<size_t>(reference)].frame;
+    picture = frame.number;
+    order = frame.order;
+  }
   for (uint32_t y = part.row; y < part.row + part.rows; ++y) {
     for (uint32_t x = part.column; x < part.column + part.columns; ++x) {
       H264Motion &motion = MotionAt(x, y);
       motion.vectors[list] = vector;
       motion.references[list] = static_cast<int8_t>(reference);
       motion.pictures[list] = picture;
+      motion.orders[list] = order;
     }
   }
 }
@@ -512,20 +523,36 @@ void H264Decoder::MakeDirect(uint32_t quarter) {
   }
 }
 
+H264Vector H264Decoder::ForeseeMotion(const H264Place &place) {
+  BeginMotion();
+  return Foresee(
+      place.list,
+      now_->references[place.list][place.row / 2 * 2 + place.column / 2],
+      {.column = place.column,
+       .row = place.row,
+       .columns = place.columns,
+       .rows = place.rows});
+}
+
+void H264Decoder::ForeseeSkipped(const H264Place &place) {
+  Enter(place);
+  if (slice_.header.type != H264SliceType::kB) return MakeSkipped();
+  for (uint32_t quarter = 0; quarter < 4; ++quarter) MakeDirect(quarter);
+}
+
 int32_t H264Decoder::Motion(const H264Place &place, uint32_t coordinate,
                             uint32_t, int32_t value) {
-  BeginMotion();
+  if (coordinate == 0) {
+    foreseen_ = ForeseeMotion(place);
+    vector_.x = Wrap(foreseen_.x + value);
+    return value;
+  }
   Part part = {.column = place.column,
                .row = place.row,
                .columns = place.columns,
                .rows = place.rows};
   int32_t reference =
       now_->references[place.list][place.row / 2 * 2 + place.column / 2];
-  if (coordinate == 0) {
-    foreseen_ = Foresee(place.list, reference, part);
-    vector_.x = Wrap(foreseen_.x + value);
-    return value;
-  }
   vector_.y = Wrap(foreseen_.y + value);
   SetMotion(place.list, part, reference, vector_);
   return value;
@@ -568,12 +595,10 @@ H264Around H264Decoder::AroundBlock(uint32_t column, uint32_t row,
           .right = usable(x + static_cast<int32_t>(size), y - 1)};
 }
 
-void H264Decoder::SampleInter(const H264Motion &motion, size_t plane, size_t x,
-                              size_t y, uint32_t width, uint32_t height) {
-  H264Area to = AreaOf(plane, x, y, width, height);
-  auto left = static_cast<int32_t>(to.start % to.stride);
-  auto top = static_cast<int32_t>(to.start / to.stride);
-  std::array<std::array<uint16_t, 256>, 2> from;
+void H264Decoder::Predict(const H264Motion &motion, size_t plane, int32_t left,
+                          int32_t top, uint32_t width, uint32_t height,
+                          Parts &parts) const {
+  std::array<Samples16, 2> &from = parts.lists;
   std::array<bool, 2> uses = {};
   for (size_t list = 0; list < 2; ++list) {
     if (motion.references[list] < 0) continue;
@@ -615,19 +640,27 @@ void H264Decoder::SampleInter(const H264Motion &motion, size_t plane, size_t x,
                               [static_cast<size_t>(motion.references[1])];
     weighing = {.weights = {64 - second, second}, .shift = 5};
   }
-  // The result has the stride of `from`, so that both are read alike.
-  std::array<uint16_t, 256> made;
   H264Area area = {
-      .samples = made, .stride = 16, .width = width, .height = height};
+      .samples = parts.both, .stride = 16, .width = width, .height = height};
   if (is_both) {
     WeighH264(from[0], from[1], weighing, bits(plane), area);
   } else {
     size_t list = uses[0] ? 0 : 1;
     WeighH264(from[list], weighing.weights[list], weighing.offsets[list],
               weighing.shift, bits(plane), area);
+    from[1 - list] = from[list];
   }
+}
+
+void H264Decoder::SampleInter(const H264Motion &motion, size_t plane, size_t x,
+                              size_t y, uint32_t width, uint32_t height) {
+  H264Area to = AreaOf(plane, x, y, width, height);
+  Parts parts;
+  Predict(motion, plane, static_cast<int32_t>(to.start % to.stride),
+          static_cast<int32_t>(to.start / to.stride), width, height, parts);
   for (size_t row = 0; row < height; ++row) {
-    std::ranges::copy(area.Row(row), to.Row(row).begin());
+    std::ranges::copy(std::span(parts.both).subspan(row * 16, width),
+                      to.Row(row).begin());
   }
 }
 
@@ -673,6 +706,9 @@ void H264Decoder::MakeInter() {
 void H264Decoder::Foresee(const H264Place &place, H264Block kind) {
   if (kind == H264Block::kChromaDc || kind == H264Block::kChromaAc) {
     PredictChroma();
+    if (kind != H264Block::kChromaAc) return;
+    if (place.plane == 2) AddChroma(1, chroma_height() / 2);
+    AddChroma(place.plane, place.block);
   } else {
     PredictLuma(kind == H264Block::kLumaDc ? 0 : place.block);
   }
@@ -764,8 +800,10 @@ void H264Decoder::PredictChroma() {
   }
 }
 
-void H264Decoder::AddChroma(size_t plane) {
-  if (now_->chroma == 0) return;
+void H264Decoder::AddChroma(size_t plane, size_t end) {
+  size_t &begin = chroma_end_[plane - 1];
+  // A macroblock may have such coefficients where the picture has no chroma.
+  if (slice_.sequence.chroma == 0 || now_->chroma == 0 || begin >= end) return;
   int32_t quantizer =
       H264ChromaQuantizer(quantizer_,
                           slice_.parameters.chroma_quantizers[plane - 1],
@@ -777,7 +815,7 @@ void H264Decoder::AddChroma(size_t plane) {
       std::span(contents_.chroma_dc[plane - 1]).first(blocks), scales_, kind,
       quantizer);
   std::span<const int32_t, 128> chroma = contents_.chroma[plane - 1];
-  for (size_t block = 0; block < blocks; ++block) {
+  for (size_t block = std::exchange(begin, end); block < end; ++block) {
     AddH264Block4x4(chroma.subspan(block * 16).first<16>(), dc[block], scales_,
                     kind, quantizer, bits(plane),
                     AreaOf(plane, block % 2 * 4, block / 2 * 4, 4, 4));
@@ -805,10 +843,8 @@ bool H264Decoder::EndOfSlice(const H264Place &, bool value) {
     MakeSamples();
   } else {
     PredictChroma();
-    if (slice_.sequence.chroma != 0) {
-      AddChroma(1);
-      AddChroma(2);
-    }
+    AddChroma(1, chroma_height() / 2);
+    AddChroma(2, chroma_height() / 2);
   }
   const H264SliceHeader &header = slice_.header;
   // The standard says 0 for samples (8.7.2.2), but x264 and FFmpeg take the

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -81,6 +82,9 @@ class H264ChunkCoder : public SliceItems {
                      H264Syntax<H264BitsIn> &in) = 0;
   virtual bool Read(const H264ParameterSets::Slice &slice,
                     H264Syntax<H264BitsOut> &out) = 0;
+  // How many were written or read. 0 for the deep archive, which has no limit
+  // of them.
+  virtual uint64_t macroblocks() const = 0;
 
  private:
   uint32_t TypeOf(uint8_t first) const override { return first & 31U; }
@@ -109,6 +113,7 @@ class FastChunkCoder : public H264ChunkCoder {
     model_.Begin(slice);
     return H264Walk(slice, in, model_).Run();
   }
+  uint64_t macroblocks() const override { return model_.macroblocks(); }
   bool Read(const H264ParameterSets::Slice &slice,
             H264Syntax<H264BitsOut> &out) override {
     model_.Begin(slice);
@@ -152,6 +157,12 @@ class ModelChunkCoder : public H264ChunkCoder {
              H264Syntax<H264BitsIn> &in) override {
     model_.Begin(slice);
     return H264Walk(slice, in, model_).Run();
+  }
+  uint64_t macroblocks() const override {
+    if constexpr (requires { model_.macroblocks(); }) {
+      return model_.macroblocks();
+    }
+    return 0;
   }
   bool Read(const H264ParameterSets::Slice &slice,
             H264Syntax<H264BitsOut> &out) override {
@@ -199,8 +210,11 @@ std::unique_ptr<H264ChunkCoder> ChunkWriter(const H264PackOptions &options) {
 class H264Rebuilder : public ChunkRebuilder {
  public:
   H264Rebuilder(const ChunkTable &table, std::vector<H264ParameterSets> sets,
-                H264Level level)
-      : table_(table), all_sets_(std::move(sets)), level_(level) {}
+                H264Level level, uint64_t most_macroblocks)
+      : table_(table),
+        all_sets_(std::move(sets)),
+        level_(level),
+        most_macroblocks_(most_macroblocks) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
@@ -247,6 +261,7 @@ class H264Rebuilder : public ChunkRebuilder {
 
   absl::Status Slice(H264ChunkCoder &coder,
                      std::vector<uint8_t> &packed) const {
+    if (coder.macroblocks() >= most_macroblocks_) return DamagedSlices();
     ASSIGN_OR_RETURN(H264ParameterSets sets, ReadSetsOfSlice(all_sets_, coder));
     uint32_t length_bytes = coder.LengthBytes(0);
     if (length_bytes > kMostLengthBytes) return DamagedSlices();
@@ -271,11 +286,13 @@ class H264Rebuilder : public ChunkRebuilder {
   const ChunkTable &table_;
   const std::vector<H264ParameterSets> all_sets_;
   const H264Level level_;
+  const uint64_t most_macroblocks_;
 };
 
 class H264Packer : public Function {
  public:
-  explicit H264Packer(H264Level level) : level_(level) {}
+  H264Packer(H264Level level, uint64_t most_macroblocks)
+      : level_(level), most_macroblocks_(most_macroblocks) {}
 
   std::string_view name() const override {
     switch (level_) {
@@ -312,13 +329,14 @@ class H264Packer : public Function {
     ASSIGN_OR_RETURN(
         std::vector<H264ParameterSets> sets,
         DecodeSliceSets<H264ParameterSets>(table->file_record(), kSetTypes));
-    auto rebuilder =
-        std::make_unique<H264Rebuilder>(*table, std::move(sets), level_);
+    auto rebuilder = std::make_unique<H264Rebuilder>(
+        *table, std::move(sets), level_, most_macroblocks_);
     return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
   const H264Level level_;
+  const uint64_t most_macroblocks_;
   mutable SharedBlocks kept_{kMostKept};
 };
 
@@ -439,7 +457,11 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
       kPictureSet, stream.payloads_[{kPictureSet, slice->header.picture_set}]);
   if (!sequence.has_value() || !picture.has_value()) return false;
 
+  uint64_t most_macroblocks = options_.most_macroblocks.value_or(
+      H264PackOptions::MostMacroblocks(options_.level));
   if (chunks_.size() >= 4 * options_.usual_chunk ||
+      (chunks_.coder() != nullptr &&
+       chunks_.coder()->macroblocks() >= most_macroblocks) ||
       (slice->header.first_macroblock == 0 &&
        chunks_.size() >= options_.usual_chunk)) {
     RETURN_IF_ERROR(chunks_.End());
@@ -469,16 +491,25 @@ absl::StatusOr<H264PackWriter::Written> H264PackWriter::Finish() {
   return chunks_.files().Finish();
 }
 
+std::unique_ptr<const Function> H264PackWithLimit(
+    H264Level level, uint64_t most_macroblocks) {
+  return std::make_unique<H264Packer>(level, most_macroblocks);
+}
+
 std::unique_ptr<const Function> H264FastPackFunction() {
-  return std::make_unique<H264Packer>(H264Level::kFast);
+  return H264PackWithLimit(
+      H264Level::kFast, H264PackOptions::MostMacroblocks(H264Level::kFast));
 }
 
 std::unique_ptr<const Function> H264PackFunction() {
-  return std::make_unique<H264Packer>(H264Level::kSmall);
+  // Version 3 wrote longer chunks before it had MostMacroblocks().
+  return H264PackWithLimit(H264Level::kSmall,
+                           std::numeric_limits<uint64_t>::max());
 }
 
 std::unique_ptr<const Function> H264DeepPackFunction() {
-  return std::make_unique<H264Packer>(H264Level::kDeep);
+  return H264PackWithLimit(
+      H264Level::kDeep, H264PackOptions::MostMacroblocks(H264Level::kDeep));
 }
 
 }  // namespace refold

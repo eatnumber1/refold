@@ -158,6 +158,7 @@ bool H264Model::Skipped(const H264Place &place, uint32_t near, bool value) {
 }
 
 bool H264Model::EndOfSlice(const H264Place &place, bool value) {
+  ++macroblocks_;
   // The walk is done with it.
   history_.now().macroblock = *place.now;
   // Most slices end with the picture, and others often with a row.

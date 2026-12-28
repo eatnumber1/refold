@@ -42,6 +42,9 @@ class H264FastModel {
   // Before each slice, in the order of the stream. Knows(slice.sequence) must
   // be true. What is foreseen follows from the slices since the first.
   void Begin(const H264ParameterSets::Slice &slice);
+  // How many macroblocks it was given. Each takes its time, also one that has
+  // hardly a bit.
+  uint64_t macroblocks() const { return macroblocks_; }
 
   // Those of H264Syntax. Anything may be read, also what no stream has.
   bool ok() const { return true; }
@@ -126,6 +129,7 @@ class H264FastModel {
   std::vector<Seen> picture_;
   std::vector<Seen> before_;
   size_t entered_ = SIZE_MAX;
+  uint64_t macroblocks_ = 0;
   // Of the macroblock that was entered last. nullptr if there is none, or none
   // of this slice.
   const Seen *left_ = nullptr;

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -43,6 +44,23 @@ struct H264PackOptions {
   // learn anew.
   size_t usual_chunk = 500'000;
   H264Level level = H264Level::kFast;
+  // A chunk also ends once it has so many macroblocks, however few bytes they
+  // are: a picture in which nothing moves may have 40, and a reader makes all
+  // of them. These take some 1 s, of 1080p more than 300 pictures. Not for
+  // kDeep. H264FastPackFunction() refuses a chunk that goes on past it.
+  static constexpr uint64_t MostMacroblocks(H264Level level) {
+    switch (level) {
+      case H264Level::kFast:
+        return 5'000'000;
+      case H264Level::kSmall:
+        return 2'500'000;
+      case H264Level::kDeep:
+        break;
+    }
+    return std::numeric_limits<uint64_t>::max();
+  }
+  // Another limit than MostMacroblocks(level): fewer make a read shorter.
+  std::optional<uint64_t> most_macroblocks = std::nullopt;
   // For kDeep, how many bytes of contexts each chunk's coder
   // remembers: 2^(4 + table_bits), of kFewestTableBits to kMostTableBits. Who
   // reads the chunk needs as many. A chunk says it itself.
@@ -119,6 +137,10 @@ std::unique_ptr<const Function> H264FastPackFunction();
 std::unique_ptr<const Function> H264PackFunction();
 // "h264-deep-pack": the same of kDeep.
 std::unique_ptr<const Function> H264DeepPackFunction();
+// The one of `level` that refuses a chunk with another limit than
+// MostMacroblocks(level), as H264PackOptions::most_macroblocks makes them.
+std::unique_ptr<const Function> H264PackWithLimit(
+    H264Level level, uint64_t most_macroblocks);
 
 }  // namespace refold
 

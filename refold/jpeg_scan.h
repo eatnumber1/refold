@@ -9,7 +9,6 @@
 #ifndef REFOLD_JPEG_SCAN_H_
 #define REFOLD_JPEG_SCAN_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -18,6 +17,7 @@
 
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_huffman.h"
+#include "refold/jpeg_numbers_out.h"
 
 namespace refold {
 
@@ -44,15 +44,6 @@ std::optional<size_t> JpegHeadersSize(std::span<const uint8_t> bytes);
 // What such headers say, which are all of `headers`. nullopt if that is not
 // known here, or not all that it takes.
 std::optional<JpegScan> ReadJpegHeaders(std::span<const uint8_t> headers);
-
-// Where the coding of a scan is between two rows of MCUs.
-struct JpegScanState {
-  // Of each component, the first number of the last block.
-  std::array<int16_t, kMostJpegComponents> firsts = {};
-  JpegBitsLeft left;
-  // Whether the last byte before a marker is filled with ones.
-  bool fills_with_ones = true;
-};
 
 // Appends the bytes of the row of MCUs with this number to `out`, and moves
 // `state` on. The last row ends with the last byte of the scan. False if a

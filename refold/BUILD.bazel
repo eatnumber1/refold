@@ -1035,14 +1035,49 @@ cc_library(
 )
 
 cc_library(
+    name = "jpeg_headers",
+    srcs = ["jpeg_headers.cc"],
+    hdrs = ["jpeg_headers.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        "@absl//absl/algorithm:container",
+    ],
+)
+
+cc_library(
+    name = "jpeg_numbers_out",
+    srcs = ["jpeg_numbers_out.cc"],
+    hdrs = ["jpeg_numbers_out.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":lossless_jpeg_step",
+    ],
+)
+
+cc_library(
     name = "jpeg_scan",
     srcs = ["jpeg_scan.cc"],
     hdrs = ["jpeg_scan.h"],
     deps = [
         ":jpeg_blocks",
+        ":jpeg_headers",
         ":jpeg_huffman",
-        ":lossless_jpeg_step",
-        "@absl//absl/algorithm:container",
+        ":jpeg_numbers_out",
+    ],
+)
+
+cc_library(
+    name = "jpeg_bits_in",
+    srcs = ["jpeg_bits_in.cc"],
+    hdrs = ["jpeg_bits_in.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -1051,6 +1086,7 @@ cc_library(
     srcs = ["jpeg_scan_reader.cc"],
     hdrs = ["jpeg_scan_reader.h"],
     deps = [
+        ":jpeg_bits_in",
         ":jpeg_blocks",
         ":jpeg_huffman",
         ":jpeg_scan",
@@ -1059,6 +1095,23 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_rest",
+    srcs = ["jpeg_rest.cc"],
+    hdrs = ["jpeg_rest.h"],
+    deps = [
+        ":chunk_table",
+        ":jpeg_scan",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -1091,11 +1144,11 @@ cc_library(
     hdrs = ["jpeg_writer.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
-        ":chunk_table",
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_model",
         ":jpeg_pack",
+        ":jpeg_rest",
         ":jpeg_scan",
         ":jpeg_scan_reader",
         ":stream_parts",

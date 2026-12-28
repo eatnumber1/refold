@@ -14,9 +14,9 @@ _EPOCH = 1791275242
 
 guest_rootfs(
     name = "dos",
+    size = "1500M",
     epoch = _EPOCH,
     packages = "@dos_packages//:packages",
-    size = "1500M",
 )
 
 debian_files(
@@ -33,18 +33,40 @@ run_in_directory(
     ],
     out = "windows_packages.tar",
     steps = [
-        ["run", "$(execpath @libarchive//tar:bsdtar)", "-xf", "{root}/$(execpath @wine_32_bit//file)", "data.tar.xz"],
-        ["run", "$(execpath @libarchive//tar:bsdtar)", "-cf", "wine32.tar", "--include=./usr/lib/i386-linux-gnu/wine/i386-windows/*", "-s", ",i386-linux-gnu,x86_64-linux-gnu,", "@data.tar.xz"],
-        ["run", "$(execpath @libarchive//tar:bsdtar)", "-cf", "{out}", "@{root}/$(execpath :windows_64_bit_packages)", "@wine32.tar"],
+        [
+            "run",
+            "$(execpath @libarchive//tar:bsdtar)",
+            "-xf",
+            "{root}/$(execpath @wine_32_bit//file)",
+            "data.tar.xz",
+        ],
+        [
+            "run",
+            "$(execpath @libarchive//tar:bsdtar)",
+            "-cf",
+            "wine32.tar",
+            "--include=./usr/lib/i386-linux-gnu/wine/i386-windows/*",
+            "-s",
+            ",i386-linux-gnu,x86_64-linux-gnu,",
+            "@data.tar.xz",
+        ],
+        [
+            "run",
+            "$(execpath @libarchive//tar:bsdtar)",
+            "-cf",
+            "{out}",
+            "@{root}/$(execpath :windows_64_bit_packages)",
+            "@wine32.tar",
+        ],
     ],
     tools = ["@libarchive//tar:bsdtar"],
 )
 
 guest_rootfs(
     name = "windows",
+    size = "4G",
     epoch = _EPOCH,
     packages = ":windows_packages",
-    size = "4G",
 )
 
 # PKZIP's switches for the most, the usual, fast and the fastest compression,
@@ -60,8 +82,15 @@ _LEVELS = [
 # A zip for each level of PKZIP.
 dos_run(
     name = "pkzip_zips",
+    outs = [
+        "PKZIP_%s.ZIP" % switch[2:].upper()
+        for switch in _LEVELS
+    ],
     commands = [
-        "PKZIP %s PKZIP_%s.ZIP TEXT.TXT NOISE.BIN" % (switch, switch[2:].upper())
+        "PKZIP %s PKZIP_%s.ZIP TEXT.TXT NOISE.BIN" % (
+            switch,
+            switch[2:].upper(),
+        )
         for switch in _LEVELS
     ],
     files = {
@@ -69,10 +98,6 @@ dos_run(
         "PKZIP.EXE": "@pkzip//:PKZIP.EXE",
         "TEXT.TXT": "//refold/testonly:text.txt",
     },
-    outs = [
-        "PKZIP_%s.ZIP" % switch[2:].upper()
-        for switch in _LEVELS
-    ],
 )
 
 # WinZip's switches: Deflate from the most compression to the least, none,
@@ -99,9 +124,28 @@ run_in_directory(
     srcs = ["//refold/testonly:text.txt"],
     out = "twice.tar",
     steps = [
-        ["copy", "first.txt", "$(execpath //refold/testonly:text.txt)"],
-        ["copy", "second.txt", "$(execpath //refold/testonly:text.txt)"],
-        ["run", "$(execpath @libarchive//tar:bsdtar)", "--uid=0", "--gid=0", "--uname=", "--gname=", "-cf", "{out}", "first.txt", "second.txt"],
+        [
+            "copy",
+            "first.txt",
+            "$(execpath //refold/testonly:text.txt)",
+        ],
+        [
+            "copy",
+            "second.txt",
+            "$(execpath //refold/testonly:text.txt)",
+        ],
+        [
+            "run",
+            "$(execpath @libarchive//tar:bsdtar)",
+            "--uid=0",
+            "--gid=0",
+            "--uname=",
+            "--gname=",
+            "-cf",
+            "{out}",
+            "first.txt",
+            "second.txt",
+        ],
     ],
     tools = ["@libarchive//tar:bsdtar"],
 )
@@ -110,11 +154,18 @@ run_in_directory(
 # asks for a key.
 windows_run(
     name = "winzip_zips",
+    outs = [
+        "winzip_%s.zip" % switch[2:]
+        for switch in _WINZIP_METHODS
+    ],
     commands = [
         "start /wait msiexec /i winzip.msi /qn",
         "start /wait msiexec /i addon.msi /qn",
     ] + [
-        "\"C:\\Program Files\\WinZip\\wzzip.exe\" %s winzip_%s.zip twice.tar noise.bin" % (switch, switch[2:])
+        "\"C:\\Program Files\\WinZip\\wzzip.exe\" %s winzip_%s.zip twice.tar noise.bin" % (
+            switch,
+            switch[2:],
+        )
         for switch in _WINZIP_METHODS
     ],
     files = {
@@ -123,8 +174,4 @@ windows_run(
         "twice.tar": ":twice.tar",
         "winzip.msi": "@winzip//file",
     },
-    outs = [
-        "winzip_%s.zip" % switch[2:]
-        for switch in _WINZIP_METHODS
-    ],
 )

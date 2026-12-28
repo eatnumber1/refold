@@ -52,7 +52,10 @@ DISCS = {
         args = ["$(execpath discs/%s)" % name] + [
             argument
             for file, sectors in files.items()
-            for argument in [str(sectors), "$(execpath discs/%s)" % file]
+            for argument in [
+                str(sectors),
+                "$(execpath discs/%s)" % file,
+            ]
         ],
         tool = ":make_disc",
     )
@@ -232,42 +235,151 @@ RAR5_VOLUMES = [
 # the streams in another way on another machine. -mtm-: no member's time, so
 # that the archives differ only where encryption makes them.
 ARCHIVES = {
-    "arm": ("-m0=ARM -m1=LZMA2", ["code.bin"]),
-    "arm64": ("-m0=ARM64 -m1=LZMA2", ["code.bin"]),
-    "armt": ("-m0=ARMT -m1=LZMA2", ["code.bin"]),
-    "bcj": ("-m0=BCJ -m1=LZMA:d=64k", ["code.bin"]),
-    "bcj2": ("-mf=BCJ2 -m0=LZMA2", ["code.bin"]),
-    "bcj_deflate": ("-m0=BCJ -m1=Deflate", ["code.bin"]),
-    "bzip2": ("-m0=BZip2", ["text.txt"]),
-    "copy": ("-m0=Copy", ["noise.bin"]),
-    "delta": ("-m0=Delta:4 -m1=LZMA2", ["code.bin"]),
-    "encrypted": ("-m0=LZMA2 -psecret", ["text.txt"]),
-    "encrypted_header": ("-m0=LZMA2 -psecret -mhe=on", ["text.txt"]),
-    "end_mark": ("-m0=LZMA:d=64k:eos=on", ["text.txt"]),
-    "ia64": ("-m0=IA64 -m1=LZMA2", ["code.bin"]),
+    "arm": (
+        "-m0=ARM -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "arm64": (
+        "-m0=ARM64 -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "armt": (
+        "-m0=ARMT -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "bcj": (
+        "-m0=BCJ -m1=LZMA:d=64k",
+        ["code.bin"],
+    ),
+    "bcj2": (
+        "-mf=BCJ2 -m0=LZMA2",
+        ["code.bin"],
+    ),
+    "bcj_deflate": (
+        "-m0=BCJ -m1=Deflate",
+        ["code.bin"],
+    ),
+    "bzip2": (
+        "-m0=BZip2",
+        ["text.txt"],
+    ),
+    "copy": (
+        "-m0=Copy",
+        ["noise.bin"],
+    ),
+    "delta": (
+        "-m0=Delta:4 -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "encrypted": (
+        "-m0=LZMA2 -psecret",
+        ["text.txt"],
+    ),
+    "encrypted_header": (
+        "-m0=LZMA2 -psecret -mhe=on",
+        ["text.txt"],
+    ),
+    "end_mark": (
+        "-m0=LZMA:d=64k:eos=on",
+        ["text.txt"],
+    ),
+    "ia64": (
+        "-m0=IA64 -m1=LZMA2",
+        ["code.bin"],
+    ),
     # The dictionary is shorter than the block, so the window wraps.
-    "lzma": ("-m0=LZMA:d=64k", ["noise.bin", "text.txt"]),
-    "deflate": ("-m0=Deflate", ["noise.bin", "text.txt"]),
-    "deflate64": ("-m0=Deflate64", ["noise.bin", "text.txt"]),
+    "lzma": (
+        "-m0=LZMA:d=64k",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "deflate": (
+        "-m0=Deflate",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "deflate64": (
+        "-m0=Deflate64",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
     # Longer than any buffer, and no shorter packed than unpacked.
-    "long": ("-mx=1 -m0=LZMA:d=1m", ["long_noise.bin"]),
+    "long": (
+        "-mx=1 -m0=LZMA:d=1m",
+        ["long_noise.bin"],
+    ),
     # c=256k begins a new dictionary every 256 KiB. The noise is stored in
     # chunks of its own.
-    "lzma2": ("-m0=LZMA2:d=64k:c=256k", ["noise.bin", "text.txt"]),
+    "lzma2": (
+        "-m0=LZMA2:d=64k:c=256k",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
     # c=16m: one dictionary for the whole block, whose chunks each go on from
     # the state of the one before.
-    "mixed": ("-m0=LZMA2:d=64k:c=16m", ["mixed.bin"]),
+    "mixed": (
+        "-m0=LZMA2:d=64k:c=16m",
+        ["mixed.bin"],
+    ),
     # Archives inside an archive, one of them two deep. 7-Zip puts a block's
     # members in the order of their names.
-    "nested": ("-m0=LZMA2", ["copy.7z", "separate.7z", "text.txt"]),
-    "nested_twice": ("-m0=LZMA2", ["nested.7z", "noise.bin"]),
-    "ppc": ("-m0=PPC -m1=LZMA2", ["code.bin"]),
-    "ppmd": ("-m0=PPMd", ["text.txt"]),
-    "repeated": ("-m0=LZMA:d=1m", ["noise.bin", "noise_again.bin"]),
-    "riscv": ("-m0=RISCV -m1=LZMA2", ["code.bin"]),
-    "separate": ("-m0=LZMA2 -ms=off", ["noise.bin", "text.txt"]),
-    "silence": ("-m0=LZMA2", ["silence.bin"]),
-    "rar_volumes": ("-m0=LZMA2", RAR4_VOLUMES[::-1] + RAR5_VOLUMES),
+    "nested": (
+        "-m0=LZMA2",
+        [
+            "copy.7z",
+            "separate.7z",
+            "text.txt",
+        ],
+    ),
+    "nested_twice": (
+        "-m0=LZMA2",
+        [
+            "nested.7z",
+            "noise.bin",
+        ],
+    ),
+    "ppc": (
+        "-m0=PPC -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "ppmd": (
+        "-m0=PPMd",
+        ["text.txt"],
+    ),
+    "repeated": (
+        "-m0=LZMA:d=1m",
+        [
+            "noise.bin",
+            "noise_again.bin",
+        ],
+    ),
+    "riscv": (
+        "-m0=RISCV -m1=LZMA2",
+        ["code.bin"],
+    ),
+    "separate": (
+        "-m0=LZMA2 -ms=off",
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "silence": (
+        "-m0=LZMA2",
+        ["silence.bin"],
+    ),
+    "rar_volumes": (
+        "-m0=LZMA2",
+        RAR4_VOLUMES[::-1] + RAR5_VOLUMES,
+    ),
     # Each volume in a block of its own.
     "rar_volumes_apart": ("-m0=LZMA2 -ms=off", RAR5_VOLUMES),
     # Two sets, and an archive as long as the longer one that comes after both.
@@ -275,9 +387,15 @@ ARCHIVES = {
         "-m0=Copy -ms=off",
         RAR4_VOLUMES + RAR5_VOLUMES + ["test_read_format_rar_ppmd_lzss_conversion.rar"],
     ),
-    "sparc": ("-m0=SPARC -m1=LZMA2", ["code.bin"]),
+    "sparc": (
+        "-m0=SPARC -m1=LZMA2",
+        ["code.bin"],
+    ),
     # 7-Zip stores what it cannot compress.
-    "stored": ("-m0=LZMA2", ["noise.bin"]),
+    "stored": (
+        "-m0=LZMA2",
+        ["noise.bin"],
+    ),
 }
 
 [
@@ -321,20 +439,71 @@ cc_binary(
 # Zip archives, of the programs that make them: each one's program, switches and
 # members.
 ZIPS = {
-    "7zip_deflate": ("7zip", ["-mm=Deflate"], ["noise.bin", "text.txt"]),
-    "bzip2": ("7zip", ["-mm=BZip2"], ["text.txt"]),
-    "deflate64": ("7zip", ["-mm=Deflate64"], ["text.txt"]),
-    "encrypted": ("7zip", ["-mm=Deflate", "-psecret"], ["text.txt"]),
+    "7zip_deflate": (
+        "7zip",
+        ["-mm=Deflate"],
+        [
+            "noise.bin",
+            "text.txt",
+        ],
+    ),
+    "bzip2": (
+        "7zip",
+        ["-mm=BZip2"],
+        ["text.txt"],
+    ),
+    "deflate64": (
+        "7zip",
+        ["-mm=Deflate64"],
+        ["text.txt"],
+    ),
+    "encrypted": (
+        "7zip",
+        [
+            "-mm=Deflate",
+            "-psecret",
+        ],
+        ["text.txt"],
+    ),
     # A CD image with its subchannel data, in a zip, and that in another.
     "disc": (
         "torrentzip",
         [],
-        ["discs/clone.ccd", "discs/clone.img", "discs/clone.sub"],
+        [
+            "discs/clone.ccd",
+            "discs/clone.img",
+            "discs/clone.sub",
+        ],
     ),
-    "disc_twice": ("info_zip", ["-X"], ["disc.zip", "text.txt"]),
-    "info_zip": ("info_zip", ["-X"], ["text.txt", "noise.bin"]),
-    "lzma": ("7zip", ["-mm=LZMA"], ["text.txt"]),
-    "torrentzip": ("torrentzip", [], ["text.txt", "noise.bin"]),
+    "disc_twice": (
+        "info_zip",
+        ["-X"],
+        [
+            "disc.zip",
+            "text.txt",
+        ],
+    ),
+    "info_zip": (
+        "info_zip",
+        ["-X"],
+        [
+            "text.txt",
+            "noise.bin",
+        ],
+    ),
+    "lzma": (
+        "7zip",
+        ["-mm=LZMA"],
+        ["text.txt"],
+    ),
+    "torrentzip": (
+        "torrentzip",
+        [],
+        [
+            "text.txt",
+            "noise.bin",
+        ],
+    ),
 }
 
 [
@@ -348,19 +517,58 @@ ZIPS = {
     for name, (program, switches, members) in ZIPS.items()
 ]
 
-_NAMES = ["dots..", "drive:", "other", "root", "same", "up"]
+_NAMES = [
+    "dots..",
+    "drive:",
+    "other",
+    "root",
+    "same",
+    "up",
+]
 
 # Names that 7-Zip only gives to a file that is in an archive already: one of
 # another file, and two outside the directory it is unpacked to.
 made_by_7zip(
     name = "names_archive",
     out = "names.7z",
-    steps = [["mkdir", "directory"], ["write", "empty", ""]] + [
-        ["write", name, name + "\n"]
+    steps = [
+        [
+            "mkdir",
+            "directory",
+        ],
+        [
+            "write",
+            "empty",
+            "",
+        ],
+    ] + [
+        [
+            "write",
+            name,
+            name + "\n",
+        ]
         for name in _NAMES
     ] + [
-        run_7zip("a", ["{out}", "directory", "empty"] + _NAMES),
-        run_7zip("rn", ["{out}", "other", "same", "up", "../up", "root", "/root"]),
+        run_7zip(
+            "a",
+            [
+                "{out}",
+                "directory",
+                "empty",
+            ] + _NAMES,
+        ),
+        run_7zip(
+            "rn",
+            [
+                "{out}",
+                "other",
+                "same",
+                "up",
+                "../up",
+                "root",
+                "/root",
+            ],
+        ),
     ],
 )
 
@@ -369,13 +577,20 @@ made_by_7zip(
     name = "deep_archive",
     srcs = ["text.txt"],
     out = "deep.7z",
-    steps = [["copy", "deep.0.7z", "$(execpath text.txt)"]] + [
-        run_7zip("a", [
-            "-mtm-",
-            "-m0=Copy",
-            "{out}" if depth == 10 else "deep.%d.7z" % depth,
-            "deep.%d.7z" % (depth - 1),
-        ])
+    steps = [[
+        "copy",
+        "deep.0.7z",
+        "$(execpath text.txt)",
+    ]] + [
+        run_7zip(
+            "a",
+            [
+                "-mtm-",
+                "-m0=Copy",
+                "{out}" if depth == 10 else "deep.%d.7z" % depth,
+                "deep.%d.7z" % (depth - 1),
+            ],
+        )
         for depth in range(1, 11)
     ],
 )
@@ -386,8 +601,21 @@ made_by_7zip(
     srcs = ["copy.7z"],
     out = "halves.7z",
     steps = [
-        ["split", "half.", "$(execpath copy.7z)", "60000"],
-        run_7zip("a", ["-mtm-", "-m0=LZMA2", "{out}", "half.*"]),
+        [
+            "split",
+            "half.",
+            "$(execpath copy.7z)",
+            "60000",
+        ],
+        run_7zip(
+            "a",
+            [
+                "-mtm-",
+                "-m0=LZMA2",
+                "{out}",
+                "half.*",
+            ],
+        ),
     ],
 )
 
@@ -397,9 +625,21 @@ made_by_7zip(
     srcs = ["copy.7z"],
     out = "forty.7z",
     steps = [
-        ["copy", str(name), "$(execpath copy.7z)"]
+        [
+            "copy",
+            str(name),
+            "$(execpath copy.7z)",
+        ]
         for name in range(10, 50)
-    ] + [run_7zip("a", ["-mtm-", "-m0=LZMA2", "{out}", "*"])],
+    ] + [run_7zip(
+        "a",
+        [
+            "-mtm-",
+            "-m0=LZMA2",
+            "{out}",
+            "*",
+        ],
+    )],
 )
 
 filegroup(
@@ -437,8 +677,8 @@ cc_library(
     deps = [
         "//refold:sdk",
         "@absl//absl/log:check",
-        "@absl//absl/strings",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
@@ -734,7 +974,7 @@ run_in_directory(
             "out/disc.nkit.iso",
         ],
     ],
-    tools = ["@nkit//:nkit"],
+    tools = ["@nkit"],
 )
 
 [
@@ -869,26 +1109,164 @@ cc_binary(
 
 # The chroma and the switches of each.
 H264_STREAMS = {
-    "cautious": ("420", ["--constrained-intra", "--crf", "24", "--weightb", "--weightp", "2", "--no-deblock"]),
-    "cavlc": ("420", ["--no-cabac"]),
-    "chroma_422": ("422", ["--output-csp", "i422", "--crf", "20"]),
+    "cautious": (
+        "420",
+        [
+            "--constrained-intra",
+            "--crf",
+            "24",
+            "--weightb",
+            "--weightp",
+            "2",
+            "--no-deblock",
+        ],
+    ),
+    "cavlc": (
+        "420",
+        ["--no-cabac"],
+    ),
+    "chroma_422": (
+        "422",
+        [
+            "--output-csp",
+            "i422",
+            "--crf",
+            "20",
+        ],
+    ),
     # Pictures without fields, in a stream that may have some, as on many Blu-ray
     # discs.
-    "fake_interlaced": ("420", ["--fake-interlaced"]),
-    "field_pairs": ("420", ["--tff"]),
+    "fake_interlaced": (
+        "420",
+        ["--fake-interlaced"],
+    ),
+    "field_pairs": (
+        "420",
+        ["--tff"],
+    ),
     # Its noise is stored as samples.
-    "fine": ("420", ["--qp", "1", "--preset", "slower", "--no-psy"]),
-    "high": ("420", ["--crf", "22", "--preset", "veryslow"]),
-    "intra": ("420", ["--keyint", "1", "--crf", "36"]),
+    "fine": (
+        "420",
+        [
+            "--qp",
+            "1",
+            "--preset",
+            "slower",
+            "--no-psy",
+        ],
+    ),
+    "high": (
+        "420",
+        [
+            "--crf",
+            "22",
+            "--preset",
+            "veryslow",
+        ],
+    ),
+    "intra": (
+        "420",
+        [
+            "--keyint",
+            "1",
+            "--crf",
+            "36",
+        ],
+    ),
     # Blocks of samples that are not transformed.
-    "lossless": ("420", ["--qp", "0"]),
-    "main": ("420", ["--crf", "28", "--profile", "main", "--partitions", "all"]),
-    "mono": ("mono", ["--output-csp", "i400", "--crf", "20"]),
-    "open": ("420", ["--open-gop", "--keyint", "10", "--b-pyramid", "strict", "--bframes", "5", "--b-adapt", "0", "--ref", "5", "--deblock", "3:-2", "--chroma-qp-offset", "-5"]),
-    "scaled": ("420", ["--cqm", "jvt", "--crf", "16", "--partitions", "all"]),
-    "slices": ("420", ["--crf", "18", "--slices", "4", "--keyint", "8"]),
-    "temporal": ("420", ["--crf", "20", "--direct", "temporal", "--partitions", "all", "--bframes", "8", "--b-adapt", "2"]),
-    "ten_bits": ("420", ["--output-depth", "10", "--crf", "10"]),
+    "lossless": (
+        "420",
+        [
+            "--qp",
+            "0",
+        ],
+    ),
+    "main": (
+        "420",
+        [
+            "--crf",
+            "28",
+            "--profile",
+            "main",
+            "--partitions",
+            "all",
+        ],
+    ),
+    "mono": (
+        "mono",
+        [
+            "--output-csp",
+            "i400",
+            "--crf",
+            "20",
+        ],
+    ),
+    "open": (
+        "420",
+        [
+            "--open-gop",
+            "--keyint",
+            "10",
+            "--b-pyramid",
+            "strict",
+            "--bframes",
+            "5",
+            "--b-adapt",
+            "0",
+            "--ref",
+            "5",
+            "--deblock",
+            "3:-2",
+            "--chroma-qp-offset",
+            "-5",
+        ],
+    ),
+    "scaled": (
+        "420",
+        [
+            "--cqm",
+            "jvt",
+            "--crf",
+            "16",
+            "--partitions",
+            "all",
+        ],
+    ),
+    "slices": (
+        "420",
+        [
+            "--crf",
+            "18",
+            "--slices",
+            "4",
+            "--keyint",
+            "8",
+        ],
+    ),
+    "temporal": (
+        "420",
+        [
+            "--crf",
+            "20",
+            "--direct",
+            "temporal",
+            "--partitions",
+            "all",
+            "--bframes",
+            "8",
+            "--b-adapt",
+            "2",
+        ],
+    ),
+    "ten_bits": (
+        "420",
+        [
+            "--output-depth",
+            "10",
+            "--crf",
+            "10",
+        ],
+    ),
 }
 
 [
@@ -984,12 +1362,40 @@ H264_RANDOM_STREAMS = [
     )
     for extension, format, switches in [
         # As on a Blu-ray disc.
-        ("m2ts", "mpegts", ["-mpegts_m2ts_mode", "1"]),
-        ("ts", "mpegts", ["-mpegts_m2ts_mode", "0"]),
+        (
+            "m2ts",
+            "mpegts",
+            [
+                "-mpegts_m2ts_mode",
+                "1",
+            ],
+        ),
+        (
+            "ts",
+            "mpegts",
+            [
+                "-mpegts_m2ts_mode",
+                "0",
+            ],
+        ),
         # The older standard, and the newer one as on a DVD. For these FFmpeg
         # leaves out the parameters and start codes if it is not told.
-        ("mpg", "mpeg", ["-bsf:v", "h264_mp4toannexb"]),
-        ("vob", "vob", ["-bsf:v", "h264_mp4toannexb"]),
+        (
+            "mpg",
+            "mpeg",
+            [
+                "-bsf:v",
+                "h264_mp4toannexb",
+            ],
+        ),
+        (
+            "vob",
+            "vob",
+            [
+                "-bsf:v",
+                "h264_mp4toannexb",
+            ],
+        ),
     ]
 ]
 

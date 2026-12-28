@@ -107,10 +107,10 @@ refold/store_sample_test.cc | written before the check came | long_comment_block
 refold/stream_parts.cc | sized before the check came | fixed_arrays | 1
 refold/subchannel_codec.h | written before the check came | long_comment_blocks | 1
 refold/survey_disc.cc | sized before the check came | fixed_arrays | 4
-refold/testonly/BUILD.bazel | wrapped before the check came | long_lines | 7
+refold/testonly/BUILD.bazel | wrapped before the check came | long_lines | 2
 refold/testonly/archives.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/guest.bzl | wrapped before the check came | long_lines | 1
-refold/testonly/pc/BUILD.bazel | wrapped before the check came | long_lines | 7
+refold/testonly/pc/BUILD.bazel | wrapped before the check came | long_lines | 1
 refold/testonly/pc/guest/windows.sh | wrapped before the check came | long_lines | 1
 refold/testonly/pc/pc.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/rar/rar.bzl | wrapped before the check came | long_lines | 1

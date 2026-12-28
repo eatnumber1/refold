@@ -306,6 +306,28 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
   if (!slice.has_value()) return false;
   size_t data = slice->header.data;
   if (kUnitHeader + data > kMostHeader) return false;
+  uint64_t cells = chunks_.coder() == nullptr ? 0 : chunks_.coder()->cells();
+  bool is_large = chunks_.size() + size > kMostChunk;
+  // Ends the chunk before a slice that does not depend on the one before it.
+  // Later ones may depend on it, and are in the same chunk.
+  auto end_chunk = [&]() -> absl::Status {
+    RETURN_IF_ERROR(chunks_.End());
+    cells = 0;
+    slice = read();
+    if (!slice.has_value()) {
+      return absl::InternalError("A slice was read in two ways");
+    }
+    return absl::OkStatus();
+  };
+  // To check a slice takes long. So whatever can end a chunk before that does,
+  // although the slice may turn out to be none.
+  if (!slice->header.is_dependent &&
+      (is_large || chunks_.size() >= 4 * options_.usual_chunk ||
+       (slice->header.is_first && (chunks_.size() >= options_.usual_chunk ||
+                                   cells >= options_.usual_cells)))) {
+    RETURN_IF_ERROR(end_chunk());
+    is_large = false;
+  }
   // A slice cannot depend on one of another chunk.
   if (chunks_.coder() == nullptr) checker_.Forget();
   std::optional<H265SliceChecker::Found> found =
@@ -319,24 +341,13 @@ absl::StatusOr<bool> H265PackWriter::Slice(H265Stream &stream,
     return false;
   }
 
-  uint64_t cells = chunks_.coder() == nullptr ? 0 : chunks_.coder()->cells();
-  bool is_large = chunks_.size() + size > kMostChunk ||
-                  (cells > 0 && cells + found->work + kCellsOfHeader >
-                                    2 * options_.usual_cells);
-  if (slice->header.is_dependent) {
-    if (is_large) {
-      checker_.Forget();
-      return false;
-    }
-  } else if (is_large || chunks_.size() >= 4 * options_.usual_chunk ||
-             (slice->header.is_first &&
-              (chunks_.size() >= options_.usual_chunk ||
-               cells >= options_.usual_cells))) {
-    RETURN_IF_ERROR(chunks_.End());
+  is_large = is_large || (cells > 0 && cells + found->work + kCellsOfHeader >
+                                           2 * options_.usual_cells);
+  if (is_large) {
     checker_.Forget();
-    // The next one may depend on this one, and is in the same chunk.
-    slice = read();
-    if (!slice.has_value() || !checker_.Check(*slice, *payload).has_value()) {
+    if (slice->header.is_dependent) return false;
+    RETURN_IF_ERROR(end_chunk());
+    if (!checker_.Check(*slice, *payload).has_value()) {
       return absl::InternalError("A slice was read in two ways");
     }
   }

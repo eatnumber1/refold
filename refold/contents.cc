@@ -378,8 +378,8 @@ absl::Status ContentsPlanner::PackLarge(std::span<const Loose> files) {
   for (size_t i = 0; i < files.size(); ++i) {
     files[i].stretch->object = ids[i];
     files[i].stretch->place = 0;
+    apart.NoteSharable(ids[i]);
   }
-  apart.NoteSharable();
   plan_.Add(std::move(apart));
   return absl::OkStatus();
 }

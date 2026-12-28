@@ -258,6 +258,22 @@ TEST(VideoPackTest, TakesSetsWithZerosBehindThem) {
   EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices.size()));
 }
 
+// Some programs write other flags or another level into the record than the
+// sequence set has. That a decoder reads only the set follows from a whole
+// file, as above.
+TEST(VideoPackTest, ARecordMayNameAnotherProfile) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("cavlc"));
+  ASSERT_OK_AND_ASSIGN(std::vector<std::string> slices, SliceUnits("cavlc"));
+  const std::string usual = ConfigurationOf(stream);
+  for (size_t at : {1U, 2U, 3U}) {
+    std::string file = usual;
+    file[at] = static_cast<char>(file[at] ^ 0x15);
+    for (const std::string &slice : slices) file += slice;
+    EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(true));
+    EXPECT_THAT(SlicesFound(file), IsOkAndHolds(slices.size()));
+  }
+}
+
 // The sets among the units of one track must not hide those of another.
 TEST(VideoPackTest, NewSetsLeaveTheOldOnes) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> high, ReadTestVideo("high"));
@@ -414,6 +430,17 @@ TEST(VideoPackTest, AConfigurationHasSets) {
   std::string file =
       std::string("\1\0\0\0\0\0\0\0\7\0\0\0", 12) + RandomBytes(1'000, random);
   EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(false));
+
+  // A sequence set without a picture set is enough only if the record names its
+  // profile and level.
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("high"));
+  std::string record = ConfigurationOf(stream);
+  size_t sequence = static_cast<uint8_t>(record[7]);
+  record.resize(8 + sequence);
+  record += '\0';
+  EXPECT_THAT(HasH264(*InMemory(record)), IsOkAndHolds(true));
+  record[3] = static_cast<char>(record[3] + 1);
+  EXPECT_THAT(HasH264(*InMemory(record)), IsOkAndHolds(false));
 }
 
 // To look at headers takes time too.
@@ -550,11 +577,15 @@ TEST(VideoPackTest, ReadsConfigurationsOfH265) {
     for (size_t i = 1; i < sets; ++i) many += set;
     EXPECT_EQ(found(many), sets == 63);
   }
-  // Another version, profiles that there are not and that the set does not
-  // have, a unit of another type than its array says, and one that is too long.
+  // Another profile than the set has (ARecordMayNameAnotherProfile).
+  std::string other = whole;
+  other[1] = 2;
+  EXPECT_TRUE(found(other));
+  // Another version, a profile that there is not, a unit of another type than
+  // its array says, and one that is too long.
   for (auto [at, value] :
-       {std::pair(0U, 2), std::pair(1U, 0x41), std::pair(1U, 2),
-        std::pair(23U, 39), std::pair(26U, 0x7F)}) {
+       {std::pair(0U, 2), std::pair(1U, 0x41), std::pair(23U, 39),
+        std::pair(26U, 0x7F)}) {
     std::string wrong = whole;
     wrong[at] = static_cast<char>(value);
     EXPECT_FALSE(found(wrong)) << at << " " << value;

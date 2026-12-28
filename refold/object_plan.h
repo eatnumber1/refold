@@ -49,6 +49,8 @@ class ObjectPlan {
   bool Has(const ObjectId &id) const {
     return kept_.contains(id) || made_ids_.contains(id);
   }
+  // By a recipe.
+  bool Makes(const ObjectId &id) const { return made_ids_.contains(id); }
   // How many bytes the plan adds to an empty store: of objects that are kept,
   // and of recipes.
   uint64_t stored_bytes() const { return stored_bytes_; }

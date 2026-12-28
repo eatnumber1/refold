@@ -10,4 +10,7 @@ from a [copy on GitHub](https://github.com/yanburman/dng_sdk). Later versions ne
 JPEG XL too. Adobe's licence lets anyone use, change and pass on the SDK for any
 purpose, if its notices stay.
 
+That libjpeg alone also writes the JPEG files that the tests read
+(`refold/testonly/fake_jpeg.cc`).
+
 Adobe's library for XMP is left out: `no_xmp.cc` stands in for it.

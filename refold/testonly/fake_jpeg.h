@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// JPEG files of made-up pictures, written by the library of the Independent
+// JPEG Group, from which most programs' come.
+#ifndef REFOLD_TESTONLY_FAKE_JPEG_H_
+#define REFOLD_TESTONLY_FAKE_JPEG_H_
+
+#include <cstdint>
+#include <string>
+
+namespace refold {
+
+struct FakeJpeg {
+  uint32_t width = 160;
+  uint32_t height = 120;
+  // 1 for grey, 3 for colours, 4 for those of print.
+  int components = 3;
+  // How many blocks an MCU has of the first component. It has one of the
+  // others.
+  int across = 2;
+  int down = 2;
+  int quality = 85;
+  // How far samples are from the scene.
+  double noise = 3;
+  uint32_t seed = 1;
+  // After how many MCUs all begins anew, or 0.
+  uint32_t restart_interval = 0;
+  // Codes that are made for this picture.
+  bool has_own_codes = false;
+  bool is_progressive = false;
+  // Is in the file, before its tables.
+  std::string comment = {};
+};
+
+std::string MakeJpeg(const FakeJpeg &picture);
+
+}  // namespace refold
+
+#endif  // REFOLD_TESTONLY_FAKE_JPEG_H_

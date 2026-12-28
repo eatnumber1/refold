@@ -18,6 +18,7 @@
 #include "refold/h265_pack.h"
 #include "refold/isolated.h"
 #include "refold/join_function.h"
+#include "refold/jpeg_pack.h"
 #include "refold/lossless_tiles.h"
 #include "refold/program_stream_pack.h"
 #include "refold/rar3_pack.h"
@@ -55,6 +56,7 @@ Functions DecodingFunctions(const std::string &scratch) {
           H264PackFunction(),
           H264DeepPackFunction(),
           H265PackFunction(),
+          JpegPackFunction(),
           SensorPictureFunction(),
           LosslessTilesFunction(),
           LensPictureFunction(),

@@ -920,6 +920,186 @@ cc_library(
 )
 
 cc_library(
+    name = "eight_floats",
+    hdrs = ["eight_floats.h"],
+    deps = [":exact_float"],
+)
+
+cc_library(
+    name = "jpeg_blocks",
+    hdrs = ["jpeg_blocks.h"],
+)
+
+cc_library(
+    name = "jpeg_coder",
+    srcs = ["jpeg_coder.cc"],
+    hdrs = ["jpeg_coder.h"],
+    deps = [
+        ":bit_coder",
+        ":eight_floats",
+        ":exact_float",
+    ],
+)
+
+cc_library(
+    name = "jpeg_model",
+    srcs = ["jpeg_model.cc"],
+    hdrs = ["jpeg_model.h"],
+    deps = [
+        ":eight_floats",
+        ":exact_float",
+        ":jpeg_blocks",
+        ":jpeg_coder",
+    ],
+)
+
+cc_library(
+    name = "jpeg_scan",
+    srcs = ["jpeg_scan.cc"],
+    hdrs = ["jpeg_scan.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        ":lossless_jpeg_step",
+        "@absl//absl/algorithm:container",
+    ],
+)
+
+cc_library(
+    name = "jpeg_scan_reader",
+    srcs = ["jpeg_scan_reader.cc"],
+    hdrs = ["jpeg_scan_reader.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        ":jpeg_scan",
+        ":lossless_jpeg_step",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_pack",
+    srcs = ["jpeg_pack.cc"],
+    hdrs = ["jpeg_pack.h"],
+    deps = [
+        ":chunk_table",
+        ":exact_float",
+        ":jpeg_blocks",
+        ":jpeg_coder",
+        ":jpeg_model",
+        ":jpeg_scan",
+        ":shared_blocks",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_writer",
+    srcs = ["jpeg_writer.cc"],
+    hdrs = ["jpeg_writer.h"],
+    deps = [
+        ":chunk_table",
+        ":exact_float",
+        ":jpeg_blocks",
+        ":jpeg_model",
+        ":jpeg_pack",
+        ":jpeg_scan",
+        ":jpeg_scan_reader",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_test(
+    name = "jpeg_model_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["jpeg_model_test.cc"],
+    deps = [
+        ":exact_float",
+        ":jpeg_blocks",
+        ":jpeg_model",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "jpeg_scan_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["jpeg_scan_test.cc"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        ":jpeg_scan",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "jpeg_scan_reader_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["jpeg_scan_reader_test.cc"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_scan",
+        ":jpeg_scan_reader",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_jpeg",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "jpeg_pack_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["jpeg_pack_test.cc"],
+    shard_count = 7,
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":jpeg_blocks",
+        ":jpeg_pack",
+        ":jpeg_writer",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_jpeg",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "lossless_tiles",
     srcs = ["lossless_tiles.cc"],
     hdrs = ["lossless_tiles.h"],
@@ -1769,6 +1949,7 @@ _FUNCTION_LIBRARIES = [
     ":h264_pack",
     ":h265_pack",
     ":join_function",
+    ":jpeg_pack",
     ":lossless_tiles",
     ":rar3_pack",
     ":sensor_pack",
@@ -6285,6 +6466,7 @@ counted_test(
         ":gcz",
         ":h264_pack",
         ":h265_pack",
+        ":jpeg_writer",
         ":lossless_jpeg",
         ":lossless_tiles",
         ":program_stream_pack",
@@ -6301,6 +6483,7 @@ counted_test(
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_cd_image",
         "//refold/testonly:fake_gamecube",
+        "//refold/testonly:fake_jpeg",
         "//refold/testonly:fake_photo",
         "//refold/testonly:fake_sound",
         "//refold/testonly:fake_zip",

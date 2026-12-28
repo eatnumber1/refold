@@ -50,6 +50,7 @@
 #include "refold/gcz.h"
 #include "refold/h264_pack.h"
 #include "refold/h265_pack.h"
+#include "refold/jpeg_writer.h"
 #include "refold/lossless_jpeg.h"
 #include "refold/lossless_tiles.h"
 #include "refold/program_stream_pack.h"
@@ -61,6 +62,7 @@
 #include "refold/subchannel_codec.h"
 #include "refold/testonly/fake_cd_image.h"
 #include "refold/testonly/fake_gamecube.h"
+#include "refold/testonly/fake_jpeg.h"
 #include "refold/testonly/fake_photo.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
@@ -475,6 +477,22 @@ absl::StatusOr<Made> MakeH265Pack(size_t times) {
   return MakeVideoPack<H265PackWriter, H265Stream>("h265_usual.265", times);
 }
 
+absl::StatusOr<Made> MakeJpegPack(size_t times) {
+  // Every row of a small picture is a chunk.
+  std::string picture = MakeJpeg({.width = 160, .height = 128, .quality = 95});
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(
+      JpegPackFacts facts,
+      WriteJpegPack({.usual_chunk = 1}, *InMemory(Times(picture, times)), rest,
+                    record));
+  if (facts.pictures != times) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+
 absl::StatusOr<Made> PictureOf(size_t times, bool has_lenses) {
   constexpr size_t kWidth = 200;
   constexpr size_t kRows = 16;
@@ -683,6 +701,7 @@ constexpr Form kForms[] = {
     {"CdImage", "cd-image 1", MakeCdImageOfRuns, Known::kOpenGrows},
     {"H264Pack", "h264-pack 2", MakeH264Pack, Known::kOpenGrows},
     {"H265Pack", "h265-pack 1", MakeH265Pack, Known::kOpenGrows},
+    {"JpegPack", "jpeg-pack 1", MakeJpegPack, Known::kOpenGrows},
     {"SensorPicture", "sensor-picture 1", MakeSensor, Known::kOpenGrows},
     {"LensPicture", "lens-picture 1", MakeLens, Known::kOpenGrows},
     {"LosslessTiles", "lossless-tiles 1", MakeLosslessTiles, Known::kOpenGrows},

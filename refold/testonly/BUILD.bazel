@@ -752,6 +752,13 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "fake_jpeg",
+    srcs = ["fake_jpeg.cc"],
+    hdrs = ["fake_jpeg.h"],
+    deps = ["@dng_sdk//:jpeg"],
+)
+
 # Adobe's own code writes the DNG files.
 cc_binary(
     name = "make_dng",

@@ -35,7 +35,7 @@ class ArchiveIndex {
  public:
   // `scratch` is as in AllFunctions. What is unpacked together and is longer
   // than `spacing`, or takes longer to unpack, gets checkpoints, so that no
-  // read has to unpack much more: but for archives of RAR 5. `spacing.bytes`
+  // read has to unpack much more. `spacing.bytes`
   // is not 0.
   explicit ArchiveIndex(const std::string &scratch,
                         const CheckpointSpacing &spacing = {});
@@ -222,9 +222,10 @@ class ArchiveIndex {
   std::shared_ptr<const Function> unpack_;
   Checkpointer unpack_checkpointer_;
   std::shared_ptr<const Function> gather_;
-  std::shared_ptr<const Function> unrar_;
   std::shared_ptr<const Function> unrar4_;
   Checkpointer unrar4_checkpointer_;
+  std::shared_ptr<const Function> unrar5_;
+  Checkpointer unrar5_checkpointer_;
   std::vector<Archive> archives_;
   absl::flat_hash_map<ObjectId, Object> objects_;
   // Of archives_ themselves.

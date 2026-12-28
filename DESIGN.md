@@ -455,11 +455,11 @@ one of the three.
 `read_cost_test` counts what a read of each function does: the steps of
 the code, the bytes it copies and reads, and the memory. It compares an
 object with one of eight times its size, and fails for a function that
-it does not know. Its table says what still grows: `unrar` and the first
-versions of `unpack` and `unrar4` have no checkpoints and decode all
-that is before a place, and most of the others read their whole index
-when they are opened. It tries some places of made-up objects, so it
-finds mistakes and proves nothing.
+it does not know. Its table says what still grows: the versions of
+`unpack`, `unrar` and `unrar4` without checkpoints, which are for what is
+short, decode all that is before a place, and most of the others read their
+whole index when they are opened. It tries some places of made-up objects,
+so it finds mistakes and proves nothing.
 
 **The constant has a limit** (russ, 2026-12-28: "I suppose that _any_
 constant big-oh isn't reasonable. I want to be able to use this as a
@@ -486,6 +486,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `deflate-pack` | 0.6 to 0.8 | 420 |
 | `lossless-tiles` | 0.7 | 380 |
 | `unpack` with checkpoints: LZMA that hardly shrinks | 2.7 | 830 |
+| `unrar` with checkpoints: RAR 5 that does not shrink | 1.4 to 1.6 | 1,090 |
 | `jpeg-pack`; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
 | `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
 | `h264-pack` | 0.5 | 220 |
@@ -585,8 +586,8 @@ optimisations that must be provably equivalent (section 7).
 | 7z BCJ2 (four streams) | sparse checkpoints, with the state of all four decoders |
 | 7z PPMD | checkpoints where the model begins anew (6.3), as elsewhere they hold all of it, up to its memory setting |
 | rar (RAR4 and RAR5), stored (`m0`) | member offset + file offset |
-| rar (RAR3 and RAR4), compressed, solid or a long member | sparse checkpoints (6.3), those of its PPMD as for 7z |
-| rar (RAR5), compressed | baseline, until refold has a decoder of its own for it |
+| rar (RAR3 to RAR5), compressed, solid or a long member | sparse checkpoints (6.3), those of PPMD in RAR3 as for 7z |
+| rar (RAR7, or RAR5 with a dictionary above 1 GiB) | not unpacked |
 | tar (ustar, GNU, pax, with long names), cpio, ar | members are contiguous and uncompressed: member offset + file offset. All the cost is in the stream codec underneath |
 | lha / lzh (`-lh0-`, `-lh5-`, `-lh6-`, `-lh7-`) | per member, baseline |
 | cab (MSZIP, LZX) | per folder, baseline |
@@ -792,6 +793,9 @@ index is packed with xz, as refold stores it.
 | RAR 4, LZ (`-m3`) | packed | 96 MiB, all | 1.1 s | none |
 | RAR 4, PPMD (`-m5 -mct+`) | source | 17 MiB on average | 1.3 s | 0.25% |
 | RAR 4, PPMD, order 32, 128 MiB | packed | 7 MiB on average | 5.5 s | 0.02% |
+| RAR 5 (`-m3`), 128 MiB dictionary | source | 128 MiB | 0.9 s | 4.2% |
+| RAR 5 (`-m5`), 512 MiB dictionary | source | 128 MiB | 1.0 s | 6.5% |
+| RAR 5 (`-m1`), 128 MiB dictionary | packed | 96 MiB, all | 1.5 s | none |
 
 With PPMD checkpoints at a fixed distance instead, the index of the first
 400 MiB took 56% of the archive at 64 MiB, with reads of 3.2 s, and 27% at
@@ -2161,8 +2165,7 @@ command-line tool only; the daemon follows.
    does 3 for each transformation that exists; the build check of
    section 4.4 fails for a tool that uses a codec directly.
 3. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
-   Done for 7z and zip, with PPMD and BCJ2 too, and for RAR 3 and 4; RAR 5
-   is still to do.
+   Done for 7z and zip, with PPMD and BCJ2 too, and for RAR 3 to 5.
    *Accept:* the equivalence proof of section 7 passes on every block of
    a real collection; random-read tests compare against the baseline
    byte for byte; the bytes decoded for a

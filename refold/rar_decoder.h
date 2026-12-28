@@ -83,6 +83,8 @@ class RarDecoder {
   uint64_t unpacked() const { return unpacked_; }
   uint64_t taken() const { return taken_; }
   bool ended() const { return ended_; }
+  // Whether no more is read of the input.
+  bool is_stopped() const { return ended_ || !failed_.ok(); }
   void set_ended(bool ended) { ended_ = ended; }
   // Whether all bytes that were made ready were read.
   bool is_drained() const { return ready_.empty(); }
@@ -127,6 +129,9 @@ class RarDecoder {
   uint64_t size_ = 0;
   uint64_t read_ = 0;
   bool ended_ = true;
+  // Why Unpack could not go on. What it made before that is still handed out.
+  absl::Status failed_;
+  // Why nothing more is.
   absl::Status status_;
   // What Next() returned and Read() has not yet.
   std::span<const uint8_t> ready_;

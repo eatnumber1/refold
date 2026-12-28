@@ -538,8 +538,7 @@ absl::Status Rar3Decoder::SaveState(std::string &state) {
   }
   for (uint32_t distance : distances_) AppendShortNumber(state, distance);
   state.append(lengths_.begin(), lengths_.end());
-  // Nothing more is read of a file that ended.
-  if (!ended()) RETURN_IF_ERROR(input().Save(state));
+  if (!is_stopped()) RETURN_IF_ERROR(input().Save(state));
   ppmd_->Save(in_block_ && is_ppmd_, state);
   filter_calls_.Save(state);
   AppendShortNumber(state, filters_.size());
@@ -580,7 +579,7 @@ absl::Status Rar3Decoder::RestoreState(Decoder &state, Decoder &needed) {
   absl::c_copy(lengths, lengths_.begin());
   // Behind damage they may be no codes. The next block has its own.
   if (in_block_ && !is_ppmd_) RETURN_IF_ERROR(InitCodes());
-  if (!ended()) RETURN_IF_ERROR(input().Restore(state, needed));
+  if (!is_stopped()) RETURN_IF_ERROR(input().Restore(state, needed));
   RETURN_IF_ERROR(
       ppmd_->Restore(input(), in_block_ && is_ppmd_, state, needed));
   RETURN_IF_ERROR(filter_calls_.Restore(state));

@@ -357,15 +357,15 @@ they are called. The volumes of a rar archive are known by their names and are
 each listed. The command lists each archive with what in it cannot be read, and
 each file that no archive has.
 
-A read of a file in a solid block of a 7z or RAR 3 or 4 archive, or of a long
+A read of a file in a solid block of a 7z or rar archive, or of a long
 member of one or of a zip, unpacks from the last checkpoint before it
 (`refold/checkpoints.h`), which `ingest` stores: `--checkpoint_seconds` and
 `--checkpoint_spacing` say how much a read may have to unpack, about 4 seconds
 of a processor core or 128 MiB by default, and `checkpoint_size` in the last
-line how many bytes the checkpoints take. In a RAR 5 archive it still unpacks
-all that lies before it in the block. What is unpacked goes into a file without
-a name in the store's directory: that file system has to have `O_TMPFILE`, and
-room for the block.
+line how many bytes the checkpoints take. What is unpacked goes into a file
+without a name in the store's directory: that file system has to have
+`O_TMPFILE`, and room for the block. What RAR 7 packed is not unpacked, nor what
+RAR 5 did with a dictionary of more than 1 GiB that the files fill.
 
 `refold/materialize.h` makes a recorded tree again in an empty directory, reads
 all of it back, and says every difference from what was recorded

@@ -104,10 +104,9 @@ absl::Status Send(const FileDescriptor &socket, const Packet &packet,
       .status();
 }
 
-void WaitFor(pid_t process, int *status) {
-  Whole([&] {
-    return bedrock::syscalls::waitpid(process, status, 0);
-  }).IgnoreError();
+absl::Status WaitFor(pid_t process, int *status) {
+  return Whole([&] { return bedrock::syscalls::waitpid(process, status, 0); })
+      .status();
 }
 
 int32_t StartOne(std::span<const FileDescriptor> sockets,
@@ -119,12 +118,13 @@ int32_t StartOne(std::span<const FileDescriptor> sockets,
   return process < 0 ? -errno : process;
 }
 
+// Returns 0 if it is not known how it ended (Starter::End).
 int32_t EndOne(pid_t process) {
-  // One that crashed keeps its number until it is waited for.
-  bedrock::syscalls::kill(process, SIGKILL).IgnoreError();
+  // One that crashed keeps its number until it is waited for. One that could
+  // not be stopped may never end.
+  if (!bedrock::syscalls::kill(process, SIGKILL).ok()) return 0;
   int status = 0;
-  WaitFor(process, &status);
-  return status;
+  return WaitFor(process, &status).ok() ? status : 0;
 }
 
 // Until the first process closes its end, or is gone.
@@ -150,11 +150,12 @@ absl::Status Serve(const FileDescriptor &socket, const Starter::Body &body) {
   absl::StatusOr<FileDescriptor> kept = KeepOnly(socket);
   // This may be inherited. The number of a process that ended would be
   // another's at once, and EndOne would stop that one.
-  if (kept.ok() && bedrock::syscalls::sigaction(SIGCHLD, SIG_DFL).ok()) {
-    // An error is that the first process has gone.
-    Serve(*kept, body).IgnoreError();
-  }
-  bedrock::syscalls::_exit(0);
+  bool is_served = kept.ok() &&
+                   bedrock::syscalls::sigaction(SIGCHLD, SIG_DFL).ok() &&
+                   Serve(*kept, body).ok();
+  // This process has nowhere to write why. The first one gets an error for each
+  // question that is not answered.
+  bedrock::syscalls::_exit(is_served ? 0 : 1);
 }
 
 absl::StatusOr<int32_t> Ask(const FileDescriptor &socket, Question question,
@@ -187,8 +188,14 @@ absl::StatusOr<std::unique_ptr<Starter>> Starter::Start(const Body &body) {
 
 Starter::~Starter() {
   absl::MutexLock lock(mutex_);
-  bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
-  WaitFor(process_, nullptr);
+  Close();
+  bedrock::LogIfFailed(WaitFor(process_, nullptr),
+                       "The process that starts others may still be there");
+}
+
+void Starter::Close() {
+  bedrock::LogIfFailed(bedrock::syscalls::shutdown(socket_, SHUT_RDWR),
+                       "The process that starts others does not end");
 }
 
 absl::StatusOr<Starter::Process> Starter::StartProcess() {
@@ -198,7 +205,7 @@ absl::StatusOr<Starter::Process> Starter::StartProcess() {
   absl::StatusOr<int32_t> answer = Ask(socket_, {}, std::span(&kGiven, 1));
   if (!answer.ok()) {
     // An answer that still comes would be taken for the next one.
-    bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
+    Close();
     return answer.status();
   }
   if (*answer < 0) return bedrock::ErrnoToStatus(-*answer, "fork");
@@ -209,7 +216,8 @@ int Starter::End(pid_t number) {
   absl::MutexLock lock(mutex_);
   absl::StatusOr<int32_t> answer = Ask(socket_, {.ends = number}, {});
   if (!answer.ok()) {
-    bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
+    bedrock::LogIfFailed(answer, "It is not known how a process ended");
+    Close();
     return 0;
   }
   return *answer;

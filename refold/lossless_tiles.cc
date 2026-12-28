@@ -15,6 +15,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "refold/chunk_table.h"
@@ -165,7 +166,10 @@ class TilesRebuilder : public ChunkRebuilder {
       if (!decoder.ok) return Damaged();
       absl::StatusOr<std::vector<uint8_t>> tile = WriteLosslessJpeg(
           first, band.TileOf(across, padding), (kind & kFilledWithOnes) != 0);
-      if (!tile.ok()) return Damaged();
+      if (!tile.ok()) {
+        return absl::DataLossError(absl::StrCat(
+            "A damaged record of a lossless JPEG tile: ", tile.status()));
+      }
       tiles.insert(tiles.end(), tile->begin(), tile->end());
       tiles.insert(tiles.end(), after.begin(), after.end());
     }

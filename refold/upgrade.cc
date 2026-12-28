@@ -761,7 +761,8 @@ absl::Status Upgrade(
   absl::flat_hash_set<ObjectId> failed;
   auto run = [&](const ObjectId &id) {
     absl::StatusOr<Upgraded> result = upgrader.Run(id);
-    if (!result.ok()) failed.insert(id);
+    bool has_failed = !result.ok();
+    if (has_failed) failed.insert(id);
     return report(id, result);
   };
   for (const ObjectId &id : needs.order) {

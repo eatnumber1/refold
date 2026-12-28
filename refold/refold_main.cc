@@ -113,9 +113,9 @@ absl::StatusOr<std::optional<Mode>> ModeAskedFor() {
   return absl::InvalidArgumentError("--mode is neither normal nor deep");
 }
 
-// Main refused what is no mode.
-Mode ModeToPlanFor() {
-  return ModeAskedFor().value_or(std::nullopt).value_or(Mode::kNormal);
+absl::StatusOr<Mode> ModeToPlanFor() {
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
+  return mode.value_or(Mode::kNormal);
 }
 
 // Asks for the object, and says which mode it has if one was asked for: it may
@@ -233,11 +233,12 @@ absl::Status Materialize(Store &store, std::string_view text,
 }
 
 absl::Status RecompressSheet(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(Mode mode, ModeToPlanFor());
   absl::StatusOr<StoredDisc> disc =
       RecompressDisc(store, std::string(path),
                      {.scratch = absl::GetFlag(FLAGS_store),
                       .dry_run = absl::GetFlag(FLAGS_dry_run),
-                      .mode = ModeToPlanFor()});
+                      .mode = mode});
   Json line = {{"disc", bedrock::EscapeBytes(path)}, {"ok", disc.ok()}};
   if (!disc.ok()) {
     line["error"] = bedrock::EscapeBytes(disc.status().ToString());
@@ -381,18 +382,20 @@ uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
   return shared;
 }
 
-RecompressOptions OptionsForFile() {
+absl::StatusOr<RecompressOptions> OptionsForFile() {
+  ASSIGN_OR_RETURN(Mode mode, ModeToPlanFor());
   bool dry_run = absl::GetFlag(FLAGS_dry_run);
   static const absl::NoDestructor packed(NewPackedObjects());
-  return {.scratch = absl::GetFlag(FLAGS_store),
-          .dry_run = dry_run,
-          .mode = ModeToPlanFor(),
-          .packed = dry_run ? *packed : nullptr};
+  return RecompressOptions{.scratch = absl::GetFlag(FLAGS_store),
+                           .dry_run = dry_run,
+                           .mode = mode,
+                           .packed = dry_run ? *packed : nullptr};
 }
 
 absl::Status RecompressFile(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
   absl::StatusOr<StoredContainer> stored =
-      RecompressContainer(store, std::string(path), OptionsForFile());
+      RecompressContainer(store, std::string(path), options);
   if (!stored.ok()) {
     RETURN_IF_ERROR(WriteLine(
         {{"file", bedrock::EscapeBytes(path)},
@@ -439,8 +442,9 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
 }
 
 absl::Status RecompressRarFile(Store &store, std::string_view path) {
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
   absl::StatusOr<StoredRar> rar =
-      RecompressRar(store, std::string(path), OptionsForFile());
+      RecompressRar(store, std::string(path), options);
   Json line = {{"rar", bedrock::EscapeBytes(path)}, {"ok", rar.ok()}};
   if (!rar.ok()) {
     line["error"] = bedrock::EscapeBytes(rar.status().ToString());

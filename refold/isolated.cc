@@ -128,7 +128,8 @@ class Channel {
   }
   // Whoever sends or receives here fails, in this process and in the other one.
   void Close() const {
-    bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
+    bedrock::LogIfFailed(bedrock::syscalls::shutdown(socket_, SHUT_RDWR),
+                         "A read that nobody waits for goes on");
   }
   absl::Status ReceiveAll(std::span<std::byte> out) const {
     while (!out.empty()) {
@@ -656,8 +657,11 @@ std::vector<std::shared_ptr<const Function>> Isolated(
   // The other processes have the functions as they are now.
   auto waiting = std::make_shared<Waiting>(
       most_waiting, Starter::Start([&](FileDescriptor socket) {
-        // An error is that the first process has gone, or wants no more.
-        Serve(Channel(std::move(socket)), functions).IgnoreError();
+        // An error is that the first process has gone, or wants no more. So
+        // nobody is there to be told why.
+        if (!Serve(Channel(std::move(socket)), functions).ok()) {
+          bedrock::syscalls::_exit(1);
+        }
       }));
   auto makers = std::make_shared<PartThreads>(threads);
   std::vector<std::shared_ptr<const Function>> isolated;

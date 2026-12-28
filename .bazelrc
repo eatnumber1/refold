@@ -96,6 +96,10 @@ common:remote --remote_executor=grpcs://remote.buildbuddy.io
 # The pinned clang needs a newer glibc than BuildBuddy's default image has.
 common:remote --remote_default_exec_properties=container-image=docker://gcr.io/flame-public/rbe-ubuntu24-04@sha256:be9853fc45092d2cf2bda3abed30d22182881659a50bf35c7125161d7cfc8a75
 common:remote --jobs=64
+# Else only as many actions as the machine has CPUs may upload at once, and each
+# waits for BuildBuddy's answers: 1,500 small actions took 76 s on 4 CPUs, and
+# 16 s so (dircachefs's .bazelrc has the measurements, 2026-12-28).
+common:remote --noexperimental_throttle_remote_action_building
 
 # `--config=local`: undoes `remote` where that is the default, so that nothing
 # leaves the machine.

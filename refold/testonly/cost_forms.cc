@@ -37,7 +37,9 @@
 #include "refold/chd_track.h"
 #include "refold/chd_writer.h"
 #include "refold/checkpoints.h"
+#include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -51,6 +53,7 @@
 #include "refold/gcz_table.h"
 #include "refold/h264_pack.h"
 #include "refold/h265_pack.h"
+#include "refold/hash.h"
 #include "refold/jpeg_pack.h"
 #include "refold/jpeg_scans_writer.h"
 #include "refold/jpeg_writer.h"
@@ -72,6 +75,7 @@
 #include "refold/testonly/fake_photo.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar5_encoder.h"
 #include "refold/testonly/real_rar.h"
@@ -213,6 +217,44 @@ absl::StatusOr<Made> MakeDeflatePack(size_t times) {
 absl::StatusOr<Made> MakeWholeDeflatePack() {
   std::string content = Text(size_t{4} << 20);
   return DeflatePackOf(content, ZlibDeflate(content, 9), 1);
+}
+
+// As version 2 has it: the records do not say how much is searched.
+absl::StatusOr<Made> MakeDeflatePack2(size_t times) {
+  constexpr size_t kCheckBytes = 8;
+  ASSIGN_OR_RETURN(Made made, MakeDeflatePack(times));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed,
+                   OpenOwning(DeflatePackFunction(), "", InputsOf(made)));
+  std::unique_ptr<const Bytes> contents = InMemory(made.inputs[0]);
+  std::unique_ptr<const Bytes> record = InMemory(made.inputs[1]);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents.get(), *record));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ChunkTableWriter writer(out);
+  for (uint64_t i = 0; i < table->count(); ++i) {
+    ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(i));
+    ASSIGN_OR_RETURN(std::string old, table->RecordOf(chunk));
+    Decoder decoder = {.left = std::string_view(old).substr(kCheckBytes)};
+    decoder.ShortNumber();
+    std::string_view runs = decoder.left;
+    uint64_t window = decoder.ShortNumber();
+    std::string there = made.inputs[0].substr(chunk.contents_offset - window,
+                                              window + chunk.contents_size);
+    Blake3 hash;
+    hash.Update(bedrock::BlobOf(runs));
+    hash.Update(bedrock::BlobOf(there));
+    auto digest = hash.Digest();
+    auto check = std::span(digest).first<kCheckBytes>();
+    std::string text(check.begin(), check.end());
+    text += runs;
+    std::vector<uint8_t> bytes(chunk.packed_size);
+    RETURN_IF_ERROR(packed->ReadAt(chunk.packed_offset, bytes));
+    RETURN_IF_ERROR(
+        writer.Add(chunk.contents_offset, chunk.contents_size, bytes, text));
+  }
+  RETURN_IF_ERROR(writer.Finish("").status());
+  ASSIGN_OR_RETURN(made.inputs[1], Contents(out));
+  return made;
 }
 
 absl::StatusOr<Made> MakeDeflatePackOfSmallStreams(size_t times) {
@@ -1044,14 +1086,19 @@ constexpr Form kForms[] = {
      .most_million_steps = 450,
      .reference_seconds = 1.18},
     {.name = "DeflatePack",
-     .function = "deflate-pack 2",
+     .function = "deflate-pack 3",
      .make = MakeDeflatePack,
      .make_whole = MakeWholeDeflatePack,
      .search = kChunkSearch,
      .most_million_steps = 135,
      .reference_seconds = 0.18},
-    {.name = "DeflatePackOfSmallStreams",
+    {.name = "DeflatePack2",
      .function = "deflate-pack 2",
+     .make = MakeDeflatePack2,
+     .search = kChunkSearch,
+     .most_million_steps = 6},
+    {.name = "DeflatePackOfSmallStreams",
+     .function = "deflate-pack 3",
      .make = MakeDeflatePackOfSmallStreams,
      .search = kChunkSearch,
      .most_million_steps = 4},
@@ -1308,6 +1355,39 @@ absl::StatusOr<Made> SmallFilesInRar4(std::string_view contents) {
   return made;
 }
 
+// Zlib searches longest for matches at this level.
+constexpr int kSlowest = 9;
+absl::StatusOr<Made> InSlowDeflate(std::string_view contents) {
+  return DeflatePackOf(contents, ZlibDeflate(contents, kSlowest), 1);
+}
+// With so little memory other bytes get into the same chains, and it tries more
+// than it takes with the strategy that leaves short matches out.
+absl::StatusOr<Made> InDeflateOfLittleMemory(std::string_view contents) {
+  constexpr int kMemory = 3;
+  constexpr int kLeavesShortOut = 1;
+  return DeflatePackOf(
+      contents, ZlibDeflate(contents, kSlowest, kMemory, kLeavesShortOut), 1);
+}
+// As of tiny files. The start of each stream is work too, and with this size it
+// is the most for each byte.
+absl::StatusOr<Made> InTinyDeflates(std::string_view contents) {
+  constexpr size_t kSize = 45;
+  std::string_view one = contents.substr(0, kSize);
+  return DeflatePackOf(one, ZlibDeflate(one, kSlowest),
+                       contents.size() / one.size());
+}
+absl::StatusOr<Made> InRar4WithPpmd(std::string_view contents) {
+  return WholeRar4PackOf(RarKind::kPpmd, contents);
+}
+absl::StatusOr<Made> InSound(std::string_view contents) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(bool is_sound, WriteSound({}, *InMemory(contents), 2, out));
+  if (!is_sound) return bedrock::NotFoundErrorBuilder() << "no sound";
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+
 // The one plain scan of a progressive picture.
 absl::StatusOr<Made> MakePlainScan() {
   ASSIGN_OR_RETURN(Made scans, MakeWholeJpegScans());
@@ -1334,7 +1414,7 @@ constexpr FormOnForm kFormsOnForms[] = {
     {.name = "SoundInDeflate",
      .below = "sound 2",
      .make_below = MakeMuchSound,
-     .function = "deflate-pack 2",
+     .function = "deflate-pack 3",
      .make = InDeflate,
      .most_million_steps = 1400},
     {.name = "SoundInRar4",
@@ -1352,7 +1432,7 @@ constexpr FormOnForm kFormsOnForms[] = {
     {.name = "FastVideoInDeflate",
      .below = "h264-fast-pack 1",
      .make_below = MakeMuchFastVideo,
-     .function = "deflate-pack 2",
+     .function = "deflate-pack 3",
      .make = InDeflate,
      .most_million_steps = 550},
     {.name = "FastVideoInRar4",
@@ -1364,7 +1444,7 @@ constexpr FormOnForm kFormsOnForms[] = {
     {.name = "VideoInDeflate",
      .below = "h264-pack 3",
      .make_below = MakeMuchVideo,
-     .function = "deflate-pack 2",
+     .function = "deflate-pack 3",
      .make = InDeflate,
      .most_million_steps = 2550},
     {.name = "VideoInRar4",
@@ -1385,6 +1465,29 @@ constexpr FormOnForm kFormsOnForms[] = {
 
 std::span<const Form> CostForms() { return kForms; }
 std::span<const FormOnForm> CostFormsOnForms() { return kFormsOnForms; }
+std::span<const CostPacker> CostPackers() {
+  static constexpr CostPacker kPackers[] = {
+      {.name = "Deflate", .function = "deflate-pack 3"},
+      {.name = "DeflateOfLittleMemory", .function = "deflate-pack 3"},
+      {.name = "TinyDeflates", .function = "deflate-pack 3"},
+      {.name = "Rar4", .function = "rar4-pack 3"},
+      {.name = "Rar4WithPpmd", .function = "rar4-pack 3"},
+      {.name = "Sound", .function = "sound 2"}};
+  return kPackers;
+}
+
+absl::StatusOr<Made> PackWith(const CostPacker &packer,
+                              std::string_view contents) {
+  if (packer.name == "Deflate") return InSlowDeflate(contents);
+  if (packer.name == "DeflateOfLittleMemory") {
+    return InDeflateOfLittleMemory(contents);
+  }
+  if (packer.name == "TinyDeflates") return InTinyDeflates(contents);
+  if (packer.name == "Rar4") return InRar4(contents);
+  if (packer.name == "Rar4WithPpmd") return InRar4WithPpmd(contents);
+  if (packer.name == "Sound") return InSound(contents);
+  return bedrock::InvalidArgumentErrorBuilder() << "no packer " << packer.name;
+}
 
 Functions FunctionsHere() {
   Functions functions = DecodingFunctions(testing::TempDir());

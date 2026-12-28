@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -30,10 +31,17 @@ namespace {
 // Streams are put into one chunk up to so many bytes, of contents or packed.
 constexpr size_t kChunkBytes = size_t{1} << 18;
 
-// A chunk's record is this many bytes of a hash, then the size of the window,
-// and then of each run how much it unpacks to and its record. The hash is of
-// all that follows it and of the contents with the window: preflate gets no
-// bytes that were damaged.
+// So much of what was made is kept.
+constexpr size_t kMostKept = size_t{1} << 25;
+
+// The first version whose records say how much is searched.
+constexpr uint32_t kVersionWithSearched = 3;
+
+// A chunk's record is this many bytes of a hash, then how much is searched for
+// matches (DeflateRun), from which refold/read_time.h calculates how long it
+// takes, then the size of the window, and then of each run how much it unpacks
+// to and its record. The hash is of all that follows it and of the contents
+// with the window: preflate gets no bytes that were damaged.
 constexpr size_t kCheckBytes = 8;
 
 absl::Status Damaged() {
@@ -51,11 +59,13 @@ std::string CheckOf(std::string_view runs, std::span<const uint8_t> contents) {
 
 absl::StatusOr<std::vector<uint8_t>> RebuildChunk(const Bytes &contents,
                                                   const Chunk &chunk,
-                                                  std::string_view record) {
+                                                  std::string_view record,
+                                                  bool has_searched) {
   if (record.size() < kCheckBytes) return Damaged();
   std::string_view check = record.substr(0, kCheckBytes);
   record.remove_prefix(kCheckBytes);
   Decoder decoder = {.left = record};
+  if (has_searched) decoder.ShortNumber();
   uint64_t window = decoder.ShortNumber();
   if (!decoder.ok ||
       window > std::min<uint64_t>(kDeflateWindow, chunk.contents_offset)) {
@@ -84,22 +94,26 @@ absl::StatusOr<std::vector<uint8_t>> RebuildChunk(const Bytes &contents,
 
 class DeflateRebuilder : public ChunkRebuilder {
  public:
-  explicit DeflateRebuilder(const ChunkTable &table) : table_(table) {}
+  DeflateRebuilder(const ChunkTable &table, bool has_searched)
+      : table_(table), has_searched_(has_searched) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
-    return RebuildChunk(table_.contents(), chunk, record);
+    return RebuildChunk(table_.contents(), chunk, record, has_searched_);
   }
 
  private:
   const ChunkTable &table_;
+  bool has_searched_;
 };
 
 class DeflatePacker : public Function {
  public:
+  explicit DeflatePacker(uint32_t version) : version_(version) {}
+
   std::string_view name() const override { return "deflate-pack"; }
-  uint32_t version() const override { return 2; }
+  uint32_t version() const override { return version_; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
@@ -108,12 +122,14 @@ class DeflatePacker : public Function {
     ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
                      ChunkTable::Open(inputs[0], *inputs[1]));
     if (!table->file_record().empty()) return Damaged();
-    auto rebuilder = std::make_unique<DeflateRebuilder>(*table);
+    auto rebuilder = std::make_unique<DeflateRebuilder>(
+        *table, version_ >= kVersionWithSearched);
     return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  mutable SharedBlocks kept_{size_t{1} << 25};
+  uint32_t version_;
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 }  // namespace
@@ -147,6 +163,7 @@ absl::Status DeflatePackWriter::Add(const Bytes &packed,
     AppendShortNumber(runs_, run.unpacked_size);
     AppendShortNumber(runs_, run.record.size());
     runs_ += run.record;
+    searched_ += run.searched;
     offset += run.unpacked_size;
     packed_offset += run.packed_size;
     if (contents_.size() - window_ >= kChunkBytes ||
@@ -159,12 +176,17 @@ absl::Status DeflatePackWriter::Add(const Bytes &packed,
 
 absl::Status DeflatePackWriter::EndChunk() {
   if (!packed_.empty()) {
-    RETURN_IF_ERROR(table_.Add(offset_, contents_.size() - window_, packed_,
-                               absl::StrCat(CheckOf(runs_, contents_), runs_)));
+    std::string record;
+    AppendShortNumber(record, searched_);
+    record += runs_;
+    RETURN_IF_ERROR(
+        table_.Add(offset_, contents_.size() - window_, packed_,
+                   absl::StrCat(CheckOf(record, contents_), record)));
   }
   contents_.clear();
   packed_.clear();
   runs_.clear();
+  searched_ = 0;
   window_ = 0;
   return absl::OkStatus();
 }
@@ -174,8 +196,11 @@ absl::StatusOr<uint64_t> DeflatePackWriter::Finish() {
   return table_.Finish("");
 }
 
-std::unique_ptr<const Function> DeflatePackFunction() {
-  return std::make_unique<DeflatePacker>();
+absl_nonnull std::unique_ptr<const Function> DeflatePackFunction() {
+  return std::make_unique<DeflatePacker>(kVersionWithSearched);
+}
+absl_nonnull std::unique_ptr<const Function> DeflatePackFunction2() {
+  return std::make_unique<DeflatePacker>(2);
 }
 
 }  // namespace refold

@@ -97,6 +97,10 @@ class ReadTimes {
   absl::StatusOr<uint64_t> CollectNoted(const Opened &opened,
                                         std::vector<Call> &calls);
   absl::StatusOr<Part> PartOf(const Opened &opened, uint64_t index) const;
+  // The short number that is `offset` bytes into the record of a chunk.
+  static absl::StatusOr<uint64_t> NumberInRecord(const Opened &opened,
+                                                 const Part &part,
+                                                 uint64_t offset);
   // Adds what a read of `range` makes, but not what that needs.
   absl::Status Collect(const ObjectId &id, Range range,
                        std::vector<Call> &calls);

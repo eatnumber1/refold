@@ -27,6 +27,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::Each;
 using ::testing::Le;
@@ -139,6 +140,30 @@ TEST(DeflateRunTest, ARunIsShortHoweverLongTheStreamIs) {
   EXPECT_THAT(split.runs, SizeIs(testing::Ge(8U)));
   EXPECT_THAT(split.runs,
               Each(testing::Field(&DeflateRun::unpacked_size, Le(2 * kMiB))));
+}
+
+absl::StatusOr<uint64_t> SearchedFor(std::string_view contents) {
+  constexpr int kLevel = 9;
+  ASSIGN_OR_RETURN(Split split, CheckedSplit(ZlibDeflate(contents, kLevel)));
+  uint64_t searched = 0;
+  for (const DeflateRun &run : split.runs) searched += run.searched;
+  return searched;
+}
+
+// Of the same size, and with nothing to find, matches as in text, or a pattern
+// that a byte ends now and then, so that all places before it are tried.
+// No proof: preflate, which counts, is code of others.
+TEST(DeflateRunTest, ARunSaysHowMuchIsSearched) {
+  constexpr size_t kBetween = 401;
+  constexpr size_t kMuch = 50 * kMiB;
+  constexpr size_t kSize = kMiB / 4;
+  std::string noise = Noise(kSize);
+  std::string pattern(kSize, 'a');
+  for (size_t i = 0; i < pattern.size(); i += 2) pattern[i] = 'b';
+  for (size_t i = 0; i < pattern.size(); i += kBetween) pattern[i] = noise[i];
+  EXPECT_THAT(SearchedFor(noise), IsOkAndHolds(Lt(kMiB)));
+  EXPECT_THAT(SearchedFor(Text(kSize)), IsOkAndHolds(testing::Gt(kMiB)));
+  EXPECT_THAT(SearchedFor(pattern), IsOkAndHolds(testing::Gt(kMuch)));
 }
 
 TEST(DeflateRunTest, BlocksOfEveryKindComeBack) {

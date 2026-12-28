@@ -396,7 +396,7 @@ class Reader {
 };
 
 // The files as objects, which must not outlive them.
-class Borrowed {
+class BorrowedFiles {
  public:
   absl::Status Add(const bedrock::FileDescriptor &file) {
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
@@ -431,7 +431,7 @@ absl::StatusOr<RarArchive> ReadRarVolume(const bedrock::FileDescriptor &file) {
 
 absl::StatusOr<RarArchive> ReadRarArchive(
     std::span<const bedrock::FileDescriptor *absl_nonnull const> volumes) {
-  Borrowed files;
+  BorrowedFiles files;
   for (const bedrock::FileDescriptor *volume : volumes) {
     RETURN_IF_ERROR(files.Add(*volume));
   }
@@ -517,7 +517,7 @@ absl::StatusOr<std::vector<size_t>> OrderOfRarVolumes(
 
 absl::Status OrderRarVolumes(
     std::vector<const bedrock::FileDescriptor *absl_nonnull> &volumes) {
-  Borrowed files;
+  BorrowedFiles files;
   for (const bedrock::FileDescriptor *volume : volumes) {
     RETURN_IF_ERROR(files.Add(*volume));
   }

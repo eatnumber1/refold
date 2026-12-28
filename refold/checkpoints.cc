@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <span>
 #include <string>
@@ -83,7 +84,7 @@ struct Stretch {
 // What all stretches of a stream share.
 struct Stream {
   StreamOpener open;
-  std::shared_ptr<const Bytes> checkpoints;
+  const Bytes &checkpoints;
   uint64_t size;
   // How many checkpoints there are, and where their table is.
   uint64_t count;
@@ -95,7 +96,7 @@ struct Stream {
   };
   absl::StatusOr<Row> ReadRow(uint64_t index) const {
     std::array<uint8_t, kRowBytes> bytes;
-    RETURN_IF_ERROR(checkpoints->ReadAt(table + index * kRowBytes, bytes));
+    RETURN_IF_ERROR(checkpoints.ReadAt(table + index * kRowBytes, bytes));
     std::string text(bytes.begin(), bytes.end());
     Decoder decoder = {.left = text};
     return Row{.place = decoder.Number(), .part_end = decoder.Number()};
@@ -140,7 +141,7 @@ struct Stream {
       absl::FixedArray<uint8_t> part(
           static_cast<size_t>(stretch.part_end - stretch.part_begin));
       RETURN_IF_ERROR(
-          checkpoints->ReadAt(stretch.part_begin, std::span<uint8_t>(part)));
+          checkpoints.ReadAt(stretch.part_begin, std::span<uint8_t>(part)));
       RETURN_IF_ERROR(
           RestoreFrom(*source, std::string(part.begin(), part.end())));
     }
@@ -151,19 +152,20 @@ struct Stream {
 class CheckpointedBytes : public Bytes {
  public:
   CheckpointedBytes(std::string directory, Stream stream)
-      : directory_(std::move(directory)),
-        stream_(std::make_shared<const Stream>(std::move(stream))) {}
+      : directory_(std::move(directory)), stream_(std::move(stream)) {}
 
-  uint64_t size() const override { return stream_->size; }
+  uint64_t size() const override { return stream_.size; }
 
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size(), offset, out.size()));
     while (!out.empty()) {
-      ASSIGN_OR_RETURN(Kept stretch, StretchAt(offset));
+      ASSIGN_OR_RETURN(Kept * stretch, Take(offset));
       size_t count = static_cast<size_t>(
-          std::min<uint64_t>(out.size(), stretch.end - offset));
-      RETURN_IF_ERROR(
-          stretch.bytes->ReadAt(offset - stretch.begin, out.first(count)));
+          std::min<uint64_t>(out.size(), stretch->end - offset));
+      absl::Status status =
+          stretch->bytes->ReadAt(offset - stretch->begin, out.first(count));
+      GiveBack(*stretch);
+      RETURN_IF_ERROR(status);
       offset += count;
       out = out.subspan(count);
     }
@@ -172,40 +174,60 @@ class CheckpointedBytes : public Bytes {
 
  private:
   // Each takes a file number, what it unpacks to on the disk, and until all of
-  // it was read the memory of a decoder. So a few may read at a time.
+  // it was read the memory of a decoder. There are more only while more are
+  // read.
   static constexpr size_t kMostKept = 4;
 
   struct Kept {
     uint64_t begin;
     uint64_t end;
-    std::shared_ptr<const Bytes> bytes;
+    std::unique_ptr<const Bytes> bytes;
+    // How many reads there are of it. It stays until they end.
+    size_t readers;
   };
 
-  absl::StatusOr<Kept> StretchAt(uint64_t offset) const {
+  absl::StatusOr<Kept *> Take(uint64_t offset) const {
     absl::MutexLock lock(mutex_);
     auto found = absl::c_find_if(kept_, [&](const Kept &kept) {
       return kept.begin <= offset && offset < kept.end;
     });
     if (found == kept_.end()) {
-      ASSIGN_OR_RETURN(Stretch stretch, stream_->Find(offset));
+      ASSIGN_OR_RETURN(Stretch stretch, stream_.Find(offset));
       ASSIGN_OR_RETURN(
-          std::shared_ptr<const Bytes> bytes,
+          std::unique_ptr<const Bytes> bytes,
           Spool(directory_, stretch.end - stretch.begin,
-                [stream = stream_, stretch] { return stream->Open(stretch); }));
-      if (kept_.size() == kMostKept) kept_.pop_back();
+                [this, stretch] { return stream_.Open(stretch); }));
+      LeaveAtMost(kMostKept - 1);
       found = kept_.insert(kept_.end(), {.begin = stretch.begin,
                                          .end = stretch.end,
-                                         .bytes = std::move(bytes)});
+                                         .bytes = std::move(bytes),
+                                         .readers = 0});
     }
-    std::rotate(kept_.begin(), found, found + 1);
-    return kept_.front();
+    kept_.splice(kept_.begin(), kept_, found);
+    ++found->readers;
+    return &*found;
+  }
+
+  void GiveBack(Kept &stretch) const {
+    absl::MutexLock lock(mutex_);
+    --stretch.readers;
+    LeaveAtMost(kMostKept);
+  }
+
+  // Beside those that are being read.
+  void LeaveAtMost(size_t most) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
+    for (auto kept = kept_.end();
+         kept_.size() > most && kept != kept_.begin();) {
+      --kept;
+      if (kept->readers == 0) kept = kept_.erase(kept);
+    }
   }
 
   const std::string directory_;
-  const std::shared_ptr<const Stream> stream_;
+  const Stream stream_;
   mutable absl::Mutex mutex_;
   // The one that was read last is the first.
-  mutable std::vector<Kept> kept_ ABSL_GUARDED_BY(mutex_);
+  mutable std::list<Kept> kept_ ABSL_GUARDED_BY(mutex_);
 };
 
 // Whether a checkpoint is due where `source` is, `seconds` after the last.
@@ -282,20 +304,20 @@ absl::StatusOr<std::vector<uint64_t>> WriteCheckpoints(
   return parts;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenWithCheckpoints(
-    std::string directory, StreamOpener open,
-    std::shared_ptr<const Bytes> checkpoints, uint64_t size) {
-  if (checkpoints->size() < kNumberBytes) return Damaged();
-  uint64_t rows_end = checkpoints->size() - kNumberBytes;
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenWithCheckpoints(
+    std::string directory, StreamOpener open, const Bytes &checkpoints,
+    uint64_t size) {
+  if (checkpoints.size() < kNumberBytes) return Damaged();
+  uint64_t rows_end = checkpoints.size() - kNumberBytes;
   std::array<uint8_t, kNumberBytes> bytes;
-  RETURN_IF_ERROR(checkpoints->ReadAt(rows_end, bytes));
+  RETURN_IF_ERROR(checkpoints.ReadAt(rows_end, bytes));
   std::string text(bytes.begin(), bytes.end());
   Decoder decoder = {.left = text};
   uint64_t count = decoder.Number();
   if (count > rows_end / kRowBytes) return Damaged();
-  return std::make_shared<CheckpointedBytes>(
+  return std::make_unique<CheckpointedBytes>(
       std::move(directory), Stream{.open = std::move(open),
-                                   .checkpoints = std::move(checkpoints),
+                                   .checkpoints = checkpoints,
                                    .size = size,
                                    .count = count,
                                    .table = rows_end - count * kRowBytes});

@@ -44,8 +44,7 @@ std::shared_ptr<const Function> CheckpointedUnpackFunction(
 // Makes what version 1 does of the same and writes the checkpoints of it to the
 // empty file `out`, as WriteCheckpoints (refold/checkpoints.h) does.
 absl::StatusOr<std::vector<uint64_t>> WriteUnpackCheckpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
 
 // "gather": stretches of the inputs, one after another, as the parts of a file
@@ -93,8 +92,7 @@ std::string Unrar4Parameters(uint64_t size,
 std::shared_ptr<const Function> CheckpointedUnrar4Function(
     std::string directory);
 absl::StatusOr<std::vector<uint64_t>> WriteUnrar4Checkpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
 // About how long a processor core takes to unpack so much of a rar archive
 // before RAR 5, at most: only while it unpacks does it turn out which method
@@ -112,8 +110,7 @@ std::string Unrar5Parameters(uint64_t size, uint64_t dictionary,
 std::shared_ptr<const Function> CheckpointedUnrar5Function(
     std::string directory);
 absl::StatusOr<std::vector<uint64_t>> WriteUnrar5Checkpoints(
-    std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    std::string_view parameters, Inputs inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
 double Unrar5Seconds(uint64_t packed, uint64_t unpacked);
 

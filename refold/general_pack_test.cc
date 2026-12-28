@@ -58,7 +58,7 @@ absl::StatusOr<std::string> Pack(std::string_view content,
 }
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view packed) {
-  return GeneralDeepPackFunction()->Open("", {InMemory(packed)});
+  return OpenKeeping(GeneralDeepPackFunction(), "", {InMemory(packed)});
 }
 
 std::string Text(size_t size) {
@@ -193,9 +193,10 @@ TEST(GeneralPackTest, ObjectsThatAreReadInTurnAreUnpackedOnce) {
   std::vector<std::shared_ptr<const Bytes>> objects;
   for (size_t i = 0; i < 3; ++i) {
     ASSERT_OK_AND_ASSIGN(std::string packed, Pack(text.substr(i), Small()));
-    ASSERT_OK_AND_ASSIGN(objects.emplace_back(),
-                         function->Open("", {std::make_shared<CountedBytes>(
-                                                InMemory(packed), reads)}));
+    ASSERT_OK_AND_ASSIGN(
+        objects.emplace_back(),
+        OpenKeeping(function, "",
+                    {std::make_shared<CountedBytes>(InMemory(packed), reads)}));
   }
   for (uint64_t at = 0; at < 1'000; at += 100) {
     for (size_t i = 0; i < objects.size(); ++i) {
@@ -327,9 +328,9 @@ TEST(GeneralPackTest, WhatIsNotAllowedIsRefused) {
   // Without any context.
   std::fill_n(packed.begin() + 18, kHeader - 18, '\0');
   EXPECT_THAT(Open(packed), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(GeneralDeepPackFunction()->Open("x", {InMemory("")}),
+  EXPECT_THAT(OpenKeeping(GeneralDeepPackFunction(), "x", {InMemory("")}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(GeneralDeepPackFunction()->Open("", {}),
+  EXPECT_THAT(OpenKeeping(GeneralDeepPackFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

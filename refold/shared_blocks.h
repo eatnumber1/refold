@@ -7,9 +7,11 @@
 
 #include <cstdint>
 #include <list>
-#include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/synchronization/mutex.h"
@@ -18,16 +20,18 @@ namespace refold {
 
 class SharedBlocks {
  public:
-  using Block = std::shared_ptr<const std::vector<uint8_t>>;
-
   // The last block is kept even if it is longer than `most_bytes`.
   explicit SharedBlocks(uint64_t most_bytes) : most_bytes_(most_bytes) {}
 
   // A number for an object whose blocks are to be kept.
   uint64_t NewOwner();
-  // nullptr if it is not there.
-  Block Find(uint64_t owner, uint64_t index);
-  void Keep(uint64_t owner, uint64_t index, Block block);
+  // How long the block is, or none if it is not there.
+  std::optional<uint64_t> SizeOf(uint64_t owner, uint64_t index);
+  // Fills `out` with the bytes of the block from `offset`, which it has. False
+  // if it is not there.
+  bool Read(uint64_t owner, uint64_t index, uint64_t offset,
+            std::span<uint8_t> out);
+  void Keep(uint64_t owner, uint64_t index, std::vector<uint8_t> block);
   // The object is gone.
   void Drop(uint64_t owner);
 
@@ -39,8 +43,11 @@ class SharedBlocks {
   struct Kept {
     uint64_t owner;
     uint64_t index;
-    Block block;
+    std::vector<uint8_t> block;
   };
+  // Null if it is not there. Otherwise it is now the one that was used last.
+  const Kept *absl_nullable Use(uint64_t owner, uint64_t index)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   const uint64_t most_bytes_;
   absl::Mutex mutex_;

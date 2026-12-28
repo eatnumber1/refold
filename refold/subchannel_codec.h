@@ -47,8 +47,7 @@ class SubchannelReader {
  public:
   // kInvalidArgument for a file of another kind, and kUnimplemented for another
   // version.
-  static absl::StatusOr<SubchannelReader> Open(
-      std::shared_ptr<const Bytes> file);
+  static absl::StatusOr<SubchannelReader> Open(const Bytes &file);
 
   // Of the original.
   uint64_t size() const { return size_; }
@@ -63,12 +62,12 @@ class SubchannelReader {
     uint32_t size = 0;
   };
 
-  SubchannelReader(std::shared_ptr<const Bytes> file, uint64_t size)
-      : file_(std::move(file)), size_(size) {}
+  SubchannelReader(const Bytes &file, uint64_t size)
+      : file_(&file), size_(size) {}
 
   absl::Status Load(size_t block);
 
-  std::shared_ptr<const Bytes> file_;
+  const Bytes *absl_nonnull file_;
   uint64_t size_;
   std::vector<Block> blocks_;
   // The last block that was decoded.

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -247,9 +248,10 @@ class StreamOfImage : public Bytes {
 
 class CdImage : public Bytes {
  public:
-  using Streams = std::array<std::shared_ptr<const Bytes>, kCdStreams>;
+  // Null for those without a byte.
+  using Streams = std::array<const Bytes *absl_nullable, kCdStreams>;
   CdImage(Layout layout, Streams streams)
-      : layout_(std::move(layout)), streams_(std::move(streams)) {}
+      : layout_(std::move(layout)), streams_(streams) {}
 
   uint64_t size() const override { return layout_.image_size(); }
 
@@ -326,9 +328,8 @@ class CdImageOpener : public Function {
  public:
   std::string_view name() const override { return "cd-image"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (!parameters.empty() || inputs.empty()) {
       return absl::DataLossError("a damaged recipe for a CD image");
     }
@@ -337,7 +338,7 @@ class CdImageOpener : public Function {
     RETURN_IF_ERROR(inputs[0]->ReadAt(0, record));
     ASSIGN_OR_RETURN(Layout layout,
                      DecodeRecord(std::string(record.begin(), record.end())));
-    CdImage::Streams streams;
+    CdImage::Streams streams{};
     size_t next = 1;
     for (size_t i = 0; i < kCdStreams; ++i) {
       uint64_t size = layout.stream_size(static_cast<CdStream>(i));
@@ -345,12 +346,12 @@ class CdImageOpener : public Function {
       if (next == inputs.size() || inputs[next]->size() != size) {
         return absl::DataLossError("not the streams of this CD image");
       }
-      streams[i] = std::move(inputs[next++]);
+      streams[i] = inputs[next++];
     }
     if (next != inputs.size()) {
       return absl::DataLossError("not the streams of this CD image");
     }
-    return std::make_shared<CdImage>(std::move(layout), std::move(streams));
+    return std::make_unique<CdImage>(std::move(layout), streams);
   }
   // The record is read when it is opened.
   bool keeps_work() const override { return true; }

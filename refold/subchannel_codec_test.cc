@@ -84,8 +84,8 @@ TEST(SubchannelCodecTest, ADiscComesBackFromAlmostNothing) {
   // 960 sectors have an error, which takes a place and a value.
   EXPECT_LT(packed.size(), 960 * 6);
 
-  ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
-                       SubchannelReader::Open(InMemory(packed)));
+  std::unique_ptr<const Bytes> file = InMemory(packed);
+  ASSERT_OK_AND_ASSIGN(SubchannelReader reader, SubchannelReader::Open(*file));
   ASSERT_EQ(reader.size(), disc.size());
   ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, disc.size()));
   EXPECT_TRUE(read == disc);
@@ -119,8 +119,8 @@ TEST(SubchannelCodecTest, Version1IsStillRead) {
       "1c5b33be1a4bf1e196e87f4f024fd05b79733f8aafcde075cffc125df5243d68"
       "c8d6d8b3fef6b90a5bc1f38256765c7e43d1f240",
       &packed));
-  ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
-                       SubchannelReader::Open(InMemory(packed)));
+  std::unique_ptr<const Bytes> file = InMemory(packed);
+  ASSERT_OK_AND_ASSIGN(SubchannelReader reader, SubchannelReader::Open(*file));
   ASSERT_EQ(reader.size(), disc.size());
   ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, disc.size()));
   EXPECT_TRUE(read == disc);
@@ -143,7 +143,8 @@ TEST(SubchannelCodecTest, Version1IsStillRead) {
       "09e57dee516b0fdc5beb3f561f14ad15c8dc1cdf2f8a4087ad02a6c7df247b78"
       "d9bc665bc4256bc2d22636d6a77a2e69865fa049e2077e89e2",
       &packed));
-  ASSERT_OK_AND_ASSIGN(reader, SubchannelReader::Open(InMemory(packed)));
+  file = InMemory(packed);
+  ASSERT_OK_AND_ASSIGN(reader, SubchannelReader::Open(*file));
   ASSERT_EQ(reader.size(), blocks.size());
   ASSERT_OK_AND_ASSIGN(read, ReadFrom(reader, 0, blocks.size()));
   EXPECT_TRUE(read == blocks);
@@ -158,8 +159,9 @@ TEST(SubchannelCodecTest, AnythingComesBack) {
     ASSERT_OK_AND_ASSIGN(std::string packed, Pack(original, size));
     // The header, and what each block and sector has beside its bytes.
     EXPECT_LE(packed.size(), size + 16 + 3 * 8 + size / 96);
+    std::unique_ptr<const Bytes> file = InMemory(packed);
     ASSERT_OK_AND_ASSIGN(SubchannelReader reader,
-                         SubchannelReader::Open(InMemory(packed)));
+                         SubchannelReader::Open(*file));
     ASSERT_EQ(reader.size(), size);
     ASSERT_OK_AND_ASSIGN(std::string read, ReadFrom(reader, 0, size));
     EXPECT_TRUE(read == original) << size;
@@ -180,18 +182,18 @@ TEST(SubchannelCodecTest, DamageIsReported) {
   for (size_t i = 0; i < whole.size(); ++i) {
     std::string damaged = whole;
     damaged[i] ^= 0x11;
-    absl::StatusOr<SubchannelReader> reader =
-        SubchannelReader::Open(InMemory(damaged));
+    std::unique_ptr<const Bytes> file = InMemory(damaged);
+    absl::StatusOr<SubchannelReader> reader = SubchannelReader::Open(*file);
     if (!reader.ok()) continue;
     EXPECT_FALSE(ReadFrom(*reader, 0, reader->size()).ok()) << "byte " << i;
   }
   for (size_t size : {size_t{0}, size_t{15}, whole.size() - 1}) {
-    EXPECT_FALSE(SubchannelReader::Open(InMemory(whole.substr(0, size))).ok());
+    EXPECT_FALSE(SubchannelReader::Open(*InMemory(whole.substr(0, size))).ok());
   }
-  EXPECT_THAT(SubchannelReader::Open(InMemory(whole + "a")),
+  EXPECT_THAT(SubchannelReader::Open(*InMemory(whole + "a")),
               StatusIs(absl::StatusCode::kDataLoss));
   whole[7] = '\2';
-  EXPECT_THAT(SubchannelReader::Open(InMemory(whole)),
+  EXPECT_THAT(SubchannelReader::Open(*InMemory(whole)),
               StatusIs(absl::StatusCode::kUnimplemented));
 }
 

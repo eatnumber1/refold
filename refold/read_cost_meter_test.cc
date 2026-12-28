@@ -56,14 +56,13 @@ uint8_t Mix(uint8_t byte) { return static_cast<uint8_t>(byte * 7 + 1); }
 // Its input, each byte of it changed.
 class FlawedBytes : public Bytes {
  public:
-  FlawedBytes(std::shared_ptr<const Bytes> input, Flaw flaw)
-      : input_(std::move(input)), flaw_(flaw) {
+  FlawedBytes(const Bytes &input, Flaw flaw) : input_(input), flaw_(flaw) {
     if (flaw_ != Flaw::kComparesAll) return;
-    first_.resize(input_->size());
-    second_.resize(input_->size());
+    first_.resize(input_.size());
+    second_.resize(input_.size());
   }
 
-  uint64_t size() const override { return input_->size(); }
+  uint64_t size() const override { return input_.size(); }
 
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size(), offset, out.size()));
@@ -72,14 +71,14 @@ class FlawedBytes : public Bytes {
     std::vector<uint8_t> all;
     if (flaw_ == Flaw::kReadsAll || flaw_ == Flaw::kCopiesAll) {
       all.resize(size());
-      if (flaw_ == Flaw::kReadsAll) RETURN_IF_ERROR(input_->ReadAt(0, all));
+      if (flaw_ == Flaw::kReadsAll) RETURN_IF_ERROR(input_.ReadAt(0, all));
     } else if (flaw_ == Flaw::kKeepsAll) {
       all.reserve(size());
     }
     std::vector<uint8_t> chunk(kChunk);
     for (uint64_t begin = first; begin < offset + out.size(); begin += kChunk) {
       size_t count = std::min<uint64_t>(kChunk, size() - begin);
-      RETURN_IF_ERROR(input_->ReadAt(begin, std::span(chunk).first(count)));
+      RETURN_IF_ERROR(input_.ReadAt(begin, std::span(chunk).first(count)));
       for (size_t i = 0; i < count; ++i) {
         uint8_t byte = Mix(chunk[i]);
         if (begin + i >= offset && begin + i - offset < out.size()) {
@@ -115,7 +114,7 @@ class FlawedBytes : public Bytes {
     return opaque;
   }
 
-  std::shared_ptr<const Bytes> input_;
+  const Bytes &input_;
   Flaw flaw_;
   std::vector<uint8_t> first_;
   std::vector<uint8_t> second_;
@@ -127,11 +126,10 @@ class FlawedFunction : public Function {
 
   std::string_view name() const override { return "flawed"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view /*parameters*/,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/, Inputs inputs) const override {
     if (flaw_ == Flaw::kOpensAll) RETURN_IF_ERROR(ReadAll(*inputs[0]).status());
-    return std::make_shared<FlawedBytes>(std::move(inputs[0]), flaw_);
+    return std::make_unique<FlawedBytes>(*inputs[0], flaw_);
   }
 
  private:
@@ -158,8 +156,10 @@ absl::StatusOr<Growing> GrowingPartsOf(const Function &function) {
   std::vector<Cost> read;
   for (size_t times : {size_t{1}, size_t{8}}) {
     std::string content(times * kChunks * kChunk, 'a');
-    ASSIGN_OR_RETURN(ReadCost cost,
-                     MeasureReads(function, "", {InMemory(content)}, times));
+    std::unique_ptr<const Bytes> input = InMemory(content);
+    ASSIGN_OR_RETURN(
+        ReadCost cost,
+        MeasureReads(function, "", std::array{input.get()}, times));
     EXPECT_EQ(cost.object_bytes, content.size());
     // A chunk is decoded byte by byte, or many at once.
     EXPECT_GT(cost.read.steps, kChunk / 64);

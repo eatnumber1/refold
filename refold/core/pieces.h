@@ -14,11 +14,15 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 
 namespace refold {
+
+// What a function makes an object from.
+using Inputs = std::span<const Bytes *absl_nonnull const>;
 
 // A pure function from objects to an object: what a recipe names. One name and
 // version stand for the same output for good; another output needs a new
@@ -33,10 +37,11 @@ class Function {
   virtual std::string_view name() const = 0;
   virtual uint32_t version() const = 0;
   // `parameters` are bytes in a form of the function's own. They and the inputs
-  // may be damaged: that is an error here or in a read, never a crash.
-  virtual absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const = 0;
+  // may be damaged: that is an error here or in a read, never a crash. The
+  // function and the inputs must outlive what this gives, but the list of them
+  // and the parameters need not.
+  virtual absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const = 0;
   // Whether what Open gives does work that it keeps for later reads, so that
   // several readers should share one.
   virtual bool keeps_work() const { return false; }
@@ -44,6 +49,12 @@ class Function {
   // archive may be made by it.
   virtual bool is_deep() const { return false; }
 };
+
+// Opens it, and keeps the function and the inputs as long as what was opened.
+// For those that still share them too.
+absl::StatusOr<std::shared_ptr<const Bytes>> OpenKeeping(
+    std::shared_ptr<const Function> function, std::string_view parameters,
+    std::vector<std::shared_ptr<const Bytes>> inputs);
 
 // How a piece is made: `function` of the parameters and the inputs.
 struct Derivation {

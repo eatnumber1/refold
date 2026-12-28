@@ -36,16 +36,16 @@ struct ReadCost {
 };
 
 // Of a new reader that reads one byte, at `place` times the size of the object.
-absl::StatusOr<ReadCost> MeasureRead(
-    const Function &function, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs, double place);
+absl::StatusOr<ReadCost> MeasureRead(const Function &function,
+                                     std::string_view parameters, Inputs inputs,
+                                     double place);
 
 // Of an object that is `times` the same thing, one after another. The places
 // are the same ones in the first, the last and some others of these, so that
 // only what grows makes a difference.
-absl::StatusOr<ReadCost> MeasureReads(
-    const Function &function, std::string_view parameters,
-    const std::vector<std::shared_ptr<const Bytes>> &inputs, size_t times);
+absl::StatusOr<ReadCost> MeasureReads(const Function &function,
+                                      std::string_view parameters,
+                                      Inputs inputs, size_t times);
 
 // Which numbers of the last of `costs`, those of the largest object, are more
 // than those of the first: "steps 10 to 80, memory 100 to 800". "" if none is.

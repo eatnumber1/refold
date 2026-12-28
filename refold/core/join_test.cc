@@ -38,11 +38,18 @@ class SizeOnly : public Bytes {
   uint64_t size_;
 };
 
+std::vector<std::unique_ptr<const Bytes>> Each(
+    const std::vector<std::string_view> &contents) {
+  std::vector<std::unique_ptr<const Bytes>> parts;
+  for (std::string_view content : contents) {
+    parts.push_back(InMemory(content));
+  }
+  return parts;
+}
+
 TEST(JoinTest, ReadsEveryRangeAcrossPartsAndEmptyOnes) {
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> joined,
-      Join({InMemory(""), InMemory("ab"), InMemory(""), InMemory(""),
-            InMemory("c"), InMemory("defg"), InMemory("")}));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> joined,
+                       Join(Each({"", "ab", "", "", "c", "defg", ""})));
   constexpr std::string_view kWhole = "abcdefg";
   EXPECT_EQ(joined->size(), kWhole.size());
   for (size_t offset = 0; offset <= kWhole.size(); ++offset) {
@@ -57,7 +64,8 @@ TEST(JoinTest, ReadsEveryRangeAcrossPartsAndEmptyOnes) {
 }
 
 TEST(JoinTest, NoPartsAreAnEmptyObject) {
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> joined, Join({}));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> joined,
+                       Join(std::vector<std::unique_ptr<const Bytes>>()));
   EXPECT_THAT(ReadAll(*joined), IsOkAndHolds(""));
 }
 

@@ -58,18 +58,17 @@ class ChdImageOpener : public Function {
   std::string_view name() const override { return "chd-image"; }
   uint32_t version() const override { return 1; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || parameters.size() != 2 * kNumberBytes) {
       return absl::DataLossError("a damaged recipe for a piece of a CHD");
     }
     std::span<const uint8_t> numbers = bedrock::BlobOf(parameters);
     uint64_t offset = NumberOf(numbers.first(kNumberBytes));
     uint64_t size = NumberOf(numbers.subspan(kNumberBytes));
-    ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(std::move(inputs[0])));
+    ASSIGN_OR_RETURN(ChdReader chd, ChdReader::Open(*inputs[0]));
     RETURN_IF_ERROR(CheckRange(chd.image_bytes(), offset, size));
-    return std::make_shared<ChdImage>(std::move(chd), offset, size);
+    return std::make_unique<ChdImage>(std::move(chd), offset, size);
   }
 };
 
@@ -97,15 +96,14 @@ class SubchannelOpener : public Function {
   std::string_view name() const override { return "subchannel"; }
   uint32_t version() const override { return 1; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) {
       return absl::DataLossError("a damaged recipe for subchannel data");
     }
     ASSIGN_OR_RETURN(SubchannelReader reader,
-                     SubchannelReader::Open(std::move(inputs[0])));
-    return std::make_shared<Subchannel>(std::move(reader));
+                     SubchannelReader::Open(*inputs[0]));
+    return std::make_unique<Subchannel>(std::move(reader));
   }
 };
 

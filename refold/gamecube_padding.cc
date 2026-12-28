@@ -57,20 +57,19 @@ State FirstState(uint32_t seed, uint32_t number) {
 
 class Padding : public Bytes {
  public:
-  Padding(std::shared_ptr<const DiscPadding> padding, uint64_t offset,
-          uint64_t size)
-      : padding_(std::move(padding)), offset_(offset), size_(size) {}
+  Padding(const DiscPadding &padding, uint64_t offset, uint64_t size)
+      : padding_(padding), offset_(offset), size_(size) {}
 
   uint64_t size() const override { return size_; }
 
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size_, offset, out.size()));
-    padding_->Read(offset_ + offset, out);
+    padding_.Read(offset_ + offset, out);
     return absl::OkStatus();
   }
 
  private:
-  std::shared_ptr<const DiscPadding> padding_;
+  const DiscPadding &padding_;
   uint64_t offset_;
   uint64_t size_;
 };
@@ -117,10 +116,9 @@ void DiscPadding::Read(uint64_t offset, std::span<uint8_t> out) const {
   }
 }
 
-std::shared_ptr<const Bytes> PaddingBytes(
-    std::shared_ptr<const DiscPadding> padding, uint64_t offset,
-    uint64_t size) {
-  return std::make_shared<Padding>(std::move(padding), offset, size);
+std::unique_ptr<const Bytes> PaddingBytes(const DiscPadding &padding,
+                                          uint64_t offset, uint64_t size) {
+  return std::make_unique<Padding>(padding, offset, size);
 }
 
 }  // namespace refold

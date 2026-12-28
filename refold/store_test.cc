@@ -57,7 +57,7 @@ using ::testing::UnorderedElementsAre;
 // Counts the reads that begin at the first byte.
 class Counted : public Bytes {
  public:
-  Counted(std::shared_ptr<const Bytes> bytes, int &reads)
+  Counted(std::unique_ptr<const Bytes> bytes, int &reads)
       : bytes_(std::move(bytes)), reads_(reads) {}
   uint64_t size() const override { return bytes_->size(); }
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
@@ -66,7 +66,7 @@ class Counted : public Bytes {
   }
 
  private:
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   int &reads_;
 };
 
@@ -77,16 +77,17 @@ class Append : public Function {
   Append(const bool &broken, int &reads) : broken_(broken), reads_(reads) {}
   std::string_view name() const override { return "append"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     std::string last(parameters);
     if (broken_ && !last.empty()) last.back() ^= 1;
-    inputs.push_back(InMemory(last));
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
-                     Join(std::move(inputs)));
+    std::vector<std::unique_ptr<const Bytes>> parts;
+    ASSIGN_OR_RETURN(parts.emplace_back(), Join(inputs));
+    parts.push_back(InMemory(last));
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> joined,
+                     Join(std::move(parts)));
     if (parameters != "counted") return joined;
-    return std::make_shared<Counted>(std::move(joined), reads_);
+    return std::make_unique<Counted>(std::move(joined), reads_);
   }
 
  private:
@@ -107,10 +108,9 @@ class MakeUnread : public Function {
  public:
   std::string_view name() const override { return "unread"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view /*parameters*/,
-      std::vector<std::shared_ptr<const Bytes>> /*inputs*/) const override {
-    return std::make_shared<Unread>();
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/, Inputs /*inputs*/) const override {
+    return std::make_unique<Unread>();
   }
 };
 
@@ -121,11 +121,10 @@ class Keeping : public Function {
   std::string_view name() const override { return "keeping"; }
   uint32_t version() const override { return 1; }
   bool keeps_work() const override { return true; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view /*parameters*/,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view /*parameters*/, Inputs inputs) const override {
     ++opened_;
-    return Join(std::move(inputs));
+    return Join(inputs);
   }
 
  private:
@@ -139,11 +138,12 @@ class DeepAppend : public Function {
   std::string_view name() const override { return "deep-append"; }
   uint32_t version() const override { return 1; }
   bool is_deep() const override { return true; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
-    inputs.push_back(InMemory(parameters));
-    return Join(std::move(inputs));
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
+    std::vector<std::unique_ptr<const Bytes>> parts;
+    ASSIGN_OR_RETURN(parts.emplace_back(), Join(inputs));
+    parts.push_back(InMemory(parameters));
+    return Join(std::move(parts));
   }
 };
 

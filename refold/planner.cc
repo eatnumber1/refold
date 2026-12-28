@@ -76,9 +76,9 @@ absl::StatusOr<uint64_t> TryPieces(
       }
       inputs.push_back(input->second);
     }
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
                      piece.making->function->Open(piece.making->parameters,
-                                                  std::move(inputs)));
+                                                  Borrowed(inputs)));
     Comparison comparison = Compare(*bytes, *rebuilt, room);
     if (!comparison.same.has_value()) {
       RETURN_IF_ERROR(comparison.original);

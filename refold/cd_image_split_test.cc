@@ -58,7 +58,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(const SplitCd &split) {
     ASSIGN_OR_RETURN(std::string bytes, ReadAll(*stream));
     inputs.push_back(InMemory(bytes));
   }
-  return CdImageFunction()->Open("", std::move(inputs));
+  return OpenKeeping(CdImageFunction(), "", std::move(inputs));
 }
 
 // Fails unless the image comes back, whole and in parts, whatever it is.
@@ -252,13 +252,13 @@ TEST(CdImageSplitTest, FindsDamageInTheRecord) {
     split.record = record.substr(0, i);
     EXPECT_THAT(Rebuild(split), StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(CdImageFunction()->Open("x", {InMemory(record)}),
+  EXPECT_THAT(OpenKeeping(CdImageFunction(), "x", {InMemory(record)}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(CdImageFunction()->Open("", {}),
+  EXPECT_THAT(OpenKeeping(CdImageFunction(), "", {}),
               StatusIs(absl::StatusCode::kDataLoss));
   // Longer than any record.
   EXPECT_THAT(
-      CdImageFunction()->Open("", {std::make_shared<ManyRuns>(1 << 14)}),
+      OpenKeeping(CdImageFunction(), "", {std::make_shared<ManyRuns>(1 << 14)}),
       StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -266,8 +266,8 @@ TEST(CdImageSplitTest, FindsDamageInTheRecord) {
 TEST(CdImageSplitTest, RefusesAWrongRecordWithARightHash) {
   auto open = [](std::string record, size_t stream) {
     AppendHash(record);
-    return CdImageFunction()
-        ->Open("", {InMemory(record), InMemory(std::string(stream, 'x'))})
+    return OpenKeeping(CdImageFunction(), "",
+                       {InMemory(record), InMemory(std::string(stream, 'x'))})
         .status();
   };
   // One run and no bytes after it: 2 sectors of mode 1 from the frame 150.
@@ -324,9 +324,9 @@ TEST(CdImageSplitTest, Version1MeansTheSameForever) {
   std::string audio(2352, 'g');
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const Bytes> image,
-      CdImageFunction()->Open(
-          "", {InMemory(record), InMemory(data), InMemory(other),
-               InMemory(subheaders), InMemory(audio)}));
+      OpenKeeping(CdImageFunction(), "",
+                  {InMemory(record), InMemory(data), InMemory(other),
+                   InMemory(subheaders), InMemory(audio)}));
   ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*image));
   ASSERT_EQ(bytes.size(), 8 * kCdSectorBytes + 3);
   auto sector = [&](size_t i) {

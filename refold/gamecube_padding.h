@@ -52,9 +52,9 @@ class DiscPadding {
   mutable std::array<uint8_t, kPaddingStretch> stretch_ ABSL_GUARDED_BY(mutex_);
 };
 
-// `size` bytes of it from `offset` on.
-std::shared_ptr<const Bytes> PaddingBytes(
-    std::shared_ptr<const DiscPadding> padding, uint64_t offset, uint64_t size);
+// `size` bytes of `padding` from `offset` on. It must outlive them.
+std::unique_ptr<const Bytes> PaddingBytes(const DiscPadding &padding,
+                                          uint64_t offset, uint64_t size);
 
 }  // namespace refold
 

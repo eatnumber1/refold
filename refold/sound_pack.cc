@@ -31,19 +31,19 @@ absl::Status Damaged() {
 
 class SoundRebuilder : public ChunkRebuilder {
  public:
-  SoundRebuilder(std::shared_ptr<const ChunkTable> table, size_t channels,
-                 SoundValues values, bool is_deep)
-      : table_(std::move(table)),
+  SoundRebuilder(const ChunkTable &table, size_t channels, SoundValues values,
+                 bool is_deep)
+      : table_(table),
         channels_(channels),
         values_(std::move(values)),
         is_deep_(is_deep) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     uint64_t frame_bytes = channels_ * kSoundSampleBytes;
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
     uint64_t size = chunk.packed_size;
     if (size % frame_bytes != 0) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     ASSIGN_OR_RETURN(
         std::vector<int16_t> samples,
         (is_deep_ ? ReadDeepSoundChunk : ReadSoundChunk)(
@@ -60,7 +60,7 @@ class SoundRebuilder : public ChunkRebuilder {
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   size_t channels_;
   SoundValues values_;
   const bool is_deep_;
@@ -77,14 +77,12 @@ class SoundMaker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 1 || !parameters.empty()) return Damaged();
     // A record has all that sound is made from, so there are no contents.
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> nothing, Join({}));
-    ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
-                     ChunkTable::Open(nothing, std::move(inputs[0])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(/*contents=*/nullptr, *inputs[0]));
     Decoder decoder = {.left = table->file_record()};
     uint64_t channels = decoder.ShortNumber();
     std::string_view values = decoder.Text();
@@ -92,18 +90,15 @@ class SoundMaker : public Function {
         channels > kMostSoundChannels) {
       return Damaged();
     }
-    return RebuiltChunks(
-        table,
-        std::make_unique<SoundRebuilder>(table, channels,
-                                         SoundValues::Read(values), is_deep_),
-        kept_);
+    auto rebuilder = std::make_unique<SoundRebuilder>(
+        *table, channels, SoundValues::Read(values), is_deep_);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
   const bool is_deep_;
   // Some chunks of a CD, or the last one of the deep archive.
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(uint64_t{32} << 20);
+  mutable SharedBlocks kept_{uint64_t{32} << 20};
 };
 
 }  // namespace

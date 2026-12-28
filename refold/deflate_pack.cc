@@ -84,17 +84,16 @@ absl::StatusOr<std::vector<uint8_t>> RebuildChunk(const Bytes &contents,
 
 class DeflateRebuilder : public ChunkRebuilder {
  public:
-  explicit DeflateRebuilder(std::shared_ptr<const ChunkTable> table)
-      : table_(std::move(table)) {}
+  explicit DeflateRebuilder(const ChunkTable &table) : table_(table) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
-    return RebuildChunk(table_->contents(), chunk, record);
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
+    return RebuildChunk(table_.contents(), chunk, record);
   }
 
  private:
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
 };
 
 class DeflatePacker : public Function {
@@ -103,21 +102,18 @@ class DeflatePacker : public Function {
   uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return Damaged();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     if (!table->file_record().empty()) return Damaged();
-    return RebuiltChunks(table, std::make_unique<DeflateRebuilder>(table),
-                         kept_);
+    auto rebuilder = std::make_unique<DeflateRebuilder>(*table);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(32 * kChunkBytes);
+  mutable SharedBlocks kept_{32 * kChunkBytes};
 };
 
 }  // namespace

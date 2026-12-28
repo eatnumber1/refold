@@ -148,17 +148,15 @@ std::unique_ptr<H264ChunkCoder> ChunkWriter(const H264PackOptions &options) {
 
 class H264Rebuilder : public ChunkRebuilder {
  public:
-  H264Rebuilder(std::shared_ptr<const ChunkTable> table,
-                std::vector<H264ParameterSets> sets, bool is_deep)
-      : table_(std::move(table)),
-        all_sets_(std::move(sets)),
-        is_deep_(is_deep) {}
+  H264Rebuilder(const ChunkTable &table, std::vector<H264ParameterSets> sets,
+                bool is_deep)
+      : table_(table), all_sets_(std::move(sets)), is_deep_(is_deep) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
+    ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_.RecordOf(chunk));
     std::vector<uint8_t> rest(chunk.contents_size);
-    RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, rest));
+    RETURN_IF_ERROR(table_.contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
     std::span<const uint8_t> bytes = bedrock::BlobOf(record);
     if (!is_deep_) {
@@ -216,7 +214,7 @@ class H264Rebuilder : public ChunkRebuilder {
     return absl::OkStatus();
   }
 
-  std::shared_ptr<const ChunkTable> table_;
+  const ChunkTable &table_;
   const std::vector<H264ParameterSets> all_sets_;
   const bool is_deep_;
 };
@@ -234,26 +232,22 @@ class H264Packer : public Function {
   bool keeps_work() const override { return true; }
   bool is_deep() const override { return is_deep_; }
 
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> inputs) const override {
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs inputs) const override {
     if (inputs.size() != 2 || !parameters.empty()) return DamagedSlices();
-    ASSIGN_OR_RETURN(
-        std::shared_ptr<const ChunkTable> table,
-        ChunkTable::Open(std::move(inputs[0]), std::move(inputs[1])));
+    ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                     ChunkTable::Open(inputs[0], *inputs[1]));
     ASSIGN_OR_RETURN(
         std::vector<H264ParameterSets> sets,
         DecodeSliceSets<H264ParameterSets>(table->file_record(), kSetTypes));
-    return RebuiltChunks(
-        table,
-        std::make_unique<H264Rebuilder>(table, std::move(sets), is_deep_),
-        kept_);
+    auto rebuilder =
+        std::make_unique<H264Rebuilder>(*table, std::move(sets), is_deep_);
+    return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
   const bool is_deep_;
-  std::shared_ptr<SharedBlocks> kept_ =
-      std::make_shared<SharedBlocks>(kMostKept);
+  mutable SharedBlocks kept_{kMostKept};
 };
 
 }  // namespace

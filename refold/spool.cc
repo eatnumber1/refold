@@ -135,7 +135,7 @@ class SpooledBytes : public Bytes {
 
 }  // namespace
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Spool(const std::string &directory,
+absl::StatusOr<std::unique_ptr<const Bytes>> Spool(const std::string &directory,
                                                    uint64_t size,
                                                    SourceOpener open) {
   constexpr mode_t kOwnerOnly = 0600;
@@ -143,7 +143,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Spool(const std::string &directory,
       bedrock::FileDescriptor file,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, directory,
                                 O_RDWR | O_TMPFILE | O_CLOEXEC, kOwnerOnly));
-  return std::make_shared<SpooledBytes>(std::move(file), size, std::move(open));
+  return std::make_unique<SpooledBytes>(std::move(file), size, std::move(open));
 }
 
 }  // namespace refold

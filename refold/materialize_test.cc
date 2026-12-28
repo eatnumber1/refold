@@ -65,10 +65,9 @@ class Watcher : public Function {
  public:
   std::string_view name() const override { return "watcher"; }
   uint32_t version() const override { return 1; }
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(
-      std::string_view parameters,
-      std::vector<std::shared_ptr<const Bytes>> /*inputs*/) const override {
-    return std::make_shared<Watched>(*this, parameters);
+  absl::StatusOr<std::unique_ptr<const Bytes>> Open(
+      std::string_view parameters, Inputs /*inputs*/) const override {
+    return std::make_unique<Watched>(*this, parameters);
   }
 
   std::string path;

@@ -19,6 +19,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/cost_forms.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -41,7 +42,7 @@ TEST(ReadCostTest, EveryFunctionOfNormalModeIsMeasured) {
 class ReadCostTest : public testing::TestWithParam<Form> {};
 
 TEST_P(ReadCostTest, DoesNotGrow) {
-  std::shared_ptr<const Function> function = FindFunction(GetParam().function);
+  const Function *function = FindFunction(GetParam().function);
   ASSERT_NE(function, nullptr);
   std::vector<Cost> open;
   std::vector<Cost> read;
@@ -49,7 +50,7 @@ TEST_P(ReadCostTest, DoesNotGrow) {
     ASSERT_OK_AND_ASSIGN(Made made, GetParam().make(times));
     ASSERT_OK_AND_ASSIGN(ReadCost cost,
                          MeasureReads(*function, made.parameters,
-                                      Borrowed(InputsOf(made)), times));
+                                      Borrow(InputsOf(made)), times));
     // An index is a small part of what there is.
     uint64_t input_bytes = 0;
     for (const std::string &input : made.inputs) input_bytes += input.size();

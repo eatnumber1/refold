@@ -42,7 +42,9 @@
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/function_set.h"
 #include "refold/spool.h"
+#include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
@@ -70,13 +72,12 @@ class Does : public Function {
   std::function<Opened(std::string_view, Inputs)> open_;
 };
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenIsolated(
-    std::function<Opened(std::string_view, Inputs)> open,
-    std::vector<std::shared_ptr<const Bytes>> inputs = {},
-    std::string_view parameters = "") {
-  return OpenKeeping(
-      Isolated({std::make_shared<Does>(std::move(open))}, 1, 0)[0], parameters,
-      std::move(inputs));
+Opened OpenIsolated(std::function<Opened(std::string_view, Inputs)> open,
+                    std::vector<std::unique_ptr<const Bytes>> inputs = {},
+                    std::string_view parameters = "") {
+  return OpenOwning(
+      Isolated(Functions(std::make_unique<Does>(std::move(open))), 1, 0),
+      parameters, std::move(inputs));
 }
 
 using Parts = absl::StatusOr<std::vector<uint64_t>>;
@@ -105,25 +106,26 @@ class ReadDoes : public Bytes {
 };
 
 TEST(IsolatedTest, GivesWhatTheFunctionGives) {
-  auto function =
-      Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
-                 return Join(inputs);
-               })},
-               1, 0)[0];
-  EXPECT_EQ(function->name(), "does");
-  EXPECT_EQ(function->version(), 7);
-  EXPECT_TRUE(function->keeps_work());
-  EXPECT_TRUE(function->is_deep());
+  const Functions functions = Isolated(
+      Functions(std::make_unique<Does>(
+          [](std::string_view, Inputs inputs) { return Join(inputs); })),
+      1, 0);
+  EXPECT_EQ(functions[0].name(), "does");
+  EXPECT_EQ(functions[0].version(), 7);
+  EXPECT_TRUE(functions[0].keeps_work());
+  EXPECT_TRUE(functions[0].is_deep());
 
   // More than goes in one message, both ways.
   std::string large;
   for (uint32_t i = 0; large.size() < (size_t{5} << 19); ++i) {
     absl::StrAppend(&large, i, ",");
   }
+  std::unique_ptr<const Bytes> first = InMemory("ab");
+  std::unique_ptr<const Bytes> second = InMemory(large);
+  std::unique_ptr<const Bytes> last = InMemory("c");
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
-      OpenKeeping(function, "",
-                  {InMemory("ab"), InMemory(large), InMemory("c")}));
+      std::unique_ptr<const Bytes> bytes,
+      functions[0].Open("", std::array{first.get(), second.get(), last.get()}));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("ab" + large + "c"));
   std::array<uint8_t, 3> some = {};
   EXPECT_THAT(bytes->ReadAt(1, some), IsOk());
@@ -141,15 +143,15 @@ TEST(IsolatedTest, PassesParametersAndErrors) {
               StatusIs(absl::StatusCode::kDataLoss, "a parameter"));
 
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
+      std::unique_ptr<const Bytes> bytes,
       OpenIsolated(
           [](std::string_view, Inputs inputs) { return Join(inputs); },
-          {std::make_shared<ReadDoes>(
+          Own(std::make_unique<ReadDoes>(
               2, [](uint64_t offset, std::span<uint8_t> out) -> absl::Status {
                 if (offset == 1) return absl::AbortedError("a bad input");
                 out[0] = 'a';
                 return absl::OkStatus();
-              })}));
+              }))));
   std::array<uint8_t, 1> one = {};
   EXPECT_THAT(bytes->ReadAt(1, one),
               StatusIs(absl::StatusCode::kAborted, "a bad input"));
@@ -160,7 +162,7 @@ TEST(IsolatedTest, PassesParametersAndErrors) {
 
 TEST(IsolatedTest, AnErrorAboutPartsIsForWhoeverReadsThere) {
   const absl::Status kDamaged = absl::DataLossError("the first part");
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        OpenIsolated([&](std::string_view, Inputs) -> Opened {
                          return std::make_unique<ReadDoes>(
                              4,
@@ -180,21 +182,24 @@ TEST(IsolatedTest, AnErrorAboutPartsIsForWhoeverReadsThere) {
 }
 
 TEST(IsolatedTest, OneMayReadAnother) {
-  auto join =
-      Isolated({std::make_shared<Does>([](std::string_view, Inputs inputs) {
-                 return Join(inputs);
-               })},
-               1, 0)[0];
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> inner,
-                       OpenKeeping(join, "", {InMemory("a"), InMemory("b")}));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> outer,
-                       OpenKeeping(join, "", {inner, InMemory("c"), inner}));
+  const Functions functions = Isolated(
+      Functions(std::make_unique<Does>(
+          [](std::string_view, Inputs inputs) { return Join(inputs); })),
+      1, 0);
+  std::unique_ptr<const Bytes> a = InMemory("a");
+  std::unique_ptr<const Bytes> b = InMemory("b");
+  std::unique_ptr<const Bytes> c = InMemory("c");
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> inner,
+                       functions[0].Open("", std::array{a.get(), b.get()}));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<const Bytes> outer,
+      functions[0].Open("", std::array{inner.get(), c.get(), inner.get()}));
   EXPECT_THAT(ReadAll(*outer), IsOkAndHolds("abcab"));
 }
 
 TEST(IsolatedTest, MaySpool) {
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
+      std::unique_ptr<const Bytes> bytes,
       OpenIsolated(
           [](std::string_view, Inputs inputs) {
             return Spool(testing::TempDir(), 3,
@@ -203,7 +208,7 @@ TEST(IsolatedTest, MaySpool) {
                            return std::make_unique<BytesSource>(*abc);
                          });
           },
-          {InMemory("abc")}));
+          Own(InMemory("abc"))));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("abc"));
 }
 
@@ -220,7 +225,7 @@ TEST(IsolatedTest, ACrashIsAnError) {
                 }),
                 StatusIs(absl::StatusCode::kInternal,
                          HasSubstr("ran does crashed with signal")));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                          OpenIsolated([&](std::string_view, Inputs) -> Opened {
                            return std::make_unique<ReadDoes>(
                                1, [&](uint64_t, std::span<uint8_t>) {
@@ -256,7 +261,7 @@ TEST(IsolatedTest, OneThatEndsSaysWhatFailed) {
 TEST(IsolatedTest, WritesToNoMemoryOfThisProcess) {
   static int decides = 1;
   int *shared = &decides;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                        OpenIsolated([=](std::string_view, Inputs) -> Opened {
                          *shared = 2;
                          return InMemory(absl::StrCat(*shared));
@@ -324,7 +329,7 @@ TEST(IsolatedTest, ReachesNothingElse) {
   };
   for (const auto &[name, attempt] : kTries) {
     ASSERT_OK_AND_ASSIGN(
-        std::shared_ptr<const Bytes> bytes,
+        std::unique_ptr<const Bytes> bytes,
         OpenIsolated([&](std::string_view, Inputs) -> Opened {
           return InMemory(attempt() ? "done" : absl::StrCat("errno ", errno));
         }));
@@ -372,11 +377,11 @@ TEST(IsolatedTest, BelievesNoAnswer) {
           lie(message);
           return InMemory("");
         },
-        {InMemory("abc")});
+        Own(InMemory("abc")));
     // Only that it was opened may be taken for an answer.
     EXPECT_EQ(opened.ok(), message.kind == 3) << message.kind;
 
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                          OpenIsolated(
                              [&](std::string_view, Inputs) -> Opened {
                                return std::make_unique<ReadDoes>(
@@ -385,7 +390,7 @@ TEST(IsolatedTest, BelievesNoAnswer) {
                                      return absl::OkStatus();
                                    });
                              },
-                             {InMemory("abc")}));
+                             Own(InMemory("abc"))));
     std::array<uint8_t, 4> out = {9, 9, 9, 9};
     EXPECT_FALSE(bytes->ReadAt(0, std::span(out).first(2)).ok());
     // Nothing beside what was asked for is written.
@@ -406,7 +411,7 @@ TEST(IsolatedTest, BelievesNoAnswer) {
                                             return std::vector<uint64_t>{0, 2};
                                           });
                                     },
-                                    {InMemory("abc")}));
+                                    Own(InMemory("abc"))));
     EXPECT_FALSE(bytes->ReadAt(0, std::span(out).first(2)).ok());
     ++errors;
   }
@@ -417,17 +422,16 @@ TEST(IsolatedTest, PartsAreMadeAtTheSameTime) {
   // An input that answers only once four processes ask for it.
   absl::Mutex mutex;
   int asking = 0;
-  auto meets = std::make_shared<ReadDoes>(
-      8, [&](uint64_t offset, std::span<uint8_t> out) {
-        absl::MutexLock lock(mutex);
-        ++asking;
-        auto all = [&] { return asking >= 4; };
-        mutex.Await(absl::Condition(&all));
-        absl::c_fill(out, static_cast<uint8_t>('a' + offset));
-        return absl::OkStatus();
-      });
-  auto function = Isolated(
-      {std::make_shared<Does>([](std::string_view, Inputs inputs) {
+  const ReadDoes meets(8, [&](uint64_t offset, std::span<uint8_t> out) {
+    absl::MutexLock lock(mutex);
+    ++asking;
+    auto all = [&] { return asking >= 4; };
+    mutex.Await(absl::Condition(&all));
+    absl::c_fill(out, static_cast<uint8_t>('a' + offset));
+    return absl::OkStatus();
+  });
+  const Functions functions = Isolated(
+      Functions(std::make_unique<Does>([](std::string_view, Inputs inputs) {
         // Parts of two bytes, each of which makes one read.
         return std::make_unique<ReadDoes>(
             8,
@@ -441,10 +445,11 @@ TEST(IsolatedTest, PartsAreMadeAtTheSameTime) {
               }
               return parts;
             });
-      })},
-      4, 3)[0];
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       OpenKeeping(function, "", {meets}));
+      })),
+      4, 3);
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<const Bytes> bytes,
+      functions[0].Open("", std::array<const Bytes *, 1>{&meets}));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds("aacceegg"));
 }
 
@@ -463,31 +468,32 @@ TEST(IsolatedTest, TheEndStopsWhatIsReadAhead) {
   int opened = 0;
   int endless = 0;
   // Byte 0 is read when it is opened, and byte 1 before a part without an end.
-  auto counts =
-      std::make_shared<ReadDoes>(2, [&](uint64_t offset, std::span<uint8_t>) {
-        absl::MutexLock lock(mutex);
-        ++(offset == 0 ? opened : endless);
-        return absl::OkStatus();
-      });
-  auto function = Isolated(
-      {std::make_shared<Does>([](std::string_view, Inputs inputs) -> Opened {
-        std::array<uint8_t, 1> one = {};
-        RETURN_IF_ERROR(inputs[0]->ReadAt(0, one));
-        return std::make_unique<ReadDoes>(
-            16 * kHalf,
-            [input = inputs[0]](uint64_t offset,
-                                std::span<uint8_t> out) -> absl::Status {
-              absl::c_fill(out, uint8_t{'a'});
-              if (offset < 3 * kHalf) return absl::OkStatus();
-              RETURN_IF_ERROR(input->ReadAt(1, out.first(1)));
-              for (volatile int i = 0; true; i = i + 0) {
-              }
-            },
-            Halves);
-      })},
-      4, 2)[0];
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       OpenKeeping(function, "", {counts}));
+  const ReadDoes counts(2, [&](uint64_t offset, std::span<uint8_t>) {
+    absl::MutexLock lock(mutex);
+    ++(offset == 0 ? opened : endless);
+    return absl::OkStatus();
+  });
+  const Functions functions = Isolated(
+      Functions(
+          std::make_unique<Does>([](std::string_view, Inputs inputs) -> Opened {
+            std::array<uint8_t, 1> one = {};
+            RETURN_IF_ERROR(inputs[0]->ReadAt(0, one));
+            return std::make_unique<ReadDoes>(
+                16 * kHalf,
+                [input = inputs[0]](uint64_t offset,
+                                    std::span<uint8_t> out) -> absl::Status {
+                  absl::c_fill(out, uint8_t{'a'});
+                  if (offset < 3 * kHalf) return absl::OkStatus();
+                  RETURN_IF_ERROR(input->ReadAt(1, out.first(1)));
+                  for (volatile int i = 0; true; i = i + 0) {
+                  }
+                },
+                Halves);
+          })),
+      4, 2);
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<const Bytes> bytes,
+      functions[0].Open("", std::array<const Bytes *, 1>{&counts}));
   std::vector<uint8_t> out(3 * kHalf);
   ASSERT_THAT(bytes->ReadAt(0, out), IsOk());
   int opened_before = 0;
@@ -505,23 +511,23 @@ TEST(IsolatedTest, TheEndStopsWhatIsReadAhead) {
 // How many times a function was opened, counted here by the reads of its input.
 TEST(IsolatedTest, FewProcessesWait) {
   int opened = 0;
-  auto counts =
-      std::make_shared<ReadDoes>(1, [&](uint64_t, std::span<uint8_t> out) {
-        ++opened;
-        out[0] = 'x';
-        return absl::OkStatus();
-      });
-  auto function =
-      Isolated({std::make_shared<Does>(
+  const ReadDoes counts(1, [&](uint64_t, std::span<uint8_t> out) {
+    ++opened;
+    out[0] = 'x';
+    return absl::OkStatus();
+  });
+  const Functions functions =
+      Isolated(Functions(std::make_unique<Does>(
                    [](std::string_view name, Inputs inputs) -> Opened {
                      ASSIGN_OR_RETURN(std::string text, ReadAll(*inputs[0]));
                      return InMemory(absl::StrCat(name, text));
-                   })},
-               2, 0)[0];
-  std::vector<std::shared_ptr<const Bytes>> all;
+                   })),
+               2, 0);
+  std::vector<std::unique_ptr<const Bytes>> all;
   for (std::string_view name : {"a", "b", "c"}) {
-    ASSERT_OK_AND_ASSIGN(all.emplace_back(),
-                         OpenKeeping(function, name, {counts}));
+    ASSERT_OK_AND_ASSIGN(
+        all.emplace_back(),
+        functions[0].Open(name, std::array<const Bytes *, 1>{&counts}));
   }
   EXPECT_EQ(opened, 3);
   // The process of the first has ended by now.
@@ -539,28 +545,28 @@ TEST(IsolatedTest, FewProcessesWait) {
 
 TEST(IsolatedTest, OneThatIsOpenedAgainMustBeAsLong) {
   int opened = 0;
-  auto counts =
-      std::make_shared<ReadDoes>(1, [&](uint64_t, std::span<uint8_t> out) {
-        out[0] = static_cast<uint8_t>(++opened);
-        return absl::OkStatus();
-      });
+  const ReadDoes counts(1, [&](uint64_t, std::span<uint8_t> out) {
+    out[0] = static_cast<uint8_t>(++opened);
+    return absl::OkStatus();
+  });
+  const Functions functions = Isolated(
+      Functions(
+          std::make_unique<Does>([](std::string_view, Inputs inputs) -> Opened {
+            std::array<uint8_t, 1> count = {};
+            RETURN_IF_ERROR(inputs[0]->ReadAt(0, count));
+            return InMemory(std::string(count[0], 'a'));
+          })),
+      0, 0);
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
-      OpenKeeping(Isolated({std::make_shared<Does>(
-                               [](std::string_view, Inputs inputs) -> Opened {
-                                 std::array<uint8_t, 1> count = {};
-                                 RETURN_IF_ERROR(inputs[0]->ReadAt(0, count));
-                                 return InMemory(std::string(count[0], 'a'));
-                               })},
-                           0, 0)[0],
-                  "", {counts}));
+      std::unique_ptr<const Bytes> bytes,
+      functions[0].Open("", std::array<const Bytes *, 1>{&counts}));
   EXPECT_THAT(ReadAll(*bytes), StatusIs(absl::StatusCode::kInternal,
                                         "does gave 1 bytes, and then 2"));
 }
 
 TEST(IsolatedTest, OneThatDiedWhileItWaitedIsStartedAgain) {
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
+      std::unique_ptr<const Bytes> bytes,
       OpenIsolated([](std::string_view, Inputs) -> Opened {
         // Its number.
         return InMemory(absl::StrCat(::getpid() + 1'000'000'000));
@@ -587,17 +593,17 @@ TEST(IsolatedTest, KeepsTheNumbersOfTheDead) {
 // It would be held for good in a process that is a copy of this one.
 TEST(IsolatedTest, ALockOfAnotherThreadIsNotHeldThere) {
   absl::Mutex lock;
-  auto function =
-      Isolated({std::make_shared<Does>([&](std::string_view, Inputs) -> Opened {
-                 if (!lock.try_lock()) return InMemory("held");
-                 lock.unlock();
-                 return InMemory("free");
-               })},
-               1, 0)[0];
+  const Functions functions = Isolated(
+      Functions(std::make_unique<Does>([&](std::string_view, Inputs) -> Opened {
+        if (!lock.try_lock()) return InMemory("held");
+        lock.unlock();
+        return InMemory("free");
+      })),
+      1, 0);
   absl::MutexLock held(lock);
   absl::StatusOr<std::string> found;
   std::jthread([&] {
-    Opened opened = function->Open("", {});
+    Opened opened = functions[0].Open("", {});
     found = opened.ok() ? ReadAll(**opened) : opened.status();
   }).join();
   EXPECT_THAT(found, IsOkAndHolds("free"));
@@ -610,20 +616,20 @@ TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
   ASSERT_GE(starts, 0);
   if (starts == 0) {
     // The function has no end. When it has begun it reads its input.
-    auto tells = std::make_shared<ReadDoes>(
+    auto tells = std::make_unique<ReadDoes>(
         sizeof(int), [&](uint64_t, std::span<uint8_t>) {
           char ready = 'r';
           EXPECT_EQ(::write(pipe[1], &ready, 1), 1);
           return absl::OkStatus();
         });
-    absl::StatusOr<std::shared_ptr<const Bytes>> opened = OpenIsolated(
+    absl::StatusOr<std::unique_ptr<const Bytes>> opened = OpenIsolated(
         [](std::string_view, Inputs inputs) -> Opened {
           std::array<uint8_t, 1> one = {};
           EXPECT_THAT(inputs[0]->ReadAt(0, one), IsOk());
           for (volatile int i = 0; true; i = i + 0) {
           }
         },
-        {tells});
+        Own(std::move(tells)));
     ADD_FAILURE() << opened.status();
     ::_exit(1);
   }
@@ -647,7 +653,7 @@ TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
 
 TEST(IsolatedTest, LeavesNoProcess) {
   {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
                          OpenIsolated([](std::string_view, Inputs) -> Opened {
                            return InMemory("a");
                          }));

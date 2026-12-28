@@ -2343,6 +2343,7 @@ cc_library(
         ":file_bytes",
         ":file_lock",
         ":file_pool",
+        ":function_set",
         ":hash",
         ":opened_objects",
         ":text_bytes",
@@ -2491,10 +2492,21 @@ cc_test(
 )
 
 cc_library(
+    name = "function_set",
+    srcs = ["function_set.cc"],
+    hdrs = ["function_set.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        "//refold/core:pieces",
+    ],
+)
+
+cc_library(
     name = "isolated",
     srcs = ["isolated.cc"],
     hdrs = ["isolated.h"],
     deps = [
+        ":function_set",
         ":read_ahead",
         ":starter",
         "//refold/core:bytes",
@@ -2520,12 +2532,14 @@ cc_test(
     srcs = ["isolated_test.cc"],
     deps = [
         ":byte_source",
+        ":function_set",
         ":isolated",
         ":spool",
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:own",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -2612,8 +2626,8 @@ cc_library(
     # Once this is frozen, later versions compare theirs with it.
     visibility = ["//visibility:public"],
     deps = _FUNCTION_LIBRARIES + [
+        ":function_set",
         ":isolated",
-        ":store",
     ],
 )
 
@@ -2992,6 +3006,7 @@ cc_test(
     srcs = ["upgrade_test.cc"],
     deps = [
         ":archive_functions",
+        ":function_set",
         ":functions",
         ":join_function",
         ":object_plan",
@@ -5039,6 +5054,7 @@ cc_test(
     srcs = ["store_life_test.cc"],
     shard_count = 12,
     deps = [
+        ":function_set",
         ":hash",
         ":store",
         "//refold/core:bytes",
@@ -5071,6 +5087,7 @@ cc_test(
     timeout = "short",
     srcs = ["store_test.cc"],
     deps = [
+        ":function_set",
         ":hash",
         ":store",
         "//refold/core:bytes",
@@ -7192,6 +7209,7 @@ cc_test(
     srcs = ["materialize_test.cc"],
     deps = [
         ":compare_trees",
+        ":function_set",
         ":functions",
         ":ingest",
         ":materialize",
@@ -7423,6 +7441,7 @@ cc_test(
         "//refold/testonly:fake_disc",
         "//refold/testonly:fake_gamecube",
         "//refold/testonly:file_bytes",
+        "//refold/testonly:own",
         "//refold/testonly:rar3_files",
         "//refold/testonly:rar5_files",
         "//refold/testonly:test_archives",
@@ -7536,6 +7555,7 @@ counted_test(
     size = "small",
     srcs = ["read_cost_meter_test.cc"],
     deps = [
+        ":function_set",
         ":isolated",
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -7563,6 +7583,7 @@ counted_test(
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:cost_forms",
+        "//refold/testonly:own",
         "//refold/testonly:read_cost",
         "@absl//absl/algorithm:container",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -7582,6 +7603,7 @@ counted_test(
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:cost_forms",
+        "//refold/testonly:own",
         "//refold/testonly:read_cost",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status:statusor",

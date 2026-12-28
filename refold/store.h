@@ -54,6 +54,7 @@
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
 #include "refold/file_pool.h"
+#include "refold/function_set.h"
 #include "refold/opened_objects.h"
 
 namespace refold {
@@ -69,8 +70,6 @@ absl::Status ForEachBlock(const Bytes &bytes, BlockVisitor visit);
 // The same, and kDataLoss after the last block if they are not those of `id`.
 absl::Status ReadWhole(const Bytes &bytes, const ObjectId &id,
                        BlockVisitor visit);
-
-using Functions = std::vector<std::shared_ptr<const Function>>;
 
 // One object that a plan makes derived.
 struct Conversion {

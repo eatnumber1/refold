@@ -98,9 +98,9 @@ Functions FunctionsHere();
 // Its name and its version.
 std::string NameOf(const Function &function);
 // The one of FunctionsHere with this name and version, or null.
-std::shared_ptr<const Function> FindFunction(std::string_view name);
+const Function *FindFunction(std::string_view name);
 
-std::vector<std::shared_ptr<const Bytes>> InputsOf(const Made &made);
+std::vector<std::unique_ptr<const Bytes>> InputsOf(const Made &made);
 
 }  // namespace refold
 

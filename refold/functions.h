@@ -5,7 +5,7 @@
 
 #include <string>
 
-#include "refold/store.h"
+#include "refold/function_set.h"
 
 namespace refold {
 

@@ -930,6 +930,90 @@ core_proof(
 )
 
 core_proof(
+    name = "branch_step",
+    src = "//refold:branch_step.h",
+    lib = "//refold:branch_step",
+    plants = [
+        (
+            "a_highest_byte_that_changes",
+            "same-bytes",
+            "code[3] = static_cast<uint8_t>(number >> 16);\n  return 5;",
+            "code[3] = static_cast<uint8_t>(number >> 16);\n  code[4] ^= static_cast<uint8_t>(number >> 24);\n  return 5;",
+        ),
+        (
+            "a_call_that_a_later_one_makes",
+            "first-byte-alone",
+            "if (code[4] != 0 && code[4] != 0xFF) return 5;",
+            "if (code[4] != 0 && code[4] != 0xFF) return 1;",
+        ),
+        (
+            "a_place_that_is_added_twice",
+            "same-bytes",
+            "number + at : number - at",
+            "number + at : number + at",
+        ),
+        (
+            "a_place_that_carries",
+            "same-bytes",
+            "at &= 0x03FF'FFFC;",
+            "at &= 0x03FF'FFFF;",
+        ),
+    ],
+    source = "branch_step_proof.cc",
+)
+
+core_proof(
+    name = "general_chance",
+    src = "//refold:general_step.h",
+    lib = "//refold:general_step",
+    plants = [
+        (
+            "a_count_in_the_chance",
+            "learned-count",
+            "seen < most ? seen + 1 : seen",
+            "seen <= most ? seen + 1 : seen",
+        ),
+    ],
+    source = "general_chance_proof.cc",
+)
+
+core_proof(
+    name = "general_seen",
+    src = "//refold:general_step.h",
+    lib = "//refold:general_step",
+    plants = [
+        (
+            "a_chance_past_its_bit",
+            "seen-not-past",
+            "way * rate >> 12;\n    chance",
+            "way * rate >> 11;\n    chance",
+        ),
+        (
+            "a_count_that_begins_again",
+            "seen-count",
+            "if (count < kMostCount) ++count;",
+            "++count;",
+        ),
+    ],
+    source = "general_seen_proof.cc",
+)
+
+core_proof(
+    name = "general_weight",
+    src = "//refold:general_step.h",
+    lib = "//refold:general_step",
+    plants = [
+        (
+            "a_weight_that_grows",
+            "weight",
+            "-kMostWeight - 1,\n                    kMostWeight);",
+            "-kMostWeight - 1,\n                    2 * kMostWeight);",
+        ),
+    ],
+    source = "general_weight_proof.cc",
+)
+
+core_proof(
     name = "mixing_step",
     src = "//refold:mixing_step.h",
     lib = "//refold:mixing_step",

@@ -97,6 +97,8 @@ struct StoredContainer {
   std::vector<std::pair<ObjectId, uint64_t>> kept;
   // How many bytes had to be packed: not what the store has packed already.
   uint64_t packed_bytes = 0;
+  // Whether it was only packed as a whole.
+  bool is_of_no_kind = false;
   ContainerFacts facts;
 };
 
@@ -117,7 +119,8 @@ struct StoredContainer {
 // The store proves that the file comes back byte for byte before it takes any
 // recipe, and a dry run compares the same; the file itself stays where it is.
 //
-// kInvalidArgument for what is none of them.
+// kInvalidArgument for what is none of them, but for the deep archive that is
+// packed as a whole.
 absl::StatusOr<StoredContainer> RecompressContainer(
     Store &store, const std::string &path, const RecompressOptions &options);
 

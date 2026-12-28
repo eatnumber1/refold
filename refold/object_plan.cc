@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -15,10 +16,14 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
+#include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
 #include "refold/core/gate.h"
 #include "refold/core/hash_tree.h"
+#include "refold/core/mode.h"
+#include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/general_pack.h"
 #include "refold/packed_objects.h"
 #include "refold/planner.h"
 #include "refold/scratch.h"
@@ -49,25 +54,50 @@ absl::StatusOr<ObjectId> ObjectPlan::Make(
   return id;
 }
 
+absl::StatusOr<std::shared_ptr<const Bytes>> ObjectPlan::PackFor(
+    const Function &function, const ObjectId &id, const Bytes &bytes,
+    absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write) {
+  PackedObjects *before = scratch_->packed();
+  if (before != nullptr) {
+    std::shared_ptr<const Bytes> known = before->Find(function.name(), id);
+    if (known != nullptr) return known;
+  }
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
+                   scratch_->MakeFile(write));
+  if (before != nullptr) {
+    before->Note(function.name(), id, bytes.size(), packed);
+  }
+  return packed;
+}
+
 absl::StatusOr<ObjectId> ObjectPlan::Pack(std::shared_ptr<const Bytes> bytes,
                                           std::span<const uint64_t> groups) {
   ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
   if (Has(id)) return id;
-  PackedObjects *before = scratch_->packed();
-  std::shared_ptr<const Bytes> packed;
-  if (before != nullptr) packed = before->Find(id);
-  if (packed == nullptr) {
+  std::shared_ptr<const Function> function = scratch_->unxz();
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<const Bytes> packed,
+      PackFor(*function, id, *bytes, [&](const bedrock::FileDescriptor &out) {
+        return WriteXzBlocks(*bytes, groups, out).status();
+      }));
+  if (scratch_->mode() == Mode::kDeep) {
     ASSIGN_OR_RETURN(
-        packed, scratch_->MakeFile([&](const bedrock::FileDescriptor &out) {
-          return WriteXzBlocks(*bytes, groups, out).status();
-        }));
-    if (before != nullptr) before->Note(id, bytes->size(), packed);
+        std::shared_ptr<const Bytes> general,
+        PackFor(*scratch_->general(), id, *bytes,
+                [&](const bedrock::FileDescriptor &out) {
+                  return WriteGeneralPack(*bytes, {}, out).status();
+                }));
+    if (general->size() < packed->size()) {
+      packed = std::move(general);
+      function = scratch_->general();
+    }
   }
   if (packed->size() >= bytes->size()) return Keep(std::move(bytes));
   ASSIGN_OR_RETURN(ObjectId packed_id, Keep(std::move(packed)));
-  return Make(
-      {.function = scratch_->unxz(), .parameters = "", .inputs = {packed_id}},
-      std::move(bytes));
+  return Make({.function = std::move(function),
+               .parameters = "",
+               .inputs = {packed_id}},
+              std::move(bytes));
 }
 
 bool ObjectPlan::IsBetterThan(uint64_t bytes) const {

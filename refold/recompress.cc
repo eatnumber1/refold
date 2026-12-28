@@ -35,16 +35,15 @@
 #include "refold/rar_archive.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
-#include "refold/xz_blocks.h"
 
 namespace refold {
 namespace {
 
-// The .xz file that the store makes the object from, or nullptr.
-absl::StatusOr<std::shared_ptr<const Bytes>> FindPacked(const Store &store,
-                                                        const ObjectId &id) {
+// What the store makes the object from by this function, or nullptr.
+absl::StatusOr<std::shared_ptr<const Bytes>> FindPacked(
+    const Store &store, std::string_view function, const ObjectId &id) {
   ASSIGN_OR_RETURN(std::optional<Recipe> recipe, store.FindRecipe(id));
-  if (!recipe.has_value() || recipe->function != UnxzFunction()->name() ||
+  if (!recipe.has_value() || recipe->function != function ||
       recipe->inputs.size() != 1) {
     return nullptr;
   }
@@ -84,11 +83,13 @@ absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
   ASSIGN_OR_RETURN(
       std::shared_ptr<Scratch> scratch,
       Scratch::Make(options.scratch,
-                    options.most_unpacked.value_or(MostUnpacked(size)),
-                    &packed));
+                    options.most_unpacked.value_or(MostUnpacked(size)), &packed,
+                    options.mode));
   // Only plans that have the scratch ask it.
   packed.BeginFile(
-      [&store](const ObjectId &id) { return FindPacked(store, id); },
+      [&store](std::string_view function, const ObjectId &id) {
+        return FindPacked(store, function, id);
+      },
       [&made = *scratch](const Bytes &bytes) { return CopyInto(made, bytes); });
   return scratch;
 }
@@ -342,6 +343,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
                             .size = file.bytes->size(),
                             .kept = {},
                             .packed_bytes = 0,
+                            .is_of_no_kind = false,
                             .facts = {}};
   std::shared_ptr<PackedObjects> packed = PackedOf(options);
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
@@ -349,8 +351,15 @@ absl::StatusOr<StoredContainer> RecompressContainer(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
                    PlanContainer({.name = path, .bytes = file.bytes},
                                  options.mode, scratch, stored.facts));
-  if (!plan.has_value() && stored.facts.zips.archives == 0 &&
-      stored.facts.gamecube.unplanned == 0 && stored.facts.cds.unplanned == 0) {
+  stored.is_of_no_kind = !plan.has_value() && stored.facts.zips.archives == 0 &&
+                         stored.facts.gamecube.unplanned == 0 &&
+                         stored.facts.cds.unplanned == 0;
+  if (!plan.has_value() && options.mode == Mode::kDeep) {
+    plan.emplace(scratch);
+    RETURN_IF_ERROR(
+        plan->Pack(file.bytes, std::span(&stored.size, 1)).status());
+  }
+  if (!plan.has_value() && stored.is_of_no_kind) {
     return absl::InvalidArgumentError(
         "neither a zip archive, nor a CD image, nor a GameCube disc, nor a raw "
         "photo, nor a transport stream with video, nor another video with "

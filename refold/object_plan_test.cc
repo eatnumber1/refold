@@ -8,18 +8,23 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_functions.h"
+#include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/packed_objects.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -30,6 +35,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::IsEmpty;
+using ::testing::Lt;
 using ::testing::SizeIs;
 
 // Plans `original` as the three bytes from the second on of `kept`.
@@ -145,6 +151,89 @@ TEST_F(ObjectPlanTest, AWrongPlanIsRefusedByATrialAndByTheStore) {
   EXPECT_THAT(plan.Try(), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_FALSE(plan.Commit(*store_).ok());
   EXPECT_FALSE(store_->Get(id).ok());
+}
+
+// Lines with numbers that count, which every kind of packing makes smaller.
+std::string Lines(int count) {
+  std::string lines;
+  for (int i = 0; i < count; ++i) {
+    absl::StrAppend(&lines, "Line ", i, " has ", i * i % 1000, " of them.\n");
+  }
+  return lines;
+}
+
+absl::StatusOr<uint64_t> PackedSize(ObjectPlan &plan,
+                                    const std::string &content) {
+  std::vector<uint64_t> groups = {content.size()};
+  RETURN_IF_ERROR(plan.Pack(InMemory(content), groups).status());
+  return plan.stored_bytes();
+}
+
+bool HasDeepPart(const ObjectPlan &plan) {
+  return absl::c_any_of(plan.Parts(), [](const ObjectPlan::Part &part) {
+    return part.is_made_deep;
+  });
+}
+
+TEST_F(ObjectPlanTest, TheDeepArchivePacksInLess) {
+  const std::string content = Lines(500);
+  ObjectPlan normal(scratch_);
+  ASSERT_OK_AND_ASSIGN(uint64_t normal_size, PackedSize(normal, content));
+  EXPECT_FALSE(HasDeepPart(normal));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<Scratch> scratch,
+      Scratch::Make(root_, 0, /*packed=*/nullptr, Mode::kDeep));
+  ObjectPlan deep(scratch);
+  EXPECT_THAT(PackedSize(deep, content),
+              IsOkAndHolds(Lt(normal_size * 8 / 10)));
+  EXPECT_TRUE(HasDeepPart(deep));
+  EXPECT_THAT(deep.Try(), IsOk());
+  EXPECT_THAT(deep.Commit(*store_), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(content)));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(content));
+}
+
+// As if the other form had come out larger.
+TEST_F(ObjectPlanTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
+  const std::string content = Lines(500);
+  PackedObjects packed;
+  packed.BeginFile(
+      [&](std::string_view function,
+          const ObjectId &) -> absl::StatusOr<std::shared_ptr<const Bytes>> {
+        if (function != "general-deep-pack") return nullptr;
+        return InMemory(std::string(content.size() - 1, 'a'));
+      },
+      [](const Bytes &bytes) -> absl::StatusOr<std::shared_ptr<const Bytes>> {
+        ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
+        return InMemory(text);
+      });
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                       Scratch::Make(root_, 0, &packed, Mode::kDeep));
+  ObjectPlan deep(scratch);
+  ObjectPlan normal(scratch_);
+  ASSERT_OK_AND_ASSIGN(uint64_t normal_size, PackedSize(normal, content));
+  EXPECT_THAT(PackedSize(deep, content), IsOkAndHolds(normal_size));
+  EXPECT_FALSE(HasDeepPart(deep));
+  EXPECT_THAT(deep.Try(), IsOk());
+}
+
+TEST_F(ObjectPlanTest, WhatWasPackedForTheDeepArchiveIsNotPackedAgain) {
+  PackedObjects packed;
+  packed.BeginFile(
+      [](std::string_view, const ObjectId &)
+          -> absl::StatusOr<std::shared_ptr<const Bytes>> { return nullptr; },
+      [](const Bytes &) { return nullptr; });
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+                       Scratch::Make(root_, 0, &packed, Mode::kDeep));
+  const std::string content = Lines(100);
+  ObjectPlan first(scratch);
+  ASSERT_OK_AND_ASSIGN(uint64_t size, PackedSize(first, content));
+  // Once in each way.
+  EXPECT_EQ(packed.packed_bytes(), 2 * content.size());
+  ObjectPlan second(scratch);
+  EXPECT_THAT(PackedSize(second, content), IsOkAndHolds(size));
+  EXPECT_EQ(packed.packed_bytes(), 2 * content.size());
 }
 
 }  // namespace

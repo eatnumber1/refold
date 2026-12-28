@@ -375,6 +375,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
                 : is_cd                   ? "cd_image"
                 : is_disc                 ? "gamecube"
                 : facts.photos.files != 0 ? "raw_photo"
+                : stored->is_of_no_kind   ? "other"
                                           : "video",
                 bedrock::EscapeBytes(path)},
                {"ok", true},

@@ -860,6 +860,36 @@ is taken apart even if it saves nothing by itself, as long as it takes no
 more than a thousandth more. Each such file is an input to open, which takes
 some 5 ms.
 
+For the deep archive (section 6.8) all that is packed so is also packed by
+`general-deep-pack`, and the smaller form is kept. It is a context-mixing model of our
+own (`refold/general_model.h`): each of 88 contexts, such as the last bytes, the bytes
+above in a table, words, or the place in an instruction of x86, remembers which bits
+came after it, and sets of weights that learn as they go mix what they say. Calls in
+code of x86 and PowerPC are written as places first, if a sample gets smaller by it.
+On 16 public samples of 256 KiB each, together 4.19 MB (2026-12-28):
+
+| Way | Bytes |
+|---|---|
+| `general-deep-pack` | 1,039,659 |
+| zpaq at its strongest | 1,259,595 |
+| kanzi at its strongest | 1,330,646 |
+| The best of eight xz settings | 1,390,924 |
+| bsc-m03 | 1,466,764 |
+| PPMd of the best order | 1,494,939 |
+
+The contexts were chosen on these samples, so other data may gain less. paq8px took
+968,375 bytes, but its license, the GPL, does not allow refold to link it. It takes
+about 90 us for each byte, both ways, so a GB takes about a day.
+
+A chunk is 256 MiB, and nothing is learned from one for the next. A read makes a whole
+one, in at most 1 GiB for what the contexts remember and twice the chunk. Up to 1 GiB of
+chunks that were read is kept, as objects may be read in turn, such as those of a disc
+whose sectors are of two kinds. A chunk says
+how much memory it needs, so another choice needs no new version. More would help
+large chunks: on 2 MiB of two files, a table with as little for each byte as 1 GiB has
+for 256 MiB took 329,672 and 335,531 bytes, one with four times as much 313,748 and
+319,025, and one with 64 times as much 295,027 and 300,084. xz took 405,772 and 473,288.
+
 **A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
 its volumes from one contents object, inside another archive too. No free program packs as RAR does,
 so refold has its own record: which matches, codes, filters and models the
@@ -1513,6 +1543,13 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    (`h264_pack.cc`) has no proof either, for the same reason: it is coded with
    the same model. Its table of chunks is the one that deflate's and RAR's
    records have, and its reader refuses what does not add up.
+   The model for data of any kind (`general_model.cc`) is as that one is: one class
+   writes and reads, all in integers. That its arithmetic is defined for all values,
+   and that no number leaves its range, is proven (`general_seen_proof.cc`,
+   `general_chance_proof.cc` and `general_weight_proof.cc`), and so is that a call
+   that was written as a place comes back (`branch_step_proof.cc`). The rest was
+   tested with damaged and random input, also under the address and undefined
+   behaviour sanitizers.
    The pictures that a model may foresee from (`h264_decoder.cc`) are not proven
    to be those of the standard: a wrong one costs space and no data, as whoever
    reads makes the same one. They have to be the same each time, whatever

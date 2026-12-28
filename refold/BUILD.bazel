@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:exported_headers.bzl", "exported_headers")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
@@ -380,6 +381,7 @@ cc_test(
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1047,6 +1049,7 @@ cc_test(
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_model",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1062,6 +1065,7 @@ cc_test(
         ":jpeg_scan",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1109,6 +1113,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1126,6 +1131,7 @@ cc_test(
         "//refold/testonly:fake_jpeg",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1154,6 +1160,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1533,6 +1540,7 @@ cc_test(
     deps = [
         ":packing_ways",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1567,6 +1575,7 @@ cc_test(
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -1802,7 +1811,9 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         "//refold/core:bytes",
+        "@absl//absl/base:core_headers",
         "@absl//absl/status",
+        "@absl//absl/synchronization",
         "@bedrock//bedrock:status",
     ],
 )
@@ -2004,6 +2015,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -2347,6 +2359,7 @@ cc_library(
         "//refold/core:bytes",
         "//refold/core:manifest",
         "//refold/core:mode",
+        "//refold/core:place",
         "//refold/core:recipe",
         "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_map",
@@ -2466,6 +2479,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -2593,6 +2607,17 @@ thin_test(
     program = ":thick",
 )
 
+# BLAKE3's own target has no headers: they are of a private library below it.
+exported_headers(
+    name = "blake3",
+    dep = "@blake3",
+    headers = [
+        "blake3.h",
+        "blake3_impl.h",
+    ],
+    visibility = ["//refold/core:__pkg__"],
+)
+
 cc_library(
     name = "hash",
     srcs = ["hash.cc"],
@@ -2601,9 +2626,7 @@ cc_library(
         "//refold:__subpackages__",
         "//tools:__pkg__",
     ],
-    deps = [
-        "@blake3",
-    ],
+    deps = [":blake3"],
 )
 
 cc_library(
@@ -3073,6 +3096,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3088,6 +3112,7 @@ cc_test(
         "//refold/testonly:fake_sound",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3115,6 +3140,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3201,6 +3227,7 @@ cc_test(
         ":missing_values",
         ":sound_values",
         "//refold/testonly:fake_sound",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3254,6 +3281,7 @@ cc_test(
     deps = [
         ":sound_split",
         ":sound_step",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3265,6 +3293,7 @@ cc_test(
     srcs = ["sound_step_test.cc"],
     deps = [
         ":sound_step",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3276,6 +3305,7 @@ cc_test(
     srcs = ["sound_values_test.cc"],
     deps = [
         ":sound_values",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3296,6 +3326,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3319,6 +3350,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3368,6 +3400,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3394,6 +3427,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3458,6 +3492,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3842,6 +3877,7 @@ cc_library(
         "@absl//absl/hash",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@absl//absl/time",
         "@bedrock//bedrock:span_of",
@@ -3958,6 +3994,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -3989,6 +4026,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4014,6 +4052,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4038,6 +4077,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4067,6 +4107,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4096,6 +4137,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4137,6 +4179,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4148,6 +4191,7 @@ cc_test(
     srcs = ["sensor_step_test.cc"],
     deps = [
         ":sensor_step",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4165,6 +4209,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4188,6 +4233,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4212,6 +4258,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4234,6 +4281,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4258,6 +4306,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4286,6 +4335,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4297,6 +4347,7 @@ cc_test(
     srcs = ["contents_test.cc"],
     deps = [
         ":contents",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4308,6 +4359,7 @@ cc_test(
     srcs = ["shared_blocks_test.cc"],
     deps = [
         ":shared_blocks",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4348,6 +4400,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@nlohmann_json//:json",
     ],
@@ -4369,6 +4422,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4400,6 +4454,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4432,6 +4487,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4456,6 +4512,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4474,6 +4531,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4496,6 +4554,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4513,6 +4572,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4530,6 +4590,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4541,6 +4602,7 @@ cc_test(
     srcs = ["h264_cabac_test.cc"],
     deps = [
         ":h264_cabac",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4564,6 +4626,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4585,6 +4648,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4620,6 +4684,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4652,6 +4717,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4681,6 +4747,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4707,6 +4774,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4722,6 +4790,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4738,6 +4807,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4754,6 +4824,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4782,6 +4853,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4793,6 +4865,7 @@ cc_test(
     srcs = ["h264_nal_test.cc"],
     deps = [
         ":h264_nal",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4811,6 +4884,7 @@ cc_test(
         ":h264_syntax",
         "//refold/testonly:h264_payloads",
         "//refold/testonly:h264_random_elements",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@openh264//:decoder",
     ],
@@ -4832,6 +4906,7 @@ cc_test(
         "//refold/testonly:h264_random_headers",
         "//refold/testonly:test_videos",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4844,6 +4919,7 @@ cc_test(
     deps = [
         ":h264_deblocking",
         ":h264_frame",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4857,6 +4933,7 @@ cc_test(
         ":h264_frame",
         ":h264_headers",
         ":h264_references",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4870,6 +4947,7 @@ cc_test(
         ":h264_headers",
         ":h264_slice",
         "//refold/testonly:h264_payloads",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4883,6 +4961,7 @@ cc_test(
         ":h265_headers",
         "//refold/testonly:h265_payloads",
         "//refold/testonly:h265_random_slices",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4919,6 +4998,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4944,6 +5024,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4962,6 +5043,7 @@ cc_test(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -4986,6 +5068,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5004,6 +5087,7 @@ cc_test(
         "//refold/testonly:test_videos",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5020,6 +5104,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5035,6 +5120,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5064,6 +5150,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@libchdr",
         "@lzma_sdk",
@@ -5095,6 +5182,7 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5113,6 +5201,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5127,6 +5216,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5152,6 +5242,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@lzma_sdk",
     ],
@@ -5179,6 +5270,7 @@ cc_test(
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5207,6 +5299,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5221,6 +5314,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@lzma_sdk",
     ],
@@ -5237,6 +5331,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5250,6 +5345,7 @@ cc_test(
         ":content_type",
         "@absl//absl/algorithm:container",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5276,6 +5372,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5304,6 +5401,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5330,6 +5428,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5354,6 +5453,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@zlib",
     ],
@@ -5366,6 +5466,7 @@ cc_test(
     srcs = ["cd_runs_test.cc"],
     deps = [
         ":cd_runs",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5392,6 +5493,7 @@ cc_test(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5418,6 +5520,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5432,6 +5535,7 @@ cc_test(
         "//refold/core:bytes",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5458,6 +5562,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5477,6 +5582,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5501,6 +5607,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5514,6 +5621,7 @@ cc_test(
         ":sdk",
         ":subchannel_predictor",
         "@absl//absl/strings",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5526,6 +5634,7 @@ cc_test(
     deps = [
         ":summary",
         ":survey",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5548,6 +5657,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5573,6 +5683,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@zlib",
     ],
@@ -5585,6 +5696,7 @@ cc_test(
     srcs = ["bit_coder_test.cc"],
     deps = [
         ":bit_coder",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5598,6 +5710,7 @@ cc_test(
         ":deep_coder",
         ":exact_float",
         "@absl//absl/strings",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5610,6 +5723,7 @@ cc_test(
     deps = [
         ":exact_float",
         ":least_squares",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5622,6 +5736,7 @@ cc_test(
     deps = [
         ":exact_float",
         ":small_network",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5633,6 +5748,7 @@ cc_test(
     srcs = ["exact_float_test.cc"],
     deps = [
         ":exact_float",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5645,6 +5761,7 @@ cc_test(
     deps = [
         ":logits",
         ":mixing_step",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5656,6 +5773,7 @@ cc_test(
     srcs = ["x86_place_test.cc"],
     deps = [
         ":x86_place",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5668,6 +5786,7 @@ cc_test(
     deps = [
         ":general_history",
         ":general_pack",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5680,6 +5799,7 @@ cc_test(
     deps = [
         ":general_history",
         ":general_model",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5706,6 +5826,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5717,6 +5838,7 @@ cc_test(
     srcs = ["general_step_test.cc"],
     deps = [
         ":general_step",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5729,6 +5851,7 @@ cc_test(
     deps = [
         ":mixing_coder",
         "@absl//absl/strings",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5742,6 +5865,7 @@ cc_test(
         ":choice_coder",
         ":coder_range",
         "@absl//absl/strings",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5757,6 +5881,7 @@ cc_test(
         "//refold/testonly:rar3_encoder",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5784,6 +5909,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5830,6 +5956,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5856,6 +5983,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5869,6 +5997,7 @@ cc_test(
         ":rar3_filter_calls",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5881,6 +6010,7 @@ cc_test(
     deps = [
         ":rar3_filters",
         "//refold/testonly:rar3_encoder",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5905,6 +6035,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5952,6 +6083,7 @@ cc_test(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -5973,6 +6105,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@zlib",
     ],
@@ -5993,6 +6126,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@zlib",
     ],
@@ -6013,6 +6147,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6037,6 +6172,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@xz//:lzma",
     ],
@@ -6060,6 +6196,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6071,6 +6208,7 @@ cc_test(
     srcs = ["member_name_test.cc"],
     deps = [
         ":member_name",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6096,6 +6234,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6116,6 +6255,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6144,6 +6284,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6171,12 +6312,14 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@zlib",
     ],
@@ -6204,6 +6347,7 @@ cc_test(
         "@bedrock//bedrock:termination_signals",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6221,6 +6365,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6232,6 +6377,7 @@ cc_test(
     srcs = ["shared_extents_test.cc"],
     deps = [
         ":shared_extents",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6246,6 +6392,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6273,6 +6420,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6286,6 +6434,7 @@ cc_test(
         ":compare_trees",
         "//refold/core:manifest",
         "//refold/core:recipe",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6315,6 +6464,7 @@ guest_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6351,6 +6501,7 @@ guest_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6381,6 +6532,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6400,6 +6552,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6426,6 +6579,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6459,6 +6613,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6497,6 +6652,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6524,10 +6680,12 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6584,6 +6742,7 @@ cc_test(
         "//refold/testonly:rar5_files",
         "//refold/testonly:test_archives",
         "@absl//absl/algorithm:container",
+        "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
@@ -6591,6 +6750,7 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6610,6 +6770,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6680,6 +6841,7 @@ cc_test(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6699,6 +6861,7 @@ counted_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6716,6 +6879,7 @@ counted_test(
         "//refold/testonly:read_cost",
         "@absl//absl/algorithm:container",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -6736,6 +6900,7 @@ counted_test(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )

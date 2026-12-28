@@ -105,9 +105,9 @@ class Store {
   // meanwhile.
   absl::StatusOr<ObjectId> Locate(const std::string &path);
 
-  // What Get gives may be kept as long as it is wanted. But after RemoveStored
-  // a read of it may fail with kNotFound, if it had the removed bytes: Get then
-  // gives the object again.
+  // The store must outlive what Get gives. After RemoveStored a read of it may
+  // fail with kNotFound, if it had the removed bytes: Get then gives the object
+  // again.
   //
   // The object, from its own bytes if they are stored, else from its file where
   // that was located, if it has the size and the time that it had then, and
@@ -296,11 +296,14 @@ class Store {
 
   // As many as are read at one time, by some threads and in some depth.
   static constexpr size_t kParts = 64;
+  // Far below 1024, what a process may usually have.
+  static constexpr size_t kOpenFiles = 128;
 
-  Store(bedrock::FileDescriptor directory, std::shared_ptr<FilePool> files,
+  // `of_files` is `directory` too.
+  Store(bedrock::FileDescriptor directory, bedrock::FileDescriptor of_files,
         Functions functions, std::string_view version)
       : directory_(std::move(directory)),
-        files_(std::move(files)),
+        files_(std::move(of_files), kOpenFiles),
         functions_(std::move(functions)),
         version_(version) {}
 
@@ -421,12 +424,12 @@ class Store {
   // Names what WriteNew wrote as the bytes of the object that it is.
   absl::Status StoreNew(const TreeHasher::Tree &written);
 
-  // Locked as long as the store is open, or an object that Get gave is kept.
+  // Locked as long as the store is open.
   bedrock::FileDescriptor directory_;
-  std::shared_ptr<FilePool> files_;
+  mutable FilePool files_;
   Functions functions_;
   std::string version_;
-  std::shared_ptr<PartCache> parts_ = std::make_shared<PartCache>(kParts);
+  mutable PartCache parts_{kParts};
 
   // Objects that were made by a function that keeps its work, those used last
   // at the end, so that ten thousand files of one solid archive are not ten

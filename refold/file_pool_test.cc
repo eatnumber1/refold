@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -43,13 +44,13 @@ class FilePoolTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor directory,
                          bedrock::syscalls::openat(bedrock::DirFd::kCwd, root_,
                                                    O_RDONLY | O_DIRECTORY));
-    pool_ = FilePool::Create(std::move(directory), /*open_files=*/2);
+    pool_.emplace(std::move(directory), /*open_files=*/2);
     ASSERT_OK_AND_ASSIGN(before_, bedrock::ListDirectory("/proc/self/fd"));
   }
   void OpenAll() {
     for (int i = 0; i < 9; ++i) {
       ASSERT_OK_AND_ASSIGN(
-          std::shared_ptr<const Bytes> file,
+          std::unique_ptr<const Bytes> file,
           pool_->Open(absl::StrCat(i),
                       i % 2 == 0 ? ReadFrom::kAnywhere : ReadFrom::kDisk));
       files_.push_back(std::move(file));
@@ -57,9 +58,9 @@ class FilePoolTest : public testing::Test {
   }
 
   std::string root_;
-  std::shared_ptr<FilePool> pool_;
+  std::optional<FilePool> pool_;
   std::vector<std::string> before_;
-  std::vector<std::shared_ptr<const Bytes>> files_;
+  std::vector<std::unique_ptr<const Bytes>> files_;
 };
 
 TEST_F(FilePoolTest, ReadsMoreFilesThanItKeepsOpen) {
@@ -99,7 +100,7 @@ TEST_F(FilePoolTest, FindsAFileThatChangedItsSize) {
 TEST_F(FilePoolTest, ChecksAFileEachTimeThatItIsOpened) {
   absl::Status status;
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> file,
+      std::unique_ptr<const Bytes> file,
       pool_->Open("0", ReadFrom::kAnywhere, [&] { return status; }));
   EXPECT_THAT(ReadAll(*file), IsOk());
   status = absl::NotFoundError("Another file");
@@ -107,6 +108,22 @@ TEST_F(FilePoolTest, ChecksAFileEachTimeThatItIsOpened) {
               StatusIs(absl::StatusCode::kNotFound));
   ASSERT_NO_FATAL_FAILURE(OpenAll());
   EXPECT_THAT(ReadAll(*file), StatusIs(absl::StatusCode::kNotFound));
+}
+
+TEST_F(FilePoolTest, SeveralThreadsReadOneFile) {
+  ASSERT_NO_FATAL_FAILURE(OpenAll());
+  std::vector<std::thread> threads;
+  for (size_t thread = 0; thread < 4; ++thread) {
+    threads.emplace_back([&] {
+      for (size_t i = 0; i < 500; ++i) {
+        EXPECT_THAT(ReadAll(*files_[0]), IsOkAndHolds("file 0"));
+      }
+    });
+  }
+  for (std::thread &thread : threads) thread.join();
+  // It is there once, however many opened it.
+  EXPECT_THAT(bedrock::ListDirectory("/proc/self/fd"),
+              IsOkAndHolds(SizeIs(before_.size() + 2)));
 }
 
 TEST_F(FilePoolTest, IsUsedByManyThreads) {

@@ -28,12 +28,11 @@ namespace {
 class CheckedBytes : public Bytes {
  public:
   CheckedBytes(std::shared_ptr<const Bytes> bytes, const ObjectId &id,
-               PartChecker checker, std::shared_ptr<PartCache> cache,
-               std::string source)
+               PartChecker checker, PartCache &cache, std::string source)
       : bytes_(std::move(bytes)),
         id_(id),
         checker_(std::move(checker)),
-        cache_(std::move(cache)),
+        cache_(cache),
         source_(std::move(source)) {}
 
   uint64_t size() const override { return bytes_->size(); }
@@ -48,11 +47,10 @@ class CheckedBytes : public Bytes {
         RETURN_IF_ERROR(bytes_->ReadAt(offset, parts));
         RETURN_IF_ERROR(CheckParts(offset / kPartBytes, parts));
       } else {
-        ASSIGN_OR_RETURN(PartCache::Part part, PartAt(offset / kPartBytes));
-        std::span<const uint8_t> data =
-            std::span(*part).subspan(static_cast<size_t>(offset % kPartBytes));
-        done = std::min(data.size(), out.size());
-        absl::c_copy(data.first(done), out.begin());
+        uint64_t number = offset / kPartBytes;
+        auto begin = static_cast<size_t>(offset % kPartBytes);
+        done = std::min(PartSize(number) - begin, out.size());
+        RETURN_IF_ERROR(ReadPart(number, begin, out.first(done)));
       }
       offset += done;
       out = out.subspan(done);
@@ -83,28 +81,31 @@ class CheckedBytes : public Bytes {
     return absl::OkStatus();
   }
 
-  absl::StatusOr<PartCache::Part> PartAt(uint64_t number) const {
-    uint64_t offset = number * kPartBytes;
-    auto part_size =
-        static_cast<size_t>(std::min<uint64_t>(kPartBytes, size() - offset));
+  size_t PartSize(uint64_t number) const {
+    return static_cast<size_t>(
+        std::min<uint64_t>(kPartBytes, size() - number * kPartBytes));
+  }
+
+  // Fills `out` with bytes of the part `number` from `begin`, which it has.
+  absl::Status ReadPart(uint64_t number, size_t begin,
+                        std::span<uint8_t> out) const {
     // One of another size was read when these bytes had another: they have
     // changed since, and are checked again.
-    if (PartCache::Part part = cache_->Find(id_, number);
-        part != nullptr && part->size() == part_size) {
-      return part;
+    if (cache_.Read(id_, number, PartSize(number), begin, out)) {
+      return absl::OkStatus();
     }
-    std::vector<uint8_t> data(part_size);
-    RETURN_IF_ERROR(bytes_->ReadAt(offset, data));
-    RETURN_IF_ERROR(CheckParts(number, data));
-    auto part = std::make_shared<const std::vector<uint8_t>>(std::move(data));
-    cache_->Keep(id_, number, part);
-    return part;
+    std::vector<uint8_t> part(PartSize(number));
+    RETURN_IF_ERROR(bytes_->ReadAt(number * kPartBytes, part));
+    RETURN_IF_ERROR(CheckParts(number, part));
+    absl::c_copy(std::span(part).subspan(begin, out.size()), out.begin());
+    cache_.Keep(id_, number, std::move(part));
+    return absl::OkStatus();
   }
 
   std::shared_ptr<const Bytes> bytes_;
   ObjectId id_;
   PartChecker checker_;
-  std::shared_ptr<PartCache> cache_;
+  PartCache &cache_;
   std::string source_;
 };
 
@@ -119,16 +120,20 @@ std::optional<size_t> PartCache::IndexOf(const ObjectId &id,
   return static_cast<size_t>(std::distance(places_.begin(), found));
 }
 
-PartCache::Part PartCache::Find(const ObjectId &id, uint64_t number) {
+bool PartCache::Read(const ObjectId &id, uint64_t number, size_t size,
+                     size_t begin, std::span<uint8_t> out) {
   absl::MutexLock lock(mutex_);
   std::optional<size_t> index = IndexOf(id, number);
-  if (!index.has_value()) return nullptr;
+  if (!index.has_value() || places_[*index].part.size() != size) return false;
   auto found = places_.begin() + static_cast<std::ptrdiff_t>(*index);
   std::rotate(found, std::next(found), places_.end());
-  return places_.back().part;
+  absl::c_copy(std::span(places_.back().part).subspan(begin, out.size()),
+               out.begin());
+  return true;
 }
 
-void PartCache::Keep(const ObjectId &id, uint64_t number, Part part) {
+void PartCache::Keep(const ObjectId &id, uint64_t number,
+                     std::vector<uint8_t> part) {
   absl::MutexLock lock(mutex_);
   // Another thread may have read it at the same time.
   if (IndexOf(id, number).has_value()) return;
@@ -136,14 +141,13 @@ void PartCache::Keep(const ObjectId &id, uint64_t number, Part part) {
   places_.push_back({.id = id, .number = number, .part = std::move(part)});
 }
 
-std::shared_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
+std::unique_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
                                            const ObjectId &id,
                                            PartChecker checker,
-                                           std::shared_ptr<PartCache> cache,
+                                           PartCache &cache,
                                            std::string source) {
-  return std::make_shared<CheckedBytes>(std::move(bytes), id,
-                                        std::move(checker), std::move(cache),
-                                        std::move(source));
+  return std::make_unique<CheckedBytes>(
+      std::move(bytes), id, std::move(checker), cache, std::move(source));
 }
 
 }  // namespace refold

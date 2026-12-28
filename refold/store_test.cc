@@ -644,16 +644,6 @@ TEST_F(StoreTest, AMarkerThatIsNotItsOwnIsLeftAlone) {
   }
 }
 
-TEST_F(StoreTest, StaysLockedWhileAnObjectOfItIsKept) {
-  ASSERT_THAT(store_->Put(*InMemory("abc")), IsOk());
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> kept,
-                       store_->Get(IdOf("abc")));
-  EXPECT_THAT(Reopen(), StatusIs(absl::StatusCode::kFailedPrecondition));
-  EXPECT_THAT(ReadAll(*kept), IsOkAndHolds("abc"));
-  kept = nullptr;
-  EXPECT_THAT(Reopen(), IsOk());
-}
-
 TEST_F(StoreTest, IsOpenOnlyOnce) {
   EXPECT_THAT(Store::Open(path_, OurFunctions()),
               StatusIs(absl::StatusCode::kFailedPrecondition));

@@ -123,3 +123,16 @@ common:local --noremote_cache_compression
 
 # Settings of one checkout, not committed.
 try-import %workspace%/user.bazelrc
+
+# `--config=asan`: the tests with AddressSanitizer, which sees a use of memory
+# that is gone. Its library cannot be linked into a program that has no loader.
+build:asan --strip=never
+build:asan --copt=-fsanitize=address
+build:asan --copt=-DADDRESS_SANITIZER
+build:asan --copt=-O1
+build:asan --copt=-gline-tables-only
+build:asan --copt=-fno-omit-frame-pointer
+build:asan --linkopt=-fsanitize=address
+build:asan --linkopt=-fsanitize-link-c++-runtime
+build:asan --features=-fully_static_link
+build:asan --@bedrock//tools/build_settings:sanitizer=asan

@@ -57,25 +57,27 @@ class Watched : public Bytes {
   std::vector<size_t> &reads_;
 };
 
-// `bytes` as those of the object `original`, with room for two parts.
-absl::StatusOr<std::shared_ptr<const Bytes>> Check(
-    const std::string &original, std::shared_ptr<const Bytes> bytes) {
+// `bytes` as those of the object `original`.
+absl::StatusOr<std::unique_ptr<const Bytes>> Check(
+    const std::string &original, std::shared_ptr<const Bytes> bytes,
+    PartCache &cache) {
   TreeHasher hasher;
   hasher.Update(bedrock::BlobOf(original));
   TreeHasher::Tree tree = hasher.Finish();
   absl::StatusOr<PartChecker> checker =
       PartChecker::Create(tree.id, bytes->size(), InMemory(tree.kept));
   if (!checker.ok()) return checker.status();
-  return CheckEachRead(std::move(bytes), tree.id, *std::move(checker),
-                       std::make_shared<PartCache>(2), "from a test");
+  return CheckEachRead(std::move(bytes), tree.id, *std::move(checker), cache,
+                       "from a test");
 }
 
 TEST(CheckedBytesTest, ReadsWholePartsAndEachOnce) {
   std::string content = Noise();
   std::vector<size_t> reads;
+  PartCache cache(2);
   ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
-      Check(content, std::make_shared<Watched>(content, reads)));
+      std::unique_ptr<const Bytes> bytes,
+      Check(content, std::make_shared<Watched>(content, reads), cache));
   // Many small ones in the first two parts.
   for (size_t offset = 0; offset + 5000 <= 2 * kPartBytes; offset += 5000) {
     ASSERT_THAT(ReadText(*bytes, offset, 5000),
@@ -103,8 +105,9 @@ TEST(CheckedBytesTest, OnlyADamagedPartCannotBeRead) {
   std::string content = Noise();
   std::string damaged = content;
   damaged[kPartBytes + 10] ^= 1;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       Check(content, InMemory(damaged)));
+  PartCache cache(2);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                       Check(content, InMemory(damaged), cache));
   EXPECT_THAT(ReadText(*bytes, 0, kPartBytes),
               IsOkAndHolds(content.substr(0, kPartBytes)));
   EXPECT_THAT(ReadText(*bytes, 2 * kPartBytes, 10),
@@ -120,8 +123,9 @@ TEST(CheckedBytesTest, OnlyADamagedPartCannotBeRead) {
 
 TEST(CheckedBytesTest, SeveralThreadsMayRead) {
   std::string content = Noise();
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes,
-                       Check(content, InMemory(content)));
+  PartCache cache(2);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes,
+                       Check(content, InMemory(content), cache));
   std::vector<std::thread> threads;
   for (uint32_t seed = 0; seed < 4; ++seed) {
     threads.emplace_back([&, seed] {

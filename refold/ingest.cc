@@ -63,15 +63,8 @@ absl::Status FindFiles(const std::string &path, int flags,
 }
 
 absl::Status AddArchives(const std::vector<std::string> &paths,
-                         const std::string &store_path, ArchiveIndex &index) {
-  // There may be more than can be open.
-  constexpr size_t kOpenFiles = 128;
-  ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor here,
-      bedrock::syscalls::openat(bedrock::DirFd::kCwd, ".",
-                                O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-  std::shared_ptr<FilePool> pool =
-      FilePool::Create(std::move(here), kOpenFiles);
+                         const std::string &store_path, FilePool &pool,
+                         ArchiveIndex &index) {
   // The store's own files are not to be located. There is none in a dry run
   // without a store.
   std::optional<struct stat> store;
@@ -86,7 +79,7 @@ absl::Status AddArchives(const std::vector<std::string> &paths,
   }
   for (const std::string &file : files) {
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     pool->Open(file, ReadFrom::kAnywhere));
+                     pool.Open(file, ReadFrom::kAnywhere));
     ASSIGN_OR_RETURN(bool is_archive, ArchiveIndex::IsArchive(*bytes));
     if (is_archive) RETURN_IF_ERROR(index.Add(file, std::move(bytes)));
   }
@@ -166,8 +159,16 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
     return absl::InvalidArgumentError(
         "There have to be bytes, and time, between two checkpoints");
   }
+  ASSIGN_OR_RETURN(
+      bedrock::FileDescriptor here,
+      bedrock::syscalls::openat(bedrock::DirFd::kCwd, ".",
+                                O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  // There may be more archives than can be open.
+  constexpr size_t kOpenFiles = 128;
+  FilePool pool(std::move(here), kOpenFiles);
   ArchiveIndex index(options.store_path, options.checkpoint_spacing);
-  RETURN_IF_ERROR(AddArchives(options.archives, options.store_path, index));
+  RETURN_IF_ERROR(
+      AddArchives(options.archives, options.store_path, pool, index));
 
   IngestedTree ingested;
   // Those that an archive has, and of them those that the store has no bytes

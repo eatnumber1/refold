@@ -24,13 +24,13 @@ enum class ReadFrom : uint8_t {
 
 // The regular file at `path`, as long as it is now. A read of it after it was
 // made shorter fails.
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenFile(
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenFile(
     bedrock::DirFd directory, std::string_view path,
     ReadFrom from = ReadFrom::kAnywhere);
 
 // The same of a regular file that is open for reading. For kDisk it was opened
 // with O_DIRECT.
-absl::StatusOr<std::shared_ptr<const Bytes>> BytesOfFile(
+absl::StatusOr<std::unique_ptr<const Bytes>> BytesOfFile(
     bedrock::FileDescriptor file, ReadFrom from = ReadFrom::kAnywhere);
 
 // The same of a file of any type that stays the caller's, and must outlive it.

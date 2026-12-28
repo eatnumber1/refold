@@ -23,19 +23,19 @@ namespace refold {
 // it at once.
 class PartCache {
  public:
-  using Part = std::shared_ptr<const std::vector<uint8_t>>;
-
   explicit PartCache(size_t parts) : most_(parts) {}
-  // Null if it is not there.
-  Part Find(const ObjectId &id, uint64_t number);
+  // Fills `out` with the bytes of the part from `begin`, which it has. False if
+  // the part is not there, or has not `size` bytes.
+  bool Read(const ObjectId &id, uint64_t number, size_t size, size_t begin,
+            std::span<uint8_t> out);
   // Only one that was checked. The one that was used least lately goes.
-  void Keep(const ObjectId &id, uint64_t number, Part part);
+  void Keep(const ObjectId &id, uint64_t number, std::vector<uint8_t> part);
 
  private:
   struct Place {
     ObjectId id;
     uint64_t number = 0;
-    Part part;
+    std::vector<uint8_t> part;
   };
   std::optional<size_t> IndexOf(const ObjectId &id, uint64_t number) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
@@ -49,11 +49,11 @@ class PartCache {
 // The object `id`, whose bytes `bytes` should be. A read is an error unless
 // each part that it needs was checked by `checker`: kDataLoss, with `source`,
 // which says where the bytes come from, if a part is wrong. It reads whole
-// parts, so at most two more than were asked for.
-std::shared_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
+// parts, so at most two more than were asked for. `cache` must outlive it.
+std::unique_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
                                            const ObjectId &id,
                                            PartChecker checker,
-                                           std::shared_ptr<PartCache> cache,
+                                           PartCache &cache,
                                            std::string source);
 
 }  // namespace refold

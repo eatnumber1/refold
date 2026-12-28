@@ -43,18 +43,7 @@ it has, these stand in place of the dcfs rules that need them:
   not hold. A test that mounts a file system or needs root runs in a QEMU guest.
   Any other test runs on the host and needs neither root nor a certain kernel.
 
-## What protects the product
-
-<!-- rule: style/test-first -->
-<!-- rule: process/test-weakening -->
-<!-- rule: style/never-lower-coverage -->
-<!-- rule: style/warnings-are-errors -->
-<!-- rule: style/everything-through-bazel -->
-<!-- rule: process/no-host-programs -->
-<!-- rule: process/bazel-kvm -->
-<!-- rule: process/build-on-buildbuddy -->
-<!-- rule: style/no-timers -->
-<!-- rule: style/test-each-behaviour-one-way -->
+<!-- shared rules -->
 
 ## What protects the data
 
@@ -64,29 +53,3 @@ These rules are refold's own.
 <!-- rule: data/fake-test-data -->
 <!-- rule: data/real-programs -->
 <!-- rule: data/no-binary-files -->
-
-## What protects the machine
-
-<!-- rule: process/docker-is-production -->
-<!-- rule: process/keys-stay-on-this-machine -->
-<!-- rule: process/kill-only-your-own -->
-<!-- rule: agents/no-pkill-self -->
-<!-- rule: agents/no-polling-loops -->
-<!-- rule: process/numbered-trusted-lanes -->
-<!-- rule: process/warm-lanes-only -->
-<!-- rule: process/bazel-output-bases -->
-
-## How a change lands
-
-<!-- rule: agents/cd-into-lane -->
-<!-- rule: process/stay-in-lane -->
-<!-- rule: process/one-review -->
-<!-- rule: process/merge-without-approval -->
-<!-- rule: process/coauthor-trailer -->
-<!-- rule: process/main-checkout-never-dirty -->
-
-## How we stay fast
-
-<!-- rule: process/little-process -->
-<!-- rule: style/mechanize-rules -->
-<!-- rule: process/repository-tools -->

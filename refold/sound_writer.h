@@ -16,9 +16,9 @@ namespace refold {
 struct SoundPackOptions {
   // How many samples of each channel a chunk has; the last may have up to half
   // as many more. This is no part of how chunks are stored. A read makes a
-  // whole chunk, and each chunk learns anew: with half of it, music takes up to
-  // 1% more. Of a CD it is 12 seconds.
-  size_t chunk_frames = size_t{1} << 19;
+  // whole chunk, and each chunk learns anew: with twice as much, music takes up
+  // to 1% less. Of a CD it is 6 seconds.
+  size_t chunk_frames = size_t{1} << 18;
   // For DeepSoundFunction() and not SoundFunction(): a few percent smaller, and
   // some ten times slower both ways (refold/sound_deep_model.h).
   bool is_deep = false;

@@ -66,6 +66,7 @@ Functions DecodingFunctions(const std::string &scratch) {
           SoundFunction(),
           DeepSoundFunction(),
           AdpcmFunction(),
+          AdxFunction(),
           GeneralDeepPackFunction()};
 }
 

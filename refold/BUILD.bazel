@@ -5082,3 +5082,70 @@ cc_test(
 
 # Last, to see all of the above.
 shared_names_test(name = "shared_names_test")
+
+cc_library(
+    testonly = True,
+    name = "store_sample",
+    srcs = ["store_sample.cc"],
+    hdrs = ["store_sample.h"],
+    deps = [
+        "//refold/testonly:file_bytes",
+        ":archive_functions",
+        ":functions",
+        ":hash",
+        "@bedrock//bedrock:span_of",
+        ":store",
+        ":xz_blocks",
+        "//refold/core:bytes",
+        "//refold/core:manifest",
+        "//refold/core:mode",
+        "//refold/core:note",
+        "//refold/core:pieces",
+        "//refold/core:place",
+        "//refold/core:recipe",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+cc_binary(
+    testonly = True,
+    name = "make_store_sample",
+    srcs = ["store_sample_main.cc"],
+    deps = [
+        ":store_sample",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+    ],
+)
+
+cc_test(
+    name = "store_sample_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["store_sample_test.cc"],
+    data = ["//refold/testonly:stores"],
+    deps = [
+        ":functions",
+        ":store",
+        ":store_sample",
+        "//refold/core:note",
+        "//refold/core:place",
+        "//refold/core:recipe",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest_main",
+    ],
+)

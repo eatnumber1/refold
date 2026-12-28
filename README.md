@@ -330,8 +330,9 @@ beside the DNG. Of a JPEG picture, by itself or in any other file such as a PDF,
 `refold/wave_plan.h` stores
 the sound as a record (`refold/sound_pack.h`), as is done with the sound of
 discs, and for the deep archive as a smaller one (`refold/sound_deep_model.h`).
-Sound that a game for the PlayStation family has packed is found in any file,
-and stored in about a quarter less than xz takes (`refold/adpcm_pack.h`). An ISO
+Sound that a game has packed as on a PlayStation, or as CRI ADX, is found in any
+file, and stored in about a quarter less than xz takes (`refold/adpcm_pack.h`).
+An ISO
 9660 image, as data discs have it, is stored as its files (`refold/iso_plan.h`),
 each in the best form for what it is, so a large file that several discs have is
 stored once. A disc, a photo, a WAVE file, a video or an archive inside an
@@ -386,7 +387,8 @@ A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
 `recompress` gets has to be a zip archive, a rar archive, a raw CD image, an ISO
 9660 image, a GameCube disc, a raw photo, a file with JPEG pictures, a
 transport or program stream with video, another video with H.264 or
-H.265, or a file with sound packed as on a PlayStation. For a rar in volumes
+H.265, or a file with sound packed as on a PlayStation or as CRI ADX.
+For a rar in volumes
 name one of them: the others have to be beside it, and all are stored. If one
 of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it

@@ -12,6 +12,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -27,6 +28,7 @@
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/real_rar.h"
 #include "refold/testonly/real_zip.h"
+#include "refold/testonly/test_sounds.h"
 #include "refold/upgrade.h"
 
 namespace refold {
@@ -211,6 +213,30 @@ TEST_F(RecompressWaveTest, PackedSoundThatPacksBetterAsOtherBytesIsPacked) {
   for (size_t i = 0; i < 10; ++i) file += sound;
   ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(file));
   EXPECT_THAT(stored.stored_bytes, Lt(17'000U));
+  ExpectHas(stored.id, file);
+}
+
+TEST_F(RecompressWaveTest, EachWayToPackSoundHasItsOwnRecord) {
+  ASSERT_OK_AND_ASSIGN(std::string one, ReadTestAdx(1));
+  ASSERT_OK_AND_ASSIGN(std::string two, ReadTestAdx(2));
+  // As the archive of a game has them, one of them twice. xz makes 86% to 92%
+  // of each.
+  const std::string sound = PackedSound(1);
+  const std::string file = absl::StrCat(OtherBytes(1'001, 1), one, sound, two,
+                                        OtherBytes(100, 2), one, "end");
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(file));
+  EXPECT_THAT(stored.stored_bytes, Lt(2'000 + kMostPackedSound +
+                                      one.size() * 7 / 10 + two.size() / 2));
+  ExpectHas(stored.id, file);
+}
+
+// The header of an ADX file may say that it is longer than it is.
+TEST_F(RecompressWaveTest, NoSoundIsTakenInTwoWays) {
+  ASSERT_OK_AND_ASSIGN(std::string adx, ReadTestAdx(1));
+  adx[13] = '\x7F';
+  const std::string file = adx + PackedSound(1);
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(file));
+  EXPECT_THAT(stored.stored_bytes, Lt(file.size()));
   ExpectHas(stored.id, file);
 }
 

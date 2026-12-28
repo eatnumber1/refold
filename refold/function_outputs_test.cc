@@ -893,6 +893,54 @@ absl::StatusOr<std::vector<Use>> UsesOfAdpcm() {
   return std::vector<Use>{{.parameters = "", .inputs = {record}}};
 }
 
+// The record is what refold wrote on 2026-12-28 of 70 frames of two channels,
+// from an ADX file that FFmpeg made, in two chunks. Three are other bytes than
+// sound has.
+absl::StatusOr<std::vector<Use>> UsesOfAdx() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "ffd3cc83587c6b2c4ab05fb710a401f0d4d955d170977fc1a40cd4566172b04bce57"
+          "067f712e40194fcec1cffc43fc16e479e1269065156c96d55c62b5289e67522bb59d"
+          "ec2f12832acf93c89b363f9b250ccf0dcb5a80f870c82f5e8173d96fa71f18d4837e"
+          "5600f58a4498f0bee65800214b19f0a92c3f2f698f1f68653262c06e7cc8abd84010"
+          "f09625c04e240b96eee933f4d7fd6eeccdcf098ad6993b05710681d8e06c37aad11e"
+          "21bcbce7f8d5b86e16f57e54b1ffc4e1c17700490856f33d8c6e6e0930ca4099d010"
+          "3d671e58d8a77ce7b463fb8cec65243eb6ed0aae66b6119d3503c7bde34704edd443"
+          "770c48dee4e386803cc3375ee5af7d916bff18bca0671d08e646d1b418b3f2392dc3"
+          "fb0a544b9b6450ca1ea72fb34c8d3f3d19364585ec648e0b7c172810404f535483b9"
+          "e72f534b27026e9e3e76e2202455fbdec23751bf1acd7d38b4bf578f1880cb6e7e54"
+          "8a7ce4ff742297a81f2b3462a9a503bb827a4167d9d292095aee6dd7a68e82467286"
+          "1e8d81079d537193f84d45f41f350c6e0dc96ff13b0cd85a2429eabd3c0b8cc6bc76"
+          "3ed801707b866b03ccbe7dfa3682024b2b2473c77352f1526428808a5dd1762d8f59"
+          "3db750b1151e2fbe45336015571cf9cecee8774fb8ee5230bf9dd6d41fefb9f7cb73"
+          "7d8b94e12d1890c2714970849f0b039e69f49809bed69ab00e66833d95b04371d0fd"
+          "80ecf6ce4f238cd92215522daf8ed0260b50396ef3d53e350d756ff298c22d4001c9"
+          "028e283ecf2905397e90e5252d17ee5317b09534273a6f9646cc9fbf95ec82417493"
+          "7052feabf59a45ebef648f7b7c4fcdfc83cbc9a4ee0902d188ef31ec2f61d98683f5"
+          "28c239fffff0a9c834b6fee4df3375a277d36b84d05ac5b777093a1c64ad257e34e4"
+          "5c759e587a77a5875977ae7e85455b6d02b4e097326252938016515fb42dc2b33122"
+          "28db9bb5e3a3cf7a493b4e8b8f6ee375c44ce535c6de19cadfed6d761a066b9bc153"
+          "e4729ea447f7c6ea0a62119a5db8b3ed92ae07d14c30fbb351b7762e86b6e4e613d3"
+          "cf2a047460f3afe4c5ed12e17e520192f5ef33fafbcb215c68534cc3f6423f05f3c5"
+          "d7facdfd2363c835c449c3e847a706f8396bab13376e6f9f892e1db48efe1beb3e71"
+          "121643ea0ca0644c8c9ec4d6df2a34ba295bdfd248bb49af3c7480f13e46be36d90a"
+          "b1ca249e6775e0db9582e7233832f5c7da5059de738a4a07534bc95a23a46cf13c83"
+          "6b8c2448fd677bc349284372a74c350de74f24a20f35abe0a8c5a5b25fb354599e69"
+          "0cbfd2c032b941d9e456d16adfb135ef2cbfcb3df02a5d7de5ed47b7a22809c36e74"
+          "5fb8bdef6652090008659b344b5cead2046c9e99ab0ea77c7560332c09b2afb7ab37"
+          "dc55db89ae3327c51c1d8453c0f64278d6bc624a74e48217712e00539c29714aef3a"
+          "deceb2bdab61eddb9616292bd86812e47911223bdb89d7c34ac6e002c3f41115e92a"
+          "3d118b7e20a635c11d2e8cee2432602edd84fc7111777bbd5cb1e177fb9c34dce2f3"
+          "8c141b7068e0c275672377588baad0f1f9f0d96ba485c2d3e240482fca474401768e"
+          "fe8aacc4c81b60c52e2e7c48060000000000000002a639ade6030000d005e704dfd1"
+          "d31100009c048704eaceb58c0823000000000000001ce96958da042391ac509b7e5b"
+          "20de8f69e283da2ae507e5686f51932169dcba",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {record}}};
+}
+
 // The record is what refold wrote on 2026-12-28 of 2,300 samples of two
 // channels, all of them multiples of 3: notes with a little noise, and near the
 // end 200 samples from the beginning again.
@@ -1171,6 +1219,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
   ASSIGN_OR_RETURN(uses["program-stream 1"], UsesOfProgramStream());
   ASSIGN_OR_RETURN(uses["adpcm 1"], UsesOfAdpcm());
+  ASSIGN_OR_RETURN(uses["adx 1"], UsesOfAdx());
   ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
   ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
@@ -1202,6 +1251,9 @@ constexpr Pin kPins[] = {
     {"adpcm 1",
      "71e3d8d643a3c369e7409c883810e8f1d586931f17cf47157e4fad2e0d407e3a",
      "2be6eeeec80c3f286d0f6568c7eb136672e61fbad8c351804b851447a1e08a65"},
+    {"adx 1",
+     "5c0d5b3d177068cfdaa7872129d7585471427f981824ab4b17e357d02b4a4c8c",
+     "eff3ef57da153871cbb2917a69048883402735bd190d34a6ce139eeb6176d052"},
     {"cd-image 1",
      "efce54a69e252ab52dd7733d8b13327c2b8fa86e150759af31851da35fa56b1d",
      "82ccb4bc9a0dbb15d301489d58214e976032cecca91b990458dc05a838fec685"},

@@ -28,11 +28,10 @@ struct CoderRange {
   }
   // Leaves the numbers that stand for `bit`.
   void Take(bool bit, uint32_t split) {
-    if (bit) {
-      high = split;
-    } else {
-      low = split + 1;
-    }
+    // Without a branch, since a processor could not foresee it.
+    uint32_t if_one = bit ? ~0U : 0;
+    high = (split & if_one) | (high & ~if_one);
+    low = (low & if_one) | ((split + 1) & ~if_one);
   }
   // Whether all that are left have the same first byte, which then goes.
   bool HasByte() const { return (low ^ high) >> 24 == 0; }

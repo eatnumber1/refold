@@ -854,11 +854,23 @@ cc_library(
 )
 
 cc_library(
+    name = "h265_around",
+    srcs = ["h265_around.cc"],
+    hdrs = ["h265_around.h"],
+    deps = [
+        ":h264_measures",
+        ":h265_headers",
+        ":h265_picture",
+    ],
+)
+
+cc_library(
     name = "h265_model",
     srcs = ["h265_model.cc"],
     hdrs = ["h265_model.h"],
     deps = [
         ":h264_measures",
+        ":h265_around",
         ":h265_headers",
         ":h265_picture",
         ":h265_slice",

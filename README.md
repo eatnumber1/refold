@@ -525,7 +525,45 @@ what it does not see:
   longer any value;
 - a function that says less: `Check` itself, or one that a `Check` calls;
 - a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
-  that expects less.
+  that expects less;
+- a line of `refold/frozen_sources.txt` that is gone or has another hash
+  ([Freezing](#freezing)).
+
+## Freezing
+
+What rebuilds a file whose original is gone may never change
+([the design](/DESIGN.md), section 6.8). Nothing is frozen yet. To freeze all
+functions as they are, just before the first such file is stored:
+
+```bash
+bazel build //refold:function_sources --remote_download_outputs=toplevel
+cp bazel-bin/refold/function_sources.txt refold/frozen_sources.txt
+```
+
+From then on `//refold:frozen_sources_test` fails if a C++ library that a
+function is made of changes, refold's own or a borrowed one: its files, even in
+a comment, its patches, the commands that compile it or what it depends on. It
+says which, and prints the new line of each. Then undo the change, and
+
+- for another output, add a function, or a version of one, that has code and
+  libraries of its own;
+- for other code with the same output, keep the old code in the repository,
+  prove that both give the same bytes and refuse the same input, for every
+  input, and only then put the printed lines, and no others, in
+  `refold/frozen_sources.txt`, without the lines of libraries that are gone.
+  The commit names the proof, and the reviewer looks for it.
+
+To freeze a new function, add the lines of its library and of all that this one
+is made of; the test prints those that are missing. A library is frozen whole,
+also what in it only looks for a small form, so move that out before.
+
+The test does not see the compiler, its C++ library, Abseil and bedrock, nor
+`isolated` and `store`, which run the functions and check what they give. It does
+not see either which code `refold/functions.cc` takes for a name and version: a
+reviewer asks for the proof when that changes. Before
+one of those that build moves, `refold verify` reads the stores with the new
+program. If the commands of all libraries then change with it, that stands in
+place of the proof.
 
 ## The bedrock pin
 

@@ -32,6 +32,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/join_function.h"
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
 #include "refold/store.h"

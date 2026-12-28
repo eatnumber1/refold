@@ -29,6 +29,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/disc_functions.h"
 #include "refold/functions.h"
+#include "refold/join_function.h"
 #include "refold/store.h"
 #include "refold/testonly/file_bytes.h"
 

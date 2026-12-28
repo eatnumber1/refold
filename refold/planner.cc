@@ -17,7 +17,7 @@
 #include "refold/core/gate.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
-#include "refold/functions.h"
+#include "refold/join_function.h"
 #include "refold/store.h"
 
 namespace refold {

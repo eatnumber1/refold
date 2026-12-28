@@ -4,6 +4,7 @@ load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
+load(":source_hashes.bzl", "source_hashes")
 load(":type_names.bzl", "type_lists")
 
 package(
@@ -166,6 +167,92 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The hashes of source_hashes.bzl.
+cc_library(
+    name = "source_hashes_lib",
+    testonly = False,
+    srcs = ["source_hashes.cc"],
+    hdrs = ["source_hashes.h"],
+    deps = [
+        "//refold:hash",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_binary(
+    name = "source_hashes",
+    testonly = False,
+    srcs = ["source_hashes_main.cc"],
+    deps = [
+        ":output_file",
+        ":source_hashes_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+# What its test hashes: a library with a file or an option of each kind.
+cc_library(
+    name = "hashed",
+    srcs = ["shared_name_1.cc"],
+    hdrs = ["shared_name.h"],
+    additional_compiler_inputs = ["built_main.cc"],
+    copts = ["-DOF_COPTS"],
+    implementation_deps = [":hashed_below"],
+    linkopts = ["-Wl,-O1"],
+    local_defines = ["LOCAL"],
+    textual_hdrs = ["verdict_main.cc"],
+    deps = ["@absl//absl/strings"],
+)
+
+cc_library(
+    name = "hashed_below",
+    hdrs = ["shared_name.h"],
+    defines = ["BELOW"],
+)
+
+source_hashes(
+    name = "hashed_libraries",
+    libraries = [":hashed"],
+)
+
+filegroup(
+    name = "hashed_libraries_lines",
+    srcs = [":hashed_libraries"],
+    output_group = "lines",
+)
+
+cc_test(
+    name = "source_hashes_test",
+    size = "small",
+    srcs = ["source_hashes_test.cc"],
+    data = [
+        ":hashed_libraries",
+        ":hashed_libraries_lines",
+    ],
+    deps = [
+        ":source_hashes_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",

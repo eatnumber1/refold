@@ -17,5 +17,6 @@ unmodified. It cannot write them.
 
 ## Updating the pin
 
-Change the URL and the sha256 in `MODULE.bazel` and above, and the versions in
+Once it is frozen, it stays ([Freezing](/README.md#freezing)). Until then,
+change the URL and the sha256 in `MODULE.bazel` and above, and the versions in
 the paths of `BUILD.libchdr`, then run `bazel test //...`.

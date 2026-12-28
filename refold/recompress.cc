@@ -28,7 +28,7 @@
 #include "refold/directory.h"
 #include "refold/disc_forms.h"
 #include "refold/file_bytes.h"
-#include "refold/functions.h"
+#include "refold/join_function.h"
 #include "refold/member_name.h"
 #include "refold/object_plan.h"
 #include "refold/packed_objects.h"

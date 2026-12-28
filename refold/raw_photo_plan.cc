@@ -579,24 +579,25 @@ absl::Status RawPhotoPlanner::PlanTiledPicture(const TilesOfPicture &picture) {
                          .tile_width = picture.tile_width,
                          .tile_rows = picture.tile_rows};
   if (original_.has_value()) {
+    const auto &original = *original_;
     ASSIGN_OR_RETURN(
         std::vector<uint8_t> whole,
-        ReadStretch(*original_->bytes,
-                    {.offset = 0, .size = original_->bytes->size()}));
+        ReadStretch(*original.bytes,
+                    {.offset = 0, .size = original.bytes->size()}));
     std::optional<Corner> corner =
         FindPicture(*decoded, picture.width, picture.rows, whole,
-                    original_->width, original_->rows);
+                    original.width, original.rows);
     if (corner.has_value()) {
       TiledPicture inside = layout;
-      inside.stride = original_->width;
+      inside.stride = original.width;
       inside.left = corner->left;
       inside.top = corner->top;
       if (inside.IsSound()) {
         ASSIGN_OR_RETURN(std::optional<TilesRecord> record,
-                         RecordTiles(picture, inside, *original_->bytes));
+                         RecordTiles(picture, inside, *original.bytes));
         if (record.has_value()) {
           ++facts_.pictures_of_original;
-          return PlanTiles(picture, *std::move(record), original_->object);
+          return PlanTiles(picture, *std::move(record), original.object);
         }
       }
     }
@@ -615,7 +616,7 @@ absl::Status RawPhotoPlanner::PlanTiledPicture(const TilesOfPicture &picture) {
   if (record.has_value()) {
     ASSIGN_OR_RETURN(object, PlanSamples(*samples, picture.width));
   }
-  if (!object.has_value()) {
+  if (!record.has_value() || !object.has_value()) {
     ++facts_.other_pictures;
     return absl::OkStatus();
   }

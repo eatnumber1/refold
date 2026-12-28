@@ -204,11 +204,12 @@ absl::StatusOr<Json> SheetJson(const DiscSheet &disc,
   for (size_t i = 0; i < sheet.files.size(); ++i) {
     bool is_audio = sheet.files[i].kind == CdSheet::FileKind::kAudioFile;
     if (is_audio) ++audio_files;
-    if (!found[i].has_value()) {
+    std::optional<size_t> place = found[i];
+    if (!place.has_value()) {
       ++missing;
       continue;
     }
-    Contents &one = contents[*found[i]];
+    Contents &one = contents[*place];
     // If two sheets do not agree, the first is taken.
     if (one != Contents::kNotSaid) continue;
     if (is_audio) {
@@ -237,7 +238,7 @@ absl::Status Scan(ByteSource &source, Contents contents,
                   std::string_view name, Json &json) {
   std::vector<uint8_t> buffer(kBufferBytes);
   std::optional<CdImageScanner> scanner;
-  absl::Status scanned;
+  absl::Status scanned = absl::OkStatus();
   WaveSamples place = samples.value_or(WaveSamples{.offset = 0, .size = size});
   uint64_t offset = 0;
   while (true) {

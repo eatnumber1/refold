@@ -1052,7 +1052,7 @@ class StreamSurvey {
           reason, absl::UnimplementedError("libarchive cannot unpack it")));
       return std::move(json_);
     }
-    absl::Status end;
+    absl::Status end = absl::OkStatus();
     std::optional<std::vector<std::string>> hashes = std::vector<std::string>();
     std::vector<RarArchive::Run> runs = {RarArchive::Run()};
     if (rar_ != nullptr && !IsRar4()) runs = rar_->runs;
@@ -1227,19 +1227,20 @@ class StreamSurvey {
       }
       header_failed = false;
       if (!entry->has_value()) return absl::OkStatus();
+      const StreamEntry &member = **entry;
       const RarMember *found = nullptr;
       if (rar_ != nullptr && index_ < rar_->members.size()) {
         found = &rar_->members[index_];
       }
       ++index_;
-      std::u16string name((*entry)->name.begin(), (*entry)->name.end());
-      AddFacts(**entry, name);
-      if (!(*entry)->regular || (*entry)->size == 0) continue;
-      if (!TakeMember(**entry)) {
+      std::u16string name(member.name.begin(), member.name.end());
+      AddFacts(member, name);
+      if (!member.regular || member.size == 0) continue;
+      if (!TakeMember(member)) {
         ++failed_["sparse and too large"];
         continue;
       }
-      absl::Status status = ReadMember(**entry, name, found);
+      absl::Status status = ReadMember(member, name, found);
       if (absl::IsCancelled(status)) return status;
       if (status.ok()) continue;
       bool encrypted = found != nullptr && found->encrypted;
@@ -1441,7 +1442,7 @@ absl::StatusOr<Json> SurveyRar(Volumes given, uint64_t size, int depth,
                                SurveyCallbacks callbacks) {
   std::vector<const bedrock::FileDescriptor *> volumes(given.begin(),
                                                        given.end());
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   if (volumes.size() > 1) status = OrderRarVolumes(volumes);
   absl::StatusOr<RarArchive> archive =
       status.ok() ? ReadRarArchive(volumes) : status;

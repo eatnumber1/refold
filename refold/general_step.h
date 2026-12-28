@@ -70,8 +70,8 @@ constexpr int32_t ClampedLogit(int32_t logit) {
   return std::clamp(logit, -kMostLogit, kMostLogit);
 }
 constexpr uint16_t ChanceOfLogit(int32_t logit) {
-  return kGeneralTables
-      .chances[static_cast<size_t>(ClampedLogit(logit) + kMostLogit + 1)];
+  int32_t place = ClampedLogit(logit) + kMostLogit + 1;
+  return kGeneralTables.chances[static_cast<size_t>(place)];
 }
 constexpr int32_t LogitOfChance(uint16_t chance) {
   return kGeneralTables.logits[chance >> 2];

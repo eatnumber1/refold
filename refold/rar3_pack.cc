@@ -173,7 +173,9 @@ class Rar3PackWriter::Run {
     std::string coded;
   };
   std::vector<Stored> &stored() { return stored_; }
-  // The last chunk, which is not in stored().
+  // The last chunk, which is not in stored(). Once Finish succeeded there is
+  // one, as no file is packed to nothing.
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
   Waiting &last() { return *last_; }
   uint64_t end() const { return contents_.end(); }
   // Puts what filters and patches there are for a chunk into its head.

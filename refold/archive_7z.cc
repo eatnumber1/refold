@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,8 +117,8 @@ bool AllCodersReached(const Block &block) {
   for (size_t next = 0; next < reached.size(); ++next) {
     for (size_t input : block.coders[reached[next]].inputs) {
       // The SDK has checked that no two inputs name the same coder.
-      if (block.inputs[input].coder.has_value()) {
-        reached.push_back(*block.inputs[input].coder);
+      if (std::optional<size_t> coder = block.inputs[input].coder) {
+        reached.push_back(*coder);
       }
     }
   }

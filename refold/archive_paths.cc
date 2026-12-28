@@ -52,7 +52,7 @@ absl::Status ListDirectory(const std::string &directory,
                    bedrock::syscalls::openat(bedrock::DirFd::kCwd, directory,
                                              O_RDONLY | O_DIRECTORY));
   absl::FixedArray<char> buffer(size_t{64} * 1024);
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   while (true) {
     ASSIGN_OR_RETURN(ssize_t count, bedrock::syscalls::getdents64(
                                         fd, buffer.data(), buffer.size()));

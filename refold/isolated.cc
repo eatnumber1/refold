@@ -185,7 +185,7 @@ class AskedBytes : public Bytes {
                                      .size = part.size()}));
       ASSIGN_OR_RETURN(Message answer, channel_.Receive());
       if (answer.kind != Kind::kBytes) {
-        absl::Status error;
+        absl::Status error = absl::OkStatus();
         RETURN_IF_ERROR(channel_.ReceiveError(answer, error));
         return error;
       }
@@ -587,7 +587,7 @@ class IsolatedBytes : public Bytes {
     }
   }
   absl::Status Failure(Worker &worker, const Message &message) const {
-    absl::Status error;
+    absl::Status error = absl::OkStatus();
     if (absl::Status received = worker.channel().ReceiveError(message, error);
         !received.ok()) {
       return Broken(worker, received);

@@ -247,7 +247,7 @@ absl::StatusOr<std::vector<ChdTrack>> ChdTracksOf(
     }
     // Two tracks at one place, or an index past the end of the file.
     if (last_index >= track.sectors) return too_short();
-    if (is_gd) {
+    if (from.address.has_value()) {
       track.gd_padding = 0;
       if (i + 1 < sheet.tracks.size()) {
         uint64_t end = *from.address + track.sectors;

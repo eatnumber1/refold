@@ -91,9 +91,9 @@ absl::StatusOr<DiscForms> MakeDiscForms(
   std::vector<const Bytes *absl_nullable> image_files;
   for (size_t i = 0; i < places.size(); ++i) {
     const std::string &wanted = disc.sheet.files[i].name;
-    if (others[i].has_value()) {
-      forms.named_as[*others[i]] = wanted;
-      places[i] = others[i];
+    if (std::optional<size_t> other = others[i]) {
+      forms.named_as[*other] = wanted;
+      places[i] = other;
     }
     ASSIGN_OR_RETURN(found.emplace_back(), find(places[i], wanted));
     image_files.push_back(found.back() == nullptr ? nullptr
@@ -128,7 +128,8 @@ absl::StatusOr<DiscForms> MakeDiscForms(
           return track.type == CdSheet::TrackType::kAudio;
         });
     for (size_t i = 0; i < found.size(); ++i) {
-      if (found[i] == nullptr || places[i] == sheet) continue;
+      std::optional<size_t> place = places[i];
+      if (!place.has_value() || place == sheet) continue;
       std::vector<FormPiece> pieces;
       for (const DiscPiece &piece : plan.files[i]) {
         pieces.push_back({.size = piece.size,
@@ -136,12 +137,12 @@ absl::StatusOr<DiscForms> MakeDiscForms(
                                                  : FormPiece::Source::kFile,
                           .offset = piece.offset});
       }
-      forms.files[*places[i]] = std::move(pieces);
+      forms.files[*place] = std::move(pieces);
     }
   }
 
-  if (subchannel != nullptr && !forms.files.contains(*subchannel_place) &&
-      subchannel_place != sheet) {
+  if (subchannel != nullptr && subchannel_place.has_value() &&
+      !forms.files.contains(*subchannel_place) && subchannel_place != sheet) {
     ASSIGN_OR_RETURN(const Bytes *packed,
                      scratch.MakeFile([&](const bedrock::FileDescriptor &out) {
                        BytesSource source(*subchannel->bytes);
@@ -151,6 +152,8 @@ absl::StatusOr<DiscForms> MakeDiscForms(
                      }));
     if (packed->size() < subchannel->bytes->size()) {
       forms.subchannel = packed;
+      // It is not set again after the check above.
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
       forms.files[*subchannel_place] = {
           {.size = subchannel->bytes->size(),
            .source = FormPiece::Source::kSubchannel}};
@@ -167,14 +170,20 @@ std::optional<Making> MakingOf(const FormPiece &piece,
     case FormPiece::Source::kChd:
       return Making{.function = scratch.Keep(ChdImageFunction()),
                     .parameters = ChdImageParameters(piece.offset, piece.size),
+                    // Kept before any piece of it is made.
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     .inputs = {objects.chd.value()}};
     case FormPiece::Source::kSubchannel:
       return Making{.function = scratch.Keep(SubchannelFunction()),
                     .parameters = "",
+                    // Kept before any piece of it is made.
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     .inputs = {objects.subchannel.value()}};
     case FormPiece::Source::kImage:
       return Making{.function = scratch.Keep(SliceFunction()),
                     .parameters = SliceParameters(piece.offset, piece.size),
+                    // Kept before any piece of it is made.
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     .inputs = {objects.image.value()}};
   }
 }

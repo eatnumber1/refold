@@ -75,6 +75,8 @@ class FileScratch {
   }
 
   PackedObjects &packed() { return given_ != nullptr ? *given_ : own_; }
+  // Make has made it.
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
   Scratch &scratch() { return *scratch_; }
 
  private:
@@ -99,17 +101,20 @@ class DiscRecompressor {
  public:
   static absl::StatusOr<StoredDisc> Run(Store &store, std::string_view path,
                                         const RecompressOptions &options) {
-    DiscRecompressor recompressor(store, options);
     // Only archives unpack to more than what they are given.
-    ASSIGN_OR_RETURN(recompressor.scratch_,
+    ASSIGN_OR_RETURN(std::unique_ptr<FileScratch> scratch,
                      FileScratch::Make(store, options, /*size=*/0));
-    recompressor.plan_.emplace(recompressor.scratch_->scratch());
-    return recompressor.RunOn(path);
+    return DiscRecompressor(store, options, std::move(scratch)).RunOn(path);
   }
 
  private:
-  DiscRecompressor(Store &store, const RecompressOptions &options)
-      : store_(store), options_(options) {}
+  DiscRecompressor(Store &store, const RecompressOptions &options,
+                   absl_nonnull std::unique_ptr<FileScratch> scratch)
+      : store_(store),
+        options_(options),
+        file_scratch_(std::move(scratch)),
+        scratch_(file_scratch_->scratch()),
+        plan_(scratch_) {}
 
   absl::StatusOr<StoredDisc> RunOn(std::string_view path);
   absl::StatusOr<DiscFile> Open(const std::string &name);
@@ -127,9 +132,10 @@ class DiscRecompressor {
   std::string directory_;
   // In the order in which they were opened: the sheet is first.
   std::deque<NamedFile> files_;
-  // Not null, once Run has made them.
-  std::unique_ptr<FileScratch> scratch_;
-  std::optional<ObjectPlan> plan_;
+  // Goes before the files, whose bytes it has slices of.
+  absl_nonnull std::unique_ptr<FileScratch> file_scratch_;
+  Scratch &scratch_;
+  ObjectPlan plan_;
   StoredDisc stored_;
 };
 
@@ -151,22 +157,21 @@ absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
   };
   ContainerFacts facts;
   ASSIGN_OR_RETURN(std::optional<DiscImage> image,
-                   PlanDiscImage(forms, bytes_of, scratch_->scratch(),
+                   PlanDiscImage(forms, bytes_of, scratch_,
                                  [&](std::span<const Content> inner) {
                                    return PlanContainer(inner[0], options_.mode,
-                                                        scratch_->scratch(),
-                                                        facts);
+                                                        scratch_, facts);
                                  }));
   DiscObjects objects;
   if (image.has_value()) {
     objects.image = image->id;
-    plan_->Add(std::move(image->plan));
+    plan_.Add(std::move(image->plan));
   }
   if (forms.chd != nullptr) {
-    ASSIGN_OR_RETURN(objects.chd, plan_->Keep(*forms.chd));
+    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(*forms.chd));
   }
   if (forms.subchannel != nullptr) {
-    ASSIGN_OR_RETURN(objects.subchannel, plan_->Keep(*forms.subchannel));
+    ASSIGN_OR_RETURN(objects.subchannel, plan_.Keep(*forms.subchannel));
   }
   return objects;
 }
@@ -174,28 +179,27 @@ absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
 absl::StatusOr<ObjectId> DiscRecompressor::PlanFile(
     const NamedFile &file, std::span<const FormPiece> pieces,
     const DiscObjects &objects) {
-  if (pieces.empty()) return plan_->Keep(*file.bytes);
+  if (pieces.empty()) return plan_.Keep(*file.bytes);
   std::vector<ObjectId> parts;
   uint64_t offset = 0;
   for (const FormPiece &piece : pieces) {
-    ASSIGN_OR_RETURN(const Bytes *bytes, scratch_->scratch().objects().AddSlice(
+    ASSIGN_OR_RETURN(const Bytes *bytes, scratch_.objects().AddSlice(
                                              *file.bytes, offset, piece.size));
     offset += piece.size;
-    std::optional<Making> making =
-        MakingOf(piece, objects, scratch_->scratch());
+    std::optional<Making> making = MakingOf(piece, objects, scratch_);
     if (making.has_value()) {
       stored_.rebuilt_bytes += piece.size;
       ASSIGN_OR_RETURN(parts.emplace_back(),
-                       plan_->Make(*std::move(making), *bytes));
+                       plan_.Make(*std::move(making), *bytes));
     } else {
-      ASSIGN_OR_RETURN(parts.emplace_back(), plan_->Keep(*bytes));
+      ASSIGN_OR_RETURN(parts.emplace_back(), plan_.Keep(*bytes));
     }
   }
   if (parts.size() == 1) return parts.front();
-  return plan_->Make({.function = scratch_->scratch().Keep(JoinFunction()),
-                      .parameters = "",
-                      .inputs = std::move(parts)},
-                     *file.bytes);
+  return plan_.Make({.function = scratch_.Keep(JoinFunction()),
+                     .parameters = "",
+                     .inputs = std::move(parts)},
+                    *file.bytes);
 }
 
 absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
@@ -214,7 +218,7 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
       DiscForms forms,
       MakeDiscForms(
           static_cast<size_t>(sheet - names.begin()), names,
-          [&](size_t file) { return Open(names[file]); }, scratch_->scratch()));
+          [&](size_t file) { return Open(names[file]); }, scratch_));
   stored_.missing = std::move(forms.missing);
 
   ASSIGN_OR_RETURN(DiscObjects objects, PlanObjects(forms, names));
@@ -232,15 +236,15 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
   }
   std::vector<ObjectId> ids;
   for (const StoredFile &file : stored_.files) ids.push_back(file.id);
-  ASSIGN_OR_RETURN(*plan_, plan_->WithinLimits(ids, options_.limits));
+  ASSIGN_OR_RETURN(plan_, plan_.WithinLimits(ids, options_.limits));
   if (options_.dry_run) {
-    RETURN_IF_ERROR(plan_->Try());
+    RETURN_IF_ERROR(plan_.Try());
   } else {
-    ObjectPlan as_they_are(scratch_->scratch());
+    ObjectPlan as_they_are(scratch_);
     for (const NamedFile &file : files_) {
       RETURN_IF_ERROR(as_they_are.Keep(*file.bytes).status());
     }
-    RETURN_IF_ERROR(plan_->CommitOr(as_they_are, store_, stored_.fault));
+    RETURN_IF_ERROR(plan_.CommitOr(as_they_are, store_, stored_.fault));
     if (!stored_.fault.ok()) {
       plan_ = std::move(as_they_are);
       stored_.rebuilt_bytes = 0;
@@ -249,7 +253,7 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
       RETURN_IF_ERROR(store_.AddRoot(file.id));
     }
   }
-  for (const ObjectPlan::Part &part : plan_->Parts()) {
+  for (const ObjectPlan::Part &part : plan_.Parts()) {
     if (!part.is_made) stored_.stored_bytes += part.size;
   }
   return std::move(stored_);

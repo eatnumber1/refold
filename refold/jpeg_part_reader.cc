@@ -196,7 +196,7 @@ absl::StatusOr<std::optional<JpegPartRead>> ReadJpegPart(
     const JpegPartScan &scan, const JpegLayout &layout, bool is_progressive,
     const Bytes &file, uint64_t offset, std::vector<JpegMcuRow> &rows) {
   PartReader reader(scan, is_progressive, file, offset);
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   uint32_t last_mcu = 0;
   bool is_read =
       ForEachJpegBlock(scan, layout, 0, rows,

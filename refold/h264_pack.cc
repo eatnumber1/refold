@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -82,7 +81,7 @@ class H264ChunkCoder : public SliceItems {
                      H264Syntax<H264BitsIn> &in) = 0;
   virtual bool Read(const H264ParameterSets::Slice &slice,
                     H264Syntax<H264BitsOut> &out) = 0;
-  // How many were written or read. 0 for the deep archive, which has no limit
+  // H264Model::macroblocks(), or that of another model. 0 for the deep archive, which has no limit
   // of them.
   virtual uint64_t macroblocks() const = 0;
 
@@ -305,14 +304,14 @@ class H264Packer : public Function {
     }
     return "h264-deep-pack";
   }
-  // Version 1 of h264-pack had another coder. It was taken out, as no store has
-  // it.
+  // h264-pack had another coder in version 1, and did not foresee signs before
+  // version 4. Those were taken out.
   uint32_t version() const override {
     switch (level_) {
       case H264Level::kFast:
         return 1;
       case H264Level::kSmall:
-        return 3;
+        return 4;
       case H264Level::kDeep:
         break;
     }
@@ -584,9 +583,8 @@ std::unique_ptr<const Function> H264FastPackFunction() {
 }
 
 std::unique_ptr<const Function> H264PackFunction() {
-  // Version 3 wrote longer chunks before it had MostMacroblocks().
-  return H264PackWithLimit(H264Level::kSmall,
-                           std::numeric_limits<uint64_t>::max());
+  return H264PackWithLimit(
+      H264Level::kSmall, H264PackOptions::MostMacroblocks(H264Level::kSmall));
 }
 
 std::unique_ptr<const Function> H264DeepPackFunction() {

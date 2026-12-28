@@ -8,10 +8,12 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
@@ -38,6 +40,7 @@
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::testing::Eq;
 using ::testing::Gt;
 using ::testing::Lt;
@@ -48,9 +51,9 @@ struct SmallModel {
   // Of what a stream is left with, in percent.
   static constexpr size_t kMostLeft = 90;
   // Of what is packed in WritesTheSameBytesForGood.
-  static constexpr size_t kSize = 105'550;
+  static constexpr size_t kSize = 105'576;
   static constexpr std::string_view kHash =
-      "c26e6bb49cf41048369f9374947c270b8377422f96c81b372ad97b9b2ad72b81";
+      "0b4590c5c051c5bbfc876809f7e933b3a39c30a891cc5a3561157eabd0e05fad";
 
   static bool Knows(const H264Sequence &sequence) {
     return H264Model::Knows(sequence);
@@ -148,6 +151,19 @@ TYPED_TEST(H264ModelTest, GivesEachSliceBackInLess) {
   }
 }
 
+// Without them these took 178,887, 18,965, 22,003 and 16,017 bytes.
+TEST(H264SmallModelTest, ForeseesSignsFromThePictures) {
+  auto size_of = [](std::string_view name) {
+    absl::StatusOr<std::vector<uint8_t>> stream = ReadTestVideo(name);
+    EXPECT_THAT(stream, IsOk());
+    return stream.ok() ? Pack<SmallModel>(H264TestSlicesOf(*stream)).size() : 0;
+  };
+  EXPECT_THAT(size_of("fine"), Lt(176000U));
+  EXPECT_THAT(size_of("intra"), Lt(18'300U));
+  EXPECT_THAT(size_of("high"), Lt(21'900U));
+  EXPECT_THAT(size_of("main"), Lt(15'900U));
+}
+
 // Pictures of random elements, some of them the largest that there are, in one
 // or two slices each. Some pictures are of another size or kind than the last.
 std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
@@ -241,6 +257,37 @@ TEST(H264FastModelTest, ToReadASliceTellsAsMuchAsToWriteItToo) {
   EXPECT_THAT(taken, Gt(1000U));
   EXPECT_THAT(inexact, Gt(100U));
   EXPECT_THAT(refused, Gt(1000U));
+}
+
+// Those that the decoder does not know have no signs that are foreseen.
+TEST(H264SmallModelTest, GivesBackSlicesThatTheDecoderDoesNotKnow) {
+  std::mt19937 random(2);
+  std::vector<H264TestSlice> slices = WildSlices(random, 60);
+  for (size_t i = 0; i < slices.size(); ++i) {
+    slices[i].slice.sequence.may_skip_transform = i / 3 % 2 == 0;
+  }
+  EXPECT_TRUE(Unpacks<SmallModel>(Pack<SmallModel>(slices), slices));
+}
+
+// What a reader does for some slices has a limit by this number.
+TEST(H264SmallModelTest, CountsEachMacroblockThatTakesTime) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("intra"));
+  H264TestSlice test = H264TestSlicesOf(stream)[0];
+  uint64_t size =
+      uint64_t{test.slice.sequence.width} * test.slice.sequence.frame_height();
+  for (bool is_known : {true, false}) {
+    test.slice.sequence.may_skip_transform = !is_known;
+    MixingCoder coder;
+    H264Model model(coder);
+    // The same picture, again and again.
+    for (uint64_t i = 1; i <= 3; ++i) {
+      H264BitsIn bits(test.data);
+      H264Syntax in(bits, test.slice.header);
+      model.Begin(test.slice);
+      ASSERT_TRUE(H264Walk(test.slice, in, model).Run());
+      EXPECT_THAT(model.macroblocks(), Eq(size * (is_known ? i + 1 : i)));
+    }
+  }
 }
 
 // A slice may be lost, or stand elsewhere than it should.

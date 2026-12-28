@@ -522,7 +522,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `unrar` with checkpoints: RAR 5 that does not shrink | 1.4 to 1.6 | 1,090 |
 | `jpeg-pack`, small level; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
 | `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
-| `h264-pack`, which nothing chooses yet | 0.5 | 220 |
+| `h264-pack`, which nothing chooses yet | 0.7 | 320 |
 | `h264-fast-pack` | 0.2 | 50 |
 | `h265-fast-pack`; real films took 0.2 to 0.5 (section 6.5) | 0.1 to 0.2 | 52 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
@@ -531,10 +531,13 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `jpeg-scans` over `jpeg-pack`, small level: 18 megapixels | 5 to 13 | 520 |
 | `deflate-pack` over `sound`: a WAVE file in a zip | 2.4 to 2.5 | 1,210 |
 | `deflate-pack` over `h264-fast-pack`: a video in one | 1.3 to 2.1 | 480 |
-| `deflate-pack` over `h264-pack` | 3.1 to 4.5 | 2,200 |
+| `deflate-pack` over `h264-pack` | 4.5 to 6.5 | 3,200 |
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 10 to 12.4 | 5,900 |
 | `rar4-pack` over `h264-fast-pack`: a video in one | 2.9 to 5.0 | 2,400 |
-| `rar4-pack` over `h264-pack` | 12 to 23 | 5,500 |
+| `rar4-pack` over `h264-pack` | 16 to 30 | 7,300 |
+
+The seconds with `h264-pack` are reckoned: version 3 was measured, and version 4
+takes 1.3 to 1.5 times as many steps.
 
 Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
 and `adx` 370 million.
@@ -1151,23 +1154,23 @@ sets it needs, so a chunk needs no other. Longer ones save more: 1 MB takes
 0.24 points less than 500 kB, and 250 kB 0.26 more, on six streams
 (2026-12-27). A chunk begins with a picture, so it is longer where a picture
 is, up to four times that. It ends also after 5 million macroblocks, of the
-smaller level below after 2.5 million, and the reader of `h264-fast-pack`
-refuses more: a picture of 1080p in which nothing moves has 40 bytes, so 500 kB
-could be 12,000 of them. A macroblock without a bit of its own takes 200 ns to
-read, or 370 ns.
+smaller level below after 1.5 million, for which a whole picture counts twice,
+and its reader refuses more: a picture of 1080p in which nothing moves has 40
+bytes, so 500 kB could be 12,000 of them. A macroblock without a bit of its own
+takes 200 ns to read, or 370 ns of the smaller level.
 
 The model has two levels, each a function of its own (`H264Level` in
 `refold/h264_pack.h`). `h264-fast-pack` is the one that is used, as a film has
 to play from it ([the limits](docs/performance.md)). It foresees each decision
 from three contexts at most, of four bytes each, and signs and the low bits of
-large coefficients not at all. `h264-pack` has twelve contexts of a larger
-kind. Of four public clips (2026-12-28, one core of a cloud machine, for each
-MB of the video):
+large coefficients not at all. `h264-pack` has twelve contexts of a larger kind,
+and foresees signs. Of four public clips (2026-12-28, one core of a cloud
+machine, for each MB of the video):
 
 | | Saves | Read | Write |
 |---|---|---|---|
 | `h264-fast-pack` | 3.4% to 4.7% | 0.35 to 0.48 s | 0.31 to 0.43 s |
-| `h264-pack` | 5.4% to 6.1% | 2 to 4 s | 2 to 4 s |
+| `h264-pack` | 6.0% to 7.4% | 2.6 to 4.0 s | 2.7 to 4.5 s |
 
 Reading what CABAC stored and writing it again takes 0.22 to 0.23 s of either.
 With one context for the coefficients instead of three, the fast one saved
@@ -1178,10 +1181,19 @@ slices, to store them and to compare the file that comes back. A slice is read
 and stored in one walk, as one of H.265 is (below), without writing it with
 CABAC to compare it. That took 1.2 to 1.4 s.
 
-`h264-pack` begins with version 2, whose coder keeps what it knows of one number
-in one line of the processor's cache. Version 1 took 0.04% of the video less and
-1.7 times as long. No store has it, so it was taken out (russ, 2026-12-27,
-asked whether to replace it or to keep both for good: "Replace it").
+A sixth of such a video is the signs of coefficients, which CABAC writes as they
+are. `h264-pack` foresees them from the pictures, which its model makes as a
+decoder does (`refold/h264_signs.h`): the sign is likely that lets a block go on
+smoothly from what is above it and to its left. That saves 1.5 to 2.3 points of
+the clips, and reading takes 1.2 to 1.6 times as long for it. Whoever reads a
+chunk has some 1.4 kB of memory for each macroblock of the pictures that the
+stream keeps: about 70 MB for 1080p with four of them, and at most 520 MB. Where
+the decoder does not know a stream, its signs are stored as they are.
+
+`h264-pack` begins with version 4. Version 1 had another coder, which took 0.04%
+of the video less and 1.7 times as long, and versions 2 and 3 did not foresee
+signs. They were taken out (russ, 2026-12-27 and 2026-12-28, asked whether to
+replace each or to keep both for good: "Replace it").
 
 For the deep archive (section 6.7) `h264-deep-pack` stores the same two objects
 with another model (`refold/h264_deep_model.h`), which makes the pictures and

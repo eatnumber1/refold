@@ -46,14 +46,15 @@ struct H264PackOptions {
   H264Level level = H264Level::kFast;
   // A chunk also ends once it has so many macroblocks, however few bytes they
   // are: a picture in which nothing moves may have 40, and a reader makes all
-  // of them. These take some 1 s, of 1080p more than 300 pictures. Not for
-  // kDeep. H264FastPackFunction() refuses a chunk that goes on past it.
+  // of them. These take some 1 s, of 1080p more than 300 pictures; of kSmall,
+  // which counts a whole picture twice (H264Model::macroblocks()), some 90 and 3
+  // s. Not for kDeep. The functions below refuse a chunk that goes on past it.
   static constexpr uint64_t MostMacroblocks(H264Level level) {
     switch (level) {
       case H264Level::kFast:
         return 5'000'000;
       case H264Level::kSmall:
-        return 2'500'000;
+        return 1'500'000;
       case H264Level::kDeep:
         break;
     }

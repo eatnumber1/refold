@@ -817,7 +817,7 @@ TEST(H264PackTest, TheRecordsNeverChange) {
       {{H264Level::kFast,
         "e8786c89a1f3b3bdb6631b34fffddb348b0f6550be6946a81fe66a1180c1489c"},
        {H264Level::kSmall,
-        "72e6c9334f8fff6d92b8ff3cffa25ab4cddfb6c8d850d2eb7ed21e27e816fa48"},
+        "837ae94059a900efb7f2bd83ed75f648e359a33f028751ea8bf1853700695231"},
        {H264Level::kDeep,
         "5a739f9d2ec070f86536350331ef86cb270858aa776d992d12e1c36827594b2a"}});
   for (const auto &[level, expected] : kHashes) {

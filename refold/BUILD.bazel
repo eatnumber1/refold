@@ -825,9 +825,11 @@ cc_library(
     srcs = ["h264_model.cc"],
     hdrs = ["h264_model.h"],
     deps = [
+        ":h264_decoder",
         ":h264_headers",
         ":h264_history",
         ":h264_measures",
+        ":h264_signs",
         ":h264_slice",
         ":h264_syntax",
         ":mixing_coder",
@@ -1806,6 +1808,21 @@ cc_library(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "h264_signs",
+    srcs = ["h264_signs.cc"],
+    hdrs = ["h264_signs.h"],
+    deps = [
+        ":h264_decoder",
+        ":h264_frame",
+        ":h264_headers",
+        ":h264_history",
+        ":h264_slice",
+        ":h264_syntax",
+        ":h264_transform",
     ],
 )
 
@@ -5437,6 +5454,7 @@ cc_test(
         "//refold/testonly:h264_random_elements",
         "//refold/testonly:h264_test_slices",
         "//refold/testonly:test_videos",
+        "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
@@ -5879,6 +5897,22 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h264_signs_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h264_signs_test.cc"],
+    deps = [
+        ":h264_decoder",
+        ":h264_headers",
+        ":h264_signs",
+        ":h264_slice",
+        ":h264_syntax",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

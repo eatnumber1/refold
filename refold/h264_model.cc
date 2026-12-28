@@ -57,17 +57,32 @@ enum Kind : uint32_t {
   kAboveOne = kNotZero + 6,
   kAboveTwo = kAboveOne + 6,
   kAboveMore = kAboveTwo + 6,
-  kEndOfKinds = kAboveMore + 6,
+  kSign = kAboveMore + 6,
+  kEndOfKinds = kSign + 6,
 };
 static_assert(kEndOfKinds <= H264Model::kKinds);
 
 // Coefficients from here on are coded as a number.
 constexpr int32_t kLongFrom = 15;
 
+// How much a fit is, in half steps of a power of two from a 64th of a step on.
+int32_t SizeOfFit(int32_t fit) {
+  uint32_t size = Magnitude(fit) >> 4;
+  auto bits = static_cast<int32_t>(std::bit_width(size));
+  int32_t half = bits > 1 ? static_cast<int32_t>(size >> (bits - 2) & 1) : 0;
+  return std::min(bits * 2 + half, 31);
+}
+
 }  // namespace
 
 void H264Model::Begin(const H264ParameterSets::Slice &slice) {
   history_.Begin(slice);
+  sees_ = H264Decoder::Knows(slice);
+  if (sees_) {
+    if (decoder_.BeginsPicture(slice)) macroblocks_ += history_.size();
+    decoder_.Begin(slice);
+    signs_.Begin(slice);
+  }
   slice_type_ = static_cast<uint32_t>(slice.header.type);
   slice_quantizer_ = slice.header.quantizer;
   quantizer_ = slice.header.quantizer;
@@ -154,18 +169,21 @@ bool H264Model::Skipped(const H264Place &place, uint32_t near, bool value) {
                All(left, above, H264History::TypeOf(right)),
                All(coded, near, corners), 0});
   if (value) history_.now().macroblock.type = kH264Skipped;
+  if (sees_) decoder_.Skipped(place, near, value);
   return value;
 }
 
 bool H264Model::EndOfSlice(const H264Place &place, bool value) {
-  ++macroblocks_;
   // The walk is done with it.
   history_.now().macroblock = *place.now;
   // Most slices end with the picture, and others often with a row.
   bool is_last = place.macroblock + 1 == history_.size();
   bool ends_row = (place.macroblock + 1) % history_.width() == 0;
   uint32_t set = is_last ? 2 : ends_row ? 1 : 0;
-  return Bit(value, kEnd, set, {set});
+  value = Bit(value, kEnd, set, {set});
+  if (sees_) decoder_.EndOfSlice(place, value);
+  ++macroblocks_;
+  return value;
 }
 
 uint8_t H264Model::Padding(uint8_t value) {
@@ -176,6 +194,7 @@ void H264Model::Samples(std::span<uint8_t> samples) {
   for (uint8_t &sample : samples) {
     sample = static_cast<uint8_t>(coder_.Bits(sample, 8));
   }
+  if (sees_) decoder_.Samples(samples);
 }
 
 bool H264Model::Transform8x8(const H264Place &place, uint32_t near,
@@ -204,11 +223,13 @@ uint8_t H264Model::Type(const H264Place &place, uint32_t near, uint8_t value) {
                       ? 0
                       : history_.earlier()->macroblock.luma +
                             16 * history_.earlier()->macroblock.chroma;
-  return static_cast<uint8_t>(Tree(
+  value = static_cast<uint8_t>(Tree(
       value, 6, kType, near,
       {All(near), All(left, above), All(left, 1), All(above, 2), All(before, 3),
        All(left, above, H264History::TypeOf(history_.At(1, -1))),
        All(coded, before), 0}));
+  if (sees_) decoder_.Type(place, near, value);
+  return value;
 }
 
 uint8_t H264Model::QuarterType(const H264Place &place, uint8_t value) {
@@ -224,6 +245,7 @@ uint8_t H264Model::QuarterType(const H264Place &place, uint8_t value) {
                 H264History::TypeOf(history_.above())),
             0}));
   history_.now().quarter_types[at] = value;
+  if (sees_) decoder_.QuarterType(place, value);
   return value;
 }
 
@@ -294,6 +316,7 @@ int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
        All(type, sum, 6), All(Rough(corner), sum, h, 7), All(h, size, 8), 0});
   if (bits == 0) {
     if (coordinate == 0) horizontal_ = 0;
+    if (sees_) decoder_.Motion(place, coordinate, near, 0);
     return 0;
   }
   uint32_t result = 1;
@@ -318,6 +341,7 @@ int32_t H264Model::Motion(const H264Place &place, uint32_t coordinate,
   int32_t moved = is_negative ? -static_cast<int32_t>(result)
                               : static_cast<int32_t>(result);
   if (coordinate == 0) horizontal_ = moved;
+  if (sees_) decoder_.Motion(place, coordinate, near, moved);
   return moved;
 }
 
@@ -339,6 +363,7 @@ int8_t H264Model::IntraMode(const H264Place &place, int8_t value) {
   std::ranges::fill(std::span(history_.now().modes)
                         .subspan(block, place.now->has_8x8 ? 4 : 1),
                     value);
+  if (sees_) decoder_.IntraMode(place, value);
   return value;
 }
 
@@ -429,6 +454,7 @@ int32_t H264Model::QuantizerChange(const H264Place &place, bool after_change,
   quantizer_ = (quantizer_ + value - least_quantizer_ + 4 * range) % range +
                least_quantizer_;
   history_.now().quantizer = quantizer_;
+  if (sees_) decoder_.QuantizerChange(place, after_change, value);
   return value;
 }
 
@@ -529,6 +555,7 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
   int32_t large = 0;
   int32_t sum = 0;
   size_t skipped = kind == H264Block::kLumaAc || kind == H264Block::kChromaAc;
+  std::array<bool, 64> is_negative = {};
   for (size_t i = last + 1; i-- > 0;) {
     Spot spot;
     if (!is_chroma_dc) {
@@ -621,15 +648,87 @@ bool H264Model::Coefficients(const H264Place &place, H264Block kind, uint32_t,
       rest = 1U << length | coder_.Bits(rest, length);
       level += static_cast<int32_t>(rest - 1);
     }
-    value = coder_.PlainBit(value < 0) ? -level : level;
+    if (sees_) {
+      // It is coded after all sizes.
+      is_negative[i] = value < 0;
+      value = level;
+    } else {
+      value = coder_.PlainBit(value < 0) ? -level : level;
+    }
     ++known;
     large += level > 1 ? 1 : 0;
     sum += std::min(level, 255);
     levels[y][x] = std::min(level, 15);
   }
 
+  if (sees_) {
+    for (size_t i = 0; i <= last; ++i) {
+      if (is_negative[i]) values[i] = -values[i];
+    }
+    Signs(place, kind, kinds, values.first(last + 1));
+    decoder_.Coefficients(place, kind, 0, rows, values);
+  }
   history_.Keep(place, kind, values);
   return true;
+}
+
+void H264Model::Signs(const H264Place &place, H264Block kind, int32_t kinds,
+                      std::span<int32_t> values) {
+  bool is_seen = signs_.BeginBlock(place, kind);
+  auto number = static_cast<uint32_t>(kind);
+  if (!is_seen) {
+    for (int32_t &value : values) {
+      if (value != 0 && coder_.PlainBit(value < 0)) {
+        value = -static_cast<int32_t>(Magnitude(value));
+      }
+    }
+    return;
+  }
+  bool is_8x8 = kind == H264Block::kLuma8x8;
+  size_t skipped = kind == H264Block::kLumaAc || kind == H264Block::kChromaAc;
+  int32_t uneven = SizeOfFit(signs_.unevenness());
+  int32_t some = 0;
+  int32_t quantizer = (quantizer_ + 128) / 2;
+  for (size_t i = 0; i < values.size(); ++i) {
+    int32_t &value = values[i];
+    if (value == 0) continue;
+    Spot spot;
+    if (kind == H264Block::kChromaDc) {
+      spot.column = static_cast<uint8_t>(i % 2);
+      spot.row = static_cast<uint8_t>(i / 2);
+    } else {
+      spot = is_8x8 ? kScan8x8[i] : kScan4x4[i + skipped];
+    }
+    auto level = static_cast<int32_t>(Magnitude(value));
+    H264Signs::Fit fit =
+        signs_.Of(spot.column, spot.row, std::min(level, 4096));
+    int32_t first = fit.above[0] + fit.left[0];
+    int32_t second = fit.above[1] + fit.left[1];
+    // What is coded is whether it is not as expected.
+    bool expects = first < 0;
+    auto with_sign = [&](int32_t one) {
+      return one == 0               ? 32
+             : (one < 0) == expects ? 32 + SizeOfFit(one)
+                                    : 32 - SizeOfFit(one);
+    };
+    int32_t size = SizeOfFit(first);
+    int32_t spot_kind = kinds * 64 + static_cast<int32_t>(i);
+    int32_t above = with_sign(fit.above[0]);
+    int32_t left = with_sign(fit.left[0]);
+    int32_t other = with_sign(second);
+    bool is_other = Bit(
+        (value < 0) != expects, kSign + number, static_cast<uint32_t>(size / 2),
+        {All(size, kinds), All(above, left), All(size, other, 1),
+         All(other, kinds, 2), All(size, spot_kind, 3), All(size, uneven, 4),
+         All(size, quantizer, 5),
+         All(size, std::min(level, 3), std::min(some, 7), 6),
+         All(above, spot_kind, 7), All(left, spot_kind, 8),
+         All(with_sign(fit.above[1]), with_sign(fit.left[1]), 9),
+         All(size, uneven, other)});
+    value = is_other != expects ? -level : level;
+    signs_.Learn(spot.column, spot.row, value);
+    ++some;
+  }
 }
 
 }  // namespace refold

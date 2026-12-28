@@ -17,6 +17,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
@@ -42,9 +43,10 @@ absl::StatusOr<std::string> RecordOf(std::string_view sound, size_t channels,
                                      bool is_deep = false) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   ASSIGN_OR_RETURN(
       bool is_written,
-      WriteSound({.chunk_frames = chunk_frames, .is_deep = is_deep},
+      WriteSound(*computing, {.chunk_frames = chunk_frames, .is_deep = is_deep},
                  *InMemory(sound), channels, file));
   if (!is_written) return "";
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));

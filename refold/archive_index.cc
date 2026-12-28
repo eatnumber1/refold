@@ -790,7 +790,8 @@ absl::Status ArchiveIndex::AddConversions(const ObjectId &id,
     ASSIGN_OR_RETURN(
         const Bytes *packed,
         scratch_->MakeFile([&](const bedrock::FileDescriptor &out) {
-          return WriteXzBlocks(*checkpoints, parts, out).status();
+          return WriteXzBlocks(scratch_->computing(), *checkpoints, parts, out)
+              .status();
         }));
     ASSIGN_OR_RETURN(ObjectId packed_id, IdOf(*packed));
     planning.plan.kept.push_back(packed);

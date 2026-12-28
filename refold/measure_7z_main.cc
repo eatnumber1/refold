@@ -17,7 +17,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -43,6 +42,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/termination_signals.h"
 #include "refold/archive_paths.h"
+#include "refold/computing.h"
 #include "refold/hash.h"
 #include "refold/journal.h"
 #include "refold/measure.h"
@@ -244,9 +244,10 @@ class Run {
                       archives.size());
       }
     };
-    std::vector<std::thread> threads;
-    for (size_t i = 0; i < settings.jobs; ++i) threads.emplace_back(work);
-    for (std::thread &thread : threads) thread.join();
+    ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing,
+                     Computing::Create(settings.jobs));
+    RETURN_IF_ERROR(computing->Run(computing->PackEach(
+        /*memory=*/0, settings.jobs, [&](size_t) { work(); })));
     absl::MutexLock lock(mutex_);
     return status_;
   }

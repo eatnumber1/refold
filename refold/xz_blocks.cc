@@ -10,22 +10,27 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/fixed_array.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "bedrock/status.h"
+#include "bedrock/fd.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/pieces.h"
+#include "refold/in_order.h"
 #include "refold/shared_blocks.h"
+#include "ringwork/co.h"
+#include "ringwork/status_macros.h"
 
 namespace refold {
 namespace {
@@ -146,76 +151,143 @@ ByteVector SampleOf(std::span<const uint8_t> data) {
   return sample;
 }
 
-absl::StatusOr<std::vector<PackedBlock>> PackEach(
-    std::span<const uint8_t> data, std::span<const Filters> ways) {
-  absl::FixedArray<absl::StatusOr<PackedBlock>> tried(ways.size());
-  {
-    // Each takes long, so they run at the same time.
-    std::vector<std::jthread> threads;
-    for (size_t i = 0; i < ways.size(); ++i) {
-      threads.emplace_back([&, i] { tried[i] = PackBlock(data, ways[i]); });
-    }
-  }
-  std::vector<PackedBlock> packed;
-  for (absl::StatusOr<PackedBlock> &one : tried) {
-    ASSIGN_OR_RETURN(packed.emplace_back(), std::move(one));
-  }
-  return packed;
-}
-
-// The smallest that any of the ways makes, or for a longer block those that a
-// sample does not rule out.
-absl::StatusOr<PackedBlock> PackBest(std::span<const uint8_t> data) {
-  lzma_options_lzma strongest;
-  if (lzma_lzma_preset(&strongest, 9 | LZMA_PRESET_EXTREME)) {
-    return absl::InternalError("liblzma does not know its strongest preset");
-  }
-  constexpr uint32_t kLeastDictionary = 4096;
-  strongest.dict_size =
-      std::max(static_cast<uint32_t>(data.size()), kLeastDictionary);
-  // For numbers and frames of 2, 4 or 8 bytes, as most of what is on the disc
-  // of a game: what a byte is like hangs on where in its 8 it is.
-  lzma_options_lzma aligned = strongest;
-  aligned.lc = 1;
-  aligned.lp = 3;
-  aligned.pb = 3;
-  constexpr lzma_filter kEnd = {.id = LZMA_VLI_UNKNOWN, .options = nullptr};
-  lzma_filter lzma2 = {.id = LZMA_FILTER_LZMA2, .options = &strongest};
-
-  const std::array<Filters, 3> ways = {{
-      {lzma2, kEnd},
-      // For the machine code of x86.
-      {lzma_filter{.id = LZMA_FILTER_X86, .options = nullptr}, lzma2, kEnd},
-      {lzma_filter{.id = LZMA_FILTER_LZMA2, .options = &aligned}, kEnd},
-  }};
-  std::vector<Filters> left(ways.begin(), ways.end());
-  if (data.size() > kMostTriedBytes) {
-    bool is_short = data.size() <= kMostShortBytes;
-    ASSIGN_OR_RETURN(
-        std::vector<PackedBlock> samples,
-        PackEach(is_short ? QuarterOf(data) : SampleOf(data), ways));
-    auto size_of = [&](size_t way) { return samples[way].bytes.size(); };
-    size_t best = size_of(1) < size_of(0) ? 1 : 0;
-    size_t other = 2;
-    if (size_of(other) < size_of(best)) std::swap(best, other);
-    left = {ways.at(best)};
-    // Calls in machine code go to the same places from far apart, which a
-    // sample shows too little of. So where the filter for it is of use, it has
-    // to be clearly better or worse than the third way, or both are tried.
-    bool is_code = size_of(1) < size_of(0) / 100 * 99;
-    if (is_code && size_of(other) < size_of(best) / 100 * 105) {
-      left.push_back(ways.at(other));
-    }
-  }
-  ASSIGN_OR_RETURN(std::vector<PackedBlock> packed, PackEach(data, left));
-  return std::move(*std::ranges::min_element(
-      packed, {}, [](const PackedBlock &one) { return one.bytes.size(); }));
-}
-
 struct IndexDeleter {
   void operator()(lzma_index *index) const { lzma_index_end(index, nullptr); }
 };
 using Index = std::unique_ptr<lzma_index, IndexDeleter>;
+
+// For PackInOrder.
+class XzPacker {
+ public:
+  // Those that Pack tries.
+  static constexpr size_t kWays = 3;
+
+  struct Part {
+    ByteVector bytes;
+    PackedBlock packed;
+  };
+
+  // `groups` say how many bytes have blocks of their own.
+  XzPacker(Computing &computing, const Bytes &bytes,
+           std::span<const uint64_t> groups, lzma_index &index, Output &output)
+      : computing_(computing),
+        bytes_(bytes),
+        groups_(groups),
+        index_(index),
+        output_(output) {}
+
+  absl::StatusOr<std::optional<Part>> Read() {
+    while (group_ == 0) {
+      if (groups_.empty()) return std::nullopt;
+      group_ = groups_.front();
+      groups_ = groups_.subspan(1);
+    }
+    Part part;
+    part.bytes.resize(std::min(kXzBlockBytes, group_));
+    RETURN_IF_ERROR(bytes_.ReadAt(offset_, part.bytes));
+    offset_ += part.bytes.size();
+    group_ -= part.bytes.size();
+    return part;
+  }
+
+  // Leaves in it the smallest that any of the ways makes, or for a longer
+  // block those that a sample does not rule out.
+  co::Co<absl::Status> Pack(Part &part) {
+    std::span<const uint8_t> data = part.bytes;
+    lzma_options_lzma strongest;
+    // liblzma has presets from 0 to 9.
+    constexpr uint32_t kHighest = 9;
+    if (lzma_lzma_preset(&strongest, kHighest | LZMA_PRESET_EXTREME) != 0) {
+      co_return absl::InternalError(
+          "liblzma does not know its strongest preset");
+    }
+    strongest.dict_size = std::max<uint32_t>(static_cast<uint32_t>(data.size()),
+                                             LZMA_DICT_SIZE_MIN);
+    // For numbers and frames of 2, 4 or 8 bytes, as most of what is on the disc
+    // of a game: what a byte is like hangs on where in its 8 it is.
+    lzma_options_lzma aligned = strongest;
+    aligned.lc = 1;
+    // Of the 8 places that these frames have.
+    constexpr uint32_t kPlaceBits = 3;
+    aligned.lp = kPlaceBits;
+    aligned.pb = kPlaceBits;
+    constexpr lzma_filter kEnd = {.id = LZMA_VLI_UNKNOWN, .options = nullptr};
+    lzma_filter lzma2 = {.id = LZMA_FILTER_LZMA2, .options = &strongest};
+    std::array<Filters, kWays> ways = {{
+        {lzma2, kEnd},
+        // For the machine code of x86.
+        {lzma_filter{.id = LZMA_FILTER_X86, .options = nullptr}, lzma2, kEnd},
+        {lzma_filter{.id = LZMA_FILTER_LZMA2, .options = &aligned}, kEnd},
+    }};
+    std::vector<Filters> left(ways.begin(), ways.end());
+    std::vector<PackedBlock> packed;
+    if (data.size() > kMostTriedBytes) {
+      bool is_short = data.size() <= kMostShortBytes;
+      ByteVector sample = is_short ? QuarterOf(data) : SampleOf(data);
+      CO_RETURN_IF_ERROR(co_await PackWays(sample, ways, packed));
+      auto size_of = [&](size_t way) { return packed[way].bytes.size(); };
+      size_t best = size_of(1) < size_of(0) ? 1 : 0;
+      size_t other = 2;
+      if (size_of(other) < size_of(best)) std::swap(best, other);
+      left = {ways.at(best)};
+      // Calls in machine code go to the same places from far apart, which a
+      // sample shows too little of. So where the filter for it is of use, it
+      // has to be clearly better or worse than the third way, or both are
+      // tried.
+      // How many hundredths a whole has.
+      constexpr size_t kPercent = 100;
+      // chosen: with these the size of programs and PDFs grew by 0.02% at most
+      // over that of the best way (2026-12-28).
+      constexpr size_t kOfUse = 99;
+      // chosen: with the one above.
+      constexpr size_t kClearlyWorse = 105;
+      bool is_code = size_of(1) < size_of(0) / kPercent * kOfUse;
+      if (is_code &&
+          size_of(other) < size_of(best) / kPercent * kClearlyWorse) {
+        left.push_back(ways.at(other));
+      }
+    }
+    CO_RETURN_IF_ERROR(co_await PackWays(data, left, packed));
+    part.packed = std::move(*std::ranges::min_element(
+        packed, {}, [](const PackedBlock &one) { return one.bytes.size(); }));
+    co_return absl::OkStatus();
+  }
+
+  absl::Status Write(Part &part) {
+    RETURN_IF_ERROR(StatusOf(lzma_index_append(
+        &index_, nullptr, part.packed.unpadded_size, part.bytes.size())));
+    return output_.Write(part.packed.bytes);
+  }
+
+  // How many bytes were read.
+  uint64_t offset() const { return offset_; }
+
+ private:
+  // `data` by each of `ways`, at the same time, as each takes long.
+  co::Co<absl::Status> PackWays(std::span<const uint8_t> data,
+                                std::span<const Filters> ways,
+                                std::vector<PackedBlock> &packed) {
+    absl::FixedArray<absl::StatusOr<PackedBlock>> tried(ways.size());
+    CO_RETURN_IF_ERROR(co_await computing_.PackEach(
+        lzma_raw_encoder_memusage(ways[0].data()), ways.size(),
+        [&](size_t way) { tried[way] = PackBlock(data, ways[way]); }));
+    packed.clear();
+    for (absl::StatusOr<PackedBlock> &one : tried) {
+      CO_RETURN_IF_ERROR(one.status());
+      packed.push_back(*std::move(one));
+    }
+    co_return absl::OkStatus();
+  }
+
+  Computing &computing_;
+  const Bytes &bytes_;
+  std::span<const uint64_t> groups_;
+  // What is left of the last one taken.
+  uint64_t group_ = 0;
+  uint64_t offset_ = 0;
+  lzma_index &index_;
+  Output &output_;
+};
 
 class XzBytes : public Bytes {
  public:
@@ -370,7 +442,7 @@ class Unxz : public Function {
 
 }  // namespace
 
-absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,
+absl::StatusOr<uint64_t> WriteXzBlocks(Computing &computing, const Bytes &bytes,
                                        std::span<const uint64_t> groups,
                                        const bedrock::FileDescriptor &out) {
   Output output(out);
@@ -383,19 +455,18 @@ absl::StatusOr<uint64_t> WriteXzBlocks(const Bytes &bytes,
 
   Index index(lzma_index_init(nullptr));
   if (index == nullptr) return StatusOf(LZMA_MEM_ERROR);
-  ByteVector block;
-  uint64_t offset = 0;
-  for (uint64_t group : groups) {
-    for (; group != 0; group -= block.size(), offset += block.size()) {
-      block.resize(std::min(kXzBlockBytes, group));
-      RETURN_IF_ERROR(bytes.ReadAt(offset, block));
-      ASSIGN_OR_RETURN(PackedBlock packed, PackBest(block));
-      RETURN_IF_ERROR(StatusOf(lzma_index_append(
-          index.get(), nullptr, packed.unpadded_size, block.size())));
-      RETURN_IF_ERROR(output.Write(packed.bytes));
-    }
-  }
-  if (offset != bytes.size()) {
+  XzPacker packer(computing, bytes, groups, *index, output);
+  uint64_t longest = 1;
+  for (uint64_t group : groups) longest = std::max(longest, group);
+  // About what each way takes, in blocks. The block is there before and after.
+  constexpr uint64_t kForEachWay = 11;
+  uint64_t block_memory =
+      ((kForEachWay * XzPacker::kWays) + 2) * std::min(kXzBlockBytes, longest);
+  // As many as give each core one of the ways while they are tried.
+  size_t at_a_time = std::min(computing.PartsAtOnce(block_memory),
+                              (computing.cores() / XzPacker::kWays) + 1);
+  RETURN_IF_ERROR(PackInOrder(computing, at_a_time, packer));
+  if (packer.offset() != bytes.size()) {
     return absl::InvalidArgumentError("The groups are not all of the bytes");
   }
 

@@ -22,6 +22,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -53,8 +54,9 @@ absl::StatusOr<std::string> Written(
 
 absl::StatusOr<std::string> Pack(std::string_view content,
                                  const GeneralPackOptions &options) {
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   return Written([&](const bedrock::FileDescriptor &out) {
-    return WriteGeneralPack(*InMemory(content), options, out);
+    return WriteGeneralPack(*computing, *InMemory(content), options, out);
   });
 }
 
@@ -225,6 +227,8 @@ TEST(GeneralPackTest, SettingsThatCannotBeReadAreRefused) {
 }
 
 TEST(GeneralPackTest, ItIsSmallerThanXz) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Computing> computing,
+                       Computing::Create());
   for (const std::string &content :
        {Text(60'000), Records(60'000), Calls(60'000, false)}) {
     SCOPED_TRACE(content.substr(0, 20));
@@ -232,7 +236,7 @@ TEST(GeneralPackTest, ItIsSmallerThanXz) {
     std::vector<uint64_t> groups = {content.size()};
     ASSERT_OK_AND_ASSIGN(
         std::string xz, Written([&](const bedrock::FileDescriptor &out) {
-          return WriteXzBlocks(*InMemory(content), groups, out);
+          return WriteXzBlocks(*computing, *InMemory(content), groups, out);
         }));
     EXPECT_THAT(packed.size(), Lt(xz.size() * 9 / 10));
   }

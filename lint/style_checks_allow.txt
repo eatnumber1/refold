@@ -59,16 +59,11 @@ refold/adpcm_model_test.cc|Noise|cppcoreguidelines-avoid-magic-numbers|1
 refold/adpcm_model_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|1
 refold/adpcm_pack.cc|<file scope>|banned_std|1
 refold/adpcm_pack.cc|<file scope>|cppcoreguidelines-avoid-magic-numbers|2
-refold/adpcm_pack.cc|<file scope>|misc-include-cleaner|3
+refold/adpcm_pack.cc|<file scope>|misc-include-cleaner|2
 refold/adpcm_pack.cc|AdpcmFunction|pointer_without_nullability|1
 refold/adpcm_pack.cc|AdxFunction|pointer_without_nullability|1
 refold/adpcm_pack.cc|Damaged|status_without_builder|1
 refold/adpcm_pack.cc|NoFrames|status_without_builder|1
-refold/adpcm_pack.cc|Rebuild|misc-include-cleaner|1
-refold/adpcm_pack.cc|WriteChunks|banned_std|2
-refold/adpcm_pack.cc|WriteChunks|cppcoreguidelines-avoid-magic-numbers|1
-refold/adpcm_pack.cc|WriteChunks|misc-include-cleaner|2
-refold/adpcm_pack.cc|WriteChunks|performance-inefficient-vector-operation|1
 refold/adpcm_pack.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|1
 refold/adpcm_pack.h|<file scope>|pointer_without_nullability|2
 refold/adpcm_pack_test.cc|<file scope>|misc-include-cleaner|2
@@ -1638,10 +1633,8 @@ refold/general_model_test.cc|Orders|cppcoreguidelines-avoid-magic-numbers|1
 refold/general_model_test.cc|TEST|const_local_value|2
 refold/general_model_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|9
 refold/general_pack.cc|<file scope>|bedrock-constant-comment|1
-refold/general_pack.cc|<file scope>|misc-include-cleaner|2
+refold/general_pack.cc|<file scope>|misc-include-cleaner|1
 refold/general_pack.cc|ChangeBranches|cppcoreguidelines-avoid-magic-numbers|2
-refold/general_pack.cc|ChooseSettings|cppcoreguidelines-pro-type-member-init|1
-refold/general_pack.cc|ChooseSettings|performance-inefficient-vector-operation|1
 refold/general_pack.cc|Damaged|status_without_builder|1
 refold/general_pack.cc|DecodeHeader|cppcoreguidelines-avoid-magic-numbers|2
 refold/general_pack.cc|DecodeHeader|readability-math-missing-parentheses|1
@@ -1651,13 +1644,10 @@ refold/general_pack.cc|GeneralDeepPackFunction|pointer_without_nullability|1
 refold/general_pack.cc|MakeModel|misc-include-cleaner|1
 refold/general_pack.cc|Open|cppcoreguidelines-pro-type-member-init|1
 refold/general_pack.cc|Open|status_without_builder|1
-refold/general_pack.cc|Output|misc-include-cleaner|1
 refold/general_pack.cc|PackGeneral|cppcoreguidelines-avoid-magic-numbers|1
-refold/general_pack.cc|ReadAt|misc-include-cleaner|1
 refold/general_pack.cc|Sample|bedrock-constant-comment|1
 refold/general_pack.cc|StepAll|function_pointer|1
 refold/general_pack.cc|WriteGeneralPack|status_without_builder|1
-refold/general_pack.cc|Write|misc-include-cleaner|1
 refold/general_pack.cc|class UnpackedGeneral : public Bytes {|cppcoreguidelines-special-member-functions|1
 refold/general_pack.h|<file scope>|bedrock-constant-comment|1
 refold/general_pack.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|3
@@ -3240,10 +3230,7 @@ refold/jpeg_pack.cc|Rebuild|misc-include-cleaner|1
 refold/jpeg_pack.cc|Rebuild|readability-redundant-lambda-parameter-list|1
 refold/jpeg_pack.h|<file scope>|bedrock-constant-comment|1
 refold/jpeg_pack.h|<file scope>|pointer_without_nullability|3
-refold/jpeg_pack_test.cc|<file scope>|misc-include-cleaner|2
-refold/jpeg_pack_test.cc|Forged|misc-include-cleaner|1
 refold/jpeg_pack_test.cc|INSTANTIATE_TEST_SUITE_P|modernize-type-traits|1
-refold/jpeg_pack_test.cc|Pack|misc-include-cleaner|2
 refold/jpeg_pack_test.cc|ScanBegin|bugprone-implicit-widening-of-multiplication-result|1
 refold/jpeg_pack_test.cc|ScanBegin|cppcoreguidelines-avoid-magic-numbers|2
 refold/jpeg_pack_test.cc|ScanBegin|readability-math-missing-parentheses|1
@@ -3630,8 +3617,7 @@ refold/measure_7z_main.cc|Main|char_pointer_string|1
 refold/measure_7z_main.cc|MeasureOne|performance-inefficient-vector-operation|1
 refold/measure_7z_main.cc|MeasureOne|readability-function-cognitive-complexity|19
 refold/measure_7z_main.cc|Measure|misc-include-cleaner|1
-refold/measure_7z_main.cc|Measure|performance-inefficient-vector-operation|1
-refold/measure_7z_main.cc|Measure|readability-function-cognitive-complexity|29
+refold/measure_7z_main.cc|Measure|readability-function-cognitive-complexity|27
 refold/measure_7z_main.cc|Measure|readability-redundant-lambda-parameter-list|1
 refold/measure_7z_main.cc|ReadSettings|char_pointer_string|1
 refold/measure_7z_main.cc|ReadSettings|google-readability-braces-around-statements|1
@@ -5032,16 +5018,10 @@ refold/sound_values_test.cc|TEST|bugprone-random-generator-seed|1
 refold/sound_values_test.cc|TEST|cert-msc32-c|1
 refold/sound_values_test.cc|TEST|cert-msc51-cpp|1
 refold/sound_values_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|13
-refold/sound_writer.cc|<file scope>|misc-include-cleaner|2
-refold/sound_writer.cc|RecordOf|misc-include-cleaner|1
 refold/sound_writer.cc|SamplesOf|cppcoreguidelines-avoid-magic-numbers|1
 refold/sound_writer.cc|SamplesOf|readability-math-missing-parentheses|1
 refold/sound_writer.cc|WriteSound|bedrock-constant-comment|1
-refold/sound_writer.cc|WriteSound|cppcoreguidelines-avoid-magic-numbers|3
-refold/sound_writer.cc|WriteSound|misc-include-cleaner|2
-refold/sound_writer.cc|WriteSound|performance-inefficient-vector-operation|1
-refold/sound_writer.cc|WriteSound|readability-function-cognitive-complexity|21
-refold/sound_writer.cc|WriteSound|readability-math-missing-parentheses|1
+refold/sound_writer.cc|WriteSound|cppcoreguidelines-avoid-magic-numbers|1
 refold/sound_writer.h|<file scope>|cppcoreguidelines-avoid-magic-numbers|1
 refold/spool.cc|<file scope>|misc-include-cleaner|2
 refold/spool.cc|<file scope>|pointer_without_nullability|1
@@ -6291,18 +6271,9 @@ refold/x86_place.cc|X86Place::Contexts|readability-math-missing-parentheses|1
 refold/x86_place.cc|X86Place::Next|cppcoreguidelines-avoid-magic-numbers|3
 refold/x86_place_test.cc|TEST|const_local_value|2
 refold/x86_place_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|4
-refold/xz_blocks.cc|<file scope>|misc-include-cleaner|1
 refold/xz_blocks.cc|<file scope>|pointer_without_nullability|1
 refold/xz_blocks.cc|Damaged|status_without_builder|1
 refold/xz_blocks.cc|Open|status_without_builder|1
-refold/xz_blocks.cc|Output|misc-include-cleaner|1
-refold/xz_blocks.cc|PackBest|bedrock-constant-comment|1
-refold/xz_blocks.cc|PackBest|const_local_value|1
-refold/xz_blocks.cc|PackBest|cppcoreguidelines-avoid-magic-numbers|7
-refold/xz_blocks.cc|PackBest|readability-implicit-bool-conversion|1
-refold/xz_blocks.cc|PackBest|status_without_builder|1
-refold/xz_blocks.cc|PackBlock|misc-include-cleaner|1
-refold/xz_blocks.cc|PackEach|performance-inefficient-vector-operation|1
 refold/xz_blocks.cc|PartsFrom|readability-implicit-bool-conversion|2
 refold/xz_blocks.cc|ReadAt|readability-implicit-bool-conversion|1
 refold/xz_blocks.cc|SampleOf|bedrock-constant-comment|2
@@ -6311,7 +6282,6 @@ refold/xz_blocks.cc|SampleOf|readability-math-missing-parentheses|3
 refold/xz_blocks.cc|StatusOf|status_without_builder|2
 refold/xz_blocks.cc|UnxzFunction|pointer_without_nullability|1
 refold/xz_blocks.cc|WriteXzBlocks|status_without_builder|1
-refold/xz_blocks.cc|Write|misc-include-cleaner|1
 refold/xz_blocks.cc|XzBytes|pointer_without_nullability|1
 refold/xz_blocks.cc|class XzBytes : public Bytes {|cppcoreguidelines-special-member-functions|1
 refold/xz_blocks.cc|operator()|pointer_without_nullability|1
@@ -6331,7 +6301,6 @@ refold/xz_blocks_test.cc|MachineCode|cert-msc32-c|1
 refold/xz_blocks_test.cc|MachineCode|cert-msc51-cpp|1
 refold/xz_blocks_test.cc|MachineCode|cppcoreguidelines-avoid-magic-numbers|7
 refold/xz_blocks_test.cc|MachineCode|readability-math-missing-parentheses|1
-refold/xz_blocks_test.cc|Pack|misc-include-cleaner|2
 refold/xz_blocks_test.cc|TEST|bugprone-implicit-widening-of-multiplication-result|1
 refold/xz_blocks_test.cc|TEST|bugprone-random-generator-seed|1
 refold/xz_blocks_test.cc|TEST|cert-msc32-c|1

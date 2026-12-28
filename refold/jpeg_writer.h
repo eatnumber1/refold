@@ -16,6 +16,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/jpeg_pack.h"
 
@@ -52,7 +53,7 @@ struct JpegPackFacts {
 // Writes the two parts of `file` to empty files. Without pictures, what is in
 // them is of no use.
 absl::StatusOr<JpegPackFacts> WriteJpegPack(
-    const JpegPackOptions &options, const Bytes &file,
+    Computing &computing, const JpegPackOptions &options, const Bytes &file,
     const bedrock::FileDescriptor &rest, const bedrock::FileDescriptor &record);
 
 }  // namespace refold

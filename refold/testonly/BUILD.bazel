@@ -1921,6 +1921,7 @@ cc_library(
         "//refold:chd_writer",
         "//refold:checkpoints",
         "//refold:chunk_table",
+        "//refold:computing",
         "//refold:deflate_pack",
         "//refold:deflate_run",
         "//refold:disc_functions",

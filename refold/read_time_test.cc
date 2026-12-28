@@ -28,6 +28,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/archive_functions.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/hash_tree.h"
 #include "refold/core/pieces.h"
@@ -181,7 +182,10 @@ class ReadTimesTest : public testing::Test {
     absl::StatusOr<bedrock::FileDescriptor> file =
         OpenBytes("", testing::TempDir());
     ASSERT_THAT(file, IsOk());
-    ASSERT_THAT(WriteXzBlocks(*ValueOrFailure(all_(id)).bytes, groups, *file),
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Computing> computing,
+                         Computing::Create());
+    ASSERT_THAT(WriteXzBlocks(*computing, *ValueOrFailure(all_(id)).bytes,
+                              groups, *file),
                 IsOk());
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> packed,
                          BorrowFile(*file));

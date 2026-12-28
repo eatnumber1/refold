@@ -16,6 +16,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/general_model.h"
@@ -65,7 +66,8 @@ struct GeneralPackOptions {
 };
 
 // Writes `bytes` to the empty file `out`, and returns how many bytes that took.
-absl::StatusOr<uint64_t> WriteGeneralPack(const Bytes &bytes,
+absl::StatusOr<uint64_t> WriteGeneralPack(Computing &computing,
+                                          const Bytes &bytes,
                                           const GeneralPackOptions &options,
                                           const bedrock::FileDescriptor &out);
 

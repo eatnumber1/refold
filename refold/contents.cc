@@ -806,8 +806,11 @@ absl::StatusOr<ContentsPlanner::RecordedSounds> ContentsPlanner::RecordSounds(
   ASSIGN_OR_RETURN(
       const Bytes *record,
       plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
-        if (!adx.has_value()) return WriteAdpcm({}, *recorded.frames, out);
-        return WriteAdx({}, *adx, *recorded.frames, out);
+        if (!adx.has_value())
+          return WriteAdpcm(plan_.scratch().computing(), {}, *recorded.frames,
+                            out);
+        return WriteAdx(plan_.scratch().computing(), {}, *adx, *recorded.frames,
+                        out);
       }));
   ASSIGN_OR_RETURN(ObjectId record_id, recorded.plan.Keep(*record));
   ASSIGN_OR_RETURN(recorded.id,

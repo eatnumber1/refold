@@ -454,6 +454,7 @@ cc_library(
     srcs = ["packed_objects.cc"],
     hdrs = ["packed_objects.h"],
     deps = [
+        ":computing",
         ":scratch_file",
         "//refold/core:bytes",
         "//refold/core:recipe",
@@ -652,6 +653,7 @@ cc_library(
     srcs = ["scratch.cc"],
     hdrs = ["scratch.h"],
     deps = [
+        ":computing",
         ":general_pack",
         ":opened_objects",
         ":packed_objects",
@@ -676,6 +678,8 @@ cc_library(
     hdrs = ["xz_blocks.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        ":computing",
+        ":in_order",
         ":shared_blocks",
         "//refold/core:bytes",
         "//refold/core:join",
@@ -683,9 +687,12 @@ cc_library(
         "@absl//absl/cleanup",
         "@absl//absl/container:fixed_array",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:status_macros",
         "@xz//:lzma",
     ],
 )
@@ -1585,7 +1592,9 @@ cc_library(
     hdrs = ["jpeg_writer.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        ":computing",
         ":exact_float",
+        ":in_order",
         ":jpeg_blocks",
         ":jpeg_model",
         ":jpeg_pack",
@@ -1597,10 +1606,12 @@ cc_library(
         ":stream_parts",
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
     ],
 )
 
@@ -1770,6 +1781,7 @@ cc_test(
     shard_count = 7,
     deps = [
         ":chunk_table",
+        ":computing",
         ":file_bytes",
         ":jpeg_blocks",
         ":jpeg_pack",
@@ -1778,12 +1790,12 @@ cc_test(
         ":stream_parts",
         "//refold/core:bytes",
         "//refold/core:encoding",
-        "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_jpeg",
         "//refold/testonly:fake_zip",
         "//refold/testonly:own",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -1804,6 +1816,7 @@ cc_test(
     shard_count = 18,
     deps = [
         ":chunk_table",
+        ":computing",
         ":file_bytes",
         ":jpeg_blocks",
         ":jpeg_headers",
@@ -2293,6 +2306,7 @@ cc_binary(
     srcs = ["measure_packing_main.cc"],
     deps = [
         ":clocks",
+        ":computing",
         ":file_bytes",
         ":gamecube_files",
         ":gcz",
@@ -2320,6 +2334,7 @@ cc_binary(
     srcs = ["measure_7z_main.cc"],
     deps = [
         ":archive_paths",
+        ":computing",
         ":hash",
         ":journal",
         ":measure",
@@ -3763,18 +3778,23 @@ cc_library(
     deps = [
         ":bit_coder",
         ":branch_step",
+        ":computing",
         ":general_history",
         ":general_model",
+        ":in_order",
         ":shared_blocks",
         "//refold/core:bytes",
         "//refold/core:encoding",
         "//refold/core:join",
         "//refold/core:pieces",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:status_macros",
     ],
 )
 
@@ -4047,16 +4067,21 @@ cc_library(
         ":adpcm_model",
         ":adx_model",
         ":chunk_table",
+        ":computing",
+        ":in_order",
         ":shared_blocks",
         ":sound_model",
         "//refold/core:bytes",
         "//refold/core:encoding",
         "//refold/core:join",
         "//refold/core:pieces",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
     ],
 )
 
@@ -4102,6 +4127,7 @@ cc_test(
         ":adpcm_pack",
         ":adx_model",
         ":chunk_table",
+        ":computing",
         ":file_bytes",
         "//refold/core:bytes",
         "//refold/core:encoding",
@@ -4238,6 +4264,8 @@ cc_library(
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":chunk_table",
+        ":computing",
+        ":in_order",
         ":missing_values",
         ":sound_deep_model",
         ":sound_matches",
@@ -4246,9 +4274,12 @@ cc_library(
         ":sound_values",
         "//refold/core:bytes",
         "//refold/core:encoding",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
     ],
 )
 
@@ -4316,6 +4347,7 @@ cc_test(
     timeout = "short",
     srcs = ["sound_pack_test.cc"],
     deps = [
+        ":computing",
         ":file_bytes",
         ":sound_pack",
         ":sound_writer",
@@ -6945,6 +6977,7 @@ cc_test(
     srcs = ["general_pack_test.cc"],
     shard_count = 4,
     deps = [
+        ":computing",
         ":file_bytes",
         ":general_model",
         ":general_pack",
@@ -7335,6 +7368,7 @@ cc_test(
     timeout = "short",
     srcs = ["xz_blocks_test.cc"],
     deps = [
+        ":computing",
         ":file_bytes",
         ":packing_ways",
         ":xz_blocks",
@@ -7346,6 +7380,7 @@ cc_test(
         "//refold/testonly:own",
         "@absl//absl/cleanup",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -7915,6 +7950,7 @@ cc_test(
         ":chd_writer",
         ":checkpoints",
         ":chunk_table",
+        ":computing",
         ":deflate_pack",
         ":disc_functions",
         ":file_bytes",
@@ -7979,6 +8015,7 @@ cc_library(
     hdrs = ["store_sample.h"],
     deps = [
         ":archive_functions",
+        ":computing",
         ":functions",
         ":hash",
         ":store",
@@ -8114,6 +8151,7 @@ counted_test(
     srcs = ["shrink_work_test.cc"],
     shard_count = 5,
     deps = [
+        ":computing",
         ":exact_float",
         ":fast_coder",
         ":fast_contexts",
@@ -8215,6 +8253,7 @@ counted_test(
     shard_count = 50,
     deps = [
         ":archive_functions",
+        ":computing",
         ":file_bytes",
         ":form_works",
         ":jpeg_pack",

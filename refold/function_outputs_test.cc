@@ -56,6 +56,7 @@
 #include "refold/cd_image_split.h"
 #include "refold/chd_writer.h"
 #include "refold/checkpoints.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/disc_functions.h"
@@ -286,7 +287,9 @@ absl::StatusOr<std::vector<Use>> UsesOfUnxz() {
   const std::array<uint64_t, 3> kGroups = {300'000, numbers - 300'000,
                                            content.size() - numbers};
   ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
-  RETURN_IF_ERROR(WriteXzBlocks(*InMemory(content), kGroups, out).status());
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(
+      WriteXzBlocks(*computing, *InMemory(content), kGroups, out).status());
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   ASSIGN_OR_RETURN(std::string input, ReadAll(*packed));
   return std::vector<Use>{{.parameters = "", .inputs = {std::move(input)}}};

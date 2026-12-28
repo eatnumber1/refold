@@ -11,6 +11,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/scratch_file.h"
@@ -21,6 +22,9 @@ absl::Status PackedObjects::BeginFile(std::string directory,
                                       FindStored find_stored) {
   ASSIGN_OR_RETURN(std::unique_ptr<ScratchFile> file,
                    ScratchFile::Make(std::move(directory)));
+  if (computing_ == nullptr) {
+    ASSIGN_OR_RETURN(computing_, Computing::Create());
+  }
   find_stored_ = std::move(find_stored);
   before_ = std::exchange(now_, {});
   file_before_ = std::exchange(file_, std::move(file));

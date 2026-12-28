@@ -10,6 +10,7 @@
 #include "absl/status/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/adx_model.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 
@@ -23,13 +24,15 @@ struct AdpcmPackOptions {
 
 // Writes the record of `frames`, which are one or more whole ones, to an empty
 // file.
-absl::Status WriteAdpcm(const AdpcmPackOptions &options, const Bytes &frames,
+absl::Status WriteAdpcm(Computing &computing, const AdpcmPackOptions &options,
+                        const Bytes &frames,
                         const bedrock::FileDescriptor &out);
 
 // The same for sound that is packed as CRI ADX (refold/adx_model.h), with as
 // many frames of each channel. `chunk_frames` is an even number.
-absl::Status WriteAdx(const AdpcmPackOptions &options, const AdxFormat &format,
-                      const Bytes &frames, const bedrock::FileDescriptor &out);
+absl::Status WriteAdx(Computing &computing, const AdpcmPackOptions &options,
+                      const AdxFormat &format, const Bytes &frames,
+                      const bedrock::FileDescriptor &out);
 
 // "adpcm": the frames, from the record. It has no parameters.
 std::unique_ptr<const Function> AdpcmFunction();

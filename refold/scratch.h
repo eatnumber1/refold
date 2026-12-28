@@ -14,6 +14,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/core/pieces.h"
@@ -41,10 +42,11 @@ class Scratch {
   // says which forms ObjectPlan::Pack may take.
   static absl::StatusOr<std::unique_ptr<Scratch>> Make(
       std::string directory, uint64_t most_unpacked, Mode mode = Mode::kNormal);
-  // For the file that `packed` has begun, and in the same file as that. What it
-  // knows is not packed anew.
+  // For the file that `packed` has begun, and in the same file as that, with
+  // its Computing. What it knows is not packed anew.
   Scratch(PackedObjects &packed, uint64_t most_unpacked, Mode mode)
-      : Scratch(nullptr, packed.file(), most_unpacked, &packed, mode) {}
+      : Scratch(nullptr, packed.file(), nullptr, packed.computing(),
+                most_unpacked, &packed, mode) {}
   Scratch(const Scratch &) = delete;
   Scratch &operator=(const Scratch &) = delete;
 
@@ -68,6 +70,9 @@ class Scratch {
   const Function *absl_nonnull unxz() const { return unxz_.get(); }
   // The same for the deep archive.
   const Function *absl_nonnull general() const { return general_.get(); }
+
+  // What packs on several cores at once.
+  Computing &computing() const { return computing_; }
 
   Mode mode() const { return mode_; }
 
@@ -95,10 +100,14 @@ class Scratch {
 
  private:
   Scratch(std::unique_ptr<ScratchFile> own_file, ScratchFile &file,
+          absl_nullable std::unique_ptr<Computing> own_computing,
+          Computing &computing,
           uint64_t most_unpacked, PackedObjects *absl_nullable packed,
           Mode mode)
       : own_file_(std::move(own_file)),
         file_(file),
+        own_computing_(std::move(own_computing)),
+        computing_(computing),
         unpacked_left_(most_unpacked),
         packed_(packed),
         mode_(mode) {}
@@ -106,6 +115,9 @@ class Scratch {
   // Null if the file is that of packed_.
   std::unique_ptr<ScratchFile> own_file_;
   ScratchFile &file_;
+  // Null if it is that of packed_.
+  absl_nullable std::unique_ptr<Computing> own_computing_;
+  Computing &computing_;
   uint64_t unpacked_left_;
   PackedObjects *absl_nullable packed_;
   const Mode mode_;

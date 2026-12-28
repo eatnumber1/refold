@@ -33,6 +33,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/files.h"
 #include "refold/archive_functions.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/mode.h"
@@ -75,7 +76,9 @@ absl::StatusOr<std::string> Pack(const std::string &contents,
       bedrock::syscalls::openat(bedrock::DirFd::kCwd, scratch,
                                 O_TMPFILE | O_RDWR | O_CLOEXEC, 0600));
   const std::array<uint64_t, 1> kGroups = {contents.size()};
-  RETURN_IF_ERROR(WriteXzBlocks(*InMemory(contents), kGroups, out).status());
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  RETURN_IF_ERROR(
+      WriteXzBlocks(*computing, *InMemory(contents), kGroups, out).status());
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed, BytesOf(out));
   return ReadAll(*packed);
 }

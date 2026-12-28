@@ -31,7 +31,8 @@ absl::StatusOr<ObjectPlan> PlanSound(const Bytes &sound, size_t channels,
       const Bytes *record,
       scratch.MakeFile([&](const bedrock::FileDescriptor &out) -> absl::Status {
         ASSIGN_OR_RETURN(is_written,
-                         WriteSound(is_deep ? kDeepSound : SoundPackOptions{},
+                         WriteSound(scratch.computing(),
+                                    is_deep ? kDeepSound : SoundPackOptions{},
                                     sound, channels, out));
         return absl::OkStatus();
       }));

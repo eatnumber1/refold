@@ -9,6 +9,7 @@
 
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 
 namespace refold {
@@ -31,7 +32,8 @@ inline constexpr SoundPackOptions kDeepSound = {.chunk_frames = size_t{1} << 23,
 // Writes the record of `sound` to `out`, an empty file. The samples are of 16
 // bits, the lower byte first, of all channels in turn. False if it is none that
 // a record can have. Then what is in `out` is of no use.
-absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
+absl::StatusOr<bool> WriteSound(Computing &computing,
+                                const SoundPackOptions &options,
                                 const Bytes &sound, size_t channels,
                                 const bedrock::FileDescriptor &out);
 

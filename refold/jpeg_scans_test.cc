@@ -32,6 +32,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/chunk_table.h"
+#include "refold/computing.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/pieces.h"
@@ -113,8 +114,10 @@ absl::StatusOr<Stored> Store(const Packed &packed,
                    OpenBytes("", testing::TempDir()));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record,
                    OpenBytes("", testing::TempDir()));
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
   RETURN_IF_ERROR(
-      WriteJpegPack(options, *InMemory(packed.rest), rest, record).status());
+      WriteJpegPack(*computing, options, *InMemory(packed.rest), rest, record)
+          .status());
   Stored stored;
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(rest));
   ASSIGN_OR_RETURN(stored.rest, ReadAll(*bytes));

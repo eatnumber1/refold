@@ -9,6 +9,7 @@
 #include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
+#include "refold/computing.h"
 #include "refold/core/mode.h"
 #include "refold/core/pieces.h"
 #include "refold/scratch_file.h"
@@ -21,9 +22,12 @@ absl::StatusOr<std::unique_ptr<Scratch>> Scratch::Make(std::string directory,
   ASSIGN_OR_RETURN(std::unique_ptr<ScratchFile> file,
                    ScratchFile::Make(std::move(directory)));
   ScratchFile &its_file = *file;
+  ASSIGN_OR_RETURN(std::unique_ptr<Computing> computing, Computing::Create());
+  Computing &its_computing = *computing;
   // The constructor is private.
   return std::unique_ptr<Scratch>(
-      new Scratch(std::move(file), its_file, most_unpacked, nullptr, mode));
+      new Scratch(std::move(file), its_file, std::move(computing),
+                  its_computing, most_unpacked, nullptr, mode));
 }
 
 const Function *absl_nonnull Scratch::Keep(

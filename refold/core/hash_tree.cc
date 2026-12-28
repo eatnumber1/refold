@@ -190,7 +190,7 @@ TreeHasher::Tree TreeHasher::Finish() const {
 }
 
 absl::StatusOr<PartChecker> PartChecker::Create(
-    const ObjectId &id, uint64_t size, std::shared_ptr<const Bytes> tree) {
+    const ObjectId &id, uint64_t size, std::unique_ptr<const Bytes> tree) {
   if (!HasTree(size)) return PartChecker(id, size, nullptr);
   std::string expected = HeaderOf(id, size);
   std::vector<uint8_t> header(expected.size());

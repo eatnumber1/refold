@@ -27,7 +27,7 @@ namespace {
 
 class CheckedBytes : public Bytes {
  public:
-  CheckedBytes(std::shared_ptr<const Bytes> bytes, const ObjectId &id,
+  CheckedBytes(std::unique_ptr<const Bytes> bytes, const ObjectId &id,
                PartChecker checker, PartCache &cache, std::string source)
       : bytes_(std::move(bytes)),
         id_(id),
@@ -102,7 +102,7 @@ class CheckedBytes : public Bytes {
     return absl::OkStatus();
   }
 
-  std::shared_ptr<const Bytes> bytes_;
+  std::unique_ptr<const Bytes> bytes_;
   ObjectId id_;
   PartChecker checker_;
   PartCache &cache_;
@@ -141,7 +141,7 @@ void PartCache::Keep(const ObjectId &id, uint64_t number,
   places_.push_back({.id = id, .number = number, .part = std::move(part)});
 }
 
-std::unique_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
+std::unique_ptr<const Bytes> CheckEachRead(std::unique_ptr<const Bytes> bytes,
                                            const ObjectId &id,
                                            PartChecker checker,
                                            PartCache &cache,

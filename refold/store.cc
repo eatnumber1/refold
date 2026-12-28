@@ -233,7 +233,7 @@ absl::Status WriteFile(const bedrock::FileDescriptor &directory,
       }));
   RETURN_IF_ERROR(bedrock::syscalls::fsync(file));
   RETURN_IF_ERROR(bedrock::syscalls::close(std::move(file)));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> written,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written,
                    OpenFile(directory, name, ReadFrom::kDisk));
   return ReadWhole(
       *written, {.hash = hash.Digest()},
@@ -425,7 +425,7 @@ absl::StatusOr<ObjectId> Store::Locate(const std::string &path) {
   RETURN_IF_ERROR(OkIfNoSync(
       SyncDirectory(bedrock::DirFd::kCwd,
                     std::filesystem::path(whole_path).parent_path().string())));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
                    OpenFile(bedrock::DirFd::kCwd, whole_path, ReadFrom::kDisk));
   TreeHasher hasher;
   RETURN_IF_ERROR(ForEachBlock(
@@ -487,9 +487,9 @@ absl::StatusOr<bool> Store::IsStored(const ObjectId &id) const {
   return false;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenNamed(
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::OpenNamed(
     std::string_view kind, const ObjectId &id, Care care) const {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
                    files_.Open(PathOf(kind, id), care == Care::kProve
                                                      ? ReadFrom::kDisk
                                                      : ReadFrom::kAnywhere));
@@ -502,7 +502,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenNamed(
 
 absl::StatusOr<std::optional<std::string>> Store::ReadNamed(
     std::string_view kind, const ObjectId &id, Care care) const {
-  absl::StatusOr<std::shared_ptr<const Bytes>> file = OpenNamed(kind, id, care);
+  absl::StatusOr<std::unique_ptr<const Bytes>> file = OpenNamed(kind, id, care);
   if (bedrock::CarriedErrno(file.status()) == ENOENT) return std::nullopt;
   RETURN_IF_ERROR(file.status());
   std::string text;
@@ -532,7 +532,7 @@ absl::StatusOr<std::optional<Place>> Store::FindPlace(const ObjectId &id,
   return place;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::OpenLocated(
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::OpenLocated(
     const ObjectId &id, Care care) const {
   ASSIGN_OR_RETURN(std::optional<Place> place, FindPlace(id, care));
   if (!place.has_value()) {
@@ -608,62 +608,52 @@ absl::StatusOr<std::optional<Recipe>> Store::FindRecipe(
   return recipe;
 }
 
-std::shared_ptr<const Bytes> Store::Kept::Find(const ObjectId &id, Care care) {
-  absl::MutexLock lock(mutex_);
-  auto found = absl::c_find_if(objects_, [&](const Object &object) {
-    return object.id == id && object.care == care;
-  });
-  if (found == objects_.end()) return nullptr;
-  std::rotate(found, std::next(found), objects_.end());
-  return objects_.back().bytes;
-}
-
-void Store::Kept::Keep(const ObjectId &id, Care care,
-                       std::shared_ptr<const Bytes> bytes) {
-  // Each may have a decoder's memory and a file as large as it is.
-  constexpr size_t kMost = 4;
-  absl::MutexLock lock(mutex_);
-  std::erase_if(objects_, [&](const Object &object) {
-    return object.id == id && object.care == care;
-  });
-  if (objects_.size() == kMost) objects_.erase(objects_.begin());
-  objects_.push_back({.id = id, .care = care, .bytes = std::move(bytes)});
-}
-
-void Store::Kept::Clear() {
-  absl::MutexLock lock(mutex_);
-  objects_.clear();
-}
-
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Get(
     const ObjectId &id) const {
   absl::flat_hash_set<ObjectId> proved;
   Opened opened = {.objects = {}, .proved = proved};
-  return Get(id, Care::kServe, {}, opened);
+  RETURN_IF_ERROR(Get(id, Care::kServe, {}, opened).status());
+  // It was added last.
+  return OpenedObjects::Last(std::move(opened.owned));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
-                                                        Care care,
-                                                        const Recipes &before,
-                                                        Opened &opened) const {
-  auto [known, is_new] = opened.objects.try_emplace(id);
-  if (!is_new) {
-    if (known->second != nullptr) return known->second;
-    // Commit refuses it, so the store was changed by something else.
-    return absl::DataLossError(
-        absl::StrCat("The recipe of object ", id.Hex(), " needs that object"));
+absl::StatusOr<const Bytes *absl_nonnull> Store::Get(const ObjectId &id,
+                                                     Care care,
+                                                     const Recipes &before,
+                                                     Opened &opened) const {
+  for (const Opened *at = &opened; at != nullptr; at = at->above) {
+    auto known = at->objects.find(id);
+    if (known == at->objects.end()) continue;
+    if (known->second == nullptr) {
+      // Commit refuses it, so the store was changed by something else.
+      return absl::DataLossError(absl::StrCat("The recipe of object ", id.Hex(),
+                                              " needs that object"));
+    }
+    if (at == &opened) return known->second;
   }
+  opened.objects[id] = nullptr;
+  auto own = [&](std::unique_ptr<const Bytes> bytes) {
+    const Bytes *owned = &opened.owned.Add(std::move(bytes));
+    opened.objects[id] = owned;
+    return owned;
+  };
   // For kProve, only one that is made of what this call has proved: the id was
   // found right in one.
-  if (care == Care::kServe || opened.proved.contains(id)) {
-    if (std::shared_ptr<const Bytes> kept = kept_.Find(id, care)) {
-      opened.objects[id] = kept;
-      return kept;
+  const bool kIsChecked = care == Care::kServe;
+  if (kIsChecked || opened.proved.contains(id)) {
+    if (std::unique_ptr<const Bytes> kept = kept_.Find(id, kIsChecked)) {
+      return own(std::move(kept));
     }
   }
+  // What an object that is kept is made from.
+  Opened of_kept = {.objects = {},
+                    .above = &opened,
+                    .proved = opened.proved,
+                    .lost_hashes = opened.lost_hashes,
+                    .places = opened.places};
   bool keeps_work = false;
   std::string source = "its stored bytes are damaged";
-  absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
+  absl::StatusOr<std::unique_ptr<const Bytes>> bytes =
       OpenNamed(kObjects, id, care);
   if (bedrock::CarriedErrno(bytes.status()) == ENOENT) {
     source = "the file that was located is damaged";
@@ -681,7 +671,7 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
       ASSIGN_OR_RETURN(const Function *function, FunctionOf(*recipe));
       keeps_work = function->keeps_work();
       source = SourceOf(*recipe);
-      bytes = Make(*recipe, care, before, opened);
+      bytes = Make(*recipe, care, before, keeps_work ? of_kept : opened);
     }
   }
   RETURN_IF_ERROR(bytes.status());
@@ -698,19 +688,20 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Get(const ObjectId &id,
     }
     opened.proved.insert(id);
   }
-  opened.objects[id] = *bytes;
-  if (keeps_work) kept_.Keep(id, care, *bytes);
-  return bytes;
+  if (!keeps_work) return own(*std::move(bytes));
+  return own(kept_.Keep(
+      id, kIsChecked,
+      OpenedObjects::Join(*std::move(bytes), std::move(of_kept.owned))));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::Checked(
-    const ObjectId &id, std::shared_ptr<const Bytes> bytes,
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Checked(
+    const ObjectId &id, std::unique_ptr<const Bytes> bytes,
     std::string source) const {
   uint64_t size = bytes->size();
   // Nothing would ever be read of it.
   if (size == 0) RETURN_IF_ERROR(HashesOf(*bytes, id, source).status());
   auto open = [&]() -> absl::StatusOr<PartChecker> {
-    std::shared_ptr<const Bytes> hashes;
+    std::unique_ptr<const Bytes> hashes;
     if (HasTree(size)) {
       ASSIGN_OR_RETURN(hashes, OpenNamed(kHashes, id, Care::kServe));
     }
@@ -746,19 +737,17 @@ absl::StatusOr<const Function *absl_nonnull> Store::FunctionOf(
       recipe.function, ". Refold ", recipe.proved_by, " has it"));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::Make(const Recipe &recipe,
                                                          Care care,
                                                          const Recipes &before,
                                                          Opened &opened) const {
   ASSIGN_OR_RETURN(const Function *function, FunctionOf(recipe));
-  std::vector<std::shared_ptr<const Bytes>> inputs;
+  std::vector<const Bytes *absl_nonnull> inputs;
   for (const ObjectId &input : recipe.inputs) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     Get(input, care, before, opened));
-    inputs.push_back(std::move(bytes));
+    ASSIGN_OR_RETURN(inputs.emplace_back(), Get(input, care, before, opened));
   }
   absl::StatusOr<std::unique_ptr<const Bytes>> opened_object =
-      function->Open(recipe.parameters, Borrowed(inputs));
+      function->Open(recipe.parameters, inputs);
   if (!opened_object.ok() || (*opened_object)->size() != recipe.size) {
     // An input that lost some of its bytes may be why. The size of one with
     // hashes was checked when it was opened.
@@ -775,10 +764,10 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::Make(const Recipe &recipe,
         "Object ", recipe.object.Hex(), " was made with ", made->size(),
         " bytes, not ", recipe.size, ": ", SourceOf(recipe)));
   }
-  return Keeping(std::move(made), std::move(inputs));
+  return made;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Store::MakeAgain(
+absl::StatusOr<std::unique_ptr<const Bytes>> Store::MakeAgain(
     const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
     Places places) const {
   ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id, care, {}));
@@ -789,12 +778,12 @@ absl::StatusOr<std::shared_ptr<const Bytes>> Store::MakeAgain(
   // Marked as being opened, so that nothing on the way is read from its bytes.
   Opened opened = {
       .objects = {{id, nullptr}}, .proved = proved, .places = places};
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> made,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> made,
                    Make(*recipe, care, {}, opened));
   if (care == Care::kProve) {
     RETURN_IF_ERROR(HashesOf(*made, id, SourceOf(*recipe)).status());
   }
-  return made;
+  return OpenedObjects::Join(std::move(made), std::move(opened.owned));
 }
 
 absl::StatusOr<Store::Proof> Store::Check(
@@ -816,7 +805,7 @@ absl::StatusOr<Store::Proof> Store::Check(
   }
 
   Opened opened = {.objects = {}, .proved = proved};
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
                    Make(recipe, Care::kProve, before, opened));
   ASSIGN_OR_RETURN(std::string hashes,
                    HashesOf(*rebuilt, recipe.object, SourceOf(recipe)));
@@ -828,7 +817,7 @@ absl::StatusOr<Store::Proof> Store::Check(
   // What the store has of it, if only by its old recipe. That is what the rest
   // of the plan reads if it is stored, so it is proved as well.
   Opened old = {.objects = {}, .proved = proved};
-  absl::StatusOr<std::shared_ptr<const Bytes>> known =
+  absl::StatusOr<const Bytes *absl_nonnull> known =
       Get(recipe.object, Care::kProve, {}, old);
   if (!absl::IsNotFound(known.status())) {
     RETURN_IF_ERROR(known.status());
@@ -836,7 +825,9 @@ absl::StatusOr<Store::Proof> Store::Check(
   }
   ASSIGN_OR_RETURN(const Function *function, FunctionOf(recipe));
   if (function->keeps_work()) {
-    kept_.Keep(recipe.object, Care::kProve, rebuilt);
+    kept_.Keep(
+        recipe.object, /*is_checked=*/false,
+        OpenedObjects::Join(std::move(rebuilt), std::move(opened.owned)));
   }
   proved.insert(recipe.object);
   return Proof{.hashes = std::move(hashes), .was_lost = !known.ok()};
@@ -986,7 +977,7 @@ absl::Status Store::Restore(const ObjectId &id) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
   absl::flat_hash_set<ObjectId> proved;
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes,
                    MakeAgain(id, Care::kServe, proved, Places::kFirst));
   ASSIGN_OR_RETURN(TreeHasher::Tree written, WriteNew(*bytes));
   if (written.id == id) {
@@ -1020,9 +1011,9 @@ absl::Status Store::RemoveStored(const ObjectId &id) {
 absl::Status Store::CompareStored(const ObjectId &id,
                                   absl::flat_hash_set<ObjectId> &proved,
                                   Places places) const {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> rebuilt,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> rebuilt,
                    MakeAgain(id, Care::kProve, proved, places));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stored,
                    files_.Open(PathOf(kObjects, id), ReadFrom::kDisk));
   return CheckSame(*stored, *rebuilt);
 }
@@ -1147,7 +1138,7 @@ absl::Status Store::Undo(const ObjectId &id) {
 absl::Status Store::KeepOnlyBytes(const ObjectId &id) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stored,
                    OpenNamed(kObjects, id, Care::kProve));
   RETURN_IF_ERROR(
       HashesOf(*stored, id, "its stored bytes are damaged").status());
@@ -1202,7 +1193,7 @@ absl::Status Store::AddAskedFor(const Root &root,
                                 std::vector<ObjectId> &ids) const {
   ids.push_back(root.object);
   if (!root.is_manifest) return absl::OkStatus();
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes, Get(root.object));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, Get(root.object));
   ASSIGN_OR_RETURN(std::unique_ptr<Manifest> manifest,
                    Manifest::Open(std::move(bytes)));
   RETURN_IF_ERROR(manifest->CheckWhole());
@@ -1449,7 +1440,7 @@ absl::Status Store::ProveWithoutFormer(
     return CompareStored(id, proved, Places::kLast);
   }
   if (is_stored) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> stored,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> stored,
                      OpenNamed(kObjects, id, Care::kProve));
     return HashesOf(*stored, id, "its stored bytes are damaged").status();
   }

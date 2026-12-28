@@ -943,6 +943,23 @@ cc_library(
 )
 
 cc_library(
+    name = "h265_fast_model",
+    srcs = ["h265_fast_model.cc"],
+    hdrs = ["h265_fast_model.h"],
+    deps = [
+        ":fast_coder",
+        ":fast_contexts",
+        ":fast_step",
+        ":h264_measures",
+        ":h265_around",
+        ":h265_headers",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+    ],
+)
+
+cc_library(
     name = "h265_model",
     srcs = ["h265_model.cc"],
     hdrs = ["h265_model.h"],
@@ -5765,12 +5782,16 @@ cc_test(
     timeout = "short",
     srcs = ["h265_model_test.cc"],
     deps = [
+        ":fast_coder",
+        ":fast_contexts",
         ":h264_syntax",
+        ":h265_fast_model",
         ":h265_headers",
         ":h265_model",
         ":h265_picture",
         ":h265_slice",
         ":h265_syntax",
+        ":hash",
         ":mixing_coder",
         "//refold/testonly:h265_random_elements",
         "//refold/testonly:h265_random_slices",

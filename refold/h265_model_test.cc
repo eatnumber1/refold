@@ -18,11 +18,15 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/fast_coder.h"
+#include "refold/fast_contexts.h"
 #include "refold/h264_syntax.h"
+#include "refold/h265_fast_model.h"
 #include "refold/h265_headers.h"
 #include "refold/h265_picture.h"
 #include "refold/h265_slice.h"
 #include "refold/h265_syntax.h"
+#include "refold/hash.h"
 #include "refold/mixing_coder.h"
 #include "refold/testonly/h265_random_elements.h"
 #include "refold/testonly/h265_random_slices.h"
@@ -38,32 +42,83 @@ using ::testing::Gt;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
+// Both models of H.265's elements, each with the coder that it needs.
+struct SmallForm {
+  template <bool kReads>
+  class Side {
+   public:
+    template <class... Bytes>
+    explicit Side(Bytes... packed) : coder_(packed...), model(coder_) {}
+    std::vector<uint8_t> Finish() { return coder_.Finish(); }
+
+   private:
+    MixingCoder coder_;
+
+   public:
+    H265Model model;
+  };
+};
+struct FastForm {
+  template <bool kReads>
+  class Side {
+   public:
+    template <class... Bytes>
+    explicit Side(Bytes... packed)
+        : coder_(packed...),
+          contexts_(coder_, H265FastModel<kReads>::kKinds),
+          model(coder_, contexts_) {}
+    std::vector<uint8_t> Finish() { return coder_.Finish(); }
+
+   private:
+    FastCoder<kReads> coder_;
+    FastContexts<FastCoder<kReads>> contexts_;
+
+   public:
+    H265FastModel<kReads> model;
+  };
+};
+
+template <class Form>
 std::vector<uint8_t> Pack(const std::vector<H265TestSlice> &slices) {
-  MixingCoder coder;
-  H265Model model(coder);
+  typename Form::template Side<false> side;
   H265KeptContexts kept;
   for (const H265TestSlice &test : slices) {
     H264BitsIn bits(test.data());
     H265Syntax in(bits, kept, test.slice.header);
-    EXPECT_TRUE(model.Begin(test.slice));
-    EXPECT_TRUE(H265Walk(test.slice, model.picture(), in, model).Run());
+    EXPECT_TRUE(side.model.Begin(test.slice));
+    EXPECT_TRUE(
+        H265Walk(test.slice, side.model.picture(), in, side.model).Run());
   }
-  return coder.Finish();
+  return side.Finish();
 }
 
-// Expects that they come out of `packed`, with nothing but their headers.
-void ExpectUnpacks(std::span<const uint8_t> packed,
-                   const std::vector<H265TestSlice> &slices) {
-  MixingCoder coder(packed);
-  H265Model model(coder);
+// What comes out of `packed`, with nothing but the headers of `slices`. A slice
+// is empty if the walk refuses it.
+template <class Form>
+std::vector<std::vector<uint8_t>> Unpack(
+    std::span<const uint8_t> packed, const std::vector<H265TestSlice> &slices) {
+  typename Form::template Side<true> side(packed);
   H265KeptContexts kept;
+  std::vector<std::vector<uint8_t>> all;
   for (const H265TestSlice &test : slices) {
     std::vector<uint8_t> written;
     H264BitsOut bits(written);
     H265Syntax out(bits, kept, test.slice.header);
-    ASSERT_TRUE(model.Begin(test.slice));
-    ASSERT_TRUE(H265Walk(test.slice, model.picture(), model, out).Run());
-    ASSERT_TRUE(std::ranges::equal(written, test.data()));
+    EXPECT_TRUE(side.model.Begin(test.slice));
+    if (!H265Walk(test.slice, side.model.picture(), side.model, out).Run()) {
+      written.clear();
+    }
+    all.push_back(std::move(written));
+  }
+  return all;
+}
+
+template <class Form>
+void ExpectUnpacks(std::span<const uint8_t> packed,
+                   const std::vector<H265TestSlice> &slices) {
+  std::vector<std::vector<uint8_t>> all = Unpack<Form>(packed, slices);
+  for (size_t i = 0; i < slices.size(); ++i) {
+    ASSERT_TRUE(std::ranges::equal(all[i], slices[i].data())) << i;
   }
 }
 
@@ -75,14 +130,21 @@ absl::StatusOr<std::vector<H265TestSlice>> SlicesOf(std::string_view name) {
 
 class H265ModelStreamTest : public ::testing::TestWithParam<std::string> {};
 
+// `most` is in hundredths of what the slices are.
+template <class Form>
+void ExpectSaves(const std::vector<H265TestSlice> &slices, size_t most) {
+  std::vector<uint8_t> packed = Pack<Form>(slices);
+  size_t size = 0;
+  for (const H265TestSlice &test : slices) size += test.data().size();
+  EXPECT_THAT(packed.size(), Lt(size * most / 100));
+  ExpectUnpacks<Form>(packed, slices);
+}
+
 TEST_P(H265ModelStreamTest, GivesEachSliceBackInLess) {
   ASSERT_OK_AND_ASSIGN(std::vector<H265TestSlice> slices, SlicesOf(GetParam()));
   ASSERT_THAT(slices, SizeIs(Ge(30U)));
-  std::vector<uint8_t> packed = Pack(slices);
-  size_t size = 0;
-  for (const H265TestSlice &test : slices) size += test.data().size();
-  EXPECT_THAT(packed.size(), Lt(size * 97 / 100));
-  ExpectUnpacks(packed, slices);
+  ExpectSaves<SmallForm>(slices, 97);
+  ExpectSaves<FastForm>(slices, 99);
 }
 
 INSTANTIATE_TEST_SUITE_P(Streams, H265ModelStreamTest,
@@ -96,7 +158,8 @@ class H265ModelRandomTest : public ::testing::TestWithParam<std::string> {};
 // These have segments that depend on others.
 TEST_P(H265ModelRandomTest, GivesEachSliceBack) {
   ASSERT_OK_AND_ASSIGN(std::vector<H265TestSlice> slices, SlicesOf(GetParam()));
-  ExpectUnpacks(Pack(slices), slices);
+  ExpectUnpacks<SmallForm>(Pack<SmallForm>(slices), slices);
+  ExpectUnpacks<FastForm>(Pack<FastForm>(slices), slices);
 }
 
 INSTANTIATE_TEST_SUITE_P(Streams, H265ModelRandomTest,
@@ -132,38 +195,42 @@ std::vector<H265TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
   return slices;
 }
 
-TEST(H265ModelTest, GivesBackWhatNoEncoderWouldMake) {
+template <class Form>
+class H265ModelTest : public ::testing::Test {};
+using Forms = ::testing::Types<SmallForm, FastForm>;
+TYPED_TEST_SUITE(H265ModelTest, Forms);
+
+TYPED_TEST(H265ModelTest, GivesBackWhatNoEncoderWouldMake) {
   std::mt19937 random(1);
   for (int round = 0; round < 10; ++round) {
     std::vector<H265TestSlice> slices = WildSlices(random, 40);
-    ExpectUnpacks(Pack(slices), slices);
+    ExpectUnpacks<TypeParam>(Pack<TypeParam>(slices), slices);
   }
 }
 
 // A slice may be lost, or stand elsewhere than it should.
-TEST(H265ModelTest, GivesBackSlicesInAnyOrder) {
+TYPED_TEST(H265ModelTest, GivesBackSlicesInAnyOrder) {
   ASSERT_OK_AND_ASSIGN(std::vector<H265TestSlice> slices, SlicesOf("slices"));
   std::ranges::shuffle(slices, std::mt19937(1));
-  ExpectUnpacks(Pack(slices), slices);
+  ExpectUnpacks<TypeParam>(Pack<TypeParam>(slices), slices);
 }
 
-TEST(H265ModelTest, BeginsNoSliceWithoutTheOneItDependsOn) {
+TYPED_TEST(H265ModelTest, BeginsNoSliceWithoutTheOneItDependsOn) {
   ASSERT_OK_AND_ASSIGN(std::vector<H265TestSlice> slices, SlicesOf("tiles"));
   auto dependent = std::ranges::find_if(slices, [](const H265TestSlice &test) {
     return test.slice.header.is_dependent;
   });
   ASSERT_TRUE(dependent != slices.end());
-  MixingCoder coder;
-  H265Model model(coder);
-  EXPECT_FALSE(model.Begin(dependent->slice));
+  typename TypeParam::template Side<false> side;
+  EXPECT_FALSE(side.model.Begin(dependent->slice));
 }
 
 // Of a damaged record the walk may take what is still a slice, but nothing may
 // be read or written where it should not be.
-TEST(H265ModelTest, SurvivesDamage) {
+TYPED_TEST(H265ModelTest, SurvivesDamage) {
   std::mt19937 random(1);
   std::vector<H265TestSlice> slices = WildSlices(random, 8);
-  const std::vector<uint8_t> packed = Pack(slices);
+  const std::vector<uint8_t> packed = Pack<TypeParam>(slices);
   size_t differ = 0;
   for (int round = 0; round < 300; ++round) {
     std::vector<uint8_t> damaged = packed;
@@ -175,17 +242,10 @@ TEST(H265ModelTest, SurvivesDamage) {
     } else {
       for (uint8_t &byte : damaged) byte = static_cast<uint8_t>(random());
     }
-    MixingCoder coder(damaged);
-    H265Model model(coder);
-    H265KeptContexts kept;
+    std::vector<std::vector<uint8_t>> all = Unpack<TypeParam>(damaged, slices);
     bool is_same = true;
-    for (const H265TestSlice &test : slices) {
-      std::vector<uint8_t> written;
-      H264BitsOut bits(written);
-      H265Syntax out(bits, kept, test.slice.header);
-      EXPECT_TRUE(model.Begin(test.slice));
-      is_same &= H265Walk(test.slice, model.picture(), model, out).Run() &&
-                 written == test.payload;
+    for (size_t i = 0; i < slices.size(); ++i) {
+      is_same &= all[i] == slices[i].payload;
     }
     if (!is_same) ++differ;
   }
@@ -194,15 +254,27 @@ TEST(H265ModelTest, SurvivesDamage) {
 
 // Stored data depends on these. If they differ, the format needs a new version,
 // and the old model stays.
-TEST(H265ModelTest, WritesTheSameBytesForGood) {
+TEST(H265SmallFormTest, WritesTheSameBytesForGood) {
   std::mt19937 random(7);
-  std::vector<uint8_t> packed = Pack(WildSlices(random, 60));
+  std::vector<uint8_t> packed = Pack<SmallForm>(WildSlices(random, 60));
   EXPECT_THAT(packed, SizeIs(164705));
   // The end shows what came before.
   packed.erase(packed.begin(), packed.end() - 32);
   EXPECT_THAT(
       absl::BytesToHexString(std::string(packed.begin(), packed.end())),
       Eq("8a383588046a0426f9951a380418f8c734ee0c93d1149f906e256b0115ebc4ee"));
+}
+
+TEST(H265FastFormTest, WritesTheSameBytesForGood) {
+  std::mt19937 random(7);
+  std::vector<uint8_t> packed = Pack<FastForm>(WildSlices(random, 60));
+  EXPECT_THAT(packed, SizeIs(172755));
+  // Its two parts end in the middle, so the end shows little.
+  Blake3 hasher;
+  hasher.Update(packed);
+  EXPECT_THAT(
+      hasher.Hex(),
+      Eq("ad436611f8b14bccaca913e3d7123bc50f6dc79a7a6080ecc65d564f398e61c3"));
 }
 
 }  // namespace

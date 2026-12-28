@@ -35,6 +35,14 @@ constexpr uint64_t kGoesOn = 0;
 constexpr uint64_t kEnded = 1;
 constexpr uint64_t kFailed = 2;
 
+// What is wrong with the file itself, damage or a filter that is not known,
+// stays so. After any other fault, as of a disk, another decoder may get
+// further.
+bool IsOfFile(const absl::Status &status) {
+  return status.ok() || absl::IsDataLoss(status) ||
+         absl::IsUnimplemented(status);
+}
+
 }  // namespace
 
 RarDecoder::RarDecoder(uint64_t window, uint64_t most_waiting)
@@ -61,10 +69,14 @@ void RarDecoder::Begin(ByteSource &packed, uint64_t size, bool solid) {
     solid_begin_ = unpacked_;
     status_ = absl::OkStatus();
     Forget();
-  } else if (!status_.ok() || !solid_status.ok()) {
-    status_ = absl::DataLossError(
-        "It needs a file before it that could not be unpacked");
+  } else {
+    status_.Update(rest_);
+    if (IsOfFile(status_) && (!status_.ok() || !solid_status.ok())) {
+      status_ = absl::DataLossError(
+          "It needs a file before it that could not be unpacked");
+    }
   }
+  rest_ = absl::OkStatus();
   DropFilters();
   file_begin_ = unpacked_;
   taken_ = unpacked_;
@@ -84,7 +96,9 @@ absl::StatusOr<size_t> RarDecoder::Read(std::span<uint8_t> out) {
     ready_ = {};
     while (true) {
       absl::StatusOr<std::span<const uint8_t>> rest = Next();
-      if (!rest.ok() || rest->empty()) break;
+      if (rest.ok() && !rest->empty()) continue;
+      if (!IsOfFile(rest.status())) rest_ = rest.status();
+      break;
     }
     ended_ = true;
     failed_ = absl::OkStatus();
@@ -194,12 +208,8 @@ void RarDecoder::Note(uint64_t distance, uint64_t length) {
 
 absl::Status RarDecoder::Save(std::string &state) {
   RETURN_IF_ERROR(status_);
-  // What is wrong with the file itself, damage or a filter that is not known,
-  // stays so. After any other fault another decoder may get further.
-  if (!failed_.ok() && !absl::IsDataLoss(failed_) &&
-      !absl::IsUnimplemented(failed_)) {
-    return failed_;
-  }
+  RETURN_IF_ERROR(rest_);
+  if (!IsOfFile(failed_)) return failed_;
   if (!reads_.has_value()) {
     ASSIGN_OR_RETURN(reads_, WindowReads::Create(window_));
   }

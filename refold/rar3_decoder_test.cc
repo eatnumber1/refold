@@ -39,11 +39,14 @@ using ::testing::Not;
 
 class StringSource final : public ByteSource {
  public:
-  explicit StringSource(std::string bytes, size_t step = 1'000'000)
-      : bytes_(std::move(bytes)), step_(step) {}
+  // `at_end` is what a read behind the last byte gives.
+  explicit StringSource(std::string bytes, size_t step = 1'000'000,
+                        absl::StatusOr<size_t> at_end = 0)
+      : bytes_(std::move(bytes)), step_(step), at_end_(std::move(at_end)) {}
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
     std::span<const uint8_t> left = bedrock::BlobOf(bytes_).subspan(done_);
+    if (left.empty()) return at_end_;
     size_t count = std::min({out.size(), left.size(), step_});
     std::ranges::copy(left.first(count), out.begin());
     done_ += count;
@@ -53,13 +56,12 @@ class StringSource final : public ByteSource {
  private:
   std::string bytes_;
   size_t step_;
+  absl::StatusOr<size_t> at_end_;
   size_t done_ = 0;
 };
 
-absl::StatusOr<std::string> Unpack(Rar3Decoder &decoder,
-                                   const std::string &packed, size_t size,
-                                   bool solid = false) {
-  StringSource source(packed);
+absl::StatusOr<std::string> Unpack(Rar3Decoder &decoder, ByteSource &source,
+                                   size_t size, bool solid) {
   decoder.Begin(source, size, solid);
   std::string bytes;
   std::vector<uint8_t> buffer(10'007);
@@ -69,6 +71,13 @@ absl::StatusOr<std::string> Unpack(Rar3Decoder &decoder,
     bytes.append(buffer.begin(),
                  buffer.begin() + static_cast<ptrdiff_t>(count));
   }
+}
+
+absl::StatusOr<std::string> Unpack(Rar3Decoder &decoder,
+                                   const std::string &packed, size_t size,
+                                   bool solid = false) {
+  StringSource source(packed);
+  return Unpack(decoder, source, size, solid);
 }
 
 absl::StatusOr<std::string> UnpackAlone(const std::string &packed,
@@ -89,6 +98,41 @@ TEST(Rar3DecoderTest, UnpacksWhatThePackerMakes) {
           << std::ranges::mismatch(bytes, file.contents).in1 - bytes.begin();
     }
   }
+}
+
+// Behind the last byte that a file has there can be what the next one needs, as
+// the codes of a new block. There is no proof, as crux-llvm does not follow a
+// whole decoder.
+TEST(Rar3DecoderTest, ASolidFileNeedsTheRestOfTheOneBeforeIt) {
+  int whole = 0;
+  for (uint32_t seed = 0; seed < 60; ++seed) {
+    std::vector<Rar3File> files = RandomRar3Files(seed);
+    if (files.size() < 2 || !files[1].solid) continue;
+    const std::string &packed = files[0].packed;
+    for (size_t cut = 1; cut < std::min<size_t>(packed.size(), 40); ++cut) {
+      StringSource source(packed.substr(0, packed.size() - cut), 1'000'000,
+                          absl::UnavailableError("The disk does not answer"));
+      Rar3Decoder decoder;
+      if (!Unpack(decoder, source, files[0].contents.size(), /*solid=*/false)
+               .ok()) {
+        break;
+      }
+      ++whole;
+      std::string state;
+      EXPECT_THAT(decoder.Save(state), StatusIs(absl::StatusCode::kUnavailable))
+          << seed << " " << cut;
+      ASSERT_THAT(Unpack(decoder, files[1].packed, files[1].contents.size(),
+                         /*solid=*/true),
+                  StatusIs(absl::StatusCode::kUnavailable))
+          << seed << " " << cut;
+      // One that needs nothing before it is whole, and so is what follows.
+      ASSERT_THAT(
+          Unpack(decoder, packed, files[0].contents.size(), /*solid=*/false),
+          IsOkAndHolds(files[0].contents));
+      EXPECT_THAT(decoder.Save(state), IsOk()) << seed << " " << cut;
+    }
+  }
+  EXPECT_GT(whole, 10);
 }
 
 std::string PackedAlone(const Rar3Block &block) {

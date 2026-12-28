@@ -461,6 +461,73 @@ absl::StatusOr<std::vector<Use>> UsesOfH265Pack() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// What refold wrote on 2026-12-28 for a picture of 72 by 56 samples in three
+// colours, of quality 92, with a marker after every 7 MCUs. It is two chunks.
+absl::StatusOr<std::vector<Use>> UsesOfJpegPack() {
+  std::string rest;
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "ffd8ffe000104a46494600010100000100010000ffdb004300030202020202030202"
+          "020303030304060404040404080606050609080a0a090809090a0c0f0c0a0b0e0b09"
+          "090d110d0e0f101011100a0c12131210130f101010ffdb0043010303030403040804"
+          "0408100b090b10101010101010101010101010101010101010101010101010101010"
+          "10101010101010101010101010101010101010101010ffc000110800380048030121"
+          "00021101031101ffc4001f0000010501010101010100000000000000000102030405"
+          "060708090a0bffc400b5100002010303020403050504040000017d01020300041105"
+          "122131410613516107227114328191a1082342b1c11552d1f02433627282090a1617"
+          "18191a25262728292a3435363738393a434445464748494a535455565758595a6364"
+          "65666768696a737475767778797a838485868788898a92939495969798999aa2a3a4"
+          "a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1"
+          "e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101"
+          "010000000000000102030405060708090a0bffc400b5110002010204040304070504"
+          "0400010277000102031104052131061241510761711322328108144291a1b1c10923"
+          "3352f0156272d10a162434e125f11718191a262728292a35363738393a4344454647"
+          "48494a535455565758595a636465666768696a737475767778797a82838485868788"
+          "898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6"
+          "c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffdd00"
+          "040007ffda000c03010002110311003f0063cf1751f1af89f8d1b4ff00f8472c589f"
+          "f4ad462125db7fb90676a618153bcf2ac0ad6a689e11d0b43b93a824735e6a2e46fb"
+          "fbe97ed170dd40f98fddf95b6fca064019ce2bf45acefab3cad51be26c1d87e50393"
+          "8ef4dfb60042ee2c09c7cdce3dbdabcbaac698875051bb71c127a8ff003e951b6a5d"
+          "499081df9f4af32aea6aba33ffd3adfda592773e4f23d4540da9e3e52fd4f38c57cd"
+          "d5dcf361d9113ea59240218f4c8e314570cf47a2fc8e88bec5f91c062d9e7b7604e6"
+          "a0966504923039079afd16a9e4903dce0f07047e95035e1fe1210f6fcbb57975ae81"
+          "5fa9564bfe48127ca0639efe955e5d480047f9ff003ed5e654368ee412df8008df95"
+          "3f74673fe7ff00d555df52dc39c67d33c579d519d1049ee54bcd7acf4eb592ef50bc"
+          "8adedd31ba499c220c9c0cb1381924515c3522dbbc51ba67ffd9",
+          &rest) ||
+      !absl::HexStringToBytes(
+          "00050c010000000000285f04422de7adedc54ad53a561ac5926c152fe2ba3e4c6823"
+          "6ae2a6d435820cdd91650baecda90fff3efa522e94b643dc6232945e8dbc8bea4f89"
+          "3658f4fff47c72a21ff02c65bbcf8af512ba7f2c7ff340415d58b19a033185daf2b7"
+          "e50aecdab67abd0c8515cfbb53ba5ffbb6e00ff6e746d08fec3b555645cff51be2f1"
+          "4996e07176f7f1ac9befea03119932525223543a9e541bedf010ffeeb10f044e18c1"
+          "6e9414e98f4004a85e6acc016d5e6952441301ee71c4de7544c307513d7b9c899d18"
+          "fda0c8834491b1fc59c2dcb9dc7b2a035af85e87d861c9e975a50d9712157e8a0de9"
+          "439d77c6144c18f86c0facf3b24d481c607aebac869548949790a855e1eadaf52e5f"
+          "e5d6b06bb12cbee337c3270f6ce51fd468778c4a274aac99e7a5a93933885bfa790c"
+          "d7f443edf7511066e9acb2bce0f8d767f05e6ff719395a35f17c8c07770a389bd418"
+          "25fd410af68c27193f29fe2d8f61d379d8656b9fc758ed2d0a6e62eee6285aedd362"
+          "7d317d5aa45c630d20fb48bcf883e1c74ad579a4751a38f0a87154800708c49c4c2f"
+          "db133784db7495e08644d745043d9d56b0bebe6752a2d33c0ebab09fdde817edd31c"
+          "9c60d7f1a761dd6b59a7c80e30c156c8980932b27d5a3da0290082150441c48cc775"
+          "f40018216bbc4b1ff7028480c23e8bb03be738a12e56afb5c055c4f4928a5c9f85b5"
+          "15d5248e6c501ded3ad57de704bc8388d9e02b5b58c45653aa0b87246f0f7f8b864d"
+          "4d1ba2fd516781475379df9fc9a917d562d40133cb546bb50a14aa6f8651e1094731"
+          "b016599406137a84301cd2bf8c0b2097a9e1f414d5c506449c8d812330d2ef0884f2"
+          "060d2dafaa0e5b6aab98654d8f39737cc7e4e2f0b4ebabd2cfec82eddc1ddee176cf"
+          "d4694ca050899d71b483ff2ab083dffacd3ebd900147dd78edf920cc97106e9da18d"
+          "18d1cb550563ae71f258badb2a217895409ac4edcd6d30607b84174c615abfb661d7"
+          "c2ff8fd713e871538626dc3b2a722bafa1e7531c602f9fc4034b18463c4c6875cdd3"
+          "d3e992dbe27385c87ed769c01e9760af78000000000000000000f504f50400dbf4e2"
+          "ac04c109e104be07fd05818f94860800bb02bb0200d9a0cea5092b00000000000000"
+          "c705143f4064dbbcff9a2ec256d1fc9dc74d95018de5dbd6529fd03e26f1f5bd",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
+}
+
 // The same file for the deep archive (2026-12-28).
 absl::StatusOr<std::vector<Use>> UsesOfH264DeepPack() {
   ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfH264Pack());
@@ -1077,6 +1144,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 1"], UsesOfH264DeepPack());
   ASSIGN_OR_RETURN(uses["h265-pack 1"], UsesOfH265Pack());
+  ASSIGN_OR_RETURN(uses["jpeg-pack 1"], UsesOfJpegPack());
   ASSIGN_OR_RETURN(uses["lens-picture 1"], UsesOfLensPicture());
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
@@ -1149,6 +1217,9 @@ constexpr Pin kPins[] = {
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
+    {"jpeg-pack 1",
+     "d4cd666d228c2007e6b2dcc79480a67aee06ef65b250c16e0c0524fab39cef90",
+     "557d7f12b6db538e860a140773f8d39dee16c9b36284dd35963c071ec21b020d"},
     {"lens-picture 1",
      "e3028ffa337bb810ea173d740a2a0bcfdef6f98da564eea8d040bf2c0224f0f0",
      "41591c9c5d9620ed9ec335bafa676e288a7d282ec426702f846a194ef151f9e4"},

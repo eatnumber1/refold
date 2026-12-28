@@ -54,5 +54,5 @@ cc_library(
     hdrs = glob(["libjpeg/*.h"]),
     copts = ["-w"],
     includes = ["libjpeg"],
-    visibility = ["//visibility:private"],
+    visibility = ["//visibility:public"],
 )

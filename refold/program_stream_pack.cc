@@ -406,8 +406,8 @@ class ProgramStreamRebuilder : public ChunkRebuilder {
         video_(std::move(video)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    const Chunk &chunk = table_->chunks()[index];
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     Decoder decoder = {.left = record};
     uint64_t video_offset = decoder.ShortNumber();
     uint64_t video_size = decoder.ShortNumber();
@@ -466,7 +466,7 @@ class ProgramStreamRebuilder : public ChunkRebuilder {
 class ProgramStreamMaker : public Function {
  public:
   std::string_view name() const override { return "program-stream"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

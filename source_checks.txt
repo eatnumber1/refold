@@ -12,7 +12,6 @@ refold/cd_image_split.cc | sized before the check came | fixed_arrays | 2
 refold/chd_reader.cc | sized before the check came | fixed_arrays | 1
 refold/checked_bytes.cc | sized before the check came | fixed_arrays | 1
 refold/choice_coder.h | written before the check came | long_comment_blocks | 1
-refold/chunk_table.cc | sized before the check came | fixed_arrays | 3
 refold/core/hash_tree.cc | sized before the check came | fixed_arrays | 1
 refold/core/hash_tree.h | written before the check came | long_comment_blocks | 1
 refold/core/manifest.cc | sized before the check came | fixed_arrays | 2

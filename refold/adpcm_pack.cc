@@ -50,9 +50,10 @@ class FrameRebuilder : public ChunkRebuilder {
         read_(std::move(read)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    uint64_t size = table_->chunks()[index].packed_size;
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+    uint64_t size = chunk.packed_size;
     if (size % (frame_bytes_ * together_) != 0) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     return read_(record, size / frame_bytes_);
   }
 
@@ -68,7 +69,7 @@ class FrameMaker : public Function {
   explicit FrameMaker(bool is_adx) : is_adx_(is_adx) {}
 
   std::string_view name() const override { return is_adx_ ? "adx" : "adpcm"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

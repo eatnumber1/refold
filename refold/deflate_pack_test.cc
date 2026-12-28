@@ -24,6 +24,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/deflate_run.h"
 #include "refold/file_bytes.h"
+#include "refold/testonly/all_chunks.h"
 #include "refold/testonly/fake_zip.h"
 
 namespace refold {
@@ -91,8 +92,8 @@ TEST(DeflatePackTest, SmallStreamsShareAChunkAndALongOneHasSeveral) {
       std::shared_ptr<const ChunkTable> table,
       ChunkTable::Open(InMemory(all.contents), InMemory(all.record)));
   uint64_t many = all.contents.size() >> 20;
-  EXPECT_GE(table->chunks().size(), many / 2);
-  EXPECT_LE(table->chunks().size(), many + 2);
+  EXPECT_GE(table->count(), many / 2);
+  EXPECT_LE(table->count(), many + 2);
 }
 
 TEST(DeflatePackTest, AChunkHasNoMorePackedBytesThanItsShare) {
@@ -105,7 +106,8 @@ TEST(DeflatePackTest, AChunkHasNoMorePackedBytesThanItsShare) {
   ASSERT_OK_AND_ASSIGN(
       std::shared_ptr<const ChunkTable> table,
       ChunkTable::Open(InMemory(all.contents), InMemory(all.record)));
-  for (const Chunk &chunk : table->chunks()) {
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, AllChunks(*table));
+  for (const Chunk &chunk : chunks) {
     EXPECT_LE(chunk.packed_size, 2 << 20);
   }
   EXPECT_THAT(Rebuild(all.contents, all.record), IsOkAndHolds(all.packed));

@@ -296,17 +296,17 @@ absl::StatusOr<std::vector<Use>> UsesOfDeflatePack() {
   // Of several runs, and an empty stream, which is there as it is.
   std::string several;
   if (!absl::HexStringToBytes(
-          "98957d988ff65fb0001207108c48108e03040c07108c48108e03040000000000"
-          "000000001e151bcab9a1b20711000000000000003389bba755d4cdbe0eaf7756"
-          "6abcb6f10533dfe0526842fbfdfed4ea7309422e",
+          "98957d988ff65fb0001207108c48108e03040c07108c48108e03040000001e15"
+          "1bcab9a1b207e3343cbc000000000000000001151b0b000000000000004bb85c"
+          "d6dfc3f2be769953549086888fd320e4af9914ae8cbbbed53bddd43885",
           &two) ||
       !absl::HexStringToBytes(
           "9756dbcf08aad73700d2c2420408303c029885f0124c92d52a808002b48f4205"
           "0c0b303c025f6dd83dd496a6b980800285ec400408303c025351287af502c5da"
-          "808002aca80d0410303c040003000300000000000000000000d2c242e7b41b11"
-          "81879c980500b48f42d8fa1914e49e93980a0085ec4090ee191397afecea0e00"
-          "aca80deeaf0518d9a698f90c3c000000000000002a5746fb1ee232cb6f8f46f4"
-          "1375b29cc1e7fef80a626d41d17bd6ae6b0d4906",
+          "808002aca80d0410303c040003000300000000d2c242e7b41b1181879c980500"
+          "b48f42d8fa1914e49e93980a0085ec4090ee191397afecea0e00aca80deeaf05"
+          "18d9a698f90cc980d4f7000000000000000004bdcd54500d00000000000000d5"
+          "106ef2cf417ed5ca7948458ebc9efa53c7c466922f1f82ff146d42bec49fd7",
           &several)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -358,13 +358,13 @@ absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
           "ffffffffffffff77ffffffffffffffffffffffffffffffffffffffffffffffff"
           "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
           "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbf9bf"
-          "fff929c4fb76ffff5e0d7fe000f1ace877fa03bcc04ab0015f81400000000000"
-          "000001921300c61300c41300c41300f30802b81700010026b61d000820000848"
-          "e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271fbb800c93f"
-          "010000c413b00720c1c3b3d40500c4138d0b8802cedfaa850800c413dd07f801"
-          "db8cd2ef0b00c413fe07f801b696ccca0d00f108b9038202c3c9e7e60b830000"
-          "00000000005dba6275ee966cc99fe48357ce339341d75995b3df9de15f6f2025"
-          "5643f3aa6e",
+          "fff929c4fb76ffff5e0d7fe000f1ace877fa03bcc04ab0015f81000000c413b0"
+          "0720c1c3b3d40500c4138d0b8802cedfaa850800c413dd07f801db8cd2ef0b00"
+          "c413fe07f801b696ccca0d00f108b9038202c3c9e7e60b06ba4a314000000000"
+          "00000001921300c61300c41300c41300f30802b81700010026b61d0008200008"
+          "48e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271fbb800c9"
+          "3f010005d1259a084d000000000000008e8c530df010ac4b941b716cdc48283a"
+          "af2bf57395022d5b3af83ec91b2aa35b",
           &ppmd) ||
       !absl::HexStringToBytes(
           "0f00000000000000ffffffeffffffffee2d800c46a75f1d0815bb8fc3e870855"
@@ -374,11 +374,11 @@ absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
           "aeee9c8c69b5cc22f48f11618bc52073fd131d2d13c9a077a6d01d21aa48cd31"
           "7de940fb612354b475044a1724f7ac02b875318639a063c0932a31dd04fba933"
           "beb205405318bd51af51730cb9cfbd7621c4192968bc826ceb32e2e278d8a134"
-          "1a513d769f01e37761b00d447f35000000000000000100000002b81700010026"
-          "b61d000820000848e9780cd20c07613a41784bb36e9f520adaca2740bae70b64"
-          "8a6271fbb800c93f000000b817940b30c3ac99f80d00c93f811dbd01fe98dd97"
-          "0654000000000000003c17364a91ed305ed768ee5caba2a86b81e15ec7f0dec0"
-          "ce1396192254b72ea4",
+          "1a513d769f01e37761b00d447f000000b817940b30c3ac99f80d00c93f811dbd"
+          "01fe98dd970602ba8f2835000000000000000100000002b81700010026b61d00"
+          "0820000848e9780cd20c07613a41784bb36e9f520adaca2740bae70b648a6271"
+          "fbb800c93f0000029528ed014200000000000000efdc67a85edbc19a522650e8"
+          "ce801baa586ff07f37f366d720bfa429aabe6fe9",
           &lz)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -484,10 +484,10 @@ absl::StatusOr<std::vector<Use>> UsesOfH264Pack() {
           "90c4e33ba22d092d1b566bf79f4f2b80988fd02ddacb47bb4cb4aeaf1fa5da9f"
           "561ff1bbf1c295956c3e98d4c3c66d4ae314c573d2632e38adb2c91c639f3c72"
           "7535800e67399f6d6b3fdfb13a50a11e69b0a5825fed3f067c6699a91a5ec437"
-          "ff60f54f1641bb874ecbfa72781822e80eef1d00000000000000070800000000"
-          "000000640028ac1b94d640080300000000000000ee38b0002480068105d7fba5"
-          "360005a5069105c1d387e7053a00000000000000f8a8005cd33a9e89a7ec3505"
-          "d99b4426d198bf292e1b72421c50cd5c16bf37cd",
+          "ff60f54f1641bb874ecbfa72781822e80eef0000002480068105d7fba5360005"
+          "a5069105c1d387e705a03eae941d000000000000000708000000000000006400"
+          "28ac1b94d640080300000000000000ee38b002a50c920a2a0000000000000063"
+          "e75781b064a520f1957f3f1aa14c7baf839788b40fa3f0cfdeecd46d8da0cc",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -511,11 +511,11 @@ absl::StatusOr<std::vector<Use>> UsesOfH265Pack() {
           "5f0128b48e5cc6542aa1e164c1387e4639cbaeb76fcc414a780fd59c9a661576"
           "b91e15002109fb65ea35b6c2e325e7ac11afc06cdcd22758787c9cba3f751cf8"
           "5c8bc3121155167e0beffa82dec7c5f07d7b8e5bb521689a3f1ef1be13d9902e"
-          "5baf8045e2d8660073e247cc22f5b2228989b5d912b231992931f32d00000000"
-          "00000021150000000000000001040800000090000000000078a0c845c5ead269"
-          "20220600000000000000c17338804240003cce029b0297e0c9ad014000000000"
-          "00000017a340e118f02462ad42e55c6aed24e19584b68334e5a52e7cfcde9ec1"
-          "de5802",
+          "5baf8045e2d8660073e247cc22f5b2228989b5d912b231992931f30000003cce"
+          "029b0297e0c9ad01921e65e62d00000000000000211500000000000000010408"
+          "00000090000000000078a0c845c5ead26920220600000000000000c173388042"
+          "4001ce029b023a000000000000009ee40b088f8aa28b33313d23bea9f74a8de6"
+          "9731887a70b3f49767ab542f4c97",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -580,9 +580,10 @@ absl::StatusOr<std::vector<Use>> UsesOfJpegPack() {
           "d4694ca050899d71b483ff2ab083dffacd3ebd900147dd78edf920cc97106e9da18d"
           "18d1cb550563ae71f258badb2a217895409ac4edcd6d30607b84174c615abfb661d7"
           "c2ff8fd713e871538626dc3b2a722bafa1e7531c602f9fc4034b18463c4c6875cdd3"
-          "d3e992dbe27385c87ed769c01e9760af78000000000000000000f504f50400dbf4e2"
-          "ac04c109e104be07fd05818f94860800bb02bb0200d9a0cea5092b00000000000000"
-          "c705143f4064dbbcff9a2ec256d1fc9dc74d95018de5dbd6529fd03e26f1f5bd",
+          "d3e992dbe27385c87ed769c01e9760af78000000f504f50400dbf4e2ac04c109e104"
+          "be07fd05818f94860800bb02bb0200d9a0cea5098d926d5d000000000000000003ee"
+          "0efd050d0000000000000084bfeb61f852773a4efb562111835804490fc333fd68da"
+          "ef4f5a4d210953e77f",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -631,10 +632,10 @@ absl::StatusOr<std::vector<Use>> UsesOfH264DeepPack() {
           "8e7f82613946d8e663e585b3087170320bd3ba45e0b393ad98c5be551495be16"
           "b843db262a90f27280dea38a3cf5d987383a0fd57a2d8d12b3a7c8823f5ca21a"
           "832c27e399faf363c48f516825c5f60168f4ce4fb6b3155265a52fbb8cedb5c2"
-          "9d5cfc61a5004c80ca1d00000000000000070800000000000000640028ac1b94"
-          "d640080300000000000000ee38b00029a50ca909c9bcf1ae0530000000000000"
-          "00feb03621a315e5f9404841d19b167c8be18fd26e8b6e1726ec0681f5bc03b7"
-          "3b",
+          "9d5cfc61a5004c80ca00000029a50ca909c9bcf1ae058fffa5b91d0000000000"
+          "0000070800000000000000640028ac1b94d640080300000000000000ee38b001"
+          "a50ca9092a0000000000000072d16db72f6d1d762212a86a9896af3c7ad68bbb"
+          "b25cf47715eefa2046ec2ea5",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -725,9 +726,9 @@ absl::StatusOr<std::vector<Use>> UsesOfSensorPicture() {
           "13223d975e520e26be6fa98243c1f26ce00b9f6227bc3b7a05651e3ba9edb9e6a923"
           "fa728a9bf92698d1c8cac07ca12e247cfbb2af2d69bee6a2cd1f40119d9d5f52ff63"
           "8944002fc864309d652bb718f8db8b59b716dee44e9d7a6cf2ef72bc4f5b7e5199be"
-          "d6ae8c2737deca69d3c712c6260365eb125fa16e76e55c0100000000000000280000"
-          "800ff314a9e2818d021400000000000000a6035f8b42b0f057b37ba63d3be6e41197"
-          "1c52fee5f0211361c43660fc2300c3",
+          "d6ae8c2737deca69d3c712c6260365eb125fa16e76e55c00000000800ff314a9e281"
+          "8d02683535b201000000000000002801800ff3140e00000000000000ab86964a788e"
+          "3d0af5a05a1b92fd388832b987d46359c726095924506a1a2d14",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -746,9 +747,10 @@ absl::StatusOr<std::vector<Use>> UsesOfLosslessTiles() {
           "0000000102030405060708090a0b0c0d0e0f10ffc3000e1000080008020011000111"
           "00ffda000a020000010001000002ffd90244ffd8ffc4002400000000001100000000"
           "00000000000000000102030405060708090a0b0c0d0e0f10ffc3000e100008000802"
-          "001100011100ffda000a020000010001000002ffd907000000000000002804021e0e"
-          "1008c0028005ec024febbaffc60200e003f9049201bb99b380092700000000000000"
-          "b7c327cdf84793f98d96c6b6a04a68adc2c32fc676791527cf2c811ddc5b75c9",
+          "001100011100ffda000a020000010001000002ffd90000c0028005ec024febbaffc6"
+          "0200e003f9049201bb99b38009d49c752a07000000000000002804021e0e100802e5"
+          "07e10114000000000000008b142aa6736e63db5c32a067fa22e81626065a9220fcae"
+          "83b1639242bbb767f6",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -814,9 +816,9 @@ absl::StatusOr<std::vector<Use>> UsesOfLensPicture() {
           "d65112117e56ca91732f0ad0307b5d2bf4eb7aaa18d92ecfd570bc820c8277c769fe"
           "4e3fdaf5fb10c5ebe8dc90a777ed072fd51a7e690d5c997ea0f66d8ab3f417c8be43"
           "399d91ea8fcfa4b3791d196ef9a3c6ef487049c4e61cd6a28602e1d2213bf9bc7072"
-          "f0407589eba25d51c0d753a0f10dd693b238c7ff3f548d122f350100000000000000"
-          "140000f403d80c96e28b88031400000000000000f51e9fdd2b545c0492073cbcfc19"
-          "3eabdbe1fc368b36a70ec601177c030e7726",
+          "f0407589eba25d51c0d753a0f10dd693b238c7ff3f548d122f3500000000f403d80c"
+          "96e28b88033c317c4e01000000000000001401f403d80c0e00000000000000914e1e"
+          "240c3f980af0e67bc82c40d03a6f51ae4e71fce8469a19ebb937d9531c",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -838,10 +840,10 @@ absl::StatusOr<std::vector<Use>> UsesOfTransportStream() {
           "3825c2c598ec876cf1e94412dae7f68a6565b6f8206bdd98b6c7b08794a8f5536b86"
           "68afdc3be0a834920e7f60001e8107f77fe7fdffe6df5b6a16a87ed5c33466a53007"
           "fa58aa5d21005deaaff47b4e6997f7a001936b867f5a0484f5e2bc50e666c6b19f80"
-          "8309cc708b4b4b469bf3ac2cde6a31b44c8d8c8ba3b5f73203000000000000000491"
-          "2000e005802468a5ad8fdc0400e905c92269edb9e3b20400f002c01357a3f3918f08"
-          "2c00000000000000cf13b6f17eab4f729dc0a95a2171ec15164ca6b4139a97c8cb75"
-          "affa6b6d1bca",
+          "8309cc708b4b4b469bf3ac2cde6a31b44c8d8c8ba3b5f732000000e005802468a5ad"
+          "8fdc0400e905c92269edb9e3b20400f002c01357a3f3918f08e1ef60440300000000"
+          "00000004912003895aa8021000000000000000fff9fa43061204d1f87f3642a43929"
+          "d879d667f95aec77c2573b4b79b09e8310",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -875,9 +877,9 @@ absl::StatusOr<std::vector<Use>> UsesOfProgramStream() {
           "fbc7166aea12be9e33950922b800017e41bf9d8f01400004e3209c79e5ec65c3a539"
           "c3646c3929351a017dd238de3d9fd27633b8321558ebc9405b3bcdbc8f61a24edaf4"
           "7f01cb82d5a086298368be584c8ab5824e982423a482c90a5fc0036c2e902d629340"
-          "0b37ed050100000000000000e000df01d9209c01c9dcb6c90900c001b8209d01aebe"
-          "fbff0c003de90b63f99fc0b30d2b0000000000000077e9af3c1269b28e9012c7f52e"
-          "bdf61dc91b7fec90de56e515fa2a44f32c50ae",
+          "0b37ed05000000df01d9209c01c9dcb6c90900c001b8209d01aebefbff0c003de90b"
+          "63f99fc0b30db96bd34b0100000000000000e003fa4c9c030e00000000000000adb3"
+          "b47821985bd2f0dcfc27e29758ad05561bcea6225acb9d3fd981059b7fef",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -925,9 +927,9 @@ absl::StatusOr<std::vector<Use>> UsesOfAdpcm() {
           "9b2e7167fe1b630148b1c42c307d6195db956c38eefa3c420fcb9188cee3b9b890ea"
           "2b63341f0bfdcf6e620d3efbcc88f1643a67fd46488b46ff0f5db0ce4e3ef178e7b5"
           "9d15bb90b31334920996a96bcaaa9bc9614abe973426c0789d19e5e8dd712d8eae8f"
-          "ad2b2984c2d58ec9028c058833355f9dbeb4320000000000000000000080059f04e8"
-          "e081e3040000e0038a0392dca4990f1e00000000000000ed3ce806af6512854391df"
-          "69d424e46469dc4657c87331baf76a7e790e302699",
+          "ad2b2984c2d58ec9028c058833355f9dbeb4320000000080059f04e8e081e3040000"
+          "e0038a0392dca4990f38a7b36a000000000000000002e008a9070d00000000000000"
+          "27286d02c510ecd05e36a2a481fa49357ca19e9f51f8c3773651feb5acfa2da7",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -973,9 +975,9 @@ absl::StatusOr<std::vector<Use>> UsesOfAdx() {
           "deceb2bdab61eddb9616292bd86812e47911223bdb89d7c34ac6e002c3f41115e92a"
           "3d118b7e20a635c11d2e8cee2432602edd84fc7111777bbd5cb1e177fb9c34dce2f3"
           "8c141b7068e0c275672377588baad0f1f9f0d96ba485c2d3e240482fca474401768e"
-          "fe8aacc4c81b60c52e2e7c48060000000000000002a639ade6030000d005e704dfd1"
-          "d31100009c048704eaceb58c0823000000000000001ce96958da042391ac509b7e5b"
-          "20de8f69e283da2ae507e5686f51932169dcba",
+          "fe8aacc4c81b60c52e2e7c4800000000d005e704dfd1d31100009c048704eaceb58c"
+          "0856af518a060000000000000002a639ade60302ec09ee0813000000000000007a7f"
+          "23bd918236cea0bfba6d2e6ec10ddc3ee716456e9293045b6e9d4fd701ba",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -1067,18 +1069,19 @@ absl::StatusOr<std::vector<Use>> UsesOfSound() {
           "97611d7df0e6c1a1d12e4a8011c1b9792cd83581c66bc9f8d72b3c948e4ce1acda4e"
           "3437d4fbe0dc7771e5b584dd88cd32f728bec641e626be15f1aaf3bda03062f752a0"
           "303f4f27b247fb96dc3ee8b989a40a54fbcea4b6a17ff4e0f6125d3dc3e995e82ceb"
-          "06ec73f5fa6e20f293aeaf9ab6aef2289f68d790a2100974ce414201000000000000"
-          "023901000000000000fffeea1ac93b01182026f1912f44e3ed954f45ada36e2fe227"
-          "5e6d82a958cc487dfe45dd11d2629a478471106734b107bb6146c998669712a23c3f"
-          "ceb8fae6af7dc0015906b6f83860a22600203984636f45366e5950bc95e4ed4a2f1e"
-          "9aa826cb37760dff0bc6900b5e2a5cbc54a2984fa041d920c24b274d0ae426e3917b"
-          "2a82b015961175515395bd6bef59df98b252704c203c5067dfbac15ea96c579bc865"
-          "43288a8569fb3d6949bd6ac1fe470dd7327d1695f8d008d89e677f487c1469cd3516"
-          "cfd0c09e45916ec2936d909ec04db3d44506afcc469f80571dc8f3e202102f72a888"
-          "52920be7bf0a5d4b0dd656ee3d6a242fe8b43eaa0e14884aa78c8aded9ed3482b65c"
-          "17a1347b3dd7d2f09da2aea0a3ee042badf639a81914c4e309b17ffd20906e60b921"
-          "a1cd8c26095ff0dc716748c908be864e0000f047981596cfcaef0555010000000000"
-          "00680382469f0b92011c6149561f3d4d840290766d9f72d5ad3cf39ed547c5642f",
+          "06ec73f5fa6e20f293aeaf9ab6aef2289f68d790a2100974ce4100000000f0479815"
+          "96cfcaef054c424a3e4201000000000000023901000000000000fffeea1ac93b0118"
+          "2026f1912f44e3ed954f45ada36e2fe2275e6d82a958cc487dfe45dd11d2629a4784"
+          "71106734b107bb6146c998669712a23c3fceb8fae6af7dc0015906b6f83860a22600"
+          "203984636f45366e5950bc95e4ed4a2f1e9aa826cb37760dff0bc6900b5e2a5cbc54"
+          "a2984fa041d920c24b274d0ae426e3917b2a82b015961175515395bd6bef59df98b2"
+          "52704c203c5067dfbac15ea96c579bc86543288a8569fb3d6949bd6ac1fe470dd732"
+          "7d1695f8d008d89e677f487c1469cd3516cfd0c09e45916ec2936d909ec04db3d445"
+          "06afcc469f80571dc8f3e202102f72a88852920be7bf0a5d4b0dd656ee3d6a242fe8"
+          "b43eaa0e14884aa78c8aded9ed3482b65c17a1347b3dd7d2f09da2aea0a3ee042bad"
+          "f639a81914c4e309b17ffd20906e60b921a1cd8c26095ff0dc716748c908be864e01"
+          "f04798154f01000000000000b53508da9ca12897b121310db7f593a92a94f0e9ec4d"
+          "b9e087cbd93e155d6009",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -1162,18 +1165,18 @@ absl::StatusOr<std::vector<Use>> UsesOfDeepSound() {
           "492ebb89acdce258670604ebc1f64aa8afc640b86475037afc32dd5963f136bf35f9"
           "747a7bf0f6747c35416aee350ffb2bb3aa9be2769d581371a19a98bcd2d18a1577d2"
           "bb4ff0dce377bd0c6d484731af82e441b28364f1b0904fbdea5a8191c5d8eae89463"
-          "d6b0b40b4201000000000000023901000000000000fffeea1ac93b01182026f1912f"
-          "44e3ed954f45ada36e2fe2275e6d82a958cc487dfe45dd11d2629a478471106734b1"
-          "07bb6146c998669712a23c3fceb8fae6af7dc0015906b6f83860a22600203984636f"
-          "45366e5950bc95e4ed4a2f1e9aa826cb37760dff0bc6900b5e2a5cbc54a2984fa041"
-          "d920c24b274d0ae426e3917b2a82b015961175515395bd6bef59df98b252704c203c"
-          "5067dfbac15ea96c579bc86543288a8569fb3d6949bd6ac1fe470dd7327d1695f8d0"
-          "08d89e677f487c1469cd3516cfd0c09e45916ec2936d909ec04db3d44506afcc469f"
-          "80571dc8f3e202102f72a88852920be7bf0a5d4b0dd656ee3d6a242fe8b43eaa0e14"
-          "884aa78c8aded9ed3482b65c17a1347b3dd7d2f09da2aea0a3ee042badf639a81914"
-          "c4e309b17ffd20906e60b921a1cd8c26095ff0dc716748c908be864e0000a01fe108"
-          "d4b19f83090000d028d50aa8ab808e03600100000000000092907f86a69e6e0e86ff"
-          "63a6df80f616c62944a00d703c7adbd6976776b595c7",
+          "d6b0b40b00000000a01fe108d4b19f83090000d028d50aa8ab808e03b74adf514201"
+          "000000000000023901000000000000fffeea1ac93b01182026f1912f44e3ed954f45"
+          "ada36e2fe2275e6d82a958cc487dfe45dd11d2629a478471106734b107bb6146c998"
+          "669712a23c3fceb8fae6af7dc0015906b6f83860a22600203984636f45366e5950bc"
+          "95e4ed4a2f1e9aa826cb37760dff0bc6900b5e2a5cbc54a2984fa041d920c24b274d"
+          "0ae426e3917b2a82b015961175515395bd6bef59df98b252704c203c5067dfbac15e"
+          "a96c579bc86543288a8569fb3d6949bd6ac1fe470dd7327d1695f8d008d89e677f48"
+          "7c1469cd3516cfd0c09e45916ec2936d909ec04db3d44506afcc469f80571dc8f3e2"
+          "02102f72a88852920be7bf0a5d4b0dd656ee3d6a242fe8b43eaa0e14884aa78c8ade"
+          "d9ed3482b65c17a1347b3dd7d2f09da2aea0a3ee042badf639a81914c4e309b17ffd"
+          "20906e60b921a1cd8c26095ff0dc716748c908be864e02f047b6134f010000000000"
+          "00b463bb8b7d6c9d71a01b65d77c4cd9a812a4d2438aaec418b84335eca565b606",
           &record)) {
     return absl::InternalError("not hexadecimal");
   }
@@ -1247,22 +1250,22 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   uses["gather 2"] = {{.parameters = ShortGatherParameters(kParts),
                        .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
-  ASSIGN_OR_RETURN(uses["deflate-pack 1"], UsesOfDeflatePack());
-  ASSIGN_OR_RETURN(uses["rar4-pack 1"], UsesOfRar4Pack());
-  ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
+  ASSIGN_OR_RETURN(uses["deflate-pack 2"], UsesOfDeflatePack());
+  ASSIGN_OR_RETURN(uses["rar4-pack 2"], UsesOfRar4Pack());
+  ASSIGN_OR_RETURN(uses["h264-pack 3"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
-  ASSIGN_OR_RETURN(uses["h264-deep-pack 1"], UsesOfH264DeepPack());
-  ASSIGN_OR_RETURN(uses["h265-pack 1"], UsesOfH265Pack());
-  ASSIGN_OR_RETURN(uses["jpeg-pack 1"], UsesOfJpegPack());
-  ASSIGN_OR_RETURN(uses["lens-picture 1"], UsesOfLensPicture());
-  ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
-  ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
-  ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
-  ASSIGN_OR_RETURN(uses["program-stream 1"], UsesOfProgramStream());
-  ASSIGN_OR_RETURN(uses["adpcm 1"], UsesOfAdpcm());
-  ASSIGN_OR_RETURN(uses["adx 1"], UsesOfAdx());
-  ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
-  ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
+  ASSIGN_OR_RETURN(uses["h264-deep-pack 2"], UsesOfH264DeepPack());
+  ASSIGN_OR_RETURN(uses["h265-pack 2"], UsesOfH265Pack());
+  ASSIGN_OR_RETURN(uses["jpeg-pack 2"], UsesOfJpegPack());
+  ASSIGN_OR_RETURN(uses["lens-picture 2"], UsesOfLensPicture());
+  ASSIGN_OR_RETURN(uses["lossless-tiles 2"], UsesOfLosslessTiles());
+  ASSIGN_OR_RETURN(uses["sensor-picture 2"], UsesOfSensorPicture());
+  ASSIGN_OR_RETURN(uses["transport-stream 2"], UsesOfTransportStream());
+  ASSIGN_OR_RETURN(uses["program-stream 2"], UsesOfProgramStream());
+  ASSIGN_OR_RETURN(uses["adpcm 2"], UsesOfAdpcm());
+  ASSIGN_OR_RETURN(uses["adx 2"], UsesOfAdx());
+  ASSIGN_OR_RETURN(uses["sound 2"], UsesOfSound());
+  ASSIGN_OR_RETURN(uses["sound-deep 2"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unpack 2"], UsesOfCheckpointedUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
@@ -1291,11 +1294,11 @@ struct Pin {
   std::string_view outputs;
 };
 constexpr Pin kPins[] = {
-    {"adpcm 1",
-     "71e3d8d643a3c369e7409c883810e8f1d586931f17cf47157e4fad2e0d407e3a",
+    {"adpcm 2",
+     "8dbcc9811d2f4ab0f9b4ea0bd1ba5f3e851704e576933809073e3f5fb66db1f1",
      "2be6eeeec80c3f286d0f6568c7eb136672e61fbad8c351804b851447a1e08a65"},
-    {"adx 1",
-     "5c0d5b3d177068cfdaa7872129d7585471427f981824ab4b17e357d02b4a4c8c",
+    {"adx 2",
+     "7947e5ac6633955d401e74e002c0d34267514a2570575f225737ec3506565402",
      "eff3ef57da153871cbb2917a69048883402735bd190d34a6ce139eeb6176d052"},
     {"cd-image 1",
      "efce54a69e252ab52dd7733d8b13327c2b8fa86e150759af31851da35fa56b1d",
@@ -1303,8 +1306,8 @@ constexpr Pin kPins[] = {
     {"chd-image 1",
      "706edb8674f372ca3fe76e6f52131225477a6d35b5619624e4dfb964b623bf64",
      "68503abf1b3f7fb04f79e30cd96690db64e91c2d25355e2581f0d2798b248813"},
-    {"deflate-pack 1",
-     "1c6c47bc3d819dccf4d265a89cebd3bc2f0c59e1e8cad2b9e29d5f52af161964",
+    {"deflate-pack 2",
+     "8afbc3f7d07a38d86ff50d8b47309777935f25188630ec1365f90ac6a6f8792b",
      "668685ff3156162def1eaabdafc07643c831b770af7f596d61d99fef7d9717fa"},
     {"gather 1",
      "80cf64c9e96dad25d991acac670cae528e65d4b78367bed9e29cbdd7ca0aae91",
@@ -1321,50 +1324,50 @@ constexpr Pin kPins[] = {
     {"general-deep-pack 1",
      "e98495daa50ac19a342da02da0d67e0285861404a59b3f489b47cf82fe8e3c57",
      "6a95f9fa8eb6b6615fca9af0d4f696820eb3600e8b13edf903f449bf422f78a3"},
-    {"h264-deep-pack 1",
-     "43bea3f5fa45fdbdbc1cf26deca3ddfb4a044d29ca54b0e613d00b02e9c7d083",
+    {"h264-deep-pack 2",
+     "1900a1870e613e870aaac8f160fe43d0613ccc632341cc9df652128f7c42006d",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
-    {"h264-pack 2",
-     "b1ccf4d5de0d46fe94ac4c1547ac34254fbf695c470a82b97f869625865f3c34",
+    {"h264-pack 3",
+     "c0323957fb0e4582202431715cd696feec6051ee6d8066032aea7c8dfc4ad2f2",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
-    {"h265-pack 1",
-     "319c4dc3e2ddc2f60270f5168eece9643b4af6b2867f1bb243b6450502a4f332",
+    {"h265-pack 2",
+     "35a8d5b3f8592ac1ea06e7bcb17544e889e6bc1c0a661c0b964a52a8d14eb5f2",
      "931528bab353c04abab3c6f4211ae609b02494e0fc5341d291b7f5946c671728"},
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},
-    {"jpeg-pack 1",
-     "d4cd666d228c2007e6b2dcc79480a67aee06ef65b250c16e0c0524fab39cef90",
+    {"jpeg-pack 2",
+     "8a33e2c8044fcabb8fc9baa0c5cb63f6159791bea1a3d68f8b838d2bff93f804",
      "557d7f12b6db538e860a140773f8d39dee16c9b36284dd35963c071ec21b020d"},
-    {"lens-picture 1",
-     "e3028ffa337bb810ea173d740a2a0bcfdef6f98da564eea8d040bf2c0224f0f0",
+    {"lens-picture 2",
+     "0e9d58f02ad14562b79f492506d63d0a8d3bb7f84fbe3533ed138d6a68f51a39",
      "41591c9c5d9620ed9ec335bafa676e288a7d282ec426702f846a194ef151f9e4"},
-    {"lossless-tiles 1",
-     "fc0b816f6442ecae277f167a5e5732da299e1dcff0897ca3b71a954f9c1f5430",
+    {"lossless-tiles 2",
+     "2d68894ef9b3ee5f07039bb09e2deb96a21bc4ab03ad31e97309982cae806e03",
      "d0ea3b500ccc8bd44a26f9c8c81c332a413a290a3b2bb3d0ed50f139381546b1"},
-    {"program-stream 1",
-     "ede86027694cd827dd053987bf3244ecfaf700098e169e7f89346cd98197f3c0",
+    {"program-stream 2",
+     "378a17ade4d0b792e7a826b968bbee91bea75a84753fcd027c3e78c0999fef8d",
      "54aab9a477833fd8f8ce7c02485605e24ecac2fda565c7dad5fbac0000701834"},
-    {"rar4-pack 1",
-     "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4",
+    {"rar4-pack 2",
+     "646d29c152fa0c4a41d10cd23fa2faf9453c07891b693ce6c36a9121079f5695",
      "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},
-    {"sensor-picture 1",
-     "6d9ff1ac5e2dcf0b1984ba1c889dfedb61946ada6de0e30c4ec9ea303b016acc",
+    {"sensor-picture 2",
+     "9129ce37710b2e29a37cc33406dbcaf5b4a7b885232e02fe93c5085aac5d5cd7",
      "ecbc99a60b953ecded9573b8a12deea726b50a4c5a8154da33d93969595e60e2"},
     {"slice 1",
      "1f643f8b95ff1293071980598df72e8bbcebbf058ceeda2ea7598ab2cd667d93",
      "f8f73a3b9b0f5ac5630d038d9d44815f9d89e72e4b18939bfd0c099dd034f254"},
-    {"sound 1",
-     "337c79172d0e7fd3b50bd6d654b6b4a65c785673813f8936d1a5f956a616a47c",
+    {"sound 2",
+     "7d6eb2c76a24a7c6ad5c5d89fb658a4c3d3df42f201bb2e1c4b478d96b38a24d",
      "3e171f9850da18795a8995eef89d2222158371b0258b101d1c3156595428a44f"},
-    {"sound-deep 1",
-     "faa6b32a839c3760941ec0b751620f841d841ac023e9c49b32edb98eacdbfbaa",
+    {"sound-deep 2",
+     "b192abd3b2ec2b9a0b07a6002bd6224d50136747b8108ce820c277410566246d",
      "3e171f9850da18795a8995eef89d2222158371b0258b101d1c3156595428a44f"},
     {"subchannel 1",
      "05f7d95ed545a784b2fdb28ac1ee7b68b97f21128e10043bf330d3dc3709d073",
      "d22db05974346b80e0f1524ae85195a692490763dfb7e3267e5bed49c7814816"},
-    {"transport-stream 1",
-     "53c5ffb5eaca5e04c6abb5ca7cec5761fedd25b720e26b66001cc101caffa344",
+    {"transport-stream 2",
+     "99a0283f0caf115b99941bd1a257bb1e84f62b419e41525fc9c88fb9a415a4e6",
      "63e51540bacb6aa8ff39af468d725ec77695688b90bf62b9bae64648c66e9ea1"},
     {"unpack 1",
      "5e2e723504705136901667a2336bd1ef968a4e376ca508ffc28d5cda547d87d7",

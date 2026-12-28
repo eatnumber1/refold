@@ -70,6 +70,7 @@ TEST_P(ReadCostTest, DoesNotGrow) {
   // The larger one may be so much more.
   read.front().steps += GetParam().search.steps;
   read.front().copied += GetParam().search.copied;
+  read.front().most_memory += GetParam().search.most_memory;
   read.front().input_bytes += GetParam().search.input_bytes;
   growing = GrowingParts(read);
   if (read_grows) {

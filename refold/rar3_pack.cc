@@ -545,11 +545,11 @@ class Files {
   absl::StatusOr<ReadChunk> Get(size_t index) const;
   // How many symbols of PPMd a chunk has.
   uint64_t SymbolsOf(size_t index) const { return chunks_[index].symbols; }
-  std::span<const Chunk> chunks() const { return table_->chunks(); }
+  const ChunkTable &table() const { return *table_; }
 
  private:
-  size_t WindowBefore(size_t index) const {
-    uint64_t offset = table_->chunks()[index].contents_offset;
+  // The bytes that the window has of the contents before `offset`.
+  size_t WindowBefore(uint64_t offset) const {
     // The first one begins at 0.
     auto next = std::ranges::upper_bound(solid_begins_, offset);
     return next == solid_begins_.begin() ? 0
@@ -575,8 +575,8 @@ absl::StatusOr<std::shared_ptr<const Files>> Files::Read(
   auto files = std::make_shared<Files>();
   Decoder decoder = {.left = table->file_record()};
   size_t filters = 0;
-  for (const Chunk &chunk : table->chunks()) {
-    if (chunk.contents_size > kRar3MostChunk) return Damaged();
+  for (uint64_t i = 0; i < table->count(); ++i) {
+    if (!decoder.ok) return Damaged();
     OfChunk &one = files->chunks_.emplace_back();
     one.first_filter = filters;
     one.filters = decoder.ShortNumber();
@@ -631,11 +631,12 @@ absl::StatusOr<std::shared_ptr<const Files>> Files::Read(
 }
 
 absl::StatusOr<Files::ReadChunk> Files::Get(size_t index) const {
-  const Chunk &chunk = table_->chunks()[index];
+  ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
+  if (chunk.contents_size > kRar3MostChunk) return Damaged();
   const OfChunk &own = chunks_[index];
   ReadChunk read;
-  ASSIGN_OR_RETURN(read.record, table_->RecordOf(index));
-  size_t window = WindowBefore(index);
+  ASSIGN_OR_RETURN(read.record, table_->RecordOf(chunk));
+  size_t window = WindowBefore(chunk.contents_offset);
   read.bytes.resize(window + chunk.contents_size);
   RETURN_IF_ERROR(ReadRar3Raw(table_->contents(), groups_, patches_,
                               chunk.contents_offset - window, read.bytes));
@@ -710,7 +711,7 @@ class Rar3Rebuilder : public ChunkRebuilder {
 class Rar4Packer : public Function {
  public:
   std::string_view name() const override { return "rar4-pack"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -744,8 +745,9 @@ absl::Status CheckRar3Pack(std::shared_ptr<const Bytes> contents,
   ASSIGN_OR_RETURN(std::shared_ptr<const Files> files,
                    Files::Read(std::move(table)));
   uint64_t place = 0;
-  for (size_t i = 0; i < files->chunks().size(); ++i) {
-    std::vector<uint8_t> original(files->chunks()[i].packed_size);
+  for (uint64_t i = 0; i < files->table().count(); ++i) {
+    ASSIGN_OR_RETURN(Chunk chunk, files->table().ChunkAt(i));
+    std::vector<uint8_t> original(chunk.packed_size);
     uint64_t begin = place;
     place += original.size();
     ASSIGN_OR_RETURN(Files::ReadChunk read, files->Get(i));

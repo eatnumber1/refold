@@ -62,7 +62,7 @@ class JpegRebuilder : public ChunkRebuilder {
       : table_(std::move(table)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    const Chunk &chunk = table_->chunks()[index];
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
     if (chunk.packed_size > kMostJpegChunk ||
         chunk.record_size > kMostJpegChunk ||
         chunk.contents_size > kMostJpegChunk) {
@@ -75,7 +75,7 @@ class JpegRebuilder : public ChunkRebuilder {
 
     std::optional<JpegScan> scan = ReadJpegHeaders(contents);
     if (!scan.has_value()) return Damaged();
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     Decoder decoder = {.left = record};
     std::optional<JpegRows> rows = JpegRows::TakeFrom(scan->layout, decoder);
     if (!rows.has_value()) return Damaged();
@@ -93,7 +93,7 @@ class JpegRebuilder : public ChunkRebuilder {
 class JpegPacker : public Function {
  public:
   std::string_view name() const override { return "jpeg-pack"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

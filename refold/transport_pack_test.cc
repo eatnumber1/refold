@@ -15,11 +15,13 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -339,21 +341,35 @@ TEST(TransportPackTest, DamageIsAnErrorAndNeverOtherBytes) {
 // Its last packet says to have a PES header that ends a byte behind it, and
 // nothing but 0xFF after that. A changed copy of the writer made it.
 TEST(TransportPackTest, AHeaderThatIsLongerThanItsPacketIsDamage) {
-  Parts parts = {.is_transport = true,
-                 .video = std::string(16 * 184 - 14, 'v'),
-                 .rest = "",
-                 .record = ""};
-  ASSERT_TRUE(absl::HexStringToBytes(
-      "00f2163fbaffbfc1fffffc3ffffefefff47d46344608b7e473d093ed155d2489cfbb"
+  constexpr std::string_view kWhole =
+      "00f2163fbaffbfc1fffffc3ffffefefff47d46344608b7e473d093ed155d2489cfbb";
+  constexpr std::string_view kDamaged =
       "f216003fbaffbfc1fffffc3ffffefefe9e7d463446089df5f83198dd3d5d5d5d5d5d"
       "5d5d61bce6b14a4b8ba7a7a7a636e4b16d487736b736afd57416b3b3b3b3b3b7a907"
       "8cafe7e7e8ad770285312523b483edaadaff3835cc537aff8010bebdcb43566af29b"
       "336fffbdc94e6f62e57f16cab3a8d4005bf3704a00b26961a28f1b55357df6c4a64e"
       "c76e5d38abcaa46912059bb2b98c3949c6cf894d1363ef3fe328197aa73d4f3ca801"
-      "506a276fb1f27c0a42eb121e0b3f773cd84e2692d8f1600300000000000000009120"
-      "0000c01722d39c84af0e0000bc01c101989f86eb0e2000000000000000f7b13b0d0a"
-      "c64890c9f008a8643e161b890ce5cc875613a35573c992912fb167",
-      &parts.record));
+      "506a276fb1f27c0a42eb121e0b3f773cd84e2692d8f160";
+  std::string whole;
+  std::string damaged;
+  ASSERT_TRUE(absl::HexStringToBytes(kWhole, &whole));
+  ASSERT_TRUE(absl::HexStringToBytes(kDamaged, &damaged));
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor out,
+                       OpenBytes("", testing::TempDir()));
+  ChunkTableWriter writer(out);
+  EXPECT_THAT(writer.Add(0, 0, bedrock::BlobOf(Begin()), whole),
+              absl_testing::IsOk());
+  EXPECT_THAT(writer.Add(0, 0, std::vector<uint8_t>(kPacket), damaged),
+              absl_testing::IsOk());
+  // No time before each packet, and the video is in stream kVideo.
+  EXPECT_THAT(writer.Finish(std::string("\0\x91\x20", 3)),
+              absl_testing::IsOk());
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> record, BorrowFile(out));
+  ASSERT_OK_AND_ASSIGN(std::string record_text, ReadAll(*record));
+  Parts parts = {.is_transport = true,
+                 .video = std::string(16 * 184 - 14, 'v'),
+                 .rest = "",
+                 .record = record_text};
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> file, Open(parts));
   EXPECT_THAT(ReadText(*file, 0, 16 * kPacket), IsOkAndHolds(Begin()));
   EXPECT_THAT(ReadText(*file, 16 * kPacket, kPacket),

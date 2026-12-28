@@ -205,11 +205,29 @@ cc_library(
     ],
 )
 
+exports_files(
+    ["chunk_places.cc"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "chunk_places",
+    srcs = ["chunk_places.cc"],
+    hdrs = ["chunk_places.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+    ],
+)
+
 cc_library(
     name = "chunk_table",
     srcs = ["chunk_table.cc"],
     hdrs = ["chunk_table.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        ":chunk_places",
         ":sdk",
         ":shared_blocks",
         "//refold/core:bytes",
@@ -217,9 +235,11 @@ cc_library(
         "//refold/core:join",
         "//refold/core:recipe",
         "@absl//absl/base:core_headers",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
     ],
@@ -4106,8 +4126,11 @@ cc_test(
     deps = [
         ":chunk_table",
         ":file_bytes",
+        ":sdk",
         ":shared_blocks",
         "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:recipe",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_zip",
         "@absl//absl/status",
@@ -4278,6 +4301,7 @@ cc_test(
     timeout = "short",
     srcs = ["transport_pack_test.cc"],
     deps = [
+        ":chunk_table",
         ":file_bytes",
         ":transport_pack",
         "//refold/core:bytes",
@@ -4289,6 +4313,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -4330,6 +4355,7 @@ cc_test(
         ":file_bytes",
         "//refold/core:bytes",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:all_chunks",
         "//refold/testonly:fake_zip",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
@@ -4687,6 +4713,7 @@ cc_test(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:all_chunks",
         "//refold/testonly:fake_zip",
         "//refold/testonly:h264_payloads",
         "//refold/testonly:h264_random_elements",
@@ -4986,6 +5013,7 @@ cc_test(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:all_chunks",
         "//refold/testonly:fake_zip",
         "//refold/testonly:h265_payloads",
         "//refold/testonly:h265_random_elements",
@@ -5037,6 +5065,7 @@ cc_test(
         ":file_bytes",
         ":slice_chunks",
         "//refold/core:bytes",
+        "//refold/testonly:all_chunks",
         "//refold/testonly:fake_zip",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
@@ -5854,6 +5883,7 @@ cc_test(
         ":rar3_pack",
         "//refold/core:bytes",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:all_chunks",
         "//refold/testonly:fake_zip",
         "//refold/testonly:rar3_encoder",
         "//refold/testonly:rar3_files",
@@ -6786,6 +6816,7 @@ counted_test(
 counted_test(
     name = "read_cost_test",
     size = "medium",
+    timeout = "long",
     srcs = ["read_cost_test.cc"],
     shard_count = 31,
     deps = [

@@ -129,13 +129,13 @@ class H265Rebuilder : public ChunkRebuilder {
       : table_(std::move(table)), all_sets_(std::move(sets)) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
-    const Chunk &chunk = table_->chunks()[index];
+    ASSIGN_OR_RETURN(Chunk chunk, table_->ChunkAt(index));
     if (chunk.packed_size > H265PackWriter::kMostChunk ||
         chunk.contents_size > H265PackWriter::kMostChunk ||
         chunk.record_size > kMostRecord) {
       return DamagedSlices();
     }
-    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
+    ASSIGN_OR_RETURN(std::string record, table_->RecordOf(chunk));
     std::vector<uint8_t> rest;
     rest.resize(chunk.contents_size);
     RETURN_IF_ERROR(table_->contents().ReadAt(chunk.contents_offset, rest));
@@ -183,7 +183,7 @@ class H265Rebuilder : public ChunkRebuilder {
 class H265Packer : public Function {
  public:
   std::string_view name() const override { return "h265-pack"; }
-  uint32_t version() const override { return 1; }
+  uint32_t version() const override { return 2; }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(

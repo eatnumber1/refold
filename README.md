@@ -430,10 +430,6 @@ This is what is still taken, and why:
 - Bazel, and the bash script in which it starts each test. That script needs
   bash and coreutils, and Bazel gives no way to replace it.
 - The kernel.
-- A shell and what it runs, to build the Linux kernel that the test guests boot:
-  bedrock's four steps for it are genrules, and the kernel's makefiles run
-  `/bin/sh` and `/bin/bash`. Only tests use that kernel. `_KNOWN` in
-  `tools/host_programs.bzl` lists the steps.
 - git, which reads the repository's commits: for the Weakens check, in the first
   steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
   script outside the build, so it can't be a program that the build makes.

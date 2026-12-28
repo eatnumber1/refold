@@ -4,9 +4,7 @@ PKZIP is a DOS program, so the build runs it in DOSBox, in a Debian guest of
 [bedrock](https://github.com/eatnumber1/bedrock)'s (`guest_run`). `dos_run` in
 [pc.bzl](pc.bzl) runs any DOS program so. QEMU emulates the guest's processor,
 because a build machine may have no KVM. `windows_run` runs Windows programs in
-Wine, in the same way. `debian_tar` in
-[packages.bzl](packages.bzl) puts the guests' packages together, because the
-`:flat` of rules_distroless is made by the host's shell.
+Wine, in the same way.
 
 ## Where PKZIP comes from
 

@@ -1178,7 +1178,9 @@ unless nothing else is left to make it from, and `gc` keeps the bytes of
 an object that would be deep without them. An object that was deep
 before a normal root needed it stays so until the next `upgrade`, which
 gives it its smallest normal form, or its bytes if it has none, though
-that is larger. To change the mode of a root is an upgrade like any
+that is larger. `recompress --mode=deep` plans for the deep archive only if
+no file that it stores together is there as normal or needed by something
+normal, and else plans them all as normal. To change the mode of a root is an upgrade like any
 other: `upgrade --mode=deep` takes the candidates that only a deep root
 may use, and `--mode=normal` goes back, by the same proof, former form
 and `gc`. A check of a deep object that reads a part makes all of what

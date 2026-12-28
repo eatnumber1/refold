@@ -10,6 +10,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -26,16 +27,19 @@
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
 #include "refold/testonly/test_videos.h"
+#include "refold/upgrade.h"
 
 namespace refold {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::Eq;
 using ::testing::Gt;
 using ::testing::Le;
 using ::testing::Lt;
+using ::testing::SizeIs;
 
 class RecompressVideoTest : public testing::Test {
  protected:
@@ -47,7 +51,8 @@ class RecompressVideoTest : public testing::Test {
   }
 
   absl::StatusOr<StoredContainer> Recompress(std::string_view bytes,
-                                             bool dry_run, Mode mode = {}) {
+                                             bool dry_run,
+                                             std::optional<Mode> mode = {}) {
     std::string path = root_ + "/video";
     RETURN_IF_ERROR(bedrock::WriteStringToFile(path, bytes));
     return RecompressContainer(
@@ -146,10 +151,105 @@ TEST_F(RecompressVideoTest, TheDeepArchiveTakesTheNormalFormIfThatIsLess) {
   EXPECT_THAT(saved, Eq(0U));
 }
 
-TEST_F(RecompressVideoTest, OnlyADryRunIsForTheDeepArchive) {
+TEST_F(RecompressVideoTest, TheDeepArchiveStoresWhatItTried) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
-  EXPECT_THAT(Recompress(video, /*dry_run=*/false, Mode::kDeep),
-              StatusIs(absl::StatusCode::kInvalidArgument));
+  ASSERT_OK_AND_ASSIGN(StoredContainer tried,
+                       Recompress(video, /*dry_run=*/true, Mode::kDeep));
+  // A second time without a mode, which leaves it as it is.
+  for (std::optional<Mode> mode : {std::optional(Mode::kDeep), {}}) {
+    ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                         Recompress(video, /*dry_run=*/false, mode));
+    EXPECT_THAT(stored.stored_bytes, Eq(tried.stored_bytes));
+    EXPECT_THAT(store_->ModeOf(stored.id), IsOkAndHolds(Mode::kDeep));
+    EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                         store_->Get(stored.id));
+    ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
+    EXPECT_TRUE(all == video);
+  }
+}
+
+TEST_F(RecompressVideoTest, WhatIsThereAsNormalGetsANormalForm) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer normal,
+                       Recompress(video, /*dry_run=*/false));
+  ASSERT_OK_AND_ASSIGN(StoredContainer again,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  EXPECT_THAT(again.stored_bytes, Eq(normal.stored_bytes));
+  EXPECT_THAT(store_->ModeOf(normal.id), IsOkAndHolds(Mode::kNormal));
+  EXPECT_THAT(store_->IsDeep(normal.id), IsOkAndHolds(false));
+}
+
+TEST_F(RecompressVideoTest, WhatSomethingNormalIsMadeFromGetsANormalForm) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.264"));
+  std::string zip =
+      Zip(std::array{ZippedFile{.name = "a.264", .contents = video}},
+          ZipProgram::kInfoZip, {"-X"});
+  ASSERT_OK_AND_ASSIGN(StoredContainer normal,
+                       Recompress(zip, /*dry_run=*/false));
+  ASSERT_OK_AND_ASSIGN(StoredContainer inner,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  EXPECT_THAT(store_->ModeOf(inner.id), IsOkAndHolds(Mode::kDeep));
+  EXPECT_THAT(store_->IsDeep(inner.id), IsOkAndHolds(false));
+  EXPECT_THAT(store_->IsDeep(normal.id), IsOkAndHolds(false));
+}
+
+TEST_F(RecompressVideoTest, ANormalFileLeavesTheFormOfTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer deep,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  ASSERT_OK_AND_ASSIGN(StoredContainer normal,
+                       Recompress(video, /*dry_run=*/false, Mode::kNormal));
+  EXPECT_THAT(normal.stored_bytes, Gt(deep.stored_bytes));
+  EXPECT_THAT(store_->ModeOf(normal.id), IsOkAndHolds(Mode::kNormal));
+  EXPECT_THAT(store_->IsDeep(normal.id), IsOkAndHolds(false));
+}
+
+TEST_F(RecompressVideoTest, ARarIsStoredInTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  std::string path = root_ + "/a.rar";
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(
+          path, Rar(std::array{RarredFile{.name = "a.mkv", .contents = video}},
+                    /*format=*/5)),
+      IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      StoredRar stored,
+      RecompressRar(*store_, path, {.scratch = root_, .mode = Mode::kDeep}));
+  ASSERT_THAT(stored.volumes, SizeIs(1));
+  const ObjectId &id = stored.volumes[0].id;
+  EXPECT_THAT(store_->ModeOf(id), IsOkAndHolds(Mode::kDeep));
+  EXPECT_THAT(store_->IsDeep(id), IsOkAndHolds(true));
+}
+
+TEST_F(RecompressVideoTest, AnUpgradeMovesAVideoBothWays) {
+  // Of a single one the deep archive saves less than an upgrade asks for.
+  ASSERT_OK_AND_ASSIGN(std::string one, Video("high.264"));
+  std::string video = absl::StrCat(one, one, one);
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  // Without a mode asked for it is left normal.
+  for (std::optional<Mode> mode :
+       {std::optional<Mode>(), std::optional(Mode::kDeep),
+        std::optional(Mode::kNormal)}) {
+    UpgradeOptions options = {
+        .scratch = root_, .apply = true, .roots = {stored.id}};
+    if (mode.has_value()) {
+      ASSERT_THAT(store_->SetMode(stored.id, *mode), IsOk());
+      options.modes = {{stored.id, *mode}};
+    }
+    ASSERT_THAT(Upgrade(*store_, AllCandidates(), options,
+                        [](const ObjectId & /*id*/,
+                           const absl::StatusOr<Upgraded> &result) {
+                          return result.status();
+                        }),
+                IsOk());
+    EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(mode == Mode::kDeep));
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                         store_->Get(stored.id));
+    ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
+    EXPECT_TRUE(all == video);
+  }
 }
 
 TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {

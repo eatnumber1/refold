@@ -303,6 +303,13 @@ void AddWaveFacts(const WaveFacts &facts, Json &line) {
   line["wave_samples_size"] = facts.sample_bytes;
 }
 
+void AddIsoFacts(const IsoFacts &facts, Json &line) {
+  if (facts.images == 0) return;
+  line["iso_images"] = facts.images;
+  line["iso_files"] = facts.files;
+  line["iso_files_size"] = facts.file_bytes;
+}
+
 void AddRarFacts(const RarFacts &facts, Json &line) {
   line["archives"] = facts.archives;
   line["unreadable_archives"] = facts.unreadable_archives;
@@ -371,7 +378,8 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   bool is_zip = facts.zips.archives != 0;
   bool is_cd = facts.cds.images + facts.cds.unplanned != 0;
   bool is_disc = facts.gamecube.discs + facts.gamecube.unplanned != 0;
-  Json line = {{is_zip                    ? "zip"
+  Json line = {{facts.is_iso              ? "iso_image"
+                : is_zip                  ? "zip"
                 : is_cd                   ? "cd_image"
                 : is_disc                 ? "gamecube"
                 : facts.photos.files != 0 ? "raw_photo"
@@ -391,6 +399,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   AddTransportFacts(facts.transports, line);
   AddVideoFacts(facts.videos, line);
   AddWaveFacts(facts.waves, line);
+  AddIsoFacts(facts.isos, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
 }
@@ -421,6 +430,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddTransportFacts(rar->facts.transports, line);
   AddVideoFacts(rar->facts.videos, line);
   AddWaveFacts(rar->facts.waves, line);
+  AddIsoFacts(rar->facts.isos, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);
 }

@@ -770,6 +770,22 @@ sheet describes is always stored so. Of one with a sheet both forms are made,
 and the smaller is kept. An image that begins with
 sound and has data too is not taken apart yet, and stays a CHD.
 
+**The image of a data disc** (ISO 9660) is stored as its files, in the order in which
+they lie, and what is between them (`refold/iso_plan.h`). Each file is planned as a
+loose one is: sound, videos, photos and archives get their forms, and a file of 4 MiB
+or more is an object of its own, which other discs and archives with the same file
+share. The directories are only read to find the files (`refold/iso_image.h`), so a
+damaged one costs room and never a byte. The image is packed whole too, which takes that
+time twice, and the smaller of the two is kept. This holds for the data track of a CD
+image too, if its data has no gaps: sound or film of Mode 2 Form 2 between the files, or
+a damaged sector, is kept apart from the data, and then the directories speak of other
+places than those in it. Such data is packed as it is.
+By itself it saves little: three images of 150 MB took 0.2% (an installer), 0.3% (the
+data of two games) and 0.7% (programs) less than the same images packed as they are
+(2026-12-28). Not read yet are UDF without ISO 9660 beside it, and files that are
+interleaved. The names are those of the primary volume, and only say which files are
+packed beside each other.
+
 **Sound** of 16 bits, in one channel or two, is stored under a model of our own, from
 a WAVE file, from the sound of a disc's image and from a disc that has nothing else.
 What else is in a WAVE file is packed as other files are. It takes the place of FLAC,

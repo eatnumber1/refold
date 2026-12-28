@@ -16,6 +16,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/gamecube_plan.h"
+#include "refold/iso_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
@@ -50,6 +51,15 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> cd,
                    PlanCdImage(content.bytes, scratch, plan_inner, facts.cds));
   if (cd.has_value()) return cd;
+  // Its last file may be an archive, which would be found at its end.
+  if (!content.has_gaps) {
+    ASSIGN_OR_RETURN(std::optional<ObjectPlan> iso,
+                     PlanIso(content.bytes, scratch, plan_inner, facts.isos));
+    if (iso.has_value()) {
+      facts.is_iso = depth == 0;
+      return iso;
+    }
+  }
   // A rar may have a zip archive at its end, which would be found there.
   uint64_t rars = facts.rars.archives;
   ASSIGN_OR_RETURN(

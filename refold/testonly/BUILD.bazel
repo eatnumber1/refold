@@ -586,6 +586,36 @@ cc_library(
     ],
 )
 
+# genisoimage, and the loader and the libraries that it runs with.
+program_directory(
+    name = "iso_programs",
+    programs = {
+        "@debian//:root/usr/bin/genisoimage": "genisoimage",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2": "ld-linux-x86-64.so.2",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libbz2.so.1.0": "libbz2.so.1.0",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libc.so.6": "libc.so.6",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/liblzma.so.5": "liblzma.so.5",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libmagic.so.1": "libmagic.so.1",
+        "@debian//:root/usr/lib/x86_64-linux-gnu/libz.so.1": "libz.so.1",
+    },
+)
+
+cc_library(
+    name = "real_iso",
+    srcs = ["real_iso.cc"],
+    hdrs = ["real_iso.h"],
+    data = [":iso_programs"],
+    deps = [
+        ":test_archives",
+        "@absl//absl/log:absl_check",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
 program_directory(
     name = "zip_programs",
     programs = {

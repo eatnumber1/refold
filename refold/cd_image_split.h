@@ -41,6 +41,9 @@ struct SplitCd {
   // Of them, those of the kind kAudio, and of kWhole.
   uint64_t audio_sectors = 0;
   uint64_t whole_sectors = 0;
+  // Whether a sector that kData does not have lies before one that it has, so
+  // that places in it are not those on the disc.
+  bool data_has_gaps = false;
 };
 
 // Reads `image` once. Any bytes are an image: what is no sector as it should be

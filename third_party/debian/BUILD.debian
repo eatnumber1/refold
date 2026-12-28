@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 exports_files(
     [
+        "root/usr/bin/genisoimage",
         "root/usr/bin/gzip",
         "root/usr/bin/tar",
     ] + [
@@ -8,13 +9,17 @@ exports_files(
         for library in [
             "ld-linux-x86-64.so.2",
             "libacl.so.1",
+            "libbz2.so.1.0",
             "libc.so.6",
             "libgcc_s.so.1",
+            "liblzma.so.5",
             "libm.so.6",
+            "libmagic.so.1",
             "libpcre2-8.so.0",
             "libpthread.so.0",
             "libselinux.so.1",
             "libstdc++.so.6",
+            "libz.so.1",
         ]
     ],
     visibility = ["//visibility:public"],

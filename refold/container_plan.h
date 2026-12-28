@@ -14,6 +14,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/gamecube_plan.h"
+#include "refold/iso_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
@@ -35,6 +36,9 @@ struct ContainerFacts {
   VideoFacts videos;
   CdImageFacts cds;
   WaveFacts waves;
+  IsoFacts isos;
+  // Whether the container itself is an ISO 9660 image.
+  bool is_iso = false;
 };
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes

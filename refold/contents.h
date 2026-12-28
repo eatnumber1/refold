@@ -38,6 +38,9 @@ struct Content {
   // If it is not 0, it is sound of so many channels, 1 or 2: samples of 16
   // bits, the lower byte first, of all channels in turn.
   size_t sound_channels = 0;
+  // Whether parts of it are elsewhere, so that places in it are not those that
+  // it speaks of.
+  bool has_gaps = false;
 };
 
 // Of things that are to be packed together, given in the order in which they

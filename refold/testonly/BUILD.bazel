@@ -1004,3 +1004,12 @@ cc_library(
         "@bedrock//bedrock:syscalls",
     ],
 )
+
+# One for each released form of the store, which stays as it is for good.
+filegroup(
+    name = "stores",
+    srcs = glob(
+        ["stores/*.txt"],
+        allow_empty = True,
+    ),
+)

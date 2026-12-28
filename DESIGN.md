@@ -1109,7 +1109,9 @@ Then:
   compiler is not covered by it: before one is taken, `verify` reads the stores
   with the new program, and the old one is kept until then.
 - **Every released form of the store can be read** by each later refold. A test
-  has a small store of each, which is never made again.
+  (`refold/store_sample_test.cc`) has a small store of each, which is never made
+  again, with what it has: every object, note, former form and manifest. `bazel
+  run //refold:make_store_sample` writes the next one just before the freeze.
 
 A proof of "the same" is easier than one of "right". Both codes begin in the
 same state, which may be any, take one small step, and have to end in the same
@@ -1121,7 +1123,7 @@ distance, of which only some cases were run, and six planted bugs were found.
 zlib's fast loop and the making of its tables, and most of preflate, were not
 tried.
 
-Not built yet: the archive, the stores for the test, and a check that a
+Not built yet: the archive, and a check that a
 released function or its library did not change.
 
 **What is free** is everything that looks for a small form: match

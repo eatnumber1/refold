@@ -649,7 +649,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
   ContainerFacts facts;
   RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
                                [&](std::span<const Content> inner) {
-                                 return PlanContainer(inner[0], scratch, facts);
+                                 return PlanContainer(inner[0], Mode::kNormal,
+                                                      scratch, facts);
                                })
                       .status());
   return plan;

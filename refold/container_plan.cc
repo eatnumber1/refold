@@ -14,6 +14,7 @@
 #include "refold/cd_image_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/gamecube_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
@@ -30,15 +31,15 @@ namespace {
 constexpr int kMostDepth = 8;
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
-    int depth, std::span<const Content> volumes,
+    int depth, std::span<const Content> volumes, Mode mode,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts);
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
-    int depth, const Content &content, const std::shared_ptr<Scratch> &scratch,
-    ContainerFacts &facts) {
+    int depth, const Content &content, Mode mode,
+    const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
   if (depth > kMostDepth) return std::nullopt;
   auto plan_inner = [&](std::span<const Content> inner) {
-    return PlanAnyAtDepth(depth + 1, inner, scratch, facts);
+    return PlanAnyAtDepth(depth + 1, inner, mode, scratch, facts);
   };
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> cd,
                    PlanCdImage(content.bytes, scratch, plan_inner, facts.cds));
@@ -55,18 +56,18 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> zip,
                    PlanZip(content.bytes, scratch, plan_inner, facts.zips));
   if (zip.has_value()) return zip;
-  ASSIGN_OR_RETURN(std::optional<ObjectPlan> photo,
-                   PlanRawPhoto(content.bytes, scratch, plan_inner,
-                                facts.photos));
+  ASSIGN_OR_RETURN(
+      std::optional<ObjectPlan> photo,
+      PlanRawPhoto(content.bytes, scratch, plan_inner, facts.photos));
   if (photo.has_value()) return photo;
-  return PlanVideo(content.bytes, scratch, facts.videos);
+  return PlanVideo(content.bytes, mode, scratch, facts.videos);
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
-    int depth, std::span<const Content> volumes,
+    int depth, std::span<const Content> volumes, Mode mode,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
   if (volumes.size() == 1) {
-    return PlanAtDepth(depth, volumes[0], scratch, facts);
+    return PlanAtDepth(depth, volumes[0], mode, scratch, facts);
   }
   if (depth > kMostDepth) return std::nullopt;
   std::vector<std::shared_ptr<const Bytes>> bytes;
@@ -75,7 +76,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
   absl::StatusOr<std::optional<ObjectPlan>> plan = PlanRar(
       bytes, scratch,
       [&](std::span<const Content> inner) {
-        return PlanAnyAtDepth(depth + 1, inner, scratch, with_these);
+        return PlanAnyAtDepth(depth + 1, inner, mode, scratch, with_these);
       },
       with_these.rars);
   // One is missing between two others.
@@ -88,7 +89,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
   for (const Content &volume : volumes) {
     ContainerFacts of_one;
     ASSIGN_OR_RETURN(std::optional<ObjectPlan> alone,
-                     PlanAtDepth(depth, volume, scratch, of_one));
+                     PlanAtDepth(depth, volume, mode, scratch, of_one));
     uint64_t size = volume.bytes->size();
     alone_bytes +=
         alone.has_value() ? std::min(alone->stored_bytes(), size) : size;
@@ -101,16 +102,16 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
 }  // namespace
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanContainer(
-    const Content &content, const std::shared_ptr<Scratch> &scratch,
+    const Content &content, Mode mode, const std::shared_ptr<Scratch> &scratch,
     ContainerFacts &facts) {
-  return PlanAtDepth(0, content, scratch, facts);
+  return PlanAtDepth(0, content, mode, scratch, facts);
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanRarVolumes(
-    std::span<const std::shared_ptr<const Bytes>> volumes,
+    std::span<const std::shared_ptr<const Bytes>> volumes, Mode mode,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
   auto plan_inner = [&](std::span<const Content> inner) {
-    return PlanAnyAtDepth(1, inner, scratch, facts);
+    return PlanAnyAtDepth(1, inner, mode, scratch, facts);
   };
   return PlanRar(volumes, scratch, plan_inner, facts.rars);
 }

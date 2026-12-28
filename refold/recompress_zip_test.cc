@@ -28,6 +28,7 @@
 #include "refold/archive_functions.h"
 #include "refold/container_plan.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -290,9 +291,9 @@ TEST_F(RecompressZipTest, WhateverIsDamagedItComesBack) {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
                          Scratch::Make(root_, 1 << 20));
     std::shared_ptr<const Bytes> whole = InMemory(bytes);
-    ASSERT_OK_AND_ASSIGN(
-        std::optional<ObjectPlan> plan,
-        PlanContainer({.name = "a.zip", .bytes = whole}, scratch, facts));
+    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
+                         PlanContainer({.name = "a.zip", .bytes = whole},
+                                       Mode::kNormal, scratch, facts));
     if (!plan.has_value()) return;
     ++plans;
     ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*whole));

@@ -23,6 +23,7 @@
 #include "gtest/gtest.h"
 #include "refold/container_plan.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
@@ -104,8 +105,9 @@ class RecompressRarTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts facts;
-    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanRarVolumes(volumes, scratch, facts));
+    ASSERT_OK_AND_ASSIGN(
+        std::optional<ObjectPlan> plan,
+        PlanRarVolumes(volumes, Mode::kNormal, scratch, facts));
     ASSERT_TRUE(plan.has_value());
     ASSERT_THAT(plan->Try(), IsOk());
     ASSERT_THAT(plan->Commit(*store_), IsOk());
@@ -210,8 +212,9 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveArePlannedTogether) {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
                          Scratch::Make(root_, uint64_t{1} << 30));
     ContainerFacts loose;
-    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanRarVolumes(volumes, scratch, loose));
+    ASSERT_OK_AND_ASSIGN(
+        std::optional<ObjectPlan> plan,
+        PlanRarVolumes(volumes, Mode::kNormal, scratch, loose));
     ASSERT_TRUE(plan.has_value());
 
     std::string zip = Zip(files, ZipProgram::kInfoZip, {"-X", "-0"});
@@ -246,7 +249,7 @@ TEST_F(RecompressRarTest, VolumesInsideAnArchiveAreAloneWhereThatIsSmaller) {
     ContainerFacts facts;
     std::vector<std::shared_ptr<const Bytes>> volume = {InMemory(bytes)};
     ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanRarVolumes(volume, scratch, facts));
+                         PlanRarVolumes(volume, Mode::kNormal, scratch, facts));
     most += plan.has_value()
                 ? std::min<uint64_t>(plan->stored_bytes(), bytes.size())
                 : bytes.size();
@@ -394,8 +397,8 @@ TEST_F(RecompressRarTest, AZipBehindADamagedRarIsNotPlanned) {
   ContainerFacts facts;
   ASSERT_OK_AND_ASSIGN(
       std::optional<ObjectPlan> plan,
-      PlanContainer({.name = "a.rar", .bytes = InMemory(bytes)}, scratch,
-                    facts));
+      PlanContainer({.name = "a.rar", .bytes = InMemory(bytes)}, Mode::kNormal,
+                    scratch, facts));
   EXPECT_FALSE(plan.has_value());
   EXPECT_EQ(facts.rars.unreadable_archives, 1);
   EXPECT_EQ(facts.zips.archives, 0);
@@ -540,9 +543,9 @@ TEST_F(RecompressRarTest, WhateverIsDamagedItComesBack) {
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
                          Scratch::Make(root_, 1 << 20));
     std::shared_ptr<const Bytes> whole = InMemory(bytes);
-    ASSERT_OK_AND_ASSIGN(
-        std::optional<ObjectPlan> plan,
-        PlanContainer({.name = "a.rar", .bytes = whole}, scratch, facts));
+    ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
+                         PlanContainer({.name = "a.rar", .bytes = whole},
+                                       Mode::kNormal, scratch, facts));
     if (!plan.has_value()) return;
     rebuilt += facts.rars.rebuilt_members;
     ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*whole));

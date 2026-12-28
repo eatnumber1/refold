@@ -22,6 +22,7 @@
 #include "refold/container_plan.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/directory.h"
@@ -76,6 +77,10 @@ std::shared_ptr<PackedObjects> PackedOf(const RecompressOptions &options) {
 absl::StatusOr<std::shared_ptr<Scratch>> MakeScratch(
     const Store &store, const RecompressOptions &options, uint64_t size,
     PackedObjects &packed) {
+  if (options.mode == Mode::kDeep && !options.dry_run) {
+    return absl::InvalidArgumentError(
+        "The deep archive can only be tried with a dry run yet");
+  }
   ASSIGN_OR_RETURN(
       std::shared_ptr<Scratch> scratch,
       Scratch::Make(options.scratch,
@@ -153,7 +158,7 @@ absl::StatusOr<DiscObjects> DiscRecompressor::PlanObjects(
   ASSIGN_OR_RETURN(std::optional<DiscImage> image,
                    PlanDiscImage(forms, bytes_of, plan_.scratch(),
                                  [&](std::span<const Content> inner) {
-                                   return PlanContainer(inner[0],
+                                   return PlanContainer(inner[0], options_.mode,
                                                         plan_.scratch(), facts);
                                  }));
   DiscObjects objects;
@@ -342,8 +347,8 @@ absl::StatusOr<StoredContainer> RecompressContainer(
   ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
                    MakeScratch(store, options, stored.size, *packed));
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
-                   PlanContainer({.name = path, .bytes = file.bytes}, scratch,
-                                 stored.facts));
+                   PlanContainer({.name = path, .bytes = file.bytes},
+                                 options.mode, scratch, stored.facts));
   if (!plan.has_value() && stored.facts.zips.archives == 0 &&
       stored.facts.gamecube.unplanned == 0 && stored.facts.cds.unplanned == 0) {
     return absl::InvalidArgumentError(
@@ -414,7 +419,8 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
                    MakeScratch(store, options, stored.size, *packed));
   std::optional<ObjectPlan> plan;
   if (can_read) {
-    ASSIGN_OR_RETURN(plan, PlanRarVolumes(bytes, scratch, stored.facts));
+    ASSIGN_OR_RETURN(
+        plan, PlanRarVolumes(bytes, options.mode, scratch, stored.facts));
   } else {
     ++stored.facts.rars.archives;
     ++stored.facts.rars.unreadable_archives;

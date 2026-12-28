@@ -339,9 +339,12 @@ licenses(
         "@@bzip2+": "bzip2-1.0.6",
         "@@flac+": "BSD-3-Clause",
         "@@libarchive+": "BSD-2-Clause",
+        # Or LGPL-2.1, as one likes.
+        "@@liburing+": "MIT",
         "@@lz4+": "BSD-2-Clause",
         "@@nlohmann_json+": "MIT",
         "@@ogg+": "BSD-3-Clause",
+        "@@ringwork+": "PolyForm-Noncommercial-1.0.0",
         # Only liblzma, which is in the public domain.
         "@@xz+": "LicenseRef-Public-Domain",
         # Or GPL-2.0, as one likes.

@@ -1171,7 +1171,7 @@ constexpr Form kForms[] = {
      .make = MakeSoundRecord,
      .make_whole = MakeWholeSound,
      .search = kChunkSearch,
-     .most_million_steps = 2000},
+     .most_million_steps = 1000},
     {.name = "Adpcm",
      .function = "adpcm 2",
      .make = MakeAdpcm,
@@ -1188,8 +1188,7 @@ constexpr Form kForms[] = {
 
 // More than any chunk of an archive needs.
 absl::StatusOr<Made> MakeMuchSound() {
-  constexpr size_t kChunk = SoundPackOptions().chunk_frames;
-  return SoundOf(1, 5 * kChunk + kChunk / 2, kChunk);
+  return SoundOf(1, size_t{11} << 18, SoundPackOptions().chunk_frames);
 }
 absl::StatusOr<Made> MakeMuchVideo() { return H264PackOf(500, {}); }
 
@@ -1226,13 +1225,13 @@ constexpr FormOnForm kFormsOnForms[] = {
      .make_below = MakeMuchSound,
      .function = "deflate-pack 2",
      .make = InDeflate,
-     .most_million_steps = 2100},
+     .most_million_steps = 1400},
     {.name = "SoundInRar4",
      .below = "sound 2",
      .make_below = MakeMuchSound,
      .function = "rar4-pack 3",
      .make = InRar4,
-     .most_million_steps = 7500},
+     .most_million_steps = 6700},
     {.name = "VideoInDeflate",
      .below = "h264-pack 3",
      .make_below = MakeMuchVideo,

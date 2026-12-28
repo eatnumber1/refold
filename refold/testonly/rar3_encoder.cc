@@ -32,7 +32,7 @@ namespace {
 constexpr std::array<size_t, 4> kSymbols = {299, 60, 17, 28};
 constexpr size_t kAllSymbols = 299 + 60 + 17 + 28;
 constexpr size_t kWindow = size_t{4} << 20;
-constexpr size_t kLongestCode = 15;
+constexpr size_t kLongestMatch = 258;
 
 constexpr std::array<uint32_t, 28> kLengthBits = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
                                                   1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
@@ -44,30 +44,9 @@ uint32_t DistanceBits(size_t symbol) {
   return symbol < 48 ? 16 : 18;
 }
 
-struct Coded {
-  uint32_t symbol = 0;
-  uint32_t rest = 0;
-  uint32_t bits = 0;
-};
-
-// The symbol whose values, which follow those of the one before it, have
-// `value`, and which of them it is.
-template <typename BitsOf>
-Coded Encode(size_t value, BitsOf bits_of) {
-  size_t begin = 0;
-  for (uint32_t symbol = 0;; ++symbol) {
-    uint32_t bits = bits_of(symbol);
-    if (value < begin + (size_t{1} << bits)) {
-      return {.symbol = symbol,
-              .rest = static_cast<uint32_t>(value - begin),
-              .bits = bits};
-    }
-    begin += size_t{1} << bits;
-  }
-}
-
-Coded EncodeLength(size_t value) {
-  return Encode(value, [](uint32_t symbol) { return kLengthBits.at(symbol); });
+RarCoded EncodeLength(size_t value) {
+  return EncodeRarValue(value,
+                        [](uint32_t symbol) { return kLengthBits.at(symbol); });
 }
 
 uint8_t ByteAt(std::string_view bytes, size_t place) {
@@ -383,7 +362,7 @@ std::string ApplyRar3Filter(Rar3Filter filter, std::string_view bytes,
 }
 
 Rar3Encoder::Rar3Encoder(uint32_t seed)
-    : state_(seed),
+    : RarBitWriter(seed, kSymbols.size(), kWindow),
       lengths_(kAllSymbols),
       output_({.interface = {.Write = &WriteByte}, .bytes = &packed_}) {
   Ppmd7_Construct(&model_);
@@ -395,24 +374,6 @@ void Rar3Encoder::WriteByte(IByteOutPtr interface, Byte byte) {
   reinterpret_cast<Output *>(const_cast<IByteOut *>(interface))
       ->bytes->push_back(static_cast<char>(byte));
 }
-
-uint32_t Rar3Encoder::Random(uint32_t below) {
-  // Knuth's linear congruential generator.
-  state_ = state_ * 1'664'525 + 1'013'904'223;
-  return (state_ >> 8) % below;
-}
-
-void Rar3Encoder::Bits(uint32_t value, uint32_t count) {
-  for (; count > 0; --count) {
-    if (bit_count_ % 8 == 0) packed_.push_back('\0');
-    if ((value >> (count - 1) & 1) != 0) {
-      packed_.back() |= static_cast<char>(0x80 >> bit_count_ % 8);
-    }
-    ++bit_count_;
-  }
-}
-
-void Rar3Encoder::SkipToByte() { bit_count_ = 0; }
 
 void Rar3Encoder::Begin(bool solid) {
   packed_.clear();
@@ -494,32 +455,6 @@ Rar3FilterCall Rar3Encoder::FilterCall(const Rar3Block &block, size_t length) {
   return call;
 }
 
-size_t Rar3Encoder::LengthAt(size_t place, size_t distance, size_t most) const {
-  if (distance == 0 || distance > place || distance > kWindow) return 0;
-  size_t length = 0;
-  most = std::min(most, history_.size() - place);
-  while (length < most &&
-         history_[place + length] == history_[place + length - distance]) {
-    ++length;
-  }
-  return length;
-}
-
-Rar3Encoder::Match Rar3Encoder::Find(size_t place) {
-  constexpr size_t kLongest = 258;
-  if (place + 3 > history_.size()) return {};
-  uint32_t key = uint32_t{ByteAt(history_, place)} << 16 |
-                 uint32_t{ByteAt(history_, place + 1)} << 8 |
-                 ByteAt(history_, place + 2);
-  auto [found, is_new] = places_.try_emplace(key, place);
-  if (is_new) return {};
-  Match match = {.distance = place - found->second};
-  match.length = LengthAt(place, match.distance, kLongest);
-  // At times, an old place stays.
-  if (Random(4) > 0) found->second = place;
-  return match;
-}
-
 void Rar3Encoder::AddLz(std::string_view bytes,
                         const std::vector<std::string> &filters) {
   bool goes_on = last_ == Last::kNone && codes_stay_ && Random(4) > 0;
@@ -540,7 +475,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
   size_t place = history_.size();
   history_ += bytes;
   while (place < history_.size()) {
-    Match match = Find(place);
+    Match match = Find(place, kLongestMatch);
     bool is_literal = Random(16) == 0;
     if (!is_literal && length_ > 0 &&
         LengthAt(place, distances_[0], length_) == length_) {
@@ -558,7 +493,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
       }
     }
     if (!is_literal && old_length >= 2 && old_length + 2 >= match.length) {
-      Coded length = EncodeLength(old_length - 2);
+      RarCoded length = EncodeLength(old_length - 2);
       items.push_back({.code = 0, .value = static_cast<uint32_t>(259 + old)});
       items.push_back({.code = 3, .value = length.symbol});
       items.push_back({.value = length.rest, .bits = length.bits});
@@ -570,9 +505,9 @@ void Rar3Encoder::AddLz(std::string_view bytes,
     size_t shortest = 3 + (match.distance >= 0x2000 ? size_t{1} : size_t{0}) +
                       (match.distance >= 0x40000 ? size_t{1} : size_t{0});
     if (!is_literal && match.length >= shortest) {
-      Coded length =
+      RarCoded length =
           EncodeLength(std::min(match.length - shortest, size_t{255}));
-      Coded distance = Encode(match.distance - 1, DistanceBits);
+      RarCoded distance = EncodeRarValue(match.distance - 1, DistanceBits);
       items.push_back({.code = 0, .value = 271 + length.symbol});
       items.push_back({.value = length.rest, .bits = length.bits});
       items.push_back({.code = 1, .value = distance.symbol});
@@ -592,7 +527,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
     size_t distance = 1 + Random(256);
     if (!is_literal && LengthAt(place, distance, 2) == 2) {
       constexpr std::array<uint32_t, 8> kShortBits = {2, 2, 3, 4, 5, 6, 6, 6};
-      Coded coded = Encode(
+      RarCoded coded = EncodeRarValue(
           distance - 1, [&](uint32_t symbol) { return kShortBits.at(symbol); });
       items.push_back({.code = 0, .value = 263 + coded.symbol});
       items.push_back({.value = coded.rest, .bits = coded.bits});
@@ -601,7 +536,7 @@ void Rar3Encoder::AddLz(std::string_view bytes,
       place += 2;
       continue;
     }
-    items.push_back({.code = 0, .value = ByteAt(history_, place++)});
+    items.push_back({.code = 0, .value = ByteAt(place++)});
   }
 
   // A symbol stands for the last low bits again, now and 15 times more, or to
@@ -629,33 +564,6 @@ void Rar3Encoder::AddLz(std::string_view bytes,
   last_ = Last::kLz;
 }
 
-Rar3Encoder::Code Rar3Encoder::RandomCode(const std::vector<bool> &used) {
-  auto count = static_cast<size_t>(std::ranges::count(used, true));
-  Code code = {.lengths = std::vector<uint8_t>(used.size()),
-               .words = std::vector<uint32_t>(used.size())};
-  if (count == 0) return code;
-  // Leaves of a tree, of which one is split until there are enough.
-  std::vector<uint8_t> leaves = {count == 1 ? uint8_t{1} : uint8_t{0}};
-  while (leaves.size() < count) {
-    uint8_t &leaf = leaves[Random(static_cast<uint32_t>(leaves.size()))];
-    if (leaf == kLongestCode) continue;
-    ++leaf;
-    leaves.push_back(leaf);
-  }
-  size_t next = 0;
-  for (size_t i = 0; i < used.size(); ++i) {
-    if (used[i]) code.lengths[i] = leaves[next++];
-  }
-  uint32_t word = 0;
-  for (size_t length = 1; length <= kLongestCode; ++length) {
-    word <<= 1;
-    for (size_t i = 0; i < used.size(); ++i) {
-      if (code.lengths[i] == length) code.words[i] = word++;
-    }
-  }
-  return code;
-}
-
 void Rar3Encoder::WriteCodes(const std::vector<Item> &items) {
   std::vector<uint8_t> lengths;
   for (size_t i = 0; i < codes_.size(); ++i) {
@@ -669,71 +577,10 @@ void Rar3Encoder::WriteCodes(const std::vector<Item> &items) {
                    codes_[i].lengths.end());
   }
   bool keep = Random(2) == 0;
-  // The symbols of the code for the lengths, each with what follows it.
-  std::vector<Item> table;
-  for (size_t i = 0; i < lengths.size();) {
-    auto same = static_cast<size_t>(
-        std::ranges::find_if(std::span(lengths).subspan(i),
-                             [&](uint8_t one) { return one != lengths[i]; }) -
-        std::span(lengths).subspan(i).begin());
-    bool repeats = i > 0 && lengths[i] == lengths[i - 1];
-    if (same >= 3 && (repeats || lengths[i] == 0)) {
-      size_t count = std::min(same, size_t{138});
-      uint32_t few = count < 11 ? 0 : 1;
-      table.push_back({.code = 0, .value = (repeats ? 16U : 18U) + few});
-      table.push_back(
-          {.value = static_cast<uint32_t>(count) - (few == 0 ? 3U : 11U),
-           .bits = few == 0 ? 3U : 7U});
-      i += count;
-    } else {
-      uint32_t old = keep ? lengths_[i] : 0;
-      table.push_back({.code = 0, .value = (lengths[i] - old) & 0xF});
-      ++i;
-    }
-  }
-  std::vector<bool> used(20);
-  for (const Item &item : table) {
-    if (item.code == 0) used[item.value] = true;
-  }
-  Code code = RandomCode(used);
-
   Bits(0, 1);
   Bits(keep ? 1 : 0, 1);
-  for (size_t i = 0; i < code.lengths.size();) {
-    size_t zeros = 0;
-    while (i + zeros < code.lengths.size() && code.lengths[i + zeros] == 0) {
-      ++zeros;
-    }
-    if (zeros >= 3) {
-      Bits(0xF, 4);
-      Bits(static_cast<uint32_t>(std::min(zeros, size_t{17}) - 2), 4);
-      i += std::min(zeros, size_t{17});
-      continue;
-    }
-    Bits(code.lengths[i], 4);
-    if (code.lengths[i] == 0xF) Bits(0, 4);
-    ++i;
-  }
-  for (const Item &item : table) {
-    if (item.code == 0) {
-      Bits(code.words[item.value], code.lengths[item.value]);
-    } else {
-      Bits(item.value, item.bits);
-    }
-  }
+  WriteLengths(lengths, keep ? lengths_ : std::vector<uint8_t>());
   lengths_ = std::move(lengths);
-}
-
-void Rar3Encoder::WriteItems(const std::vector<Item> &items) {
-  for (const Item &item : items) {
-    if (item.code == Item::kBits) {
-      Bits(item.value, item.bits);
-    } else {
-      const Code &code = codes_[item.code];
-      ABSL_CHECK_GT(code.lengths[item.value], 0);
-      Bits(code.words[item.value], code.lengths[item.value]);
-    }
-  }
 }
 
 void Rar3Encoder::PpmdSymbol(uint8_t symbol) {
@@ -781,7 +628,7 @@ void Rar3Encoder::AddPpmd(const Rar3Block &block, std::string_view bytes,
   size_t place = history_.size();
   history_ += bytes;
   while (place < history_.size()) {
-    Match match = Find(place);
+    Match match = Find(place, kLongestMatch);
     size_t same = LengthAt(place, 1, 4 + 255);
     if (same >= 4 && Random(2) == 0) {
       command(5);
@@ -796,7 +643,7 @@ void Rar3Encoder::AddPpmd(const Rar3Block &block, std::string_view bytes,
       PpmdSymbol(static_cast<uint8_t>(match.length - 32));
       place += match.length;
     } else {
-      uint8_t byte = ByteAt(history_, place++);
+      uint8_t byte = ByteAt(place++);
       PpmdSymbol(byte);
       // Itself, not a command.
       if (byte == escape_) PpmdSymbol(block.itself);

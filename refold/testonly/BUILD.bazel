@@ -800,17 +800,34 @@ cc_library(
 )
 
 cc_library(
+    name = "rar_bit_writer",
+    srcs = ["rar_bit_writer.cc"],
+    hdrs = ["rar_bit_writer.h"],
+    deps = [
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/log:absl_check",
+    ],
+)
+
+cc_library(
     name = "rar3_encoder",
     srcs = ["rar3_encoder.cc"],
     hdrs = ["rar3_encoder.h"],
     deps = [
+        ":rar_bit_writer",
         "//refold:sdk",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/log:absl_check",
         "@bedrock//bedrock:span_of",
         "@lzma_sdk",
         "@lzma_sdk//:ppmd7a_encoder",
     ],
+)
+
+cc_library(
+    name = "rar_contents",
+    srcs = ["rar_contents.cc"],
+    hdrs = ["rar_contents.h"],
+    deps = ["@absl//absl/strings"],
 )
 
 cc_library(
@@ -823,7 +840,7 @@ cc_library(
     ],
     deps = [
         ":rar3_encoder",
-        "@absl//absl/strings",
+        ":rar_contents",
     ],
 )
 
@@ -855,7 +872,6 @@ cc_library(
         ":test_archives",
         "@absl//absl/log:absl_check",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
         "@bedrock//bedrock:subprocess",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",

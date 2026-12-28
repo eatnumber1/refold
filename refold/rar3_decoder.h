@@ -28,39 +28,19 @@
 #include "refold/rar3_filters.h"
 #include "refold/rar3_format.h"
 #include "refold/rar3_steps.h"
+#include "refold/rar_bits.h"
+#include "refold/rar_decoder.h"
 #include "refold/window_reads.h"
 
 namespace refold {
 
-class Rar3Decoder {
+class Rar3Decoder : public RarDecoder {
  public:
   Rar3Decoder();
-  ~Rar3Decoder();
-  Rar3Decoder(const Rar3Decoder &) = delete;
-  Rar3Decoder &operator=(const Rar3Decoder &) = delete;
+  ~Rar3Decoder() override;
 
-  // Begins with the file of `size` bytes that `packed` has, which must stay
-  // until the next call. If it is solid, it needs what the one before it left,
-  // which must have been read to its end.
-  void Begin(ByteSource &packed, uint64_t size, bool solid);
-
-  // The next bytes of the file; 0 at its end. An error is kDataLoss if this is
-  // not the format, kUnimplemented for a filter that is not one of RAR's own,
-  // and else that of `packed`. The file cannot go on after one, nor can a solid
-  // one behind it.
-  absl::StatusOr<size_t> Read(std::span<uint8_t> out);
-
-  // As those of ByteSource, for the file that is being read and what a solid
-  // one behind it needs. The `packed` of Begin has to have them too. Restore
-  // is for a new decoder, with the same of a source that was just opened.
-  absl::Status Save(std::string &state);
-  absl::Status SaveNeeded(std::string &needed);
-  absl::Status Restore(ByteSource &packed, Decoder &state, Decoder &needed);
-  ByteSource::Forgets forgets() const;
-
-  // How many bytes PPMd took and made: it is far slower than the other method.
-  uint64_t ppmd_packed() const;
-  uint64_t ppmd_unpacked() const { return ppmd_unpacked_; }
+  ByteSource::Forgets forgets() const override;
+  double Seconds(uint64_t packed, uint64_t unpacked) const override;
 
   // Tells `listener`, which must outlive the decoder, or nobody if it is null,
   // what the files say from now on.
@@ -69,30 +49,18 @@ class Rar3Decoder {
   }
 
  private:
-  // Takes bits and bytes off the packed file.
-  class Input;
   class Ppmd;
 
-  // A prefix code, by the next 15 bits: a symbol and its length.
-  class Code {
-   public:
-    absl::Status Init(std::span<const uint8_t> lengths);
-    absl::StatusOr<size_t> Next(Input &input) const;
+  absl::Status BeginFile() override;
+  void Forget() override;
+  absl::Status Unpack(uint64_t goal) override;
+  std::optional<ByteRange> FirstFilter() const override;
+  absl::Status RunFilters(uint32_t offset, std::vector<uint8_t> &data) override;
+  void DropFilters() override { filters_.clear(); }
+  absl::Status SaveState(std::string &state) override;
+  void SaveStateNeeded(std::string &needed) override;
+  absl::Status RestoreState(Decoder &state, Decoder &needed) override;
 
-   private:
-    struct Entry {
-      uint16_t symbol = 0;
-      // 0 if no symbol begins with these bits.
-      uint16_t length = 0;
-    };
-    std::vector<Entry> entries_;
-  };
-
-  // Unpacked bytes, which stay until the next call; none at the end.
-  absl::StatusOr<std::span<const uint8_t>> Next();
-  // Unpacks until `goal` bytes were unpacked in all, or a filter comes, or the
-  // file ends.
-  absl::Status Unpack(uint64_t goal);
   absl::Status UnpackLz(uint64_t goal);
   absl::Status UnpackPpmd(uint64_t goal);
   absl::Status ReadBlockHeader();
@@ -106,47 +74,20 @@ class Rar3Decoder {
   // Reads a filter's call from what `next` gives, a byte each time.
   absl::Status ReadFilter(absl::FunctionRef<absl::StatusOr<uint32_t>()> next);
   absl::Status AddFilter(std::span<const uint8_t> call);
-  // Fills filtered_ with the output of the first filter, and of those after it
-  // that are for the same bytes.
-  absl::Status RunFilters();
-
   void Tell(const Rar3Step &step) {
     if (listener_ != nullptr) listener_->OnStep(step);
   }
-  void Put(uint8_t byte);
-  void Copy(uint64_t distance, uint64_t length);
-  // Notes that a copy is about to read what lies before a checkpoint.
-  void Note(uint64_t distance, uint64_t length);
-
   Rar3Listener *absl_nullable listener_ = nullptr;
-  std::unique_ptr<Input> input_;
   std::unique_ptr<Ppmd> ppmd_;
-
-  // Holds twice what a distance can reach, so that as much can wait for a
-  // filter.
-  std::vector<uint8_t> ring_;
-  // All of these count from the decoder's first byte.
-  uint64_t solid_begin_ = 0;
-  uint64_t file_begin_ = 0;
-  uint64_t unpacked_ = 0;
-  uint64_t taken_ = 0;
-
-  // Of the file.
-  uint64_t size_ = 0;
-  uint64_t read_ = 0;
-  bool ended_ = true;
-  absl::Status status_;
-  // What Next() returned and Read() has not yet.
-  std::span<const uint8_t> ready_;
 
   // Whether the next bits belong to a block whose header was read.
   bool in_block_ = false;
   bool is_ppmd_ = false;
   Rar3Lengths lengths_ = {};
-  Code main_code_;
-  Code distance_code_;
-  Code low_distance_code_;
-  Code length_code_;
+  RarPrefixCode main_code_;
+  RarPrefixCode distance_code_;
+  RarPrefixCode low_distance_code_;
+  RarPrefixCode length_code_;
   std::array<uint32_t, 4> distances_ = {};
   uint32_t length_ = 0;
   uint32_t low_distance_ = 0;
@@ -154,12 +95,15 @@ class Rar3Decoder {
 
   Rar3FilterCalls filter_calls_;
   std::deque<Rar3FilterUse> filters_;
-  std::vector<uint8_t> filtered_;
 
-  // What was read since the last Save. None before the first.
-  std::optional<WindowReads> reads_;
+  // How many bytes PPMd made: it is far slower than the other method.
   uint64_t ppmd_unpacked_ = 0;
 };
+
+// About how long a processor core takes to unpack so much, of which PPMd takes
+// `ppmd_packed` and makes `ppmd_unpacked`.
+double Rar3Seconds(uint64_t packed, uint64_t unpacked, uint64_t ppmd_packed,
+                   uint64_t ppmd_unpacked);
 
 }  // namespace refold
 

@@ -398,7 +398,7 @@ absl::Status LzmaSource::Restore(Decoder &state, Decoder &needed) {
                                            static_cast<uint8_t>(bytes[1]) << 8);
     }
   }
-  return RestoreWindow(needed, position_,
+  return RestoreWindow(needed, position_, window_size_,
                        bedrock::SpanOf(window_.get(), window_size_));
 }
 

@@ -45,6 +45,15 @@ uint32_t Crc32Of(std::span<const uint8_t> bytes) {
   return crc32.value();
 }
 
+}  // namespace
+
+bool IsPackedOf(const Chunk &chunk, std::span<const uint8_t> bytes) {
+  return bytes.size() == chunk.packed_size &&
+         Crc32Of(bytes) == chunk.packed_crc32;
+}
+
+namespace {
+
 class ChunkedBytes : public Bytes {
  public:
   ChunkedBytes(std::shared_ptr<const ChunkTable> table,
@@ -88,8 +97,7 @@ class ChunkedBytes : public Bytes {
     if (found != nullptr) return found;
     const Chunk &chunk = table_->chunks()[index];
     ASSIGN_OR_RETURN(std::vector<uint8_t> made, rebuilder_->Rebuild(index));
-    if (made.size() != chunk.packed_size ||
-        Crc32Of(made) != chunk.packed_crc32) {
+    if (!IsPackedOf(chunk, made)) {
       return absl::DataLossError("Packed bytes did not come out as they were");
     }
     auto packed = std::make_shared<const std::vector<uint8_t>>(std::move(made));

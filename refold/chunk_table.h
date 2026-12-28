@@ -31,6 +31,9 @@ struct Chunk {
   uint64_t record_size = 0;
 };
 
+// Whether these are the packed bytes of the chunk, by their size and CRC-32.
+bool IsPackedOf(const Chunk &chunk, std::span<const uint8_t> bytes);
+
 // Writes the records of the chunks, and the table of them.
 class ChunkTableWriter {
  public:

@@ -64,7 +64,7 @@ enum Kind : uint32_t {
   kSign = kAboveMore + 6,
   kEndOfKinds = kSign + 6,
 };
-static_assert(kEndOfKinds <= DeepCoder<ExactFloat>::kKinds);
+static_assert(kEndOfKinds <= H264DeepModel<ExactFloat>::kKinds);
 
 // Coefficients from here on are coded as a number.
 constexpr int32_t kLongFrom = 16;

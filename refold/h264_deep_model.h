@@ -34,6 +34,9 @@ namespace refold {
 template <class Float>
 class H264DeepModel {
  public:
+  // Its kinds of bits are below this. The coder may have others beside them.
+  static constexpr uint32_t kKinds = 64;
+
   static bool Knows(const H264ParameterSets::Slice &slice) {
     return H264Decoder::Knows(slice) && H264History::Knows(slice.sequence);
   }

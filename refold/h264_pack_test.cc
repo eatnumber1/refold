@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfenv>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -25,7 +26,9 @@
 #include "gtest/gtest.h"
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
+#include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/exact_float.h"
 #include "refold/file_bytes.h"
 #include "refold/h264_headers.h"
 #include "refold/h264_nal.h"
@@ -117,10 +120,12 @@ class TestPacker {
 };
 
 absl::StatusOr<std::string> Rebuild(std::string_view rest,
-                                    std::string_view record) {
-  ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> file,
-      H264PackFunction()->Open("", {InMemory(rest), InMemory(record)}));
+                                    std::string_view record,
+                                    bool is_deep = false) {
+  std::shared_ptr<const Function> function =
+      is_deep ? H264DeepPackFunction() : H264PackFunction();
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
+                   function->Open("", {InMemory(rest), InMemory(record)}));
   return ReadAll(*file);
 }
 
@@ -159,6 +164,55 @@ INSTANTIATE_TEST_SUITE_P(Streams, H264PackTest,
                                            "temporal", "ten_bits", "chroma_422",
                                            "mono"),
                          [](const auto &test) { return test.param; });
+
+class H264DeepPackTest : public ::testing::TestWithParam<std::string> {};
+
+TEST_P(H264DeepPackTest, TheFileComesBackFromLess) {
+  ASSERT_OK_AND_ASSIGN(
+      Packed all,
+      PackStream(GetParam(), {.usual_chunk = 40'000, .is_deep = true}, 4));
+  ASSERT_OK_AND_ASSIGN(std::string rebuilt,
+                       Rebuild(all.rest, all.record, /*is_deep=*/true));
+  EXPECT_TRUE(rebuilt == all.file);
+  EXPECT_THAT(all.written.slices, Ge(30U));
+  ASSERT_OK_AND_ASSIGN(Packed normal,
+                       PackStream(GetParam(), {.usual_chunk = 40'000}, 4));
+  EXPECT_THAT(all.rest, Eq(normal.rest));
+  EXPECT_THAT(all.record.size(), Lt(normal.record.size()));
+}
+
+INSTANTIATE_TEST_SUITE_P(Streams, H264DeepPackTest,
+                         ::testing::Values("high", "intra", "main", "slices",
+                                           "temporal", "ten_bits", "chroma_422",
+                                           "mono"),
+                         [](const auto &test) { return test.param; });
+
+// A thread that rounds in another way writes nothing else, and reads with
+// integers what then comes out wrong.
+TEST(H264DeepPackRecordTest, DoesWithoutExactFloats) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("main"));
+  auto pack = [&] {
+    TestPacker packer({.is_deep = true});
+    int slices = 0;
+    for (std::span<const uint8_t> unit : UnitsOf(stream)) {
+      if (packer.Unit(unit) && ++slices == 4) break;
+    }
+    return packer.Finish();
+  };
+  ASSERT_TRUE(HasExactFloats());
+  ASSERT_OK_AND_ASSIGN(Packed all, pack());
+  int before = std::fegetround();
+  ASSERT_EQ(std::fesetround(FE_UPWARD), 0);
+  bool has_exact = HasExactFloats();
+  absl::StatusOr<Packed> again = pack();
+  absl::StatusOr<std::string> rebuilt =
+      Rebuild(all.rest, all.record, /*is_deep=*/true);
+  std::fesetround(before);
+  EXPECT_FALSE(has_exact);
+  ASSERT_THAT(again, IsOk());
+  EXPECT_TRUE(again->record == all.record);
+  EXPECT_THAT(rebuilt, IsOkAndHolds(all.file));
+}
 
 // What the walk does not know stays as it is.
 TEST(H264PackTest, OtherSlicesAreInTheRest) {
@@ -294,7 +348,8 @@ TEST(H264PackTest, AReadNeedsOnlyItsChunk) {
 // `all`, which has one chunk, after `change` made another table of it.
 absl::StatusOr<std::string> RebuildChanged(
     const Packed &all,
-    absl::FunctionRef<void(Chunk &chunk, std::string &sets)> change) {
+    absl::FunctionRef<void(Chunk &chunk, std::string &sets)> change,
+    bool is_deep = false) {
   ASSIGN_OR_RETURN(std::shared_ptr<const ChunkTable> table,
                    ChunkTable::Open(InMemory(all.rest), InMemory(all.record)));
   EXPECT_THAT(table->chunks(), SizeIs(1));
@@ -313,7 +368,7 @@ absl::StatusOr<std::string> RebuildChanged(
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> changed, BorrowFile(out));
   ASSIGN_OR_RETURN(std::string bytes, ReadAll(*changed));
   return Rebuild(std::string_view(all.rest).substr(0, chunk.contents_size),
-                 bytes);
+                 bytes, is_deep);
 }
 
 // A table that is sound itself may still ask for what cannot be.
@@ -372,6 +427,16 @@ TEST(H264PackTest, AChunkEndsAlsoWithoutAPicture) {
 TEST(H264PackTest, DamageIsAnErrorAndNeverOtherBytes) {
   std::mt19937 random(1);
   ASSERT_OK_AND_ASSIGN(Packed all, PackStream("main", {}));
+  // It takes long, so only a few of the deep archive.
+  ASSERT_OK_AND_ASSIGN(Packed deep, PackStream("main", {.is_deep = true}));
+  for (int i = 0; i < 4; ++i) {
+    std::string record = deep.record;
+    record[random() % record.size()] ^= static_cast<char>(1U << random() % 8);
+    absl::StatusOr<std::string> rebuilt =
+        Rebuild(deep.rest, record, /*is_deep=*/true);
+    EXPECT_TRUE(rebuilt.ok() ? *rebuilt == deep.file
+                             : absl::IsDataLoss(rebuilt.status()));
+  }
   for (int i = 0; i < 100; ++i) {
     std::string record = all.record;
     record[random() % record.size()] ^= static_cast<char>(1U << random() % 8);
@@ -463,6 +528,52 @@ TEST(H264PackTest, AHeaderMayBeTooLong) {
   }
   ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
   EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
+}
+
+// The model for the deep archive would make pictures of what it does not know.
+TEST(H264DeepPackRecordTest, RefusesWhatNobodyWrites) {
+  std::mt19937 random(1);
+  H264ParameterSets::Slice slice;
+  slice.parameters.has_cabac = true;
+  auto text = [&] {
+    std::vector<uint8_t> payload = SequencePayload(slice.sequence);
+    return std::string(payload.begin(), payload.end());
+  };
+  std::string known = text();
+  slice.sequence.may_skip_transform = true;
+  std::string unknown = text();
+  slice.sequence.may_skip_transform = false;
+  std::vector<uint8_t> unit =
+      SmallSlice(slice, SliceHeader(slice, {}).Aligned(), random);
+  auto pack = [&](uint32_t table_bits) {
+    TestPacker packer({.is_deep = true, .table_bits = table_bits});
+    packer.Unit(Unit(0x67, SequencePayload(slice.sequence)));
+    packer.Unit(Unit(0x68, ParametersPayload(slice.parameters)));
+    EXPECT_TRUE(packer.Unit(unit));
+    return packer.Finish();
+  };
+  ASSERT_OK_AND_ASSIGN(Packed all, pack(16));
+  auto rebuild_with = [&](const std::string &set) {
+    return RebuildChanged(
+        all,
+        [&](Chunk &, std::string &sets) {
+          size_t place = sets.find(known);
+          ASSERT_NE(place, std::string::npos);
+          sets.replace(place, known.size(), set);
+        },
+        /*is_deep=*/true);
+  };
+  ASSERT_EQ(unknown.size(), known.size());
+  EXPECT_THAT(rebuild_with(known), IsOkAndHolds(all.file));
+  EXPECT_THAT(rebuild_with(unknown), StatusIs(absl::StatusCode::kDataLoss,
+                                              HasSubstr("damaged record")));
+  // Nor is there a coder with so little or so much memory.
+  for (uint32_t table_bits : {15U, 27U}) {
+    ASSERT_OK_AND_ASSIGN(all, pack(table_bits));
+    EXPECT_THAT(
+        Rebuild(all.rest, all.record, /*is_deep=*/true),
+        StatusIs(absl::StatusCode::kDataLoss, HasSubstr("damaged record")));
+  }
 }
 
 // More would take more memory than any stream is worth.
@@ -558,6 +669,17 @@ TEST(H264PackTest, TheRecordNeverChanges) {
   EXPECT_THAT(
       hash.Hex(),
       Eq("3f9c09a6cadd508514209dfec5ce9d43733548b4fdc1b6e0db38e530a472ff0e"));
+}
+
+// The same for "h264-deep-pack".
+TEST(H264DeepPackRecordTest, TheRecordNeverChanges) {
+  ASSERT_OK_AND_ASSIGN(
+      Packed all, PackStream("high", {.usual_chunk = 20'000, .is_deep = true}));
+  Blake3 hash;
+  hash.Update(bedrock::BlobOf(all.record));
+  EXPECT_THAT(
+      hash.Hex(),
+      Eq("a9d8a043e02b422053c2a704ff7e90c18d90a16fb316e76bcda60a94284cb3bc"));
 }
 
 TEST(H264PackTest, NothingComesFromNothing) {

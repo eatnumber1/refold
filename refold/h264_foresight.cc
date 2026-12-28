@@ -377,7 +377,7 @@ template <class Float>
 bool H264Foresight<Float>::IsKnown(int64_t column, int64_t row) const {
   return column >= 0 && row >= 0 &&
          column < int64_t{slice_.sequence.width} * 4 &&
-         row < int64_t{slice_.sequence.height} * 4;
+         row < int64_t{slice_.sequence.frame_height()} * 4;
 }
 
 // What a block's motion, carried on for `distance` between pictures, makes of

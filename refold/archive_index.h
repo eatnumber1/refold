@@ -33,10 +33,10 @@ namespace refold {
 
 class ArchiveIndex {
  public:
-  // `scratch` is as in AllFunctions. A packed block or member of a 7z or zip
-  // archive that is longer than `spacing`, or takes longer to unpack, gets
-  // checkpoints, so that no read has to unpack much more. `spacing.bytes` is
-  // not 0.
+  // `scratch` is as in AllFunctions. What is unpacked together and is longer
+  // than `spacing`, or takes longer to unpack, gets checkpoints, so that no
+  // read has to unpack much more: but for archives of RAR 5. `spacing.bytes`
+  // is not 0.
   explicit ArchiveIndex(const std::string &scratch,
                         const CheckpointSpacing &spacing = {});
 
@@ -87,11 +87,11 @@ class ArchiveIndex {
   // called once, with them and with the blocks that they are in: those that it
   // returns stay as the store has them. The files of one block are together, so
   // that it is unpacked once.
+  // Blocks that need checkpoints are unpacked once more.
   using IdSet = absl::flat_hash_set<ObjectId>;
   absl::StatusOr<Plan> PlanOf(
       const IdSet &wanted,
-      absl::FunctionRef<absl::StatusOr<IdSet>(const IdSet &ids)> prove_whole)
-      const;
+      absl::FunctionRef<absl::StatusOr<IdSet>(const IdSet &ids)> prove_whole);
 
   // Why no archive has `content`, which Has does not know: that one which
   // cannot be read says that it has a file of this size and CRC-32, or that
@@ -99,15 +99,28 @@ class ArchiveIndex {
   absl::StatusOr<std::string> WhyMissing(const Bytes &content) const;
 
  private:
-  struct Object {
-    size_t archive = 0;
-    uint64_t size = 0;
-    // Null for an archive itself, and for what is kept.
+  // How to make the checkpoints of a block, and another version of its function
+  // that needs them behind the same inputs.
+  struct Checkpointer {
+    std::shared_ptr<const Function> function;
+    absl::StatusOr<std::vector<uint64_t>> (*absl_nonnull write)(
+        std::string_view parameters,
+        const std::vector<std::shared_ptr<const Bytes>> &inputs,
+        const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
+  };
+  // How an object is made from others.
+  struct Way {
+    // Null for an archive itself.
     std::shared_ptr<const Function> function;
     std::string parameters;
     std::vector<ObjectId> inputs;
-    // The bytes of what is not in an archive.
-    std::shared_ptr<const Bytes> kept = nullptr;
+    // Null for what needs no checkpoints.
+    const Checkpointer *absl_nullable checkpointer = nullptr;
+  };
+  struct Object {
+    size_t archive = 0;
+    uint64_t size = 0;
+    Way way;
   };
   // An archive that is being read, whether one of archives_ or in one.
   struct Place {
@@ -133,19 +146,13 @@ class ArchiveIndex {
     // What they lie in.
     absl::flat_hash_set<const Bytes *> spools;
   };
-  // How an object is made from others.
-  struct Way {
-    std::shared_ptr<const Function> function;
-    std::string parameters;
-    std::vector<ObjectId> inputs;
-  };
   // Bytes that members lie in, one after another from `begin` on.
   struct Unpacked {
     std::shared_ptr<const Bytes> bytes;
     uint64_t begin = 0;
     // How to make the first bytes of them, up to a size; null if they are the
     // archive's own.
-    std::function<absl::StatusOr<Way>(uint64_t size)> way = nullptr;
+    std::function<Way(uint64_t size)> way = nullptr;
     // Whether they lie in a file of their own.
     bool is_spool = false;
   };
@@ -158,10 +165,24 @@ class ArchiveIndex {
   // Adds what is made in this way, unless it is known already.
   void AddObject(const ObjectId &id, uint64_t size, Way way);
   void AddNew(const ObjectId &id, Object object);
-  // How the first `size` bytes of the block are made. Unpacks it once more if
-  // it needs checkpoints.
-  absl::StatusOr<Way> WayOf(const Place &place, const Block &block,
-                            uint64_t size);
+  bool NeedsCheckpoints(uint64_t size, double seconds) const {
+    return size > spacing_.bytes || seconds > spacing_.seconds;
+  }
+
+  // For one call of PlanOf.
+  struct Planning {
+    Plan plan;
+    // Those that plan.conversions makes. Two blocks may have the same.
+    IdSet checkpoints;
+    // What was made to read it, the last one first.
+    std::vector<std::pair<ObjectId, std::shared_ptr<const Bytes>>> opened;
+  };
+  absl::StatusOr<std::shared_ptr<const Bytes>> Open(const ObjectId &id,
+                                                    Planning &planning) const;
+  absl::StatusOr<std::vector<std::shared_ptr<const Bytes>>> OpenInputs(
+      const Way &way, Planning &planning) const;
+  // Adds how the store makes the object, with checkpoints if it needs them.
+  absl::Status AddConversions(const ObjectId &id, Planning &planning);
   // `place` is that of the archive, and `where` the part of it.
   void AddProblem(const Place &place, const std::string &where,
                   const absl::Status &why);
@@ -199,10 +220,11 @@ class ArchiveIndex {
   std::shared_ptr<Scratch> scratch_;
   std::shared_ptr<const Function> slice_;
   std::shared_ptr<const Function> unpack_;
-  std::shared_ptr<const Function> checkpointed_unpack_;
+  Checkpointer unpack_checkpointer_;
   std::shared_ptr<const Function> gather_;
   std::shared_ptr<const Function> unrar_;
   std::shared_ptr<const Function> unrar4_;
+  Checkpointer unrar4_checkpointer_;
   std::vector<Archive> archives_;
   absl::flat_hash_map<ObjectId, Object> objects_;
   // Of archives_ themselves.

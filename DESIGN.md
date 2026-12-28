@@ -452,12 +452,12 @@ one of the three.
 
 `read_cost_test` counts what a read of each function does: the steps of
 the code, the bytes it copies and reads, and the memory. It compares an
-object with one of eight times its size, and fails for a function that it
-does not know. Its table says what still grows: `unpack`, `unrar` and
-`unrar4` decode all that is before a place, until they have checkpoints,
-and most of the others read their whole index when they are opened. It
-tries some places of made-up objects, so it finds mistakes and proves
-nothing.
+object with one of eight times its size, and fails for a function that
+it does not know. Its table says what still grows: `unrar` and the first
+versions of `unpack` and `unrar4` have no checkpoints and decode all
+that is before a place, and most of the others read their whole index
+when they are opened. It tries some places of made-up objects, so it
+finds mistakes and proves nothing.
 
 ### 6.1 Layers
 
@@ -535,8 +535,8 @@ optimisations that must be provably equivalent (section 7).
 | 7z BCJ2 (four streams) | sparse checkpoints, with the state of all four decoders |
 | 7z PPMD | checkpoints where the model begins anew (6.3), as elsewhere they hold all of it, up to its memory setting |
 | rar (RAR4 and RAR5), stored (`m0`) | member offset + file offset |
-| rar, compressed, non-solid | per member, baseline (the format's decoder gives no cheaper way in) |
-| rar, solid | baseline |
+| rar (RAR3 and RAR4), compressed, solid or a long member | sparse checkpoints (6.3), those of its PPMD as for 7z |
+| rar (RAR5), compressed | baseline, until refold has a decoder of its own for it |
 | tar (ustar, GNU, pax, with long names), cpio, ar | members are contiguous and uncompressed: member offset + file offset. All the cost is in the stream codec underneath |
 | lha / lzh (`-lh0-`, `-lh5-`, `-lh6-`, `-lh7-`) | per member, baseline |
 | cab (MSZIP, LZX) | per folder, baseline |
@@ -710,6 +710,14 @@ Policy for when to checkpoint (`refold/checkpoints.h`):
   larger than the packed bytes that it saves decoding. So a segment ends at
   such a place, once it is half as long as it may be, and only a segment that
   takes 4 times the limit ends anywhere else.
+- RAR 3 and 4 go back and forth between PPMD and LZ, and may use a model again
+  long after: each of many small files ends a block. So a segment that used
+  the model waits for it to begin anew, wherever it could end, and one that
+  did not does not wait. A checkpoint outside of PPMD has the model only if
+  the segment behind it uses it. How long a segment takes is counted for each
+  method by itself, as PPMD is many times as slow.
+- Ingest makes the checkpoints once it knows which blocks the tree needs, and
+  that the store does not have them.
 - LZMA2 note: its chunks can reset decoder state or the dictionary, and a
   checkpoint at a dictionary reset would need nothing at all. The index is
   small without that, so refold does not look for such places.
@@ -730,12 +738,16 @@ index is packed with xz, as refold stores it.
 | PPMD, order 6, 16 MiB | packed | 3 MiB | 1.8 s | 0.04% |
 | PPMD, order 32, 192 MiB | source | 18 MiB | 2.7 s | 0.12% |
 | PPMD, order 32, 192 MiB | packed | 10 MiB | 12 s | 0.01% |
+| RAR 4, LZ (`-m3`) | source | 128 MiB | 0.6 s | 0.5% |
+| RAR 4, LZ (`-m3`) | packed | 96 MiB, all | 1.1 s | none |
+| RAR 4, PPMD (`-m5 -mct+`) | source | 17 MiB on average | 1.3 s | 0.25% |
+| RAR 4, PPMD, order 32, 128 MiB | packed | 7 MiB on average | 5.5 s | 0.02% |
 
 With PPMD checkpoints at a fixed distance instead, the index of the first
 400 MiB took 56% of the archive at 64 MiB, with reads of 3.2 s, and 27% at
-128 MiB, with reads of 8.8 s (order 6, 16 MiB). In the last row the model
-begins anew every 12 s; an index with shorter reads would be many times the
-size of the archive.
+128 MiB, with reads of 8.8 s (order 6, 16 MiB). With order 32 and 192 MiB on
+packed data the model begins anew every 12 s; an index with shorter reads
+would be many times the size of the archive.
 
 ### 6.4 Block cache
 
@@ -2098,7 +2110,8 @@ command-line tool only; the daemon follows.
    does 3 for each transformation that exists; the build check of
    section 4.4 fails for a tool that uses a codec directly.
 3. **Checkpoints** for LZMA and LZMA2 with simple filters, and deflate.
-   Done for 7z and zip, with PPMD and BCJ2 too; rar is still to do.
+   Done for 7z and zip, with PPMD and BCJ2 too, and for RAR 3 and 4; RAR 5
+   is still to do.
    *Accept:* the equivalence proof of section 7 passes on every block of
    a real collection; random-read tests compare against the baseline
    byte for byte; the bytes decoded for a

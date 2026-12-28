@@ -94,7 +94,7 @@ absl::StatusOr<PackedBlock> PackBlock(std::span<const uint8_t> data,
   return packed;
 }
 
-// The smallest that any of the filters makes.
+// The smallest that any of the ways makes.
 absl::StatusOr<PackedBlock> PackBest(std::span<const uint8_t> data) {
   lzma_options_lzma strongest;
   if (lzma_lzma_preset(&strongest, 9 | LZMA_PRESET_EXTREME)) {
@@ -103,22 +103,36 @@ absl::StatusOr<PackedBlock> PackBest(std::span<const uint8_t> data) {
   constexpr uint32_t kLeastDictionary = 4096;
   strongest.dict_size =
       std::max(static_cast<uint32_t>(data.size()), kLeastDictionary);
+  // For numbers and frames of 2, 4 or 8 bytes, as most of what is on the disc
+  // of a game: what a byte is like hangs on where in its 8 it is.
+  lzma_options_lzma aligned = strongest;
+  aligned.lc = 1;
+  aligned.lp = 3;
+  aligned.pb = 3;
   constexpr lzma_filter kEnd = {.id = LZMA_VLI_UNKNOWN, .options = nullptr};
   lzma_filter lzma2 = {.id = LZMA_FILTER_LZMA2, .options = &strongest};
 
-  // For the machine code of x86. Each takes minutes for a long block, so they
-  // run at the same time.
-  absl::StatusOr<PackedBlock> x86;
-  std::thread x86_thread([&] {
-    x86 = PackBlock(
-        data,
-        {lzma_filter{.id = LZMA_FILTER_X86, .options = nullptr}, lzma2, kEnd});
-  });
-  absl::StatusOr<PackedBlock> best = PackBlock(data, {lzma2, kEnd});
-  x86_thread.join();
-  RETURN_IF_ERROR(x86.status());
-  RETURN_IF_ERROR(best.status());
-  if (x86->bytes.size() < best->bytes.size()) best = std::move(x86);
+  const std::array<Filters, 3> ways = {{
+      {lzma2, kEnd},
+      // For the machine code of x86.
+      {lzma_filter{.id = LZMA_FILTER_X86, .options = nullptr}, lzma2, kEnd},
+      {lzma_filter{.id = LZMA_FILTER_LZMA2, .options = &aligned}, kEnd},
+  }};
+  // Each takes minutes for a long block, so they run at the same time.
+  std::array<absl::StatusOr<PackedBlock>, ways.size()> packed;
+  {
+    std::vector<std::jthread> threads;
+    for (size_t i = 0; i < ways.size(); ++i) {
+      threads.emplace_back([&, i] { packed[i] = PackBlock(data, ways[i]); });
+    }
+  }
+  for (const absl::StatusOr<PackedBlock> &one : packed) {
+    RETURN_IF_ERROR(one.status());
+  }
+  absl::StatusOr<PackedBlock> best = std::move(*std::ranges::min_element(
+      packed, {}, [](const absl::StatusOr<PackedBlock> &one) {
+        return one->bytes.size();
+      }));
   return best;
 }
 

@@ -19,7 +19,8 @@ struct PackingWay {
   absl::StatusOr<uint64_t> (*packed_size)(std::span<const uint8_t> data);
 };
 
-// The smaller of the first two is what refold does today (xz_blocks.h).
+// The smallest of the first two and "xz_lc1_lp3_pb3" is what refold does today
+// (xz_blocks.h).
 std::span<const PackingWay> PackingWays();
 
 }  // namespace refold

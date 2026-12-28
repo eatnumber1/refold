@@ -16,6 +16,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -25,6 +26,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/packing_ways.h"
 #include "refold/testonly/fake_zip.h"
 
 namespace refold {
@@ -96,6 +98,32 @@ TEST(XzBlocksTest, ABlockEndsWithEachGroup) {
             first.substr(0, first.size() - 100));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, Unpack(two));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(content));
+}
+
+uint64_t SizeBy(std::string_view name, std::span<const uint8_t> data) {
+  for (const PackingWay &way : PackingWays()) {
+    if (way.name == name) return way.packed_size(data).value_or(0);
+  }
+  ADD_FAILURE() << "no way " << name;
+  return 0;
+}
+
+// As a GameCube's sound has: what one byte is like hangs on where in its 8 it
+// is.
+TEST(XzBlocksTest, FramesOfEightBytesArePackedAsSuch) {
+  std::mt19937 random(1);
+  std::string content;
+  for (uint32_t i = 0; i < 100'000; ++i) {
+    content += static_cast<char>(random() % 16 * 16 + i % 8 * 2 + random() % 2);
+  }
+  std::span<const uint8_t> bytes = bedrock::BlobOf(content);
+  uint64_t frames = SizeBy("xz_lc1_lp3_pb3", bytes);
+  ASSERT_LT(frames * 100, SizeBy("xz", bytes) * 97);
+  ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content));
+  // The headers, the check and the index.
+  EXPECT_LT(packed.size(), frames + 200);
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> unpacked, Unpack(packed));
+  EXPECT_THAT(ReadAll(*unpacked), IsOkAndHolds(content));
 }
 
 // Counts the reads.

@@ -313,10 +313,11 @@ is. It also stores a zip archive: what its
 members unpack to, each in the best form for what it is, and a small record of
 what the zip's packer chose, from which the same archive is made again. A rar
 archive is stored in the same way, in one file or in volumes, if RAR 3 or 4 packed
-it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264 slices
-are stored in about 5% less and all else as it is: `refold/video_pack.h` finds them,
-and `refold/h264_pack.h` stores them. A transport stream (`.ts`, or `.m2ts` as on a Blu-ray
-disc) is taken apart first by `refold/transport_pack.h`, so that its video lies in one
+it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264
+slices are stored in about 5% less, those of H.265 in 4% to 20% less, and all
+else as it is: `refold/video_pack.h` finds them, and `refold/h264_pack.h` and
+`refold/h265_pack.h` store them. A transport stream (`.ts`, or `.m2ts` as on a
+Blu-ray disc) is taken apart first by `refold/transport_pack.h`, so that its video lies in one
 piece; its headers, about 4% of it, take almost nothing. So is a program stream (`.mpg`,
 `.vob` as on a DVD, or `.pmf` as on a PSP disc), by `refold/program_stream_pack.h`. Of a camera's raw file, `refold/raw_photo_plan.h`
 stores the samples of the sensor in about a third of their size
@@ -380,7 +381,7 @@ discs into a store, gives files and trees back, and explains, verifies and resto
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
 `recompress` gets has to be a zip archive, a rar archive, a raw CD image, an ISO
 9660 image, a GameCube disc, a raw photo, a transport or program stream with
-video, another video with H.264, or a file with sound packed as on a
+video, another video with H.264 or H.265, or a file with sound packed as on a
 PlayStation. For a rar in volumes name one of them: the others have to be beside
 it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it

@@ -10,19 +10,17 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
 #include "absl/container/btree_map.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
-#include "refold/chunk_table.h"
 #include "refold/core/pieces.h"
 #include "refold/h264_headers.h"
 #include "refold/h264_slice.h"
+#include "refold/slice_chunks.h"
 
 namespace refold {
 
@@ -73,15 +71,7 @@ class H264ChunkCoder;
 // record.
 class H264PackWriter {
  public:
-  struct Written {
-    // How long the two files are.
-    uint64_t rest = 0;
-    uint64_t record = 0;
-    // How many slices are in the record, and how many bytes of the file they
-    // are.
-    uint64_t slices = 0;
-    uint64_t slice_bytes = 0;
-  };
+  using Written = WrittenSlices;
 
   // `rest` and `record` are empty files, and must outlive the writer.
   H264PackWriter(const H264PackOptions &options,
@@ -108,26 +98,8 @@ class H264PackWriter {
   absl::StatusOr<Written> Finish();
 
  private:
-  // The number of a set in the file's record. nullopt if there is no room for
-  // more.
-  std::optional<uint32_t> NumberOf(uint32_t unit_type,
-                                   const std::vector<uint8_t> &payload);
-  absl::Status EndChunk();
-
   const H264PackOptions options_;
-  const bedrock::FileDescriptor &rest_file_;
-  ChunkTableWriter table_;
-  Written written_;
-  // The type and payload of each set that a slice needed, and its number.
-  absl::flat_hash_map<std::pair<uint32_t, std::string>, uint32_t> set_numbers_;
-  std::string sets_record_;
-  // The chunk that is being collected: its bytes, those of them that are rest,
-  // how many of these are not yet in the record, and the record. It has no
-  // record before its first slice.
-  std::vector<uint8_t> packed_;
-  std::vector<uint8_t> rest_;
-  uint32_t gap_ = 0;
-  std::unique_ptr<H264ChunkCoder> chunk_;
+  SliceChunks<H264ChunkCoder> chunks_;
 };
 
 // "h264-pack": the file, from the rest and the record. It has no parameters.

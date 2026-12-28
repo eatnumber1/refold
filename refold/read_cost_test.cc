@@ -49,6 +49,7 @@
 #include "refold/gamecube_disc.h"
 #include "refold/gcz.h"
 #include "refold/h264_pack.h"
+#include "refold/h265_pack.h"
 #include "refold/lossless_jpeg.h"
 #include "refold/lossless_tiles.h"
 #include "refold/program_stream_pack.h"
@@ -442,13 +443,14 @@ absl::StatusOr<Made> MakeCdImageOfRuns(size_t times) {
   return made;
 }
 
-absl::StatusOr<Made> MakeH264Pack(size_t times) {
+template <class Writer, class Stream>
+absl::StatusOr<Made> MakeVideoPack(std::string_view name, size_t times) {
   // Each picture that can begin a chunk does.
-  ASSIGN_OR_RETURN(std::vector<uint8_t> video, ReadTestVideo("main"));
+  ASSIGN_OR_RETURN(std::vector<uint8_t> video, ReadTestVideo(name));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
-  H264PackWriter writer({.usual_chunk = 1}, rest, record);
-  H264Stream stream;
+  Writer writer({.usual_chunk = 1}, rest, record);
+  Stream stream;
   for (size_t i = 0; i < 2 * times; ++i) {
     for (std::span<const uint8_t> unit : UnitsOf(video)) {
       stream.Show(unit);
@@ -463,6 +465,14 @@ absl::StatusOr<Made> MakeH264Pack(size_t times) {
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
   ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
   return made;
+}
+
+absl::StatusOr<Made> MakeH264Pack(size_t times) {
+  return MakeVideoPack<H264PackWriter, H264Stream>("main", times);
+}
+
+absl::StatusOr<Made> MakeH265Pack(size_t times) {
+  return MakeVideoPack<H265PackWriter, H265Stream>("h265_usual.265", times);
 }
 
 absl::StatusOr<Made> PictureOf(size_t times, bool has_lenses) {
@@ -672,6 +682,7 @@ constexpr Form kForms[] = {
     {"Gcz", "gcz 1", MakeGcz, Known::kOpenGrows},
     {"CdImage", "cd-image 1", MakeCdImageOfRuns, Known::kOpenGrows},
     {"H264Pack", "h264-pack 2", MakeH264Pack, Known::kOpenGrows},
+    {"H265Pack", "h265-pack 1", MakeH265Pack, Known::kOpenGrows},
     {"SensorPicture", "sensor-picture 1", MakeSensor, Known::kOpenGrows},
     {"LensPicture", "lens-picture 1", MakeLens, Known::kOpenGrows},
     {"LosslessTiles", "lossless-tiles 1", MakeLosslessTiles, Known::kOpenGrows},

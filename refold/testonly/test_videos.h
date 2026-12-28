@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The H.264 streams that the pinned x264 made for the tests (H264_STREAMS in
-// BUILD.bazel).
+// The H.264 and H.265 streams that pinned programs made for the tests
+// (H264_STREAMS and H265_STREAMS in BUILD.bazel).
 #ifndef REFOLD_TESTONLY_TEST_VIDEOS_H_
 #define REFOLD_TESTONLY_TEST_VIDEOS_H_
 
@@ -13,8 +13,9 @@
 
 namespace refold {
 
-// `name` is that of a stream, or of a file with its extension: of the stream
-// "high" there are also high.mkv and high.flv.
+// `name` is that of an H.264 stream, or of a file with its extension: of the
+// stream "high" there are also high.mkv and high.flv. Those of H.265 always have
+// one.
 absl::StatusOr<std::vector<uint8_t>> ReadTestVideo(std::string_view name);
 
 // The NAL units of a stream, without the start codes and zeros between them.

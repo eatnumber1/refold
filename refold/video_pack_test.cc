@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <random>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -21,6 +23,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/bytes.h"
+#include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/h264_headers.h"
@@ -28,6 +31,8 @@
 #include "refold/h264_pack.h"
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
+#include "refold/h265_headers.h"
+#include "refold/h265_pack.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
@@ -36,6 +41,7 @@
 namespace refold {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::AllOf;
 using ::testing::Ge;
@@ -61,24 +67,28 @@ struct Found {
 };
 
 // What a record of `file` has, after the file came back from it.
+template <class Writer = H264PackWriter>
 absl::StatusOr<Found> Find(std::string_view file,
                            const VideoPackOptions &options) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor rest,
                    OpenBytes("", testing::TempDir()));
   ASSIGN_OR_RETURN(bedrock::FileDescriptor record,
                    OpenBytes("", testing::TempDir()));
-  H264PackWriter writer({.usual_chunk = 10'000}, rest, record);
+  Writer writer({.usual_chunk = 10'000}, rest, record);
   Found found;
   ASSIGN_OR_RETURN(found.wasted, PackVideo(*InMemory(file), options, writer));
-  ASSIGN_OR_RETURN(H264PackWriter::Written written, writer.Finish());
+  ASSIGN_OR_RETURN(typename Writer::Written written, writer.Finish());
   std::vector<std::shared_ptr<const Bytes>> inputs;
   for (const bedrock::FileDescriptor *input : {&rest, &record}) {
     ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> borrowed, BorrowFile(*input));
     ASSIGN_OR_RETURN(std::string bytes, ReadAll(*borrowed));
     inputs.push_back(InMemory(bytes));
   }
+  std::shared_ptr<const Function> function =
+      std::is_same_v<Writer, H264PackWriter> ? H264PackFunction()
+                                             : H265PackFunction();
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                   H264PackFunction()->Open("", inputs));
+                   function->Open("", inputs));
   ASSIGN_OR_RETURN(std::string rebuilt, ReadAll(*packed));
   EXPECT_TRUE(rebuilt == file);
   found.slices = written.slices;
@@ -90,11 +100,25 @@ absl::StatusOr<uint64_t> SlicesFound(std::string_view file) {
   return found.slices;
 }
 
+absl::StatusOr<uint64_t> H265SlicesFound(std::string_view file) {
+  ASSIGN_OR_RETURN(Found found, Find<H265PackWriter>(file, {}));
+  return found.slices;
+}
+
 TEST(VideoPackTest, FindsEachSliceInEachContainer) {
   for (std::string_view name : {"high.264", "high.mkv", "high.flv"}) {
     ASSERT_OK_AND_ASSIGN(std::string file, ReadVideo(name));
     EXPECT_THAT(SlicesFound(file), IsOkAndHolds(kSlices)) << name;
     EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(true)) << name;
+    EXPECT_THAT(HasH265(*InMemory(file)), IsOkAndHolds(false)) << name;
+  }
+  // The header of the MP4 file is at its end.
+  for (std::string_view name :
+       {"h265_usual.265", "h265_usual.mkv", "h265_usual.mp4"}) {
+    ASSERT_OK_AND_ASSIGN(std::string file, ReadVideo(name));
+    EXPECT_THAT(H265SlicesFound(file), IsOkAndHolds(kSlices)) << name;
+    EXPECT_THAT(HasH265(*InMemory(file)), IsOkAndHolds(true)) << name;
+    EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(false)) << name;
   }
 }
 
@@ -395,6 +419,146 @@ TEST(VideoPackTest, OtherFilesHaveNone) {
         std::string(5'000, '\1'), noise, std::string("\0\0\0\1", 4) + noise}) {
     EXPECT_THAT(HasH264(*InMemory(file)), IsOkAndHolds(false));
     EXPECT_THAT(SlicesFound(file), IsOkAndHolds(0));
+    EXPECT_THAT(HasH265(*InMemory(file)), IsOkAndHolds(false));
+    EXPECT_THAT(H265SlicesFound(file), IsOkAndHolds(0));
+  }
+}
+
+uint32_t H265TypeOf(std::span<const uint8_t> unit) {
+  return ReadH265UnitHeader(unit).value_or(H265UnitHeader()).type;
+}
+
+// A decoder configuration record with the sets of an H.265 stream (ISO/IEC
+// 14496-15, 8.3.3.1), with those of the types `types` in this order.
+std::string H265ConfigurationOf(std::span<const uint8_t> stream,
+                                std::initializer_list<uint32_t> types) {
+  std::string arrays;
+  char profile = 1;
+  for (uint32_t type : types) {
+    std::string units;
+    uint8_t count = 0;
+    for (std::span<const uint8_t> unit : UnitsOf(stream)) {
+      if (H265TypeOf(unit) != type) continue;
+      units += UnitWithLength(unit, 2);
+      ++count;
+      if (type == kH265SequenceSet) profile = static_cast<char>(unit[3]);
+    }
+    absl::StrAppend(&arrays, std::string(1, static_cast<char>(0x80 | type)),
+                    std::string(1, '\0'),
+                    std::string(1, static_cast<char>(count)), units);
+  }
+  // The version, the profile, and what nobody here needs.
+  return absl::StrCat("\1", std::string(1, profile), std::string(20, 'x'),
+                      std::string(1, static_cast<char>(types.size())), arrays);
+}
+
+// Those of the slices of an H.265 stream, with their lengths.
+absl::StatusOr<std::vector<std::string>> H265SliceUnits(std::string_view name) {
+  ASSIGN_OR_RETURN(std::vector<uint8_t> stream, ReadTestVideo(name));
+  std::vector<std::string> slices;
+  for (std::span<const uint8_t> unit : UnitsOf(stream)) {
+    if (H265TypeOf(unit) < 32) slices.push_back(UnitWithLength(unit, 4));
+  }
+  return slices;
+}
+
+TEST(VideoPackTest, ReadsConfigurationsOfH265) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream,
+                       ReadTestVideo("h265_usual.265"));
+  ASSERT_OK_AND_ASSIGN(std::vector<std::string> slices,
+                       H265SliceUnits("h265_usual.265"));
+  auto found = [&](std::string_view configuration) {
+    std::string file = absl::StrCat("header", configuration, "sound");
+    for (const std::string &slice : slices) file += slice;
+    absl::StatusOr<bool> has_any = HasH265(*InMemory(file));
+    absl::StatusOr<uint64_t> count = H265SlicesFound(file);
+    EXPECT_THAT(has_any, IsOk());
+    EXPECT_THAT(count, IsOkAndHolds(*has_any ? kSlices : 0));
+    return *has_any;
+  };
+  const std::string whole = H265ConfigurationOf(stream, {32, 33, 34});
+  EXPECT_TRUE(found(whole));
+  EXPECT_TRUE(found(H265ConfigurationOf(stream, {34, 33})));
+  // Without one of the sets there is nothing to read slices with.
+  EXPECT_FALSE(found(H265ConfigurationOf(stream, {32, 33})));
+  EXPECT_FALSE(found(H265ConfigurationOf(stream, {32, 34})));
+  EXPECT_FALSE(found(H265ConfigurationOf(stream, {33, 39})));
+  // More units than any file needs.
+  for (size_t sets : {63U, 64U}) {
+    std::string many = H265ConfigurationOf(stream, {33, 34});
+    size_t picture = many.rfind(static_cast<char>(0x80 | 34));
+    std::string set = many.substr(picture + 3);
+    many[picture + 2] = static_cast<char>(sets);
+    for (size_t i = 1; i < sets; ++i) many += set;
+    EXPECT_EQ(found(many), sets == 63);
+  }
+  // Another version, profiles that there are not and that the set does not
+  // have, a unit of another type than its array says, and one that is too long.
+  for (auto [at, value] :
+       {std::pair(0U, 2), std::pair(1U, 0x41), std::pair(1U, 2),
+        std::pair(23U, 39), std::pair(26U, 0x7F)}) {
+    std::string wrong = whole;
+    wrong[at] = static_cast<char>(value);
+    EXPECT_FALSE(found(wrong)) << at << " " << value;
+  }
+  // One that is cut, at the end of the file.
+  for (size_t size = 0; size < whole.size(); ++size) {
+    EXPECT_THAT(HasH265(*InMemory(whole.substr(0, size))), IsOkAndHolds(false));
+  }
+  EXPECT_THAT(HasH265(*InMemory(whole)), IsOkAndHolds(true));
+}
+
+// One of these has segments that go on from those before them.
+TEST(VideoPackTest, FindsTheH265SlicesOfTwoTracks) {
+  std::string file = "header";
+  std::vector<std::vector<std::string>> tracks;
+  for (std::string_view name : {"h265_usual.265", "h265_tiles.265"}) {
+    ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
+    file += H265ConfigurationOf(stream, {32, 33, 34});
+    ASSERT_OK_AND_ASSIGN(tracks.emplace_back(), H265SliceUnits(name));
+  }
+  // Segments of one picture stand together.
+  size_t pictures = 0;
+  for (const std::string &slice : tracks[1]) {
+    // Its first bit is set if it is the first of a picture.
+    if ((slice[6] & '\x80') != 0) {
+      absl::StrAppend(&file, "sound", tracks[0][pictures++]);
+    }
+    file += slice;
+  }
+  EXPECT_THAT(pictures, Gt(10U));
+  uint64_t slices = pictures + tracks[1].size();
+  EXPECT_THAT(H265SlicesFound(file), IsOkAndHolds(slices));
+}
+
+// The sets may change among the units, with those of the header only first.
+TEST(VideoPackTest, TakesSetsOfH265AmongTheUnits) {
+  ASSERT_OK_AND_ASSIGN(std::string file, ReadVideo("h265_usual.mkv"));
+  uint64_t slices = kSlices;
+  for (std::string_view name :
+       {"h265_slow.265", "h265_wavefronts.265", "h265_usual.265"}) {
+    ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
+    file += "sound";
+    for (std::span<const uint8_t> unit : UnitsOf(stream)) {
+      if (H265TypeOf(unit) < 32) ++slices;
+      file += UnitWithLength(unit, 4);
+    }
+  }
+  EXPECT_THAT(H265SlicesFound(file), IsOkAndHolds(slices));
+}
+
+TEST(VideoPackTest, FindsWhatDamageLeavesOfH265) {
+  std::mt19937 random(1);
+  for (std::string_view name : {"h265_usual.265", "h265_usual.mkv"}) {
+    ASSERT_OK_AND_ASSIGN(const std::string file, ReadVideo(name));
+    for (int i = 0; i < 20; ++i) {
+      std::string damaged = file;
+      // Behind the sets.
+      size_t at = file.size() / 4 + random() % (file.size() / 2);
+      damaged.replace(at, random() % 50, std::string(random() % 50, 'x'));
+      EXPECT_THAT(H265SlicesFound(damaged),
+                  IsOkAndHolds(AllOf(Ge(kSlices - 3), Lt(kSlices + 1))));
+    }
   }
 }
 

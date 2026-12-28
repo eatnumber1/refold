@@ -463,6 +463,8 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
   size_t size = H264HeaderSize(slice->header);
   if (size >= kMostHeader) return false;
 
+  // Whether the unit is a slice is not known yet. So one that is none may also
+  // end a full chunk, and is then at the beginning of the next.
   uint64_t most_macroblocks = options_.most_macroblocks.value_or(
       H264PackOptions::MostMacroblocks(options_.level));
   if (chunks_.size() >= 4 * options_.usual_chunk ||

@@ -835,8 +835,32 @@ came back exactly (2026-12-28).
 How a sample is split into choices is proven
 (`refold/core/proof/sound_split_proof.cc`), and integers compute the same bytes.
 
-Not known yet are samples of 8 or 24 bits, more than two channels, and sound that is
-already compressed, such as FLAC or Monkey's Audio, which stays as it is.
+**Sound that a game has packed** for the PlayStation family (ADPCM of 4 bits,
+also named VAG) is stored as `adpcm` (`refold/adpcm_pack.h`). A frame has a
+filter, a scale, and 28 numbers of 4 bits for how wrong the filter was. The
+reader computes the sound that comes out, foresees the next sample from it as it
+does for other sound, and from that how likely each number is
+(`refold/adpcm_model.h`).
+
+Games keep such sound in files of their own kinds, mostly without a name for it,
+so it is looked for in all bytes that have no better form, by what frames look
+like (`refold/adpcm_find.h`). The sound of all files of an archive or a disc
+goes into one record, but a file with 4 MiB of it or more gets its own, which
+others with the same file share. Sounds that are there twice behind each other
+go in once, from 64 KiB on: who reads a repeat makes a chunk for it, so shorter
+ones would make a read slow. Other data may look like sound, and a record does
+not see files that are nearly the same: if it is not 2% smaller than the same
+bytes packed, all stays as it was.
+
+Of three public recordings of 514 kB in this form (drums, a piano and speech)
+the records took 25%, 33% and 18% less than xz (2026-12-28). A chunk is 256 KiB,
+and a read at a new place makes one, in about half a second. With one chunk for
+the whole file they were 0.5% smaller. Not known yet is sound whose channels
+take turns in a file: it is taken as one sound, and gets less from it.
+
+Not known yet are samples of 8 or 24 bits, more than two channels, and sound
+that is compressed in another way, such as FLAC or Monkey's Audio, which stays
+as it is.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does

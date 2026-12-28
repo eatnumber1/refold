@@ -29,6 +29,8 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gtest/gtest.h"
+#include "refold/adpcm_model.h"
+#include "refold/adpcm_pack.h"
 #include "refold/archive_7z.h"
 #include "refold/archive_functions.h"
 #include "refold/cd_image_split.h"
@@ -569,6 +571,18 @@ absl::StatusOr<Made> MakeSoundRecord(size_t times) {
   return made;
 }
 
+absl::StatusOr<Made> MakeAdpcmRecord(size_t times) {
+  constexpr size_t kFrames = 128;
+  std::string part = AdpcmOf(
+      MakeSound({.channels = 1, .frames = kFrames * kAdpcmFrameSamples}));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteAdpcm({.chunk_frames = kFrames},
+                             *InMemory(Times(part, 8 * times)), out));
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+
 // What still breaks the rule. A form may only move up in this list.
 enum class Known : uint8_t {
   kConstant,
@@ -628,6 +642,7 @@ constexpr Form kForms[] = {
      Known::kOpenGrows},
     {"ProgramStream", "program-stream 1", MakeProgramStream, Known::kOpenGrows},
     {"Sound", "sound 1", MakeSoundRecord, Known::kOpenGrows},
+    {"Adpcm", "adpcm 1", MakeAdpcmRecord, Known::kOpenGrows},
 };
 
 // As AllFunctions, but in this process, where the same work takes the same

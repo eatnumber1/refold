@@ -19,178 +19,11 @@
 #include "bedrock/status.h"
 #include "refold/exact_float.h"
 #include "refold/mixing_coder.h"
-#include "refold/sound_solver.h"
+#include "refold/sound_channel.h"
 #include "refold/sound_step.h"
 
 namespace refold {
 namespace {
-
-struct ExactNumbers {
-  using Float = ExactFloat;
-  using Double = ExactDouble;
-};
-struct SoftNumbers {
-  using Float = SoftFloat;
-  using Double = SoftDouble;
-};
-
-// Samples are looked at in units of 64.
-constexpr int32_t kUnit = 64;
-
-// What a sample is solved from: those before it, those of the other channel
-// around it, and those of each match.
-constexpr size_t kOwn = 16;
-constexpr size_t kOtherBefore = 8;
-constexpr size_t kOtherAfter = 8;
-constexpr size_t kOther = kOtherBefore + kOtherAfter;
-constexpr size_t kMatchTaps = 2 * kSoundMatchReach + 1;
-constexpr size_t kOfMatches = kSoundMatches * kMatchTaps;
-constexpr size_t kMostInputs = kOwn + kOther + kOfMatches;
-static_assert(kMostInputs % kSolverLanes == 0 &&
-              (kOwn + kOfMatches) % kSolverLanes == 0);
-
-// What was learned counts so much after each sample.
-constexpr std::array<double, kSoundKeeps> kKeeps = {0.998, 0.999, 0.9995,
-                                                    0.9998};
-// A sum of the last kTaps values, each with a weight, which moves with each
-// error.
-template <class Float, size_t kTaps>
-class LongFilter {
- public:
-  explicit LongFilter(Float rate)
-      : rate_(rate * Float(1.0F / static_cast<float>(kTaps))) {}
-
-  Float Foresee() {
-    foreseen_ =
-        Clamped(SumOfProducts<kFilterLanes>(std::span<const Float>(Window()),
-                                            std::span<const Float>(weights_)),
-                Float(-1024.0F), Float(1024.0F));
-    return foreseen_;
-  }
-  void Learn(Float value) {
-    Float error = value - foreseen_;
-    // The power of the values, of late, and no less than the error's.
-    Float power = power_;
-    Float least = error * error * Float(0.25F);
-    if (power < least) power = least;
-    Float step = rate_ * error / (power + Float(1e-4F));
-    std::span<const Float, kTaps> window = Window();
-    for (size_t i = 0; i < kTaps; ++i) {
-      weights_[i] = weights_[i] + step * window[i];
-    }
-    power_ = power_ + (value * value - power_) * Float(1.0F / 512);
-    if (begin_ + kTaps == values_.size()) {
-      std::ranges::copy(std::span(values_).template last<kTaps>(),
-                        values_.begin());
-      begin_ = 0;
-    }
-    values_[begin_ + kTaps] = value;
-    ++begin_;
-  }
-
- private:
-  static constexpr size_t kFilterLanes = 16;
-  static_assert(kTaps % kFilterLanes == 0);
-
-  std::span<const Float, kTaps> Window() const {
-    return std::span(values_).subspan(begin_).template first<kTaps>();
-  }
-
-  Float rate_;
-  Float foreseen_;
-  Float power_;
-  std::array<Float, kTaps> weights_ = {};
-  // The latest is the last of the window.
-  std::array<Float, kTaps + 4096> values_ = {};
-  size_t begin_ = 0;
-};
-
-// What foresees one channel.
-//
-// All of it stays finite: inputs are at most 512, and what is foreseen is
-// clamped. The solver takes no weights beyond a million. A step of a long
-// filter is at most a few hundred, and a chunk has no more than 2^24 of them.
-template <class Numbers>
-class Channel {
- public:
-  using Float = Numbers::Float;
-  using Double = Numbers::Double;
-
-  Channel(bool has_other, uint32_t keep)
-      : has_other_(has_other),
-        solver_(kOwn + kOfMatches + (has_other ? kOther : 0),
-                Double(kKeeps[keep]), /*solve_every=*/32) {
-    parts_.fill(Float(1.0F));
-  }
-
-  // `own` are the channel's samples up to `at`, and `other` those of the other
-  // up to kOtherAfter more; both begin with a margin.
-  SoundGuess Foresee(std::span<const Double> own, std::span<const Double> other,
-                     size_t at, const SoundMatches &matches) {
-    std::span<Double> inputs = solver_.inputs();
-    std::ranges::copy(own.subspan(at - kOwn, kOwn), inputs.begin());
-    std::span<Double> of_matches = inputs.subspan(kOwn, kOfMatches);
-    for (size_t i = 0; i < kSoundMatches; ++i) {
-      std::span<Double> taps = of_matches.subspan(i * kMatchTaps, kMatchTaps);
-      if (matches[i] == 0) {
-        std::ranges::fill(taps, Double());
-      } else {
-        std::ranges::copy(
-            own.subspan(at - matches[i] - kSoundMatchReach, kMatchTaps),
-            taps.begin());
-      }
-    }
-    if (has_other_) {
-      std::ranges::copy(other.subspan(at - kOtherBefore, kOther),
-                        inputs.last(kOther).begin());
-    }
-    solved_ =
-        Clamped(solver_.Foresee().Narrow(), Float(-1024.0F), Float(1024.0F));
-    foreseen_ = {long_.Foresee(), middle_.Foresee(), short_.Foresee()};
-    Float sum = solved_;
-    for (size_t i = 0; i < kFilters; ++i) sum = sum + parts_[i] * foreseen_[i];
-    all_ = Clamped(sum, Float(-512.0F), Float(512.0F));
-    return SoundGuess(Nearest(all_ * Float(4.0F * kUnit)));
-  }
-
-  void Learn(Double value) {
-    solver_.Learn(value, Double(1.0), Double(1e-8));
-    Float sample = value.Narrow();
-    Float rest = sample - solved_;
-    long_.Learn(rest);
-    rest = rest - foreseen_[0];
-    middle_.Learn(rest);
-    rest = rest - foreseen_[1];
-    short_.Learn(rest);
-    // Each part moves by a like step, up or down.
-    bool is_more = all_ < sample;
-    if (!is_more && !(sample < all_)) return;
-    for (size_t i = 0; i < kFilters; ++i) {
-      Float slope = is_more ? foreseen_[i] : Float(0.0F) - foreseen_[i];
-      squares_[i] = squares_[i] * Float(0.95F) + slope * slope * Float(0.05F);
-      parts_[i] =
-          Clamped(parts_[i] + Float(0.005F) * slope /
-                                  (SquareRoot(squares_[i]) + Float(1e-3F)),
-                  Float(-4.0F), Float(4.0F));
-    }
-  }
-
- private:
-  static constexpr size_t kFilters = 3;
-
-  bool has_other_;
-  SoundSolver<Double, kMostInputs> solver_;
-  LongFilter<Float, 2048> long_{Float(0.1F)};
-  LongFilter<Float, 256> middle_{Float(0.06F)};
-  LongFilter<Float, 32> short_{Float(0.06F)};
-  Float solved_;
-  std::array<Float, kFilters> foreseen_ = {};
-  Float all_;
-  // How much of what each filter says is taken, and how large the steps of that
-  // were, squared.
-  std::array<Float, kFilters> parts_;
-  std::array<Float, kFilters> squares_ = {};
-};
 
 // Codes how wrong the guesses of a channel are.
 class DistanceCoder {
@@ -315,12 +148,12 @@ absl::Status Run(MixingCoder *coder, const SoundSettings &settings,
   size_t frames = samples.size() / channels;
   // Before the first sample there is silence, as far as anyone looks.
   constexpr size_t kMargin = 32;
-  static_assert(kMargin >= kOwn && kMargin >= kOtherBefore &&
+  static_assert(kMargin >= kSoundOwn && kMargin >= kSoundOtherBefore &&
                 kMargin > kSoundMatchReach);
   struct State {
     State(bool has_other, uint32_t keep, uint32_t index, MixingCoder &out)
         : channel(has_other, keep), distances(out, index) {}
-    Channel<Numbers> channel;
+    SoundChannel<Numbers> channel;
     DistanceCoder distances;
     std::vector<Double> values;
     SoundMatches matches = {};
@@ -331,9 +164,9 @@ absl::Status Run(MixingCoder *coder, const SoundSettings &settings,
   std::vector<std::unique_ptr<State>> states;
   for (uint32_t i = 0; i < channels; ++i) {
     states.push_back(std::make_unique<State>(i > 0, settings.keep, i, to));
-    states[i]->values.resize(kMargin + frames + kOtherAfter);
+    states[i]->values.resize(kMargin + frames + kSoundOtherAfter);
   }
-  constexpr Double kPart(1.0 / kUnit);
+  constexpr Double kPart(1.0 / kSoundUnit);
   auto step = [&](size_t index, size_t frame) -> absl::Status {
     State &state = *states[index];
     size_t at = kMargin + frame;
@@ -363,10 +196,10 @@ absl::Status Run(MixingCoder *coder, const SoundSettings &settings,
   };
   // The second channel comes later, so that it can be foreseen from what the
   // first does next.
-  for (size_t frame = 0; frame < frames + kOtherAfter; ++frame) {
+  for (size_t frame = 0; frame < frames + kSoundOtherAfter; ++frame) {
     if (frame < frames) RETURN_IF_ERROR(step(0, frame));
-    if (channels > 1 && frame >= kOtherAfter) {
-      RETURN_IF_ERROR(step(1, frame - kOtherAfter));
+    if (channels > 1 && frame >= kSoundOtherAfter) {
+      RETURN_IF_ERROR(step(1, frame - kSoundOtherAfter));
     }
   }
   return absl::OkStatus();
@@ -383,13 +216,13 @@ absl::Status RunWith(
     return absl::InvalidArgumentError("No sound that can be stored");
   }
   if (numbers == SoundNumbers::kSoft) {
-    return Run<SoftNumbers>(coder, settings, channels, samples, errors);
+    return Run<SoftSoundNumbers>(coder, settings, channels, samples, errors);
   }
   if (!HasExactFloats()) {
     return absl::FailedPreconditionError(
         "This processor's floating point is not set as it has to be");
   }
-  return Run<ExactNumbers>(coder, settings, channels, samples, errors);
+  return Run<ExactSoundNumbers>(coder, settings, channels, samples, errors);
 }
 
 }  // namespace

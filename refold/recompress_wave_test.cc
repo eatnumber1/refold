@@ -34,6 +34,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
+using ::testing::AllOf;
 using ::testing::Eq;
 using ::testing::Gt;
 using ::testing::Le;
@@ -133,6 +134,84 @@ TEST_F(RecompressWaveTest, OnlyTheDeepArchivePacksWhatItDoesNotKnow) {
     EXPECT_THAT(stored.stored_bytes, Le(file.size()));
     if (file.size() > 1) EXPECT_THAT(stored.stored_bytes, Lt(300U));
   }
+}
+
+// What a game has beside its sound.
+std::string OtherBytes(size_t size, uint32_t seed) {
+  std::mt19937 random(seed);
+  std::string bytes;
+  for (size_t i = 0; i < size; ++i) {
+    bytes.push_back(static_cast<char>(0x80 | random()));
+  }
+  return bytes;
+}
+
+// Of 32,000 bytes. xz makes 28,340 of them.
+constexpr uint64_t kMostPackedSound = 20'500;
+std::string PackedSound(uint32_t seed) {
+  return AdpcmOf(MakeSound({.channels = 1, .frames = 56'000, .seed = seed}));
+}
+
+TEST_F(RecompressWaveTest, SoundThatAGameHasPackedIsFoundInAnyFile) {
+  const std::string sounds = PackedSound(1) + PackedSound(2) + PackedSound(3);
+  // Three sounds behind each other are long enough to be made from the record
+  // that has them already.
+  const std::string file =
+      OtherBytes(1'001, 1) + sounds + OtherBytes(3'000, 2) + sounds;
+  const uint64_t most = 4'200 + 3 * kMostPackedSound;
+  ASSERT_OK_AND_ASSIGN(StoredContainer loose, Recompress(file));
+  EXPECT_THAT(loose.stored_bytes, Lt(most));
+  ExpectHas(loose.id, file);
+
+  // The second file has the sounds of the first.
+  const std::string other = OtherBytes(77, 3) + PackedSound(4) + sounds;
+  const std::string rar =
+      Rar(std::array{RarredFile{.name = "a.bin", .contents = file},
+                     RarredFile{.name = "b.bin", .contents = other}},
+          /*format=*/4, {"-m0"});
+  ASSERT_OK_AND_ASSIGN(StoredContainer both, Recompress(rar));
+  EXPECT_THAT(both.stored_bytes, Lt(most + 1'000 + kMostPackedSound));
+  ExpectHas(both.id, rar);
+}
+
+// Whoever reads one would make a whole chunk of the record for it.
+TEST_F(RecompressWaveTest, AShortRepeatOfPackedSoundIsRecordedAgain) {
+  std::string file;
+  for (uint32_t seed = 1; seed <= 8; ++seed) file += PackedSound(seed);
+  file += PackedSound(5) + PackedSound(2);
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(file));
+  EXPECT_THAT(stored.stored_bytes,
+              AllOf(Gt(9 * kMostPackedSound), Lt(10 * kMostPackedSound)));
+  ExpectHas(stored.id, file);
+}
+
+// A record does not see that another file has nearly the same.
+TEST_F(RecompressWaveTest, LargeFilesOfNearlyTheSamePackedSoundAreOneObject) {
+  std::string sound = AdpcmOf(MakeSound(
+      {.channels = 1, .frames = (size_t{1} << 18) * 28 + 28 * 5'000}));
+  ASSERT_OK_AND_ASSIGN(StoredContainer one, Recompress(sound));
+  EXPECT_THAT(one.stored_bytes, Lt(sound.size() * 65 / 100));
+  ExpectHas(one.id, sound);
+
+  std::string other = sound;
+  for (size_t at : {2'000'003U, 4'000'003U}) other[at] ^= 0x11;
+  const std::string rar =
+      Rar(std::array{RarredFile{.name = "a.bin", .contents = sound},
+                     RarredFile{.name = "b.bin", .contents = other}},
+          /*format=*/4, {"-m0"});
+  ASSERT_OK_AND_ASSIGN(StoredContainer both, Recompress(rar));
+  EXPECT_THAT(both.stored_bytes, Lt(sound.size() * 95 / 100));
+  ExpectHas(both.id, rar);
+}
+
+TEST_F(RecompressWaveTest, PackedSoundThatPacksBetterAsOtherBytesIsPacked) {
+  // It repeats itself, and nothing says where it ends.
+  std::string sound = PackedSound(1).substr(0, 16'000);
+  std::string file = OtherBytes(100, 1);
+  for (size_t i = 0; i < 10; ++i) file += sound;
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored, Recompress(file));
+  EXPECT_THAT(stored.stored_bytes, Lt(17'000U));
+  ExpectHas(stored.id, file);
 }
 
 TEST_F(RecompressWaveTest, OtherSamplesAreNotTakenForSound) {

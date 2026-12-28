@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/adpcm_pack.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "refold/core/bytes.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/file_bytes.h"
+#include "refold/testonly/fake_sound.h"
+#include "refold/testonly/fake_zip.h"
+
+namespace refold {
+namespace {
+
+using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+
+std::string Sound(size_t frames) {
+  return AdpcmOf(MakeSound({.channels = 1, .frames = frames * 28}));
+}
+
+absl::StatusOr<std::string> RecordOf(std::string_view sound,
+                                     size_t chunk_frames) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  RETURN_IF_ERROR(
+      WriteAdpcm({.chunk_frames = chunk_frames}, *InMemory(sound), file));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record) {
+  return AdpcmFunction()->Open("", {InMemory(record)});
+}
+
+TEST(AdpcmPackTest, AnyPartCanBeReadAlone) {
+  std::string sound = Sound(100);
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 30));
+  for (size_t offset = 0; offset < sound.size(); offset += 331) {
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(record));
+    size_t size = std::min<size_t>(sound.size() - offset, 700);
+    EXPECT_THAT(ReadText(*opened, offset, size),
+                IsOkAndHolds(sound.substr(offset, size)));
+  }
+}
+
+TEST(AdpcmPackTest, WhatIsNoSoundIsRefused) {
+  std::string sound = Sound(4);
+  auto refuses = StatusIs(absl::StatusCode::kInvalidArgument);
+  EXPECT_THAT(RecordOf("", 8), refuses);
+  EXPECT_THAT(RecordOf(sound + "x", 8), refuses);
+  EXPECT_THAT(RecordOf(sound, 0), refuses);
+  EXPECT_THAT(RecordOf(sound, size_t{1} << 40), refuses);
+}
+
+TEST(AdpcmPackTest, DamageIsAnErrorAndNeverOtherBytes) {
+  std::string sound = Sound(20);
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 10));
+  size_t errors = 0;
+  for (size_t i = 0; i < record.size(); ++i) {
+    std::string damaged = record;
+    damaged[i] = static_cast<char>(damaged[i] ^ 0x10);
+    absl::StatusOr<std::shared_ptr<const Bytes>> opened = Open(damaged);
+    absl::StatusOr<std::string> read =
+        opened.ok() ? ReadAll(**opened) : opened.status();
+    if (read.ok()) {
+      // The last bits of a chunk may say nothing.
+      EXPECT_EQ(*read, sound);
+      continue;
+    }
+    ++errors;
+    EXPECT_THAT(read, StatusIs(absl::StatusCode::kDataLoss));
+  }
+  EXPECT_GT(errors, record.size() - 16);
+}
+
+TEST(AdpcmPackTest, OtherInputsAreRefused) {
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Sound(4), 8));
+  std::shared_ptr<const Function> function = AdpcmFunction();
+  auto refuses = StatusIs(absl::StatusCode::kDataLoss);
+  EXPECT_THAT(function->Open("x", {InMemory(record)}), refuses);
+  EXPECT_THAT(function->Open("", {}), refuses);
+  EXPECT_THAT(function->Open("", {InMemory(record), InMemory(record)}),
+              refuses);
+}
+
+}  // namespace
+}  // namespace refold

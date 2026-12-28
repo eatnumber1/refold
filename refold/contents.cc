@@ -23,6 +23,8 @@
 #include "absl/strings/match.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "refold/adpcm_find.h"
+#include "refold/adpcm_pack.h"
 #include "refold/archive_functions.h"
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
@@ -84,6 +86,8 @@ class ContentsPlanner {
   // Plans the volumes of each rar archive together.
   absl::Status PlanVolumes(ContainerPlanner plan_container);
   absl::Status PlanContainers(ContainerPlanner plan_container);
+  // Finds sound that games have packed, wherever it is in the others.
+  absl::Status PlanAdpcm();
   // Packs what has no object yet, and joins it all.
   absl::StatusOr<ObjectId> Finish();
 
@@ -115,6 +119,28 @@ class ContentsPlanner {
   // plans take over a hundredth more: a record of sound does not see that
   // another file has nearly the same.
   absl::Status AddWaves(std::vector<PlannedWave> waves);
+  struct Sounding {
+    size_t index = 0;
+    std::vector<AdpcmSound> sounds;
+    uint64_t sound_bytes = 0;
+  };
+  // The sounds of some of the contents, made from one record.
+  struct RecordedSounds {
+    explicit RecordedSounds(std::shared_ptr<Scratch> scratch)
+        : plan(std::move(scratch)) {}
+
+    ObjectPlan plan;
+    std::shared_ptr<const Bytes> frames;
+    // Of each of those contents, by its index.
+    std::vector<std::pair<size_t, std::vector<Stretch>>> stretches;
+  };
+  absl::StatusOr<RecordedSounds> RecordSounds(std::span<const Sounding> group);
+  // Whether the plan of some sounds is clearly smaller than what `frames`, all
+  // of them, pack to. What looked like sound may be other data, and a record
+  // does not see that another file has nearly the same.
+  absl::StatusOr<bool> IsBetterThanPacking(const ObjectPlan &plan,
+                                           std::shared_ptr<const Bytes> frames);
+  void Take(RecordedSounds recorded);
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
                         ContainerPlanner plan_container);
@@ -336,6 +362,175 @@ absl::Status ContentsPlanner::AddWaves(std::vector<PlannedWave> waves) {
   return absl::OkStatus();
 }
 
+absl::Status ContentsPlanner::PlanAdpcm() {
+  std::vector<Sounding> small;
+  std::vector<Sounding> large;
+  for (size_t i = 0; i < contents_.size(); ++i) {
+    const Content &content = contents_[i];
+    if (!stretches_[i].empty() || content.is_read_throughout) continue;
+    Sounding sounding = {.index = i, .sounds = {}};
+    ASSIGN_OR_RETURN(sounding.sounds, FindAdpcm(*content.bytes));
+    for (const AdpcmSound &sound : sounding.sounds) {
+      sounding.sound_bytes += sound.size;
+    }
+    if (sounding.sound_bytes == 0) continue;
+    bool is_large = sounding.sound_bytes >= kOwnObjectBytes;
+    (is_large ? large : small).push_back(std::move(sounding));
+  }
+  auto groups_of = [&](std::span<const Sounding> all) {
+    std::vector<Packable> things;
+    for (const Sounding &one : all) {
+      things.push_back(
+          {.name = contents_[one.index].name, .size = one.sound_bytes});
+    }
+    std::vector<std::vector<Sounding>> groups;
+    for (const std::vector<size_t> &group :
+         PackingGroups(things, kXzBlockBytes)) {
+      std::vector<Sounding> &of_group = groups.emplace_back();
+      for (size_t place : group) of_group.push_back(all[place]);
+    }
+    return groups;
+  };
+  for (const std::vector<Sounding> &group : groups_of(small)) {
+    ASSIGN_OR_RETURN(RecordedSounds recorded, RecordSounds(group));
+    ASSIGN_OR_RETURN(bool is_better,
+                     IsBetterThanPacking(recorded.plan, recorded.frames));
+    if (is_better) Take(std::move(recorded));
+  }
+  // Each of these has a record of its own, so that a store has it once however
+  // many archives have the file.
+  for (const std::vector<Sounding> &group : groups_of(large)) {
+    std::vector<RecordedSounds> better;
+    for (const Sounding &one : group) {
+      ASSIGN_OR_RETURN(RecordedSounds recorded,
+                       RecordSounds(std::span(&one, 1)));
+      ASSIGN_OR_RETURN(bool is_better,
+                       IsBetterThanPacking(recorded.plan, recorded.frames));
+      if (is_better) better.push_back(std::move(recorded));
+    }
+    if (better.size() > 1) {
+      ObjectPlan apart(plan_.scratch());
+      std::vector<std::shared_ptr<const Bytes>> frames;
+      for (const RecordedSounds &one : better) {
+        apart.Add(one.plan);
+        frames.push_back(one.frames);
+      }
+      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> all,
+                       Join(std::move(frames)));
+      ASSIGN_OR_RETURN(bool is_better,
+                       IsBetterThanPacking(apart, std::move(all)));
+      if (!is_better) continue;
+    }
+    for (RecordedSounds &one : better) Take(std::move(one));
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<ContentsPlanner::RecordedSounds> ContentsPlanner::RecordSounds(
+    std::span<const Sounding> group) {
+  // Games have the same sound in several places, and a record does not see it.
+  // Whoever reads a repeat makes a chunk of the record for it, so short ones
+  // are recorded again.
+  constexpr uint64_t kLeastRepeat = uint64_t{1} << 16;
+  RecordedSounds recorded(plan_.scratch());
+  absl::flat_hash_map<ObjectId, uint64_t> places;
+  std::vector<std::shared_ptr<const Bytes>> parts;
+  uint64_t end = 0;
+  for (const Sounding &sounding : group) {
+    const std::shared_ptr<const Bytes> &bytes = contents_[sounding.index].bytes;
+    std::span<const AdpcmSound> sounds = sounding.sounds;
+    std::vector<std::shared_ptr<const Bytes>> slices;
+    std::vector<ObjectId> ids;
+    for (const AdpcmSound &sound : sounds) {
+      ASSIGN_OR_RETURN(slices.emplace_back(),
+                       Slice(bytes, sound.offset, sound.size));
+      ASSIGN_OR_RETURN(ids.emplace_back(), IdOf(*slices.back()));
+    }
+    std::vector<Stretch> stretches;
+    uint64_t offset = 0;
+    auto add_other = [&](uint64_t until) {
+      if (offset == until) return;
+      stretches.push_back(
+          {.offset = offset, .size = until - offset, .object = {}});
+      offset = until;
+    };
+    // The object is set below.
+    auto add_sound = [&](uint64_t size, uint64_t place) {
+      if (!stretches.empty() && stretches.back().object.has_value() &&
+          stretches.back().place + stretches.back().size == place) {
+        stretches.back().size += size;
+      } else {
+        stretches.push_back({.offset = offset,
+                             .size = size,
+                             .object = ObjectId{},
+                             .place = place});
+      }
+      offset += size;
+    };
+    for (size_t i = 0; i < sounds.size();) {
+      add_other(sounds[i].offset);
+      // The sounds from here on that lie so in the record too.
+      auto first = places.find(ids[i]);
+      uint64_t repeated = 0;
+      size_t next = i;
+      while (first != places.end() && next < sounds.size() &&
+             sounds[next].offset == offset + repeated) {
+        auto place = places.find(ids[next]);
+        if (place == places.end() ||
+            place->second != first->second + repeated) {
+          break;
+        }
+        repeated += sounds[next++].size;
+      }
+      if (repeated >= kLeastRepeat) {
+        add_sound(repeated, first->second);
+        i = next;
+        continue;
+      }
+      places.emplace(ids[i], end);
+      add_sound(sounds[i].size, end);
+      end += sounds[i].size;
+      parts.push_back(std::move(slices[i]));
+      ++i;
+    }
+    add_other(bytes->size());
+    recorded.stretches.emplace_back(sounding.index, std::move(stretches));
+  }
+
+  ASSIGN_OR_RETURN(recorded.frames, Join(std::move(parts)));
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<const Bytes> record,
+      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+        return WriteAdpcm({}, *recorded.frames, out);
+      }));
+  ASSIGN_OR_RETURN(ObjectId record_id, recorded.plan.Keep(std::move(record)));
+  ASSIGN_OR_RETURN(ObjectId id, recorded.plan.Make({.function = AdpcmFunction(),
+                                                    .parameters = "",
+                                                    .inputs = {record_id}},
+                                                   recorded.frames));
+  for (auto &[index, stretches] : recorded.stretches) {
+    for (Stretch &stretch : stretches) {
+      if (stretch.object.has_value()) stretch.object = id;
+    }
+  }
+  return recorded;
+}
+
+absl::StatusOr<bool> ContentsPlanner::IsBetterThanPacking(
+    const ObjectPlan &plan, std::shared_ptr<const Bytes> frames) {
+  uint64_t size = frames->size();
+  ObjectPlan packed(plan_.scratch());
+  RETURN_IF_ERROR(packed.Pack(std::move(frames), std::span(&size, 1)).status());
+  return plan.stored_bytes() <= packed.stored_bytes() / 100 * 98;
+}
+
+void ContentsPlanner::Take(RecordedSounds recorded) {
+  plan_.Add(std::move(recorded.plan));
+  for (auto &[index, stretches] : recorded.stretches) {
+    stretches_[index] = std::move(stretches);
+  }
+}
+
 absl::Status ContentsPlanner::PackLoose(bool is_read_throughout) {
   std::vector<Loose> small;
   std::vector<Loose> large;
@@ -536,6 +731,7 @@ absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
   RETURN_IF_ERROR(planner.PlanSound(plan_container));
   RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
+  RETURN_IF_ERROR(planner.PlanAdpcm());
   return planner.Finish();
 }
 

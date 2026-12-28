@@ -365,7 +365,8 @@ absl::StatusOr<StoredContainer> RecompressContainer(
         "GameCube disc, nor a raw photo, nor a transport or program "
         "stream with video, "
         "nor another video with "
-        "H.264, nor a WAVE file that is known");
+        "H.264, nor a WAVE file that is known, nor one with sound that is "
+        "packed as on a PlayStation");
   }
   ASSIGN_OR_RETURN(StoredObjects objects,
                    StoreByPlan(store, std::span(&file, 1), std::move(plan),

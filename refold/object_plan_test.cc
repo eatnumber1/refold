@@ -306,7 +306,7 @@ TEST_F(ObjectPlanTest, InsteadOfAWrongPlanAnotherIsStored) {
   EXPECT_THAT(fault,
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("a fault in")));
   EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(true));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> read, store_->Get(id));
   EXPECT_THAT(ReadAll(*read), IsOkAndHolds("bcx"));
 }
 

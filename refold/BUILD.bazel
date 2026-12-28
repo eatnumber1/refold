@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@groundrules//checks:defs.bzl", "source_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
@@ -5638,4 +5639,16 @@ cc_test(
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest_main",
     ],
+)
+
+# groundrules's checks of a source file: a new one comes with the pin.
+source_checks_test(
+    name = "source_checks_test",
+    srcs = glob(
+        [
+            "*.cc",
+            "*.h",
+        ],
+        exclude = ["*_test.cc"],
+    ),
 )

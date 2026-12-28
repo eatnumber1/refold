@@ -2,6 +2,7 @@
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
 load("@bedrock//tools:run_program.bzl", "run_program")
+load("@groundrules//checks:defs.bzl", "source_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":changed_code.bzl", "changed_code")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
@@ -525,4 +526,16 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+# groundrules's checks of a source file: a new one comes with the pin.
+source_checks_test(
+    name = "source_checks_test",
+    srcs = glob(
+        [
+            "*.cc",
+            "*.h",
+        ],
+        exclude = ["*_test.cc"],
+    ),
 )

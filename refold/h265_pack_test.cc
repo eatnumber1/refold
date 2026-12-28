@@ -309,6 +309,28 @@ TEST(H265PackTest, AChunkEndsAfterSoManyPictures) {
   EXPECT_THAT(count(1), IsOkAndHolds(30U));
 }
 
+// It ends before the slice that would make it too long is checked, so also
+// before one that is then refused.
+TEST(H265PackTest, AChunkEndsBeforeTheNextSliceIsChecked) {
+  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadStream("usual"));
+  std::vector<std::span<const uint8_t>> units = UnitsOf(stream);
+  auto slice = std::ranges::find_if(units, IsSlice);
+  ASSERT_TRUE(slice != units.end());
+  TestPacker packer({.usual_chunk = 1'000});
+  size_t size = 0;
+  for (auto unit = units.begin(); unit <= slice; ++unit) {
+    EXPECT_EQ(packer.Unit(*unit), unit == slice);
+    size += unit->size();
+  }
+  EXPECT_THAT(size, Gt(1'000U));
+  EXPECT_FALSE(packer.Unit(slice->first(slice->size() * 2 / 3)));
+  ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
+  ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, ChunksOf(all));
+  ASSERT_THAT(chunks, SizeIs(2U));
+  EXPECT_THAT(chunks.front().packed_size, Eq(size));
+  EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
+}
+
 // After a slice that was refused, the tiles of its picture are others.
 TEST(H265PackTest, TilesMayChangeInsideAPicture) {
   std::mt19937 random(1);

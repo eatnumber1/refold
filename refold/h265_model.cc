@@ -1293,8 +1293,8 @@ void H265Model::Keep(const H265Block &block, std::span<const int32_t> values) {
   }
 }
 
-void H265Model::Coefficients(const H265Place &place, H265Block &block,
-                             std::span<int32_t> values) {
+void H265Model::Block(const H265Place &place, H265Block &block,
+                      std::span<int32_t> values) {
   bool reads = coder_.reads();
   uint32_t size = block.size;
   Work work;

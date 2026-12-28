@@ -130,8 +130,7 @@ class H265RandomElements {
   uint32_t ChromaQuantizer(const H265Place &, uint32_t most, uint32_t) {
     return Below(most + 1);
   }
-  void Coefficients(const H265Place &, H265Block &block,
-                    std::span<int32_t> values) {
+  void Block(const H265Place &, H265Block &block, std::span<int32_t> values) {
     block.skips_transform = block.may_skip_transform && IsEven();
     uint32_t one_in = 1 + Below(12);
     // Most of a large block is 0.

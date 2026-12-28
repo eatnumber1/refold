@@ -160,8 +160,7 @@ class ElementsOut {
   uint32_t ChromaQuantizer(const H265Place &, uint32_t, uint32_t value) {
     return Put(value);
   }
-  void Coefficients(const H265Place &, H265Block &block,
-                    std::span<int32_t> values) {
+  void Block(const H265Place &, H265Block &block, std::span<int32_t> values) {
     Put(block.skips_transform);
     if (block.skips_transform) ++skipped_transforms_;
     scans_.insert(block.scan);
@@ -290,8 +289,7 @@ class ElementsIn {
   uint32_t ChromaQuantizer(const H265Place &, uint32_t, uint32_t) {
     return Number();
   }
-  void Coefficients(const H265Place &, H265Block &block,
-                    std::span<int32_t> values) {
+  void Block(const H265Place &, H265Block &block, std::span<int32_t> values) {
     block.skips_transform = Take() != 0;
     for (int32_t &value : values) value = Take();
   }

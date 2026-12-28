@@ -68,6 +68,7 @@
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/rar3_encoder.h"
+#include "refold/testonly/rar5_encoder.h"
 #include "refold/testonly/real_rar.h"
 #include "refold/testonly/test_sounds.h"
 #include "refold/testonly/test_videos.h"
@@ -379,6 +380,68 @@ absl::StatusOr<Made> MakeUnrar(size_t times) {
       .parameters = UnrarParameters(contents.size(), archive.header_ends.at(0),
                                     archive.members.at(0).parts.at(0).header),
       .inputs = {file}};
+}
+
+// Many volumes, each with the same long file.
+absl::StatusOr<Made> MakeUnrar5(size_t times) {
+  const std::string contents = Text(1'500'000);
+  const std::string file =
+      Rar(std::array{RarredFile{.name = "a", .contents = contents}}, 5,
+          {"-m1", "-md1m"});
+  ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*InMemory(file)));
+  const RarMember &member = archive.members.at(0);
+  std::vector<PackedRarMember> members;
+  for (size_t i = 0; i < times; ++i) {
+    members.push_back(
+        {.size = contents.size(),
+         .parts = {{.offset = i * file.size() + member.parts.at(0).offset,
+                    .size = member.parts.at(0).size}}});
+  }
+  return Made{.parameters = Unrar5Parameters(contents.size() * times,
+                                             member.dictionary, members),
+              .inputs = {Times(file, times)}};
+}
+
+// Puts them behind the volume.
+absl::StatusOr<Made> WithUnrar5Checkpoints(Made made,
+                                           const CheckpointSpacing &spacing) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteUnrar5Checkpoints(made.parameters,
+                                         {InMemory(made.inputs.at(0))}, spacing,
+                                         out)
+                      .status());
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+absl::StatusOr<Made> MakeUnrar5WithCheckpoints(size_t times) {
+  ASSIGN_OR_RETURN(Made made, MakeUnrar5(times));
+  return WithUnrar5Checkpoints(std::move(made), {.bytes = 100'000});
+}
+// Longer than a stretch between two checkpoints, and no byte is a copy: these
+// take the most. The same block again and again, as packing takes long.
+absl::StatusOr<Made> MakeWholeUnrar5WithCheckpoints() {
+  constexpr size_t kBlockBytes = size_t{1} << 20;
+  constexpr size_t kBlocks = 140;
+  std::mt19937 random(1);
+  std::vector<Rar5Encoder::Item> items;
+  for (size_t i = 0; i < kBlockBytes; ++i) {
+    items.push_back({.code = 0, .value = static_cast<uint8_t>(random())});
+  }
+  Rar5Encoder encoder(1, kBlockBytes);
+  encoder.Begin(/*solid=*/false);
+  encoder.AddItems(items);
+  const std::string last = encoder.End();
+  std::string block = last;
+  // It is not the last one: a flag, which the byte behind it checks.
+  for (size_t i : {0U, 1U}) block[i] = static_cast<char>(block[i] ^ 0x40);
+  std::string packed = Times(block, kBlocks - 1) + last;
+  std::vector<PackedRarMember> members = {
+      {.size = kBlocks * kBlockBytes, .parts = {{.size = packed.size()}}}};
+  return WithUnrar5Checkpoints(
+      {.parameters =
+           Unrar5Parameters(kBlocks * kBlockBytes, kBlockBytes, members),
+       .inputs = {packed}},
+      {});
 }
 
 struct PackedBlock {
@@ -940,6 +1003,18 @@ constexpr Form kForms[] = {
      .function = "unrar 1",
      .make = MakeUnrar,
      .known = Known::kReadGrows},
+    {.name = "Unrar5",
+     .function = "unrar 2",
+     .make = MakeUnrar5,
+     .known = Known::kBothGrow},
+    {.name = "Unrar5WithCheckpoints",
+     .function = "unrar 3",
+     .make = MakeUnrar5WithCheckpoints,
+     .make_whole = MakeWholeUnrar5WithCheckpoints,
+     .known = Known::kOpenGrows,
+     // As that of "unpack".
+     .search = {.steps = 60, .copied = 48, .input_bytes = 48},
+     .most_million_steps = 1260},
     {.name = "Unpack",
      .function = "unpack 1",
      .make = MakeUnpack,

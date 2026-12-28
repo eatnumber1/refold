@@ -8,7 +8,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -41,6 +40,7 @@
 #include "refold/file_bytes.h"
 #include "refold/hash.h"
 #include "refold/member_name.h"
+#include "refold/rar5_decoder.h"
 #include "refold/rar_archive.h"
 #include "refold/scratch.h"
 #include "refold/sdk.h"
@@ -141,6 +141,10 @@ absl::Status WhyNotToUnpack(const RarMember &member) {
   if (member.method != 0 && member.version < kOldest) {
     return absl::UnimplementedError("A method of RAR 2 or before");
   }
+  constexpr int kNewest = 50;
+  if (member.method != 0 && member.version > kNewest) {
+    return absl::UnimplementedError("A method of RAR 7");
+  }
   return absl::OkStatus();
 }
 
@@ -155,10 +159,12 @@ ArchiveIndex::ArchiveIndex(const std::string &scratch,
       unpack_checkpointer_{.function = CheckpointedUnpackFunction(scratch),
                            .write = WriteUnpackCheckpoints},
       gather_(GatherFunction()),
-      unrar_(UnrarFunction(scratch)),
       unrar4_(Unrar4Function(scratch)),
       unrar4_checkpointer_{.function = CheckpointedUnrar4Function(scratch),
-                           .write = WriteUnrar4Checkpoints} {}
+                           .write = WriteUnrar4Checkpoints},
+      unrar5_(Unrar5Function(scratch)),
+      unrar5_checkpointer_{.function = CheckpointedUnrar5Function(scratch),
+                           .write = WriteUnrar5Checkpoints} {}
 
 absl::StatusOr<bool> ArchiveIndex::IsArchive(const Bytes &bytes) {
   ASSIGN_OR_RETURN(Format format, FormatOf(bytes));
@@ -483,6 +489,7 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
   std::vector<Member> members;
   std::vector<PackedRarMember> packed;
   uint64_t size = 0;
+  uint64_t dictionary = 0;
   bool has_packed = false;
   absl::Status status;
   if (archive.is_volume && !archive.is_first_volume && group.front().solid) {
@@ -491,11 +498,17 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
   }
   for (const RarMember &member : group) {
     absl::Status why = WhyNotToUnpack(member);
-    // The others do without it. libarchive would stop at it.
-    if (!why.ok() && member.method == 0 && archive.format == 4) continue;
+    // The others do without it.
+    if (!why.ok() && member.method == 0) continue;
     if (status.ok()) status = why;
     if (status.ok() && member.unpacked_size > kMostUnpacked - size) {
       status = absl::DataLossError("It is said to be too large");
+      AddProblem(volumes[0], where, status);
+    }
+    // Nothing lies farther back than the first byte.
+    uint64_t reach = std::min(member.dictionary, size + member.unpacked_size);
+    if (status.ok() && archive.format == 5 && reach > kMostRar5Dictionary) {
+      status = absl::UnimplementedError("Its dictionary is too large");
       AddProblem(volumes[0], where, status);
     }
     if (!status.ok()) {
@@ -520,6 +533,7 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
       }
     }
     size += member.unpacked_size;
+    dictionary = std::max(dictionary, reach);
     has_packed = has_packed || (!IsEmpty(member) && !IsStored(member));
   }
   if (!has_packed) return absl::OkStatus();
@@ -531,19 +545,16 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
     inputs.push_back(volumes[i].bytes);
     ids.push_back(volumes[i].id);
   }
-  std::function<std::string(uint64_t)> parameters = [&](uint64_t part) {
-    return UnrarParameters(part, archive.header_ends.at(front.volume),
-                           front.header);
+  bool is_new = archive.format == 5;
+  auto parameters = [&](uint64_t part) {
+    return is_new ? Unrar5Parameters(part, dictionary, packed)
+                  : Unrar4Parameters(part, packed);
   };
-  if (archive.format == 4) {
-    parameters = [&](uint64_t part) { return Unrar4Parameters(part, packed); };
-  }
   uint64_t packed_size = 0;
   for (const PackedRarMember &member : packed) {
     for (const GatheredPart &part : member.parts) packed_size += part.size;
   }
-  const std::shared_ptr<const Function> &function =
-      archive.format == 4 ? unrar4_ : unrar_;
+  const std::shared_ptr<const Function> &function = is_new ? unrar5_ : unrar4_;
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
                    function->Open(parameters(size), std::move(inputs)));
   return ReadMembers(
@@ -551,14 +562,15 @@ absl::Status ArchiveIndex::ReadRarGroup(const std::vector<Place> &volumes,
       {.bytes = std::move(bytes),
        .way =
            [&](uint64_t part) {
-             bool needs_checkpoints =
-                 archive.format == 4 &&
-                 NeedsCheckpoints(part, MostUnrar4Seconds(packed_size, part));
+             double seconds = is_new ? Unrar5Seconds(packed_size, part)
+                                     : MostUnrar4Seconds(packed_size, part);
+             const Checkpointer &checkpointer =
+                 is_new ? unrar5_checkpointer_ : unrar4_checkpointer_;
              return Way{.function = function,
                         .parameters = parameters(part),
                         .inputs = ids,
-                        .checkpointer = needs_checkpoints
-                                            ? &unrar4_checkpointer_
+                        .checkpointer = NeedsCheckpoints(part, seconds)
+                                            ? &checkpointer
                                             : nullptr};
            },
        .is_spool = true},

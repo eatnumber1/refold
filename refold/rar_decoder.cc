@@ -30,6 +30,11 @@ constexpr uint64_t kStep = uint64_t{64} << 10;
 // No copy is as long.
 constexpr uint64_t kLongestCopy = uint64_t{64} << 10;
 
+// How a checkpoint says whether more is read of the file.
+constexpr uint64_t kGoesOn = 0;
+constexpr uint64_t kEnded = 1;
+constexpr uint64_t kFailed = 2;
+
 }  // namespace
 
 RarDecoder::RarDecoder(uint64_t window, uint64_t most_waiting)
@@ -66,6 +71,7 @@ void RarDecoder::Begin(ByteSource &packed, uint64_t size, bool solid) {
   size_ = size;
   read_ = 0;
   ended_ = false;
+  failed_ = absl::OkStatus();
   ready_ = {};
 }
 
@@ -81,6 +87,7 @@ absl::StatusOr<size_t> RarDecoder::Read(std::span<uint8_t> out) {
       if (!rest.ok() || rest->empty()) break;
     }
     ended_ = true;
+    failed_ = absl::OkStatus();
     // It may have stopped at damage.
     DropFilters();
     taken_ = unpacked_;
@@ -118,7 +125,8 @@ absl::StatusOr<std::span<const uint8_t>> RarDecoder::Next() {
         if (ended_) {
           return absl::DataLossError("A file ends within a filter's bytes");
         }
-        RETURN_IF_ERROR(Unpack(filter->end));
+        RETURN_IF_ERROR(failed_);
+        failed_ = Unpack(filter->end);
         continue;
       }
       end = std::min(end, filter->begin);
@@ -131,7 +139,8 @@ absl::StatusOr<std::span<const uint8_t>> RarDecoder::Next() {
       return std::span<const uint8_t>(ring_).subspan(begin, count);
     }
     if (ended_) return std::span<const uint8_t>();
-    RETURN_IF_ERROR(Unpack(unpacked_ + kStep));
+    RETURN_IF_ERROR(failed_);
+    failed_ = Unpack(unpacked_ + kStep);
   }
 }
 
@@ -152,9 +161,10 @@ absl::Status RarDecoder::Filter(const ByteRange &range) {
 
 void RarDecoder::Copy(uint64_t distance, uint64_t length) {
   if (reads_.has_value()) Note(distance, length);
-  // RAR's own takes zeros for what is before the first file.
+  // RAR's own takes zeros for what is before the first file. So does this for
+  // a distance that no copy had yet, as a checkpoint has no byte for it.
   for (; length > 0 && distance > unpacked_ - solid_begin_; --length) Put(0);
-  if (distance > window_) {
+  if (distance > window_ || distance == 0) {
     for (; length > 0; --length) Put(0);
     return;
   }
@@ -184,12 +194,19 @@ void RarDecoder::Note(uint64_t distance, uint64_t length) {
 
 absl::Status RarDecoder::Save(std::string &state) {
   RETURN_IF_ERROR(status_);
+  // What is wrong with the file itself, damage or a filter that is not known,
+  // stays so. After any other fault another decoder may get further.
+  if (!failed_.ok() && !absl::IsDataLoss(failed_) &&
+      !absl::IsUnimplemented(failed_)) {
+    return failed_;
+  }
   if (!reads_.has_value()) {
     ASSIGN_OR_RETURN(reads_, WindowReads::Create(window_));
   }
   reads_->Begin(unpacked_);
-  for (uint64_t number : {solid_begin_, file_begin_, unpacked_, taken_, size_,
-                          read_, uint64_t{ended_}}) {
+  uint64_t stopped = ended_ ? kEnded : failed_.ok() ? kGoesOn : kFailed;
+  for (uint64_t number :
+       {solid_begin_, file_begin_, unpacked_, taken_, size_, read_, stopped}) {
     AppendShortNumber(state, number);
   }
   RETURN_IF_ERROR(SaveState(state));
@@ -215,11 +232,13 @@ absl::Status RarDecoder::Restore(ByteSource &packed, Decoder &state,
        {&solid_begin_, &file_begin_, &unpacked_, &taken_, &size_, &read_}) {
     *number = state.ShortNumber();
   }
-  ended_ = state.ShortNumber() != 0;
+  uint64_t stopped = state.ShortNumber();
+  ended_ = stopped == kEnded;
+  if (stopped == kFailed) failed_ = NotPackedByRar();
   // More than any disk has, and far from where numbers begin again at 0.
   constexpr uint64_t kMostUnpacked = uint64_t{1} << 62;
-  if (!state.ok || solid_begin_ > unpacked_ || file_begin_ > taken_ ||
-      taken_ > unpacked_ || unpacked_ > kMostUnpacked ||
+  if (!state.ok || stopped > kFailed || solid_begin_ > unpacked_ ||
+      file_begin_ > taken_ || taken_ > unpacked_ || unpacked_ > kMostUnpacked ||
       unpacked_ - taken_ > ring_.size() - window_ || read_ > size_) {
     return NotPackedByRar();
   }

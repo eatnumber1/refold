@@ -1961,6 +1961,41 @@ cc_library(
 )
 
 cc_library(
+    name = "read_ahead",
+    srcs = ["read_ahead.cc"],
+    hdrs = ["read_ahead.h"],
+    deps = [
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:thread",
+    ],
+)
+
+cc_test(
+    name = "read_ahead_test",
+    size = "small",
+    srcs = ["read_ahead_test.cc"],
+    deps = [
+        ":read_ahead",
+        "//refold/core:bytes",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "starter",
     srcs = ["starter.cc"],
     hdrs = ["starter.h"],
@@ -1996,12 +2031,14 @@ cc_library(
     srcs = ["isolated.cc"],
     hdrs = ["isolated.h"],
     deps = [
+        ":read_ahead",
         ":starter",
         "//refold/core:bytes",
         "//refold/core:pieces",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
         "@absl//absl/container:fixed_array",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -2025,6 +2062,7 @@ cc_test(
         "//refold/core:join",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",

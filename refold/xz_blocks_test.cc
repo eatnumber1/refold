@@ -33,6 +33,7 @@ namespace refold {
 namespace {
 
 using ::absl_testing::IsOkAndHolds;
+using ::testing::ElementsAre;
 using ::testing::Lt;
 
 // `groups` is one of everything if empty.
@@ -82,6 +83,13 @@ TEST(XzBlocksTest, LongBytesAreInBlocks) {
   EXPECT_THAT(ReadText(*bytes, kXzBlockBytes - 100, 200),
               IsOkAndHolds(content.substr(kXzBlockBytes - 100, 200)));
   EXPECT_THAT(ReadText(*bytes, 5, 1000), IsOkAndHolds(content.substr(5, 1000)));
+
+  EXPECT_THAT(bytes->PartsFrom(0, 9),
+              IsOkAndHolds(ElementsAre(0, kXzBlockBytes, content.size())));
+  EXPECT_THAT(bytes->PartsFrom(5, 1),
+              IsOkAndHolds(ElementsAre(0, kXzBlockBytes)));
+  EXPECT_THAT(bytes->PartsFrom(kXzBlockBytes, 1),
+              IsOkAndHolds(ElementsAre(kXzBlockBytes, content.size())));
 }
 
 TEST(XzBlocksTest, ABlockEndsWithEachGroup) {

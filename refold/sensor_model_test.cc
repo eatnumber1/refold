@@ -35,8 +35,9 @@ using ::testing::Eq;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
-std::string Pack(size_t width, std::span<const uint16_t> samples) {
-  std::optional<SensorModel> model = FitSensorModel(width, samples);
+std::string Pack(size_t width, std::span<const uint16_t> samples,
+                 bool has_lenses = false) {
+  std::optional<SensorModel> model = FitSensorModel(width, samples, has_lenses);
   if (!model.has_value()) {
     ADD_FAILURE() << "no model";
     return "";
@@ -45,9 +46,11 @@ std::string Pack(size_t width, std::span<const uint16_t> samples) {
 }
 
 void ExpectComesBack(size_t width, const std::vector<uint16_t> &samples) {
-  EXPECT_THAT(
-      ReadSensorChunk(Pack(width, samples), width, samples.size() / width),
-      IsOkAndHolds(Eq(samples)));
+  for (bool has_lenses : {false, true}) {
+    EXPECT_THAT(ReadSensorChunk(Pack(width, samples, has_lenses), width,
+                                samples.size() / width, has_lenses),
+                IsOkAndHolds(Eq(samples)));
+  }
 }
 
 // As much as the noise takes, which nobody can foresee.
@@ -82,10 +85,21 @@ INSTANTIATE_TEST_SUITE_P(Sensors, SensorPictureTest,
                          ::testing::Combine(::testing::Values(1, 4),
                                             ::testing::Values(1, 3)));
 
+TEST(SensorModelTest, WhatIsUnderOtherLensesSavesSpace) {
+  FakeSensor sensor = {
+      .width = 1000, .rows = 256, .noise = 0.5, .has_lenses = true};
+  std::vector<uint16_t> samples = MakeSensorPicture(sensor);
+  std::string packed = Pack(sensor.width, samples, /*has_lenses=*/true);
+  EXPECT_THAT(packed.size(), Lt(Pack(sensor.width, samples).size() * 9 / 10));
+  EXPECT_THAT(ReadSensorChunk(packed, sensor.width, sensor.rows,
+                              /*has_lenses=*/true),
+              IsOkAndHolds(Eq(samples)));
+}
+
 TEST(SensorModelTest, SmallPicturesComeBack) {
   std::mt19937 random(1);
   for (size_t width = 2; width < 20; ++width) {
-    for (size_t rows = 0; rows < 12; ++rows) {
+    for (size_t rows = 0; rows < 17; ++rows) {
       std::vector<uint16_t> samples(width * rows);
       for (uint16_t &sample : samples) sample = random() % 32'768;
       ExpectComesBack(width, samples);
@@ -136,14 +150,21 @@ TEST(SensorModelTest, AnySoundModelGivesTheSamplesBack) {
     return least + static_cast<int32_t>(
                        random() % static_cast<uint32_t>(most - least + 1));
   };
-  for (int i = 0; i < 100; ++i) {
-    SensorModel model;
+  for (int i = 0; i < 200; ++i) {
+    SensorModel model = {.has_lenses = i % 2 == 1};
+    // With all of its weights a set comes near the most that is sound.
+    const int32_t most = model.has_lenses ? 51 : 102;
     model.black = between(0, kMostSensorSample);
     for (int32_t &limit : model.limits) limit = between(-10, 1000);
     for (auto &set : model.weights) {
       for (SensorWeights &weights : set) {
         for (int16_t &weight : weights.samples) {
-          weight = static_cast<int16_t>(between(-102, 102));
+          weight = static_cast<int16_t>(between(-most, most));
+        }
+        if (model.has_lenses) {
+          for (int16_t &weight : weights.lens) {
+            weight = static_cast<int16_t>(between(-28, 28));
+          }
         }
         weights.more = between(-(1 << 26), 1 << 26);
         for (int16_t &weight : weights.errors) {
@@ -153,7 +174,7 @@ TEST(SensorModelTest, AnySoundModelGivesTheSamplesBack) {
       }
     }
     EXPECT_THAT(ReadSensorChunk(WriteSensorChunk(model, sensor.width, samples),
-                                sensor.width, sensor.rows),
+                                sensor.width, sensor.rows, model.has_lenses),
                 IsOkAndHolds(Eq(samples)));
   }
 }
@@ -165,6 +186,11 @@ TEST(SensorModelTest, TheLargestWeightsAreSoundAndNoLarger) {
   EXPECT_TRUE(weights.AreSound());
   weights.samples[1] = 1;
   EXPECT_FALSE(weights.AreSound());
+  weights.samples[1] = 0;
+  weights.lens[71] = -1;
+  EXPECT_FALSE(weights.AreSound());
+  weights.samples[39] = 2047;
+  EXPECT_TRUE(weights.AreSound());
   weights.samples = {};
   weights.errors[0] = -4096;
   weights.errors[24] = std::numeric_limits<int16_t>::min();
@@ -185,6 +211,13 @@ TEST(SensorModelTest, AModelThatCouldOverflowIsRefused) {
   // It writes nothing with that weight, as there is one row.
   std::vector<uint16_t> samples = {1, 2};
   EXPECT_THAT(ReadSensorChunk(WriteSensorChunk(model, 2, samples), 2, 1),
+              StatusIs(absl::StatusCode::kDataLoss));
+
+  SensorModel lenses = {.has_lenses = true};
+  EXPECT_THAT(ReadSensorChunk(WriteSensorChunk(lenses, 2, samples), 2, 1, true),
+              IsOkAndHolds(Eq(samples)));
+  lenses.weights[6][3].lens[0] = 4097;
+  EXPECT_THAT(ReadSensorChunk(WriteSensorChunk(lenses, 2, samples), 2, 1, true),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 

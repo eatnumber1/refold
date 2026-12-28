@@ -27,13 +27,25 @@ namespace refold {
 namespace {
 
 // How many samples a row has before its first and behind its last one.
-constexpr size_t kMargin = 8;
+constexpr size_t kMargin = 24;
 constexpr size_t kLanes = 8;
 constexpr size_t kSampleRows = kSensorNeighbours / kLanes;
 constexpr size_t kErrorRows = kSensorErrors / kLanes;
 // Where the 8 samples of each row begin, if the sample's column is kMargin.
-constexpr std::array<size_t, kSampleRows> kSampleStarts = {0, 5, 4, 5, 4};
-constexpr std::array<size_t, kErrorRows> kErrorStarts = {0, 5, 4};
+constexpr std::array<size_t, kSampleRows> kSampleStarts = {
+    kMargin - 8, kMargin - 3, kMargin - 4, kMargin - 3, kMargin - 4};
+constexpr std::array<size_t, kErrorRows> kErrorStarts = {
+    kMargin - 8, kMargin - 3, kMargin - 4};
+// Where the places under other lenses are: how many rows above, and where their
+// 8 samples begin. Lenses are 14.3 samples apart, and the rows of lenses, of
+// which every other one is moved by half a lens, 12.4.
+constexpr size_t kLensPlaces = kLensNeighbours / kLanes;
+constexpr std::array<size_t, kLensPlaces> kLensUp = {0,  1,  2,  11, 11,
+                                                     12, 12, 13, 13};
+constexpr std::array<size_t, kLensPlaces> kLensStarts = {
+    kMargin - 18, kMargin - 18, kMargin - 18, kMargin - 11, kMargin + 4,
+    kMargin - 11, kMargin + 4,  kMargin - 11, kMargin + 4};
+constexpr size_t kMostLensUp = kLensUp.back();
 // What is taken for the error of a row that there is not, and the largest one,
 // in quarters.
 constexpr int16_t kFirstError = 64;
@@ -63,6 +75,8 @@ using Window = std::span<const int16_t, 2 * kMargin>;
 struct Around {
   std::array<Window, kSampleRows> samples;
   std::array<Window, kErrorRows> errors;
+  // Of samples, and of use only with lenses.
+  std::array<Window, kLensPlaces> lens;
 };
 
 template <size_t kFrom>
@@ -128,6 +142,7 @@ int32_t UnrestAt(const Around &around, int32_t noise) {
   return (errors + 2 * steps) * 16 / (noise + 8);
 }
 
+template <bool kHasLenses>
 Foreseen Foresee(const SensorModel &model, const Around &around, size_t y,
                  size_t x) {
   Foreseen foreseen;
@@ -144,6 +159,7 @@ Foreseen Foresee(const SensorModel &model, const Around &around, size_t y,
            foreseen.unrest > model.limits[foreseen.set]) {
       ++foreseen.set;
     }
+    if (kHasLenses && y < kMostLensUp) foreseen.set = kSensorSets;
   }
   const SensorWeights &weights =
       model.weights[foreseen.set][(y & 1) * 2 + (x & 1)];
@@ -153,6 +169,13 @@ Foreseen Foresee(const SensorModel &model, const Around &around, size_t y,
         Weigh(Less(lanes, guess),
               std::span(weights.samples).subspan(row * kLanes).first<kLanes>());
   });
+  if constexpr (kHasLenses) {
+    ForLanes<kLensStarts>(around.lens, [&](size_t place, Lanes lanes) {
+      sample += Weigh(
+          Less(lanes, guess),
+          std::span(weights.lens).subspan(place * kLanes).first<kLanes>());
+    });
+  }
   foreseen.sample =
       std::clamp(sample, 0, kMostSensorSample << kSensorWeightBits);
   int32_t scale = foreseen.noise * weights.errors[kSensorErrors] +
@@ -177,13 +200,15 @@ int32_t ErrorOf(int32_t sample, const Foreseen &foreseen) {
 // ones are kept.
 class KeptRows {
  public:
-  KeptRows(size_t width, int32_t none)
-      : stride_(width + 2 * kMargin),
-        rows_(kKept * stride_),
+  // `kept` is more than the most that `up` may be.
+  KeptRows(size_t width, size_t kept, int32_t none)
+      : kept_(kept),
+        stride_(width + 2 * kMargin),
+        rows_(kept * stride_),
         none_(stride_, static_cast<int16_t>(none)) {}
 
   std::span<int16_t> Row(size_t y) {
-    return std::span(rows_).subspan(y % kKept * stride_, stride_);
+    return std::span(rows_).subspan(y % kept_ * stride_, stride_);
   }
   // What stands for the row so many above row `y`: if there is none, the last
   // one before it that has the same colours, or else the other row above.
@@ -195,7 +220,7 @@ class KeptRows {
   }
 
  private:
-  static constexpr size_t kKept = 8;
+  size_t kept_;
   size_t stride_;
   std::vector<int16_t> rows_;
   std::vector<int16_t> none_;
@@ -213,10 +238,11 @@ void FillAfter(std::span<int16_t> row) {
 
 // Goes through all samples in their order. `next` is given what a sample is
 // foreseen as and returns the sample.
-template <typename Next>
-void Walk(const SensorModel &model, size_t width, size_t rows, Next next) {
-  KeptRows samples(width, model.black);
-  KeptRows errors(width, kFirstError);
+template <bool kHasLenses, typename Next>
+void WalkWith(const SensorModel &model, size_t width, size_t rows, Next next) {
+  KeptRows samples(width, kHasLenses ? kMostLensUp + 1 : kSampleRows,
+                   model.black);
+  KeptRows errors(width, kErrorRows, kFirstError);
   for (size_t y = 0; y < rows; ++y) {
     std::span<int16_t> own_samples = samples.Row(y);
     std::span<int16_t> own_errors = errors.Row(y);
@@ -230,6 +256,15 @@ void Walk(const SensorModel &model, size_t width, size_t rows, Next next) {
     for (size_t i = 0; i < kErrorRows; ++i) {
       error_rows[i] = i == 0 ? own_errors : errors.Above(y, i);
     }
+    std::array<std::span<const int16_t>, kLensPlaces> lens_rows;
+    if constexpr (kHasLenses) {
+      for (size_t i = 0; i < kLensPlaces; ++i) {
+        lens_rows[i] =
+            kLensUp[i] == 0 ? own_samples : samples.Above(y, kLensUp[i]);
+      }
+    } else {
+      lens_rows.fill(own_samples);
+    }
     for (size_t x = 0; x < width; ++x) {
       auto window = [&](std::span<const int16_t> row) {
         return row.subspan(x).first<2 * kMargin>();
@@ -239,8 +274,13 @@ void Walk(const SensorModel &model, size_t width, size_t rows, Next next) {
                       window(sample_rows[2]), window(sample_rows[3]),
                       window(sample_rows[4])},
           .errors = {window(error_rows[0]), window(error_rows[1]),
-                     window(error_rows[2])}};
-      Foreseen foreseen = Foresee(model, around, y, x);
+                     window(error_rows[2])},
+          .lens = {window(lens_rows[0]), window(lens_rows[1]),
+                   window(lens_rows[2]), window(lens_rows[3]),
+                   window(lens_rows[4]), window(lens_rows[5]),
+                   window(lens_rows[6]), window(lens_rows[7]),
+                   window(lens_rows[8])}};
+      Foreseen foreseen = Foresee<kHasLenses>(model, around, y, x);
       int32_t sample = next(y, x, foreseen, around);
       own_samples[kMargin + x] = static_cast<int16_t>(sample);
       own_errors[kMargin + x] = static_cast<int16_t>(ErrorOf(sample, foreseen));
@@ -250,6 +290,15 @@ void Walk(const SensorModel &model, size_t width, size_t rows, Next next) {
     FillBefore(own_errors, own_errors);
     FillAfter(own_samples);
     FillAfter(own_errors);
+  }
+}
+
+template <typename Next>
+void Walk(const SensorModel &model, size_t width, size_t rows, Next next) {
+  if (model.has_lenses) {
+    WalkWith<true>(model, width, rows, next);
+  } else {
+    WalkWith<false>(model, width, rows, next);
   }
 }
 
@@ -323,10 +372,16 @@ void CodeModel(ChoiceCoder &coder, SensorModel &model) {
   model.zeros = coder.Bits(model.zeros, 4);
   code(model.black, 0, 0);
   for (int32_t &limit : model.limits) code(limit, 2, 0);
-  for (auto &set : model.weights) {
+  for (auto &set : std::span(model.weights)
+                       .first(model.has_lenses ? kLensSets : kSensorSets)) {
     for (SensorWeights &weights : set) {
       for (uint32_t i = 0; i < kSensorNeighbours; ++i) {
         code(weights.samples[i], 4, i);
+      }
+      if (model.has_lenses) {
+        for (uint32_t i = 0; i < kLensNeighbours; ++i) {
+          code(weights.lens[i], 10, i);
+        }
       }
       code(weights.more, 6, 0);
       for (uint32_t i = 0; i < kSensorScaleTerms; ++i) {
@@ -357,6 +412,7 @@ absl::Status Damaged() {
 bool SensorWeights::AreSound() const {
   int32_t sum = 0;
   for (int16_t weight : samples) sum += std::abs(int32_t{weight});
+  for (int16_t weight : lens) sum += std::abs(int32_t{weight});
   int32_t error_sum = 0;
   for (size_t i = 0; i < kSensorErrors; ++i) {
     error_sum += std::abs(int32_t{errors[i]});
@@ -387,8 +443,8 @@ std::string WriteSensorChunk(const SensorModel &model, size_t width,
 }
 
 absl::StatusOr<std::vector<uint16_t>> ReadSensorChunk(std::string_view chunk,
-                                                      size_t width,
-                                                      size_t rows) {
+                                                      size_t width, size_t rows,
+                                                      bool has_lenses) {
   if (width < 2 || width > kMostSensorWidth ||
       rows > kMostSensorSamples / width) {
     return Damaged();
@@ -397,7 +453,7 @@ absl::StatusOr<std::vector<uint16_t>> ReadSensorChunk(std::string_view chunk,
   std::string_view model_bytes = decoder.Text();
   if (!decoder.ok) return Damaged();
   ChoiceCoder front(kModelTableBits, bedrock::BlobOf(model_bytes));
-  SensorModel model;
+  SensorModel model = {.has_lenses = has_lenses};
   CodeModel(front, model);
   if (!IsSound(model)) return Damaged();
 
@@ -418,7 +474,9 @@ void VisitSensorSamples(const SensorModel &model, size_t width,
   Walk(model, width, samples.size() / width,
        [&](size_t y, size_t x, const Foreseen &foreseen, const Around &around) {
          int32_t sample = samples[y * width + x] >> model.zeros;
-         if (y >= 2 && (x + 2 * y) % every != 0) return sample;
+         if (foreseen.set < kSensorClasses && (x + 2 * y) % every != 0) {
+           return sample;
+         }
          SensorPlace place = {
              .set = foreseen.set,
              .colour = (y & 1) * 2 + (x & 1),
@@ -434,6 +492,13 @@ void VisitSensorSamples(const SensorModel &model, size_t width,
                Less(lanes, foreseen.guess),
                std::span(place.neighbours).subspan(row * kLanes).begin());
          });
+         if (model.has_lenses) {
+           ForLanes<kLensStarts>(around.lens, [&](size_t row, Lanes lanes) {
+             std::ranges::copy(
+                 Less(lanes, foreseen.guess),
+                 std::span(place.lens).subspan(row * kLanes).begin());
+           });
+         }
          ForLanes<kErrorStarts>(around.errors, [&](size_t row, Lanes lanes) {
            std::ranges::copy(
                lanes, std::span(place.errors).subspan(row * kLanes).begin());

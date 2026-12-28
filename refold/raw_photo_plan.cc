@@ -28,6 +28,7 @@
 #include "refold/file_bytes.h"
 #include "refold/lossless_jpeg.h"
 #include "refold/lossless_tiles.h"
+#include "refold/lytro.h"
 #include "refold/object_plan.h"
 #include "refold/planner.h"
 #include "refold/scratch.h"
@@ -80,7 +81,8 @@ absl::StatusOr<uint64_t> NumberOf(const Bytes &file, const Tiff &tiff,
   return numbers.size() == 1 ? numbers[0] : otherwise;
 }
 
-// The samples of a sensor, one after another without compression.
+// The samples of a sensor, one after another without compression. Each has 2
+// bytes, but in Lytro's files (refold/lytro.h).
 struct PlainPicture {
   uint64_t width = 0;
   uint64_t rows = 0;
@@ -300,8 +302,9 @@ class RawPhotoPlanner {
 
   // The object with the samples, once it is planned that a record makes them.
   absl::StatusOr<std::optional<ObjectId>> PlanSamples(
-      std::shared_ptr<const Bytes> samples, uint64_t width);
-  absl::Status PlanPlainPicture(const PlainPicture &picture);
+      std::shared_ptr<const Bytes> samples, uint64_t width,
+      bool has_lenses = false);
+  absl::Status PlanPlainPicture(const PlainPicture &picture, bool has_lenses);
   absl::Status PlanTiledPicture(const TilesOfPicture &picture);
   // What makes the tiles from `samples`. nullopt if fewer than half of them
   // come out of these.
@@ -323,6 +326,8 @@ class RawPhotoPlanner {
   // unpack to: every directory of a small file may tell of one large picture.
   bool TakePicture(const Stretch &place, uint64_t size);
   absl::Status Gather();
+  // The plan, if anything is made.
+  absl::StatusOr<std::optional<ObjectPlan>> Finish();
 
   const std::shared_ptr<const Bytes> &file_;
   ContainerPlanner plan_inner_;
@@ -353,7 +358,7 @@ class RawPhotoPlanner {
 };
 
 bool RawPhotoPlanner::IsFree(const Stretch &stretch) const {
-  // The header of the TIFF is of no picture.
+  // The header of the TIFF is of no picture. Lytro's is longer.
   if (stretch.size == 0 || stretch.offset < kTiffHeaderBytes ||
       !InRange(file_->size(), stretch.offset, stretch.size)) {
     return false;
@@ -468,14 +473,15 @@ absl::Status RawPhotoPlanner::FindOriginalPicture(
 }
 
 absl::StatusOr<std::optional<ObjectId>> RawPhotoPlanner::PlanSamples(
-    std::shared_ptr<const Bytes> samples, uint64_t width) {
+    std::shared_ptr<const Bytes> samples, uint64_t width, bool has_lenses) {
   bool is_written = false;
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> record,
                    plan_.scratch()->MakeFile(
                        [&](const bedrock::FileDescriptor &out) -> absl::Status {
                          ASSIGN_OR_RETURN(
                              is_written,
-                             WriteSensorPicture({}, *samples, width, out));
+                             WriteSensorPicture({.has_lenses = has_lenses},
+                                                *samples, width, out));
                          return absl::OkStatus();
                        }));
   // One of very short rows has more to say about its chunks than it saves.
@@ -484,18 +490,20 @@ absl::StatusOr<std::optional<ObjectId>> RawPhotoPlanner::PlanSamples(
   facts_.picture_bytes += samples->size();
   facts_.record_bytes += record->size();
   ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
-  return plan_.Make({.function = SensorPictureFunction(),
-                     .parameters = "",
-                     .inputs = {record_id}},
-                    std::move(samples));
+  return plan_.Make(
+      {.function = has_lenses ? LensPictureFunction() : SensorPictureFunction(),
+       .parameters = "",
+       .inputs = {record_id}},
+      std::move(samples));
 }
 
-absl::Status RawPhotoPlanner::PlanPlainPicture(const PlainPicture &picture) {
+absl::Status RawPhotoPlanner::PlanPlainPicture(const PlainPicture &picture,
+                                               bool has_lenses) {
   if (!TakePicture(picture.place, picture.place.size)) return absl::OkStatus();
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> samples,
                    Slice(file_, picture.place.offset, picture.place.size));
   ASSIGN_OR_RETURN(std::optional<ObjectId> object,
-                   PlanSamples(std::move(samples), picture.width));
+                   PlanSamples(std::move(samples), picture.width, has_lenses));
   if (!object.has_value()) {
     ++facts_.other_pictures;
     return absl::OkStatus();
@@ -639,7 +647,7 @@ absl::Status RawPhotoPlanner::Gather() {
     end = offset + placed.size;
   }
   RETURN_IF_ERROR(add_rest(file_->size()));
-  // There is a rest: the header of the TIFF.
+  // There is a rest: the header of the file.
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(rest)));
   std::array<uint64_t, 1> groups = {rest_size};
   ASSIGN_OR_RETURN(ObjectId rest_id, plan_.Pack(std::move(joined), groups));
@@ -653,6 +661,15 @@ absl::Status RawPhotoPlanner::Gather() {
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {
+  ASSIGN_OR_RETURN(std::optional<LytroPicture> lytro, FindLytroPicture(*file_));
+  if (lytro.has_value()) {
+    RETURN_IF_ERROR(PlanPlainPicture(
+        {.width = lytro->width,
+         .rows = lytro->rows,
+         .place = {.offset = lytro->offset, .size = lytro->size}},
+        /*has_lenses=*/true));
+    return Finish();
+  }
   absl::StatusOr<Tiff> tiff = ReadTiff(*file_);
   if (absl::IsInvalidArgument(tiff.status())) return std::nullopt;
   RETURN_IF_ERROR(tiff.status());
@@ -665,11 +682,17 @@ absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Run() {
   for (const TiffDirectory &directory : tiff_.directories) {
     ASSIGN_OR_RETURN(std::optional<PlainPicture> plain,
                      PlainPictureOf(*file_, tiff_, directory));
-    if (plain.has_value()) RETURN_IF_ERROR(PlanPlainPicture(*plain));
+    if (plain.has_value()) {
+      RETURN_IF_ERROR(PlanPlainPicture(*plain, /*has_lenses=*/false));
+    }
     ASSIGN_OR_RETURN(std::optional<TilesOfPicture> tiles,
                      TilesOf(*file_, tiff_, directory));
     if (tiles.has_value()) RETURN_IF_ERROR(PlanTiledPicture(*tiles));
   }
+  return Finish();
+}
+
+absl::StatusOr<std::optional<ObjectPlan>> RawPhotoPlanner::Finish() {
   if (placed_.empty()) return std::nullopt;
   ++facts_.files;
   RETURN_IF_ERROR(Gather());

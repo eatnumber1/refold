@@ -15,9 +15,11 @@
 namespace refold {
 
 // A sound model for WriteSensorChunk, of whole rows of `width`, which is 2 or
-// more. nullopt if the samples are too large for one.
+// more. `has_lenses` is as in the model. nullopt if the samples are too large
+// for one.
 std::optional<SensorModel> FitSensorModel(size_t width,
-                                          std::span<const uint16_t> samples);
+                                          std::span<const uint16_t> samples,
+                                          bool has_lenses = false);
 
 }  // namespace refold
 

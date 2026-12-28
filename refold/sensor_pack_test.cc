@@ -37,12 +37,14 @@ std::string Picture(size_t rows) {
 
 // "" if there is none.
 absl::StatusOr<std::string> RecordOf(std::string_view picture, size_t width,
-                                     size_t chunk_rows) {
+                                     size_t chunk_rows,
+                                     bool has_lenses = false) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
-  ASSIGN_OR_RETURN(bool is_written,
-                   WriteSensorPicture({.chunk_rows = chunk_rows},
-                                      *InMemory(picture), width, file));
+  ASSIGN_OR_RETURN(
+      bool is_written,
+      WriteSensorPicture({.has_lenses = has_lenses, .chunk_rows = chunk_rows},
+                         *InMemory(picture), width, file));
   if (!is_written) return "";
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
   return ReadAll(*bytes);
@@ -74,6 +76,60 @@ TEST(SensorPackTest, AnyPartCanBeReadAlone) {
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(picture.substr(offset, size)));
   }
+}
+
+std::string LensPicture(size_t rows) {
+  return LensBytes(
+      MakeSensorPicture({.width = kWidth, .rows = rows, .has_lenses = true}));
+}
+
+TEST(SensorPackTest, APictureUnderLensesComesBackInAnyPart) {
+  std::string picture = LensPicture(40);
+  ASSERT_OK_AND_ASSIGN(std::string record,
+                       RecordOf(picture, kWidth, 16, /*has_lenses=*/true));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
+                       LensPictureFunction()->Open("", {InMemory(record)}));
+  EXPECT_THAT(ReadAll(*opened), IsOkAndHolds(picture));
+  for (size_t offset = 0; offset < picture.size(); offset += 331) {
+    size_t size = std::min<size_t>(picture.size() - offset, 500);
+    EXPECT_THAT(ReadText(*opened, offset, size),
+                IsOkAndHolds(picture.substr(offset, size)));
+  }
+  // The other function does not take it for its own.
+  EXPECT_THAT(Rebuild(record), StatusIs(absl::StatusCode::kDataLoss));
+}
+
+TEST(SensorPackTest, TheWidthUnderLensesIsOfWholeGroups) {
+  std::string picture = LensPicture(4);
+  EXPECT_THAT(RecordOf(picture + "x", kWidth, 8, /*has_lenses=*/true),
+              IsOkAndHolds(""));
+  for (size_t width : {kWidth - 2, kWidth + 4, size_t{0}, size_t{2}}) {
+    EXPECT_THAT(RecordOf(picture, width, 8, /*has_lenses=*/true),
+                IsOkAndHolds(""))
+        << width;
+  }
+}
+
+TEST(SensorPackTest, DamageUnderLensesIsAnErrorAndNeverOtherBytes) {
+  std::string picture = LensPicture(4);
+  ASSERT_OK_AND_ASSIGN(std::string record,
+                       RecordOf(picture, kWidth, 8, /*has_lenses=*/true));
+  size_t errors = 0;
+  for (size_t i = 0; i < record.size(); ++i) {
+    std::string damaged = record;
+    damaged[i] = static_cast<char>(damaged[i] ^ 0x10);
+    absl::StatusOr<std::shared_ptr<const Bytes>> opened =
+        LensPictureFunction()->Open("", {InMemory(damaged)});
+    absl::StatusOr<std::string> rebuilt =
+        opened.ok() ? ReadAll(**opened) : opened.status();
+    if (rebuilt.ok()) {
+      EXPECT_EQ(*rebuilt, picture);
+      continue;
+    }
+    ++errors;
+    EXPECT_THAT(rebuilt, StatusIs(absl::StatusCode::kDataLoss));
+  }
+  EXPECT_GT(errors, record.size() - 8);
 }
 
 TEST(SensorPackTest, WhatIsNoPictureOfTheWidthIsRefused) {

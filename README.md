@@ -318,7 +318,7 @@ are stored in about 5% less and all else as it is: `refold/video_pack.h` finds t
 and `refold/h264_pack.h` stores them. Of a camera's raw file, `refold/raw_photo_plan.h`
 stores the samples of the sensor in about a third of their size
 (`refold/sensor_pack.h`), if it is an uncompressed TIFF, as Sony's ARW is, or a
-DNG. A DNG that has the camera's own file inside takes little more than that file,
+DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own file inside takes little more than that file,
 which is stored once, also if it lies beside the DNG. A disc, a photo, a video or an archive inside an archive is stored
 as it is outside of one, and a damaged archive as far as it can be unpacked. The
 volumes of a rar inside an archive are stored together if none between them is missing. The

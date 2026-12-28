@@ -795,6 +795,19 @@ cc_library(
 )
 
 cc_library(
+    name = "lytro",
+    srcs = ["lytro.cc"],
+    hdrs = ["lytro.h"],
+    deps = [
+        ":ten_bits",
+        "//refold/core:bytes",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "raw_photo_plan",
     srcs = ["raw_photo_plan.cc"],
     hdrs = ["raw_photo_plan.h"],
@@ -806,6 +819,7 @@ cc_library(
         ":file_bytes",
         ":lossless_jpeg",
         ":lossless_tiles",
+        ":lytro",
         ":object_plan",
         ":planner",
         ":scratch",
@@ -2138,6 +2152,7 @@ exports_files(
         "mixing_step.h",
         "lossless_jpeg_step.h",
         "sensor_step.h",
+        "ten_bits.h",
         "rar3_filter_steps.h",
     ],
     visibility = ["//refold/core/proof:__pkg__"],
@@ -2249,6 +2264,12 @@ cc_library(
 )
 
 cc_library(
+    name = "ten_bits",
+    hdrs = ["ten_bits.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "sensor_pack",
     srcs = ["sensor_pack.cc"],
     hdrs = ["sensor_pack.h"],
@@ -2257,6 +2278,7 @@ cc_library(
         ":sensor_fit",
         ":sensor_model",
         ":shared_blocks",
+        ":ten_bits",
         "//refold/core:bytes",
         "//refold/core:encoding",
         "//refold/core:join",
@@ -3345,6 +3367,22 @@ cc_test(
     deps = [
         ":lossless_jpeg",
         "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "lytro_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["lytro_test.cc"],
+    deps = [
+        ":lytro",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_photo",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",

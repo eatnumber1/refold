@@ -320,6 +320,40 @@ absl::StatusOr<std::vector<Use>> UsesOfDeflatePack() {
       {.parameters = "", .inputs = {numbers, several}}};
 }
 
+// The same streams.
+absl::StatusOr<std::vector<Use>> UsesOfDeflatePackWithSearched() {
+  ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfDeflatePack());
+  if (!absl::HexStringToBytes(
+          "aef07a083b9321290f001207108c48108e03040c07108c48108e03040000001e"
+          "151ccab9a1b2075b0439a1000000000000000001151c0b00000000000000ef9f"
+          "0f30ad30398d135e8cc7f55c8b717c87804c5dc13ae039a5267cc2002063",
+          &uses[0].inputs[1]) ||
+      !absl::HexStringToBytes(
+          "f5a3dc78fd2ededce0e194040097f3130408303c027afdae69e4508baceccbc6"
+          "03808002ed8d11050e1f303c02c785079a843332f89c85bf03808002f8f31005"
+          "0b07303c02aebe19b6cd85029ee5b6b703808002ae8611050a01303c02d4bc1a"
+          "0391e9ae66d7a1a203808002a1e911050a01303c02149d635a8e22d86895fe9e"
+          "03808002e6cc11050e1f303c020621e2b325f78daf86889f0380800282c41105"
+          "0d1f303c0241c0e3cadd223b0b80c0a903808002c1b1110408303c020afe1575"
+          "58b14f46e5c69f03808002c6ab11050900303c027bb2d47603f932afa8bca403"
+          "808002e8ab11050c07303c025dbca344b7c157299fa1a103808002de9711050a"
+          "03303c02facd2ac1835e526188b6a3038080028e8b11050b07303c02fcf45d42"
+          "5a63ae1baac622808002a9451d11014cfb457311e55afda32d2008a97aab7a9a"
+          "98635c2636f1129b090e000300030000000097f313a0b10815fddcc2b10c00ed"
+          "8d11cef50618a495cae40600f8f310acfa0618b1f5b5f10100ae86119ef10618"
+          "c2d8f38b0500a1e911f3f9061896a6b1b80900e6cc1183f50618fba9c40b0082"
+          "c411bbf50618f0b598a50800c1b11188f00617de93ab77e7cfa41f08bc01e8cd"
+          "9a02c6ab1199f20618a48a8a9f0600e8ab1181f60618be93f6930e00de9711a4"
+          "f20618c6fcf2980b008e8b11f9ef0618b1ebbdcb0b00a945951c339ebccdd903"
+          "d4bce8c171330e0000000000bb0100000000000000000000000000000dbdcd54"
+          "cf020e000000000000006f718bd39104323b43d82afcee44a238cca2815e005e"
+          "8a4c8fd16b081266e543",
+          &uses[1].inputs[1])) {
+    return bedrock::InternalErrorBuilder() << "not hexadecimal";
+  }
+  return uses;
+}
+
 // The records are what refold wrote on 2026-12-27, of archives that RARLAB's
 // rar 4.20 made.
 absl::StatusOr<std::vector<Use>> UsesOfRar4Pack() {
@@ -1512,6 +1546,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
                        .inputs = {"abcdefg", "0123"}}};
   ASSIGN_OR_RETURN(uses["unxz 1"], UsesOfUnxz());
   ASSIGN_OR_RETURN(uses["deflate-pack 2"], UsesOfDeflatePack());
+  ASSIGN_OR_RETURN(uses["deflate-pack 3"], UsesOfDeflatePackWithSearched());
   ASSIGN_OR_RETURN(uses["rar4-pack 3"], UsesOfRar4Pack());
   ASSIGN_OR_RETURN(uses["h264-fast-pack 1"], UsesOfH264FastPack());
   ASSIGN_OR_RETURN(uses["h264-pack 3"], UsesOfH264Pack());
@@ -1574,6 +1609,11 @@ constexpr Pin kPins[] = {
     {"deflate-pack 2",
      "8afbc3f7d07a38d86ff50d8b47309777935f25188630ec1365f90ac6a6f8792b",
      "668685ff3156162def1eaabdafc07643c831b770af7f596d61d99fef7d9717fa"},
+    {.function = "deflate-pack 3",
+     .inputs =
+         "af2e32b4397c252d3d3e9405a3945a54df456e0f629f9baa5ca79a8067681bc2",
+     .outputs =
+         "668685ff3156162def1eaabdafc07643c831b770af7f596d61d99fef7d9717fa"},
     {"gather 1",
      "80cf64c9e96dad25d991acac670cae528e65d4b78367bed9e29cbdd7ca0aae91",
      "22a0663dd6654e53bfb4a89fe822b664b59be0695f5088fc0adc62ccbd8b4730"},

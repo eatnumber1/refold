@@ -288,8 +288,9 @@ TEST_F(RecompressWaveTest, SoundInAnArchiveThatWouldTakeTooLongIsOnlyPacked) {
   std::string root = root_ + "/other";
   ASSERT_OK_AND_ASSIGN(store_, Store::Open(root, AllFunctions(root_)));
   ASSERT_OK_AND_ASSIGN(std::string path, Write("file", zip));
+  // A read of a loose one makes less sound at once.
   RecompressOptions options = {.scratch = root_,
-                               .limits = {.playing_seconds = 0.5}};
+                               .limits = {.playing_seconds = 0.35, .cores = 1}};
   ASSERT_OK_AND_ASSIGN(StoredContainer slow,
                        RecompressContainer(*store_, path, options));
   EXPECT_THAT(slow.stored_bytes, AllOf(Gt(fast.stored_bytes), Lt(zip.size())));

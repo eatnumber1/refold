@@ -300,6 +300,7 @@ cc_library(
         "//refold/core:bytes",
         "//refold/core:encoding",
         "//refold/core:pieces",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -7894,7 +7895,7 @@ counted_test(
     size = "medium",
     timeout = "long",
     srcs = ["read_cost_test.cc"],
-    shard_count = 34,
+    shard_count = 35,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -7915,7 +7916,7 @@ counted_test(
     size = "large",
     timeout = "long",
     srcs = ["read_work_test.cc"],
-    shard_count = 45,
+    shard_count = 46,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -8028,7 +8029,7 @@ counted_test(
     size = "large",
     timeout = "long",
     srcs = ["read_time_test.cc"],
-    shard_count = 42,
+    shard_count = 50,
     deps = [
         ":archive_functions",
         ":file_bytes",
@@ -8050,6 +8051,7 @@ counted_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",

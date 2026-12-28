@@ -29,7 +29,11 @@ inline constexpr size_t kDeflateWindow = size_t{1} << 15;
 struct DeflateRun {
   uint64_t unpacked_size = 0;
   uint64_t packed_size = 0;
-  std::string record;
+  std::string record = {};
+  // How much is searched for matches to make it again: places that are tried,
+  // and bytes that are compared there. The start of a run counts as 1,000, so
+  // that many short ones are not taken for little work.
+  uint64_t searched = 0;
 };
 
 struct SplitStream {

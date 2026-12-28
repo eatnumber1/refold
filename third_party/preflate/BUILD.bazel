@@ -1,2 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-exports_files(["BUILD.preflate"])
+exports_files([
+    "BUILD.preflate",
+    "count_searches.patch",
+])

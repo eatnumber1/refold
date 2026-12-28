@@ -68,6 +68,9 @@ class SliceChunkFiles {
   // more.
   std::optional<uint32_t> NumberOf(uint32_t unit_type,
                                    const std::vector<uint8_t> &payload);
+  // The same of one that was numbered before, and otherwise nullopt.
+  std::optional<uint32_t> Find(uint32_t unit_type,
+                               const std::vector<uint8_t> &payload) const;
   // A chunk of `packed`, of which `rest` is not in `record`.
   absl::Status Add(std::span<const uint8_t> packed,
                    std::span<const uint8_t> rest, std::string_view record);
@@ -101,6 +104,9 @@ class SliceChunks {
   SliceChunkFiles &files() { return files_; }
   // How many bytes of the file the chunk has so far.
   size_t size() const { return packed_.size(); }
+  std::span<const uint8_t> packed() const { return packed_; }
+  // How many chunks ended before it.
+  uint64_t number() const { return number_; }
   // That of the chunk, or nullptr before its first slice.
   Coder *coder() { return coder_.get(); }
 
@@ -118,13 +124,19 @@ class SliceChunks {
     return absl::OkStatus();
   }
 
+  // How many bytes of rest are between the last slice and what comes next.
+  uint32_t gap() const { return gap_; }
+  // Takes back a slice that was begun and not ended. `coder` has written those
+  // before it, or is nullptr if there are none.
+  void Undo(std::unique_ptr<Coder> coder) { coder_ = std::move(coder); }
+
   // Begins the items of a slice with where it is. `make` gives a coder for a
   // chunk that has none.
   template <class Make>
   Coder &BeginSlice(Make make) {
     if (coder_ == nullptr) coder_ = make();
     coder_->IsSlice(true);
-    coder_->Gap(std::exchange(gap_, 0));
+    coder_->Gap(gap_);
     return *coder_;
   }
   // Ends them.
@@ -132,6 +144,7 @@ class SliceChunks {
                 std::span<const uint8_t> payload, size_t length_bytes) {
     size_t before = packed_.size();
     AppendUnit(header, payload, length_bytes, packed_);
+    gap_ = 0;
     ++slices_;
     slice_bytes_ += packed_.size() - before - length_bytes;
   }
@@ -153,6 +166,7 @@ class SliceChunks {
     packed_.clear();
     rest_.clear();
     gap_ = 0;
+    ++number_;
     slices_ = 0;
     slice_bytes_ = 0;
     coder_ = nullptr;
@@ -163,6 +177,7 @@ class SliceChunks {
   const size_t most_;
   const size_t most_record_;
   SliceChunkFiles files_;
+  uint64_t number_ = 0;
   // The chunk's bytes, those of them that are rest, how many of these are not
   // yet in the record, its slices, and the record.
   std::vector<uint8_t> packed_;

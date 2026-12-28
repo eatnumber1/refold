@@ -383,16 +383,25 @@ TEST(H265PackTest, TilesMayChangeInsideAPicture) {
 TEST(H265PackTest, AChunkEndsAlsoWithoutAPicture) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadStream("slices"));
   TestPacker packer({.usual_chunk = 5'000});
+  // That each slice takes too long shows only when it was read.
+  TestPacker slow({.usual_cells = 1});
+  size_t slices = 0;
   size_t longest = 0;
   for (int i = 0; i < 3; ++i) {
     for (std::span<const uint8_t> unit : UnitsOf(stream)) {
       packer.Show(unit);
+      slow.Show(unit);
       // The first bit after the header is set if it is the first of a picture.
       if (!IsSlice(unit) || unit[2] >= 0x80) continue;
       EXPECT_TRUE(packer.Unit(unit));
+      EXPECT_TRUE(slow.Unit(unit));
+      ++slices;
       longest = std::max(longest, unit.size());
     }
   }
+  ASSERT_OK_AND_ASSIGN(Packed each, slow.Finish());
+  EXPECT_THAT(ChunksOf(each), IsOkAndHolds(SizeIs(slices)));
+  EXPECT_THAT(Rebuild(each.rest, each.record), IsOkAndHolds(each.file));
   ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
   ASSERT_OK_AND_ASSIGN(std::vector<Chunk> chunks, ChunksOf(all));
   EXPECT_THAT(chunks, SizeIs(Ge(2U)));
@@ -439,6 +448,89 @@ TEST(H265PackTest, ZerosAfterASliceAndUnitsThatAreNone) {
   EXPECT_THAT(all.written.slices, Eq(30U));
   ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
   EXPECT_TRUE(rebuilt == all.file);
+}
+
+// A slice that turns out to be none leaves no trace in the chunk, wherever that
+// shows: the record is as if it had been known before. (Only slices that depend
+// on another tell: none is taken after one that was refused; and a chunk may
+// end before a slice that is then refused, so here all are in one.)
+TEST(H265PackTest, ARefusedSliceLeavesNoTrace) {
+  for (std::string_view name : {"slices", "usual"}) {
+    ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadStream(name));
+    std::vector<std::span<const uint8_t>> units = UnitsOf(stream);
+    std::mt19937 random(1);
+    for (size_t round = 0; round < 12; ++round) {
+      TestPacker packer({}, 4);
+      TestPacker knows({}, 4);
+      size_t refused = 0;
+      for (std::span<const uint8_t> unit : units) {
+        if (IsSlice(unit) && random() % 4 == 0) {
+          std::vector<uint8_t> payload =
+              UnescapeNal(unit.subspan(2)).value_or(std::vector<uint8_t>());
+          // Its last bits, its data anywhere, or what follows it.
+          size_t at = payload.size() - 1;
+          if (round % 3 == 0) at -= random() % (payload.size() / 2);
+          payload[at] ^= static_cast<uint8_t>(1U << random() % 8);
+          if (round % 3 == 2) payload.push_back(1);
+          std::vector<uint8_t> other = WithHeader(unit, payload);
+          if (packer.Unit(other)) {
+            knows.Unit(other);
+          } else {
+            ++refused;
+            std::string length;
+            for (size_t i = 4; i > 0; --i) {
+              length += static_cast<char>(other.size() >> (8 * (i - 1)));
+            }
+            knows.Rest(length);
+            knows.Rest(std::string(other.begin(), other.end()));
+          }
+        }
+        EXPECT_EQ(packer.Unit(unit), knows.Unit(unit));
+      }
+      EXPECT_THAT(refused, Gt(0U));
+      ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
+      ASSERT_OK_AND_ASSIGN(Packed same, knows.Finish());
+      EXPECT_TRUE(all.record == same.record) << name << " " << round;
+      EXPECT_TRUE(all.rest == same.rest);
+      ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
+      EXPECT_TRUE(rebuilt == all.file);
+    }
+  }
+}
+
+// The same after many slices: only so many are kept to be written again.
+TEST(H265PackTest, ARefusedSliceAfterManyLeavesNoTrace) {
+  std::mt19937 random(1);
+  H265ParameterSets::Slice slice;
+  slice.sequence.width = 64;
+  slice.sequence.height = 64;
+  slice.header.is_first = true;
+  std::vector<uint8_t> payload = H265SliceBeginningOf(slice, {.unit_type = 20});
+  AddElements(slice, random, payload);
+  std::vector<uint8_t> unit = H265Unit(20, payload);
+  payload.push_back(1);
+  std::vector<uint8_t> other = H265Unit(20, payload);
+  for (int count : {300, 1'100}) {
+    TestPacker packer({});
+    TestPacker knows({});
+    for (TestPacker *one : {&packer, &knows}) {
+      one->Unit(
+          H265Unit(kH265SequenceSet, H265SequencePayload(slice.sequence)));
+      one->Unit(
+          H265Unit(kH265PictureSet, H265ParametersPayload(slice.parameters)));
+      for (int i = 0; i < count; ++i) EXPECT_TRUE(one->Unit(unit));
+    }
+    EXPECT_FALSE(packer.Unit(other));
+    knows.Rest(std::string(other.begin(), other.end()));
+    EXPECT_TRUE(packer.Unit(unit));
+    EXPECT_TRUE(knows.Unit(unit));
+    ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
+    ASSERT_OK_AND_ASSIGN(Packed same, knows.Finish());
+    EXPECT_TRUE(all.record == same.record);
+    EXPECT_THAT(all.written.slices, Eq(static_cast<uint64_t>(count) + 1));
+    ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
+    EXPECT_TRUE(rebuilt == all.file);
+  }
 }
 
 // A header may say sizes of the parts of its data that they do not have.

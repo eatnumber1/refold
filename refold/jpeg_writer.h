@@ -27,6 +27,15 @@ struct JpegPackOptions {
   // quarter of it, and 0.2% less if they are not cut at all.
   size_t usual_chunk = 750'000;
   size_t usual_blocks = size_t{1} << 17;
+
+  // Whether a chunk with so much ends, and whether the last one of a scan is so
+  // short that it becomes part of the one before it.
+  bool IsFull(uint64_t bytes, uint64_t blocks) const {
+    return bytes >= usual_chunk || blocks >= usual_blocks;
+  }
+  bool IsShort(uint64_t bytes, uint64_t blocks) const {
+    return bytes < usual_chunk / 3 && blocks < usual_blocks / 3;
+  }
 };
 
 struct JpegPackFacts {

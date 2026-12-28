@@ -11,6 +11,7 @@ load("//tools:verdict.bzl", "VERDICT_ATTRS", "verdict")
 _CORE = [
     "//refold:compare_trees",
     "//refold/core:bytes",
+    "//refold/core:mode",
     "//refold/core:note",
     "//refold/core:place",
     "//refold/core:recipe",

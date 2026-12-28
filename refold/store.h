@@ -147,12 +147,15 @@ class Store {
 
   // Notes that the store was asked to keep the object. It keeps the objects of
   // the files of a manifest too. Without a mode it is that of the root if it is
-  // one, and else normal. kNotFound for one that the store has nothing of.
+  // one, and else normal. A root that is normal stays so, whatever the mode is:
+  // somebody else may have asked for the same bytes, and only SetMode takes it
+  // to the deep archive. kNotFound for one that the store has nothing of.
   absl::Status AddRoot(const ObjectId &id, bool is_manifest = false,
                        std::optional<Mode> mode = std::nullopt);
   // Of a root. What the store has stays as it is (refold/upgrade.h). kNotFound
   // if it is none.
   absl::Status SetMode(const ObjectId &id, Mode mode);
+  absl::StatusOr<Mode> ModeOf(const ObjectId &id) const;
   // That it was asked to keep it no longer. Removes nothing else. kNotFound if
   // it is no root.
   absl::Status RemoveRoot(const ObjectId &id);

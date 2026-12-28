@@ -241,8 +241,9 @@ class StoreLifeTest : public testing::Test {
   static Call AskIn(Mode mode, const std::string &object) {
     Call call = Ask(object);
     absl::StrAppend(&call.name, mode == Mode::kDeep ? " deep" : " normal");
-    call.run = [=](Store &store) {
-      return store.AddRoot(IdOf(object), /*is_manifest=*/false, mode);
+    call.run = [=](Store &store) -> absl::Status {
+      RETURN_IF_ERROR(store.AddRoot(IdOf(object), /*is_manifest=*/false, mode));
+      return store.SetMode(IdOf(object), mode);
     };
     return call;
   }

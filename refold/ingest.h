@@ -4,10 +4,12 @@
 #define REFOLD_INGEST_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/store.h"
 
@@ -21,6 +23,8 @@ struct IngestOptions {
   std::vector<std::string> archives = {};
   // Reads everything and stores nothing.
   bool dry_run = false;
+  // Of the tree, as in Store::AddRoot.
+  std::optional<Mode> mode = {};
 };
 
 // An archive that was looked through for the files of the tree.

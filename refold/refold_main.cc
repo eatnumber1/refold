@@ -31,6 +31,7 @@
 #include "bedrock/syscalls.h"
 #include "nlohmann/json.hpp"
 #include "refold/core/bytes.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
@@ -52,6 +53,11 @@ ABSL_FLAG(std::vector<std::string>, archives, {},
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize, restore, forget, gc, "
           "upgrade and undo: say what would be done, and do nothing");
+ABSL_FLAG(std::string, mode, "",
+          "for put, locate, ingest and upgrade: normal, or deep for the deep "
+          "archive, where only the size counts and reading may take any time. "
+          "Without it a file or tree keeps its mode, and a new one is normal. "
+          "One that is there as normal gets deep by upgrade alone");
 ABSL_FLAG(bool, apply, false,
           "for upgrade: take each smaller form that is found; the former one "
           "stays until gc --delete");
@@ -83,34 +89,55 @@ absl::StatusOr<ObjectId> ParseId(std::string_view text) {
       absl::StrCat("Not the id of an object: ", bedrock::EscapeBytes(text)));
 }
 
+std::string_view NameOf(Mode mode) {
+  return mode == Mode::kDeep ? "deep" : "normal";
+}
+// kInvalidArgument for what is no mode.
+absl::StatusOr<std::optional<Mode>> ModeAskedFor() {
+  std::string text = absl::GetFlag(FLAGS_mode);
+  if (text.empty()) return std::nullopt;
+  for (Mode mode : {Mode::kNormal, Mode::kDeep}) {
+    if (text == NameOf(mode)) return mode;
+  }
+  return absl::InvalidArgumentError("--mode is neither normal nor deep");
+}
+
+// Asks for the object, and says which mode it has if one was asked for: it may
+// have been there in another.
+absl::Status Keep(Store &store, const ObjectId &id, Json &line) {
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
+  RETURN_IF_ERROR(store.AddRoot(id, /*is_manifest=*/false, mode));
+  if (!mode.has_value()) return absl::OkStatus();
+  ASSIGN_OR_RETURN(Mode present, store.ModeOf(id));
+  line["mode"] = NameOf(present);
+  return absl::OkStatus();
+}
+
 absl::Status Put(Store &store, std::string_view path) {
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
                    OpenFile(bedrock::DirFd::kCwd, path));
-  ObjectId id;
-  if (absl::GetFlag(FLAGS_dry_run)) {
-    ASSIGN_OR_RETURN(id, IdOf(*file));
-  } else {
-    ASSIGN_OR_RETURN(id, store.Put(*file));
-    RETURN_IF_ERROR(store.AddRoot(id));
-  }
-  return WriteLine({{"object", id.Hex()},
-                    {"path", bedrock::EscapeBytes(path)},
-                    {"size", file->size()}});
+  bool dry_run = absl::GetFlag(FLAGS_dry_run);
+  ASSIGN_OR_RETURN(ObjectId id, dry_run ? IdOf(*file) : store.Put(*file));
+  Json line = {{"object", id.Hex()},
+               {"path", bedrock::EscapeBytes(path)},
+               {"size", file->size()}};
+  if (!dry_run) RETURN_IF_ERROR(Keep(store, id, line));
+  return WriteLine(line);
 }
 
 absl::Status Locate(Store &store, std::string_view path) {
-  absl::StatusOr<ObjectId> id;
+  Json line = {{"object", ""}, {"path", bedrock::EscapeBytes(path)}};
+  ObjectId id;
   if (absl::GetFlag(FLAGS_dry_run)) {
     ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> file,
                      OpenFile(bedrock::DirFd::kCwd, path));
-    id = IdOf(*file);
+    ASSIGN_OR_RETURN(id, IdOf(*file));
   } else {
-    id = store.Locate(std::string(path));
-    if (id.ok()) RETURN_IF_ERROR(store.AddRoot(*id));
+    ASSIGN_OR_RETURN(id, store.Locate(std::string(path)));
+    RETURN_IF_ERROR(Keep(store, id, line));
   }
-  RETURN_IF_ERROR(id.status());
-  return WriteLine(
-      {{"object", id->Hex()}, {"path", bedrock::EscapeBytes(path)}});
+  line["object"] = id.Hex();
+  return WriteLine(line);
 }
 
 std::vector<std::string> Escaped(std::vector<std::string> texts) {
@@ -121,11 +148,13 @@ std::vector<std::string> Escaped(std::vector<std::string> texts) {
 absl::Status Ingest(Store &store, std::string_view path) {
   std::vector<std::string> archives = absl::GetFlag(FLAGS_archives);
   bool has_archives = !archives.empty();
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
   ASSIGN_OR_RETURN(IngestedTree tree,
                    IngestTree(store, std::string(path),
                               {.store_path = absl::GetFlag(FLAGS_store),
                                .archives = std::move(archives),
-                               .dry_run = absl::GetFlag(FLAGS_dry_run)}));
+                               .dry_run = absl::GetFlag(FLAGS_dry_run),
+                               .mode = mode}));
   for (const SearchedArchive &archive : tree.archives) {
     Json line = {{"archive", bedrock::EscapeBytes(archive.path)},
                  {"object", archive.id.Hex()},
@@ -149,6 +178,10 @@ absl::Status Ingest(Store &store, std::string_view path) {
                {"size", tree.bytes},
                {"not_looked_for", Escaped(tree.not_looked_for)}};
   if (has_archives) line["size_from_archives"] = tree.from_archives;
+  if (mode.has_value() && !absl::GetFlag(FLAGS_dry_run)) {
+    ASSIGN_OR_RETURN(Mode present, store.ModeOf(tree.manifest));
+    line["mode"] = NameOf(present);
+  }
   return WriteLine(line);
 }
 
@@ -480,15 +513,36 @@ absl::Status Forget(Store &store, std::string_view text) {
   return WriteLine({{"object", id.Hex()}});
 }
 
-// Without a flag it only lists what it would try: how small a form is, nobody
-// knows before it was made, and that takes long.
-absl::Status UpgradeAll(Store &store) {
+// Of what these roots need, or of all if none is named. Without a flag it only
+// lists what it would try: how small a form is, nobody knows before it was
+// made, and that takes long.
+absl::Status UpgradeRoots(Store &store, std::span<const std::string> texts) {
   const std::vector<Candidate> kCandidates = AllCandidates();
   bool applies = absl::GetFlag(FLAGS_apply) && !absl::GetFlag(FLAGS_dry_run);
+  UpgradeOptions options = {.scratch = absl::GetFlag(FLAGS_store),
+                            .apply = applies};
+  for (const std::string &text : texts) {
+    ASSIGN_OR_RETURN(options.roots.emplace_back(), ParseId(text));
+  }
+  ASSIGN_OR_RETURN(std::optional<Mode> mode, ModeAskedFor());
+  if (mode.has_value()) {
+    if (options.roots.empty()) {
+      return absl::InvalidArgumentError(
+          "--mode is only for the files and trees that are named");
+    }
+    // All of them are looked up before the mode of any is changed.
+    for (const ObjectId &id : options.roots) {
+      RETURN_IF_ERROR(store.AskedForBy(id).status());
+    }
+    for (const ObjectId &id : options.roots) {
+      options.modes[id] = *mode;
+      if (applies) RETURN_IF_ERROR(store.SetMode(id, *mode));
+    }
+  }
   if (!applies && !absl::GetFlag(FLAGS_dry_run)) {
     uint64_t size = 0;
     ASSIGN_OR_RETURN(std::vector<Untried> untried,
-                     FindUntried(store, kCandidates));
+                     FindUntried(store, kCandidates, options));
     for (const Untried &one : untried) {
       size += one.bytes;
       RETURN_IF_ERROR(
@@ -501,8 +555,7 @@ absl::Status UpgradeAll(Store &store) {
   uint64_t added = 0;
   absl::Status not_noted;
   RETURN_IF_ERROR(Upgrade(
-      store, kCandidates,
-      {.scratch = absl::GetFlag(FLAGS_store), .apply = applies},
+      store, kCandidates, options,
       [&](const ObjectId &id, const absl::StatusOr<Upgraded> &result) {
         Json line = {{"object", id.Hex()}};
         if (result.ok()) {
@@ -559,6 +612,16 @@ absl::Status CollectGarbage(Store &store) {
       failed, " objects keep their former forms, as the new ones failed"));
 }
 
+absl::Status ListRoots(Store &store) {
+  ASSIGN_OR_RETURN(std::vector<Root> roots, store.Roots());
+  for (const Root &root : roots) {
+    RETURN_IF_ERROR(WriteLine({{"object", root.object.Hex()},
+                               {"tree", root.is_manifest},
+                               {"mode", NameOf(root.mode)}}));
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ListFunctions(Store &store) {
   ASSIGN_OR_RETURN(auto uses, store.FunctionsInUse());
   for (const auto &[function, count] : uses) {
@@ -588,10 +651,11 @@ struct Command {
   absl::Status (*run)(Store &store, std::string_view argument);
   // For those that take none.
   absl::Status (*run_whole)(Store &store) = nullptr;
+  bool takes_mode = false;
 };
-constexpr Command kCommands[] = {{"put", Put},
-                                 {"locate", Locate},
-                                 {"ingest", Ingest},
+constexpr Command kCommands[] = {{"put", Put, nullptr, true},
+                                 {"locate", Locate, nullptr, true},
+                                 {"ingest", Ingest, nullptr, true},
                                  {"recompress", Recompress},
                                  {"cat", Cat},
                                  {"explain", Explain},
@@ -600,8 +664,9 @@ constexpr Command kCommands[] = {{"put", Put},
                                  {"materialize", nullptr},
                                  {"forget", Forget},
                                  {"gc", nullptr, CollectGarbage},
-                                 {"upgrade", nullptr, UpgradeAll},
+                                 {"upgrade", nullptr, nullptr, true},
                                  {"undo", Undo},
+                                 {"roots", nullptr, ListRoots},
                                  {"functions", nullptr, ListFunctions}};
 
 int Fail(const absl::Status &status, int exit_status) {
@@ -629,6 +694,13 @@ int Main(Arguments arguments) {
   if (command == std::ranges::end(kCommands)) {
     return Fail(absl::InvalidArgumentError("no such command"), kBadUsage);
   }
+  if (absl::StatusOr<std::optional<Mode>> mode = ModeAskedFor(); !mode.ok()) {
+    return Fail(mode.status(), kBadUsage);
+  } else if (mode->has_value() && !command->takes_mode) {
+    return Fail(absl::InvalidArgumentError(
+                    absl::StrCat(command->name, " takes no --mode")),
+                kBadUsage);
+  }
   bool makes_store = (command->run == Put || command->run == Locate ||
                       command->run == Ingest || command->run == Recompress) &&
                      !absl::GetFlag(FLAGS_dry_run);
@@ -648,17 +720,19 @@ int Main(Arguments arguments) {
     return status.ok() ? Finish(kAllDone) : Fail(status, kSomeFailed);
   }
   bool is_verify = command->name == "verify";
-  if (objects.empty() && !is_verify) {
+  bool is_upgrade = command->name == "upgrade";
+  if (objects.empty() && !is_verify && !is_upgrade) {
     return Fail(absl::InvalidArgumentError("nothing is named"), kBadUsage);
   }
   if (command->run == nullptr) {
-    if (!is_verify && objects.size() != 2) {
+    if (!is_verify && !is_upgrade && objects.size() != 2) {
       return Fail(absl::InvalidArgumentError(
                       "materialize takes a manifest and a directory"),
                   kBadUsage);
     }
-    absl::Status status = is_verify
-                              ? Verify(**store, objects)
+    absl::Status status = is_verify ? Verify(**store, objects)
+                          : is_upgrade
+                              ? UpgradeRoots(**store, objects)
                               : Materialize(**store, objects[0], objects[1]);
     if (!status.ok()) return Fail(status, kSomeFailed);
     objects.clear();
@@ -678,9 +752,10 @@ int Main(Arguments arguments) {
 int main(int argc, char *argv[]) {
   absl::SetProgramUsageMessage(
       "keeps files in fewer bytes, each of which comes back\n"
-      "usage: refold --store=DIR put FILE...\n"
-      "       refold --store=DIR locate FILE...\n"
-      "       refold --store=DIR [--archives=DIR,...] ingest TREE...\n"
+      "usage: refold --store=DIR [--mode=normal|deep] put FILE...\n"
+      "       refold --store=DIR [--mode=normal|deep] locate FILE...\n"
+      "       refold --store=DIR [--archives=DIR,...] [--mode=normal|deep] "
+      "ingest TREE...\n"
       "       refold --store=DIR materialize MANIFEST DIRECTORY\n"
       "       refold --store=DIR recompress SHEET|FILE...\n"
       "       refold --store=DIR cat [--range=BEGIN-END] OBJECT...\n"
@@ -689,8 +764,10 @@ int main(int argc, char *argv[]) {
       "       refold --store=DIR restore OBJECT...\n"
       "       refold --store=DIR forget OBJECT...\n"
       "       refold --store=DIR gc [--delete]\n"
-      "       refold --store=DIR upgrade [--dry_run|--apply]\n"
+      "       refold --store=DIR upgrade [--dry_run|--apply] "
+      "[--mode=normal|deep] [OBJECT...]\n"
       "       refold --store=DIR undo OBJECT...\n"
+      "       refold --store=DIR roots\n"
       "       refold --store=DIR functions");
   std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
   return refold::Main(std::span<char *const>(arguments).subspan(1));

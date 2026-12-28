@@ -1780,6 +1780,7 @@ cc_library(
         ":text_bytes",
         "//refold/core:bytes",
         "//refold/core:manifest",
+        "//refold/core:mode",
         "//refold/core:recipe",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -1946,7 +1947,8 @@ commit_header(
         # No header of a library that it does not depend on itself.
         features = ["layering_check"] + link,
         deps = [
-            "//refold/core:place",
+            "//refold/core:mode",
+        "//refold/core:place",
             ":file_bytes",
             ":functions",
             ":compare_trees",

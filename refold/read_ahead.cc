@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,13 +15,17 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
+#include "bedrock/compute_line.h"
+#include "bedrock/compute_queue.h"
 #include "bedrock/status.h"
-#include "bedrock/thread.h"
 #include "refold/core/bytes.h"
 #include "refold/shared_blocks.h"
 
@@ -47,19 +52,33 @@ absl::Status NoSense() {
 PartThreads::PartThreads(size_t count, uint64_t begins_after)
     : count_(count), begins_after_(begins_after), kept_(kMostKept) {}
 
-PartThreads::~PartThreads() {
-  std::vector<bedrock::Thread> threads;
-  {
-    absl::MutexLock lock(mutex_);
-    ends_ = true;
-    has_work_.SignalAll();
-    threads.swap(threads_);
+bedrock::ComputeQueue *absl_nullable PartThreads::Queue() {
+  if (queue_.has_value()) return &*queue_;
+  if (count_ == 0) return nullptr;
+  absl::StatusOr<std::unique_ptr<bedrock::BlockingPool>> pool =
+      bedrock::BlockingPool::Create("refold-part");
+  // The next part tries again: there may be room for a thread then.
+  if (!pool.ok()) {
+    LOG_FIRST_N(WARNING, 1)
+        << "Parts are read one at a time: " << pool.status();
+    return nullptr;
   }
+  pool_ = *std::move(pool);
+  // What the parts take is bounded for each object (kMostAhead), and what the
+  // processes take that make them is not known here.
+  constexpr uint64_t kNoLimit = std::numeric_limits<uint64_t>::max();
+  bedrock::ComputeLimits limits;
+  limits.fill({.tasks = count_, .bytes = kNoLimit});
+  return &queue_.emplace(*pool_, limits);
 }
 
-void PartThreads::Forget(const Part &part) {
-  auto place = absl::c_find(waiting_, &part);
-  if (place != waiting_.end()) waiting_.erase(place);
+bool PartThreads::TakeBack(Part &part) {
+  bool is_queued = part.state == Part::State::kWaits && queue_.has_value() &&
+                   part.task.has_value();
+  if (is_queued && queue_->Withdraw(*part.task)) {
+    part.state = Part::State::kNew;
+  }
+  return part.state == Part::State::kNew;
 }
 
 class ReadAheadBytes : public Bytes {
@@ -187,10 +206,7 @@ class ReadAheadBytes : public Bytes {
     }
 
     ++part->readers;
-    if (part->state == Part::State::kWaits) {
-      threads_.Forget(*part);
-      Make(*part);
-    }
+    if (threads_.TakeBack(*part)) Make(*part);
     while (part->state != Part::State::kDone) {
       threads_.has_part_.Wait(&threads_.mutex_);
     }
@@ -210,8 +226,6 @@ class ReadAheadBytes : public Bytes {
   void PrepareNext(uint64_t end, std::span<const Place> places) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     uint64_t bytes = 0;
-    // The first that is needed is to be the first of those that wait.
-    std::vector<Part *> needed;
     for (size_t i = 0; i < places.size(); ++i) {
       const Place &place = places[i];
       bytes += place.size();
@@ -226,27 +240,25 @@ class ReadAheadBytes : public Bytes {
         found->second.is_needed |= is_needed;
         continue;
       }
+      // Without threads whoever reads makes it.
+      bedrock::ComputeQueue *queue = threads_.Queue();
+      if (queue == nullptr) return;
       Part &part = Add(place);
       part.is_needed = is_needed;
-      if (is_needed) {
-        needed.push_back(&part);
-      } else {
-        threads_.waiting_.push_back(&part);
-      }
-      StartThread();
+      Submit(part, *queue);
     }
-    threads_.waiting_.insert(threads_.waiting_.begin(), needed.begin(),
-                             needed.end());
-    threads_.has_work_.SignalAll();
   }
 
-  void StartThread() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
-    PartThreads *threads = &threads_;
-    if (threads->threads_.size() >= threads->count_) return;
-    absl::StatusOr<bedrock::Thread> thread = bedrock::Thread::Start(
-        {.name = "refold-part"}, [threads] { threads->Run(); });
-    // Without it all is made too, by the others or by whoever reads.
-    if (thread.ok()) threads->threads_.push_back(*std::move(thread));
+  void Submit(Part &part, bedrock::ComputeQueue &queue) const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
+    part.state = Part::State::kWaits;
+    bedrock::ComputeQueue::Task &task = part.task.emplace(
+        part.is_needed ? bedrock::Urgency::kAwaited : bedrock::Urgency::kAhead,
+        part.size, [this, &part] {
+          absl::MutexLock lock(threads_.mutex_);
+          Make(part);
+        });
+    queue.Submit(task);
   }
 
   Part &Need(const Place &place) const
@@ -260,7 +272,6 @@ class ReadAheadBytes : public Bytes {
   Part &Add(const Place &place) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
     Part &part = parts_[place.begin];
-    part.owner = this;
     part.begin = place.begin;
     part.size = static_cast<size_t>(place.size());
     return part;
@@ -277,12 +288,9 @@ class ReadAheadBytes : public Bytes {
 
   // Somebody reads elsewhere, so nobody may come for what was read ahead.
   void GiveUpOthers() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(threads_.mutex_) {
-    std::erase_if(parts_, [&](const auto &place) {
+    std::erase_if(parts_, [&](auto &place) {
       threads_.mutex_.AssertHeld();
-      const Part &part = place.second;
-      if (part.is_needed || part.state != Part::State::kWaits) return false;
-      threads_.Forget(part);
-      return true;
+      return !place.second.is_needed && threads_.TakeBack(place.second);
     });
   }
 
@@ -309,10 +317,9 @@ class ReadAheadBytes : public Bytes {
 ReadAheadBytes::~ReadAheadBytes() {
   {
     absl::MutexLock lock(threads_.mutex_);
-    std::erase_if(parts_, [&](const auto &place) {
+    std::erase_if(parts_, [&](auto &place) {
       threads_.mutex_.AssertHeld();
-      threads_.Forget(place.second);
-      return place.second.state == Part::State::kWaits;
+      return threads_.TakeBack(place.second);
     });
   }
   stop_();
@@ -341,19 +348,6 @@ void ReadAheadBytes::Leave(Part &part) const {
   }
   // The number is not to go with the part.
   parts_.erase(uint64_t{part.begin});
-}
-
-void PartThreads::Run() {
-  absl::MutexLock lock(mutex_);
-  while (true) {
-    while (waiting_.empty() && !ends_) has_work_.Wait(&mutex_);
-    if (ends_) return;
-    Part *part = waiting_.front();
-    waiting_.pop_front();
-    // These are the threads of its owner.
-    part->owner->threads_.mutex_.AssertHeld();
-    part->owner->Make(*part);
-  }
 }
 
 std::unique_ptr<const Bytes> ReadAhead(std::unique_ptr<const Bytes> source,

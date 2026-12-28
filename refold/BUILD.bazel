@@ -2779,12 +2779,16 @@ cc_library(
         "//refold/core:bytes",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
+        "@absl//absl/log",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
+        "@bedrock//bedrock:blocking_pool",
+        "@bedrock//bedrock:compute_line",
+        "@bedrock//bedrock:compute_queue",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:thread",
     ],
 )
 

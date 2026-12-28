@@ -5,6 +5,8 @@
 set -e
 mkdir -p /tmp/home /tmp/run /tmp/work
 chmod 700 /tmp/run
+# The guest sets TMPDIR, with which Debian's Wine aborts: free(): invalid pointer.
+unset TMPDIR
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run WINEDEBUG=-all
 # No .NET and no web browser, which Wine would ask to install.
 export WINEDLLOVERRIDES='mscoree,mshtml='

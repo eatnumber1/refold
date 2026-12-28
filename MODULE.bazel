@@ -39,18 +39,18 @@ single_version_override(
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "0c555ac99ad3ea3b76412e2cd6b1b4e43fbada17bc0d766c5300f3cea8b8441f",
-    strip_prefix = "bedrock-b3149db5fb155fa576598c5d016356e94a0f146e",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/b3149db5fb155fa576598c5d016356e94a0f146e.tar.gz"],
+    sha256 = "d84aa9980bf199374c94535ac4467318d069528b0ac7ca7106e1c3a33d1a8951",
+    strip_prefix = "bedrock-3f5d3fb24d90533fd0064ebddcaec1ee6c949c16",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/3f5d3fb24d90533fd0064ebddcaec1ee6c949c16.tar.gz"],
 )
 
 # The rules in AGENTS.md (docs/rules/README.md). BUILD.bazel has the commit too.
 bazel_dep(name = "groundrules", version = "0.1.0")
 archive_override(
     module_name = "groundrules",
-    sha256 = "0d912f2127b843f5da317b422aca6a8e505eae5a0683f18d75609cd7b72ba0b2",
-    strip_prefix = "groundrules-9f91c967e4b7070491e181df1954623ac6e2951f",
-    urls = ["https://github.com/eatnumber1/groundrules/archive/9f91c967e4b7070491e181df1954623ac6e2951f.tar.gz"],
+    sha256 = "7879a5338d370066beb0ef624760f5b412bb3c8e8478981a0561cf325e85880c",
+    strip_prefix = "groundrules-740c7b9aaf15a14e7a5f2dfde89456fe7b9a57ef",
+    urls = ["https://github.com/eatnumber1/groundrules/archive/740c7b9aaf15a14e7a5f2dfde89456fe7b9a57ef.tar.gz"],
 )
 
 # The pinned clang and libc++ that bedrock is built with.

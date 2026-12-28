@@ -815,8 +815,11 @@ TEST_F(UpgradeTest, ASmallNormalPartDoesNotExpandALargeDeepObject) {
 }
 
 // Many small ones together would take more than the large one.
+// That is so with a form for each that is smaller than the large one, too.
 TEST_F(UpgradeTest, ManyNormalPartsAreMadeFromTheBytesOfADeepObject) {
   const std::string kWhole = Twice("a");
+  const std::vector<Candidate> kCandidates = {Pieces("pieces", 2),
+                                              DeepHalves()};
   ObjectId whole = Ask(kWhole);
   ASSERT_THAT(store_->SetMode(whole, Mode::kDeep), IsOk());
   std::map<ObjectId, std::string> parts;
@@ -827,7 +830,7 @@ TEST_F(UpgradeTest, ManyNormalPartsAreMadeFromTheBytesOfADeepObject) {
   for (const auto &[id, text] : parts) {
     ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
   }
-  RunAll({DeepHalves()}, {.apply = true});
+  RunAll(kCandidates, {.apply = true});
   Free();
   ASSERT_EQ(FunctionThatMakes(whole), "deep-twice");
   for (const auto &[id, text] : parts) {
@@ -835,7 +838,7 @@ TEST_F(UpgradeTest, ManyNormalPartsAreMadeFromTheBytesOfADeepObject) {
   }
   uint64_t before = Size();
   int64_t added = 0;
-  for (const Report &one : RunAll({DeepHalves()}, {.apply = true})) {
+  for (const Report &one : RunAll(kCandidates, {.apply = true})) {
     added += static_cast<int64_t>(one.result->added) -
              static_cast<int64_t>(one.result->saved);
   }
@@ -843,12 +846,57 @@ TEST_F(UpgradeTest, ManyNormalPartsAreMadeFromTheBytesOfADeepObject) {
   EXPECT_LT(added, 3000);
   EXPECT_EQ(static_cast<int64_t>(Size()), static_cast<int64_t>(before) + added);
   EXPECT_EQ(FunctionThatMakes(whole), "none");
-  EXPECT_THAT(FindUntried(*store_, {DeepHalves()}), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(FindUntried(*store_, kCandidates), IsOkAndHolds(IsEmpty()));
   for (const auto &[id, text] : parts) {
     EXPECT_EQ(FunctionThatMakes(id), "slice");
     EXPECT_THAT(store_->IsDeep(id), IsOkAndHolds(false));
     EXPECT_EQ(Read(id), text);
   }
+}
+
+// With only one, its own form is weighed against the whole large one.
+TEST_F(UpgradeTest, ANormalPartWithASmallFormDoesNotExpandADeepObject) {
+  const std::string kWhole = Twice("a");
+  ObjectId whole = Ask(kWhole);
+  // Half of it is there, so its form takes less than the large one grows by.
+  const std::string kPart = kWhole.substr(0, 3000);
+  ObjectId part = AskForHalfOf(whole, kPart);
+  for (const ObjectId &id : {whole, part}) {
+    ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
+  }
+  Candidate small = Halves(1);
+  small.plan = [kPart](const std::shared_ptr<const Bytes> &bytes,
+                       const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    if (text != kPart) return std::nullopt;
+    ObjectPlan made(scratch);
+    const std::string kHalf = Half("a");
+    ASSIGN_OR_RETURN(ObjectId half, made.Keep(InMemory(kHalf)));
+    ASSIGN_OR_RETURN(ObjectId rest,
+                     made.Keep(InMemory(text.substr(kHalf.size()))));
+    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                               .parameters = "",
+                               .inputs = {half, rest}},
+                              bytes)
+                        .status());
+    return made;
+  };
+  RunAll({DeepHalves()}, {.apply = true});
+  Free();
+  ASSERT_EQ(FunctionThatMakes(whole), "deep-twice");
+  ASSERT_THAT(store_->SetMode(part, Mode::kNormal), IsOk());
+  uint64_t before = Size();
+  int64_t added = 0;
+  for (const Report &one : RunAll({small, DeepHalves()}, {.apply = true})) {
+    added += static_cast<int64_t>(one.result->added) -
+             static_cast<int64_t>(one.result->saved);
+  }
+  Free();
+  EXPECT_EQ(static_cast<int64_t>(Size()), static_cast<int64_t>(before) + added);
+  EXPECT_EQ(FunctionThatMakes(whole), "deep-twice");
+  EXPECT_EQ(FunctionThatMakes(part), "join");
+  EXPECT_EQ(Read(part), kPart);
 }
 
 // It leaves as a part of another object, and is back once nobody needs that.

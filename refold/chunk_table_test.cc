@@ -33,6 +33,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 
 constexpr std::string_view kContents = "abcdefghij";
 // Of the chunks below, the first four.
@@ -101,6 +102,27 @@ TEST(ChunkTableTest, AnyByteComesBackAndTheLastChunksAreKept) {
   EXPECT_THAT(made, ElementsAre(4, 5));
   EXPECT_THAT(ReadText(*packed, kPacked.size(), 1),
               StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+TEST(ChunkTableTest, EachChunkIsAPart) {
+  ASSERT_OK_AND_ASSIGN(std::string record, WriteRecord());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const ChunkTable> table,
+                       ChunkTable::Open(InMemory(kContents), InMemory(record)));
+  std::vector<size_t> made;
+  std::shared_ptr<const Bytes> packed =
+      RebuiltChunks(table, std::make_unique<Rebuilder>(table, made),
+                    std::make_shared<SharedBlocks>(kKeptBytes));
+  std::vector<uint64_t> ends = {0};
+  for (const Chunk &chunk : table->chunks()) {
+    ends.push_back(ends.back() + chunk.packed_size);
+  }
+  EXPECT_THAT(packed->PartsFrom(0, 100), IsOkAndHolds(ends));
+  // The last byte of the third.
+  EXPECT_THAT(packed->PartsFrom(ends[3] - 1, 2),
+              IsOkAndHolds(ElementsAre(ends[2], ends[3], ends[4])));
+  EXPECT_THAT(packed->PartsFrom(packed->size(), 1),
+              StatusIs(absl::StatusCode::kOutOfRange));
+  EXPECT_THAT(made, IsEmpty());
 }
 
 TEST(ChunkTableTest, NoDamageIsMissed) {

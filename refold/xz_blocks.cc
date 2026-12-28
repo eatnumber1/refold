@@ -180,6 +180,20 @@ class XzBytes : public Bytes {
     return absl::OkStatus();
   }
 
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    RETURN_IF_ERROR(CheckRange(size_, offset, 1));
+    lzma_index_iter place;
+    lzma_index_iter_init(&place, index_.get());
+    if (lzma_index_iter_locate(&place, offset)) return Damaged();
+    std::vector<uint64_t> parts = {place.block.uncompressed_file_offset};
+    do {
+      parts.push_back(parts.back() + place.block.uncompressed_size);
+    } while (parts.size() <= most &&
+             !lzma_index_iter_next(&place, LZMA_INDEX_ITER_NONEMPTY_BLOCK));
+    return parts;
+  }
+
  private:
   absl::StatusOr<ByteVector> Decode(const lzma_index_iter &place) const {
     if (place.block.uncompressed_size > kXzBlockBytes ||

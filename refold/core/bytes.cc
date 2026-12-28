@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/core/bytes.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -34,6 +36,11 @@ class SliceBytes : public Bytes {
 }  // namespace
 
 Bytes::~Bytes() = default;
+
+absl::StatusOr<std::vector<uint64_t>> Bytes::PartsFrom(uint64_t /*offset*/,
+                                                       size_t /*most*/) const {
+  return std::vector<uint64_t>();
+}
 
 bool InRange(uint64_t size, uint64_t offset, uint64_t count) {
   return offset <= size && count <= size - offset;

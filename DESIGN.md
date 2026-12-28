@@ -1851,15 +1851,18 @@ conversion skip its round trip.**
 over other memory could change what the gate compares or what `gc` holds
 for needed, and no check in the same memory is safe from that. So every
 function that unpacks or packs runs in another process
-(`refold/isolated.h`). Before the function starts, that process gives up,
-through seccomp, every file of refold, every name on every disk, the
-network, and the right to signal, start or change a process. It asks for its
-inputs, and refold reads and checks them. It gives bytes back, and refold
-hashes and compares those itself, in memory that the library never had. All
-that a fault can do then is to give wrong bytes, which the hash finds, or
-no bytes. This holds for a library of any size and for faults that nobody
-thought of, which a bounded proof of the library would not; such a proof is
-still what shows that every sound input converts.
+(`refold/isolated.h`). Before the function starts, that process gives
+up, through seccomp, every file of refold, every name on every disk, the
+network, and the right to signal, start or change a process. It asks for
+its inputs, and refold reads and checks them. It gives bytes back, and
+refold hashes and compares those itself, in memory that the library
+never had. One more process, which has a single thread and does nothing
+else, starts them all (`refold/starter.h`): so refold itself may have
+several threads, as the daemon has to. All that a fault can do then is
+to give wrong bytes, which the hash finds, or no bytes. This holds for a
+library of any size and for faults that nobody thought of, which a
+bounded proof of the library would not; such a proof is still what shows
+that every sound input converts.
 
 What decides about deleting has to be sound itself. `gc` is a run of its own
 that never calls a borrowed codec in its own process, and it reads the
@@ -1872,7 +1875,7 @@ are removed, `verify` has to pass in a run of its own.
 What this rests on: the kernel's separation of processes and its seccomp
 filter, and the short code that answers the other process, which takes
 nothing that it says for granted. `isolated_test` tries what a library
-gone wrong could try, and sends 504 answers that make no sense.
+gone wrong could try, and sends 648 answers that make no sense.
 
 **Lean 4 puts the steps together** (russ, 2026-12-26), in
 `refold/core/proof/lean`. A theorem there takes what crux-llvm shows of a
@@ -1982,6 +1985,17 @@ Interactions, each **to verify** by test before relying on it:
   work for repeated reads and the daemon is not asked twice.
 - Multi-threaded: metadata never waits behind a decode. One decode per
   block at a time; other readers of the block wait on it.
+- Several blocks at once: `refold/read_ahead.h` makes all the parts that one
+  read needs at the same time, those of the inputs too, and the next parts where
+  somebody reads on and on. There are as many threads as cores, but 16 at most,
+  each with a process of its own at every layer. At most 32 MiB of an object are
+  read ahead, once somebody has read a MiB on end, and 128 MiB of parts are kept
+  for all objects. A part of more than 16 MiB, as a block of an .xz may be, is
+  made by itself, and stays with the process that made it. Measured on 4 cores
+  (2026-12-28), with one core before: 24 seconds of 1080p at 4 Mbit/s took 15
+  seconds instead of 54, and at 11 Mbit/s 27 instead of 99. A read at a new
+  place of a RAR 4 with sound took 9 seconds instead of 16: most of the rest is
+  packing the one chunk of the archive.
 - Memory: metadata from the manifest by lookup, not loaded; decoder
   dictionaries are the unavoidable cost (up to the archive's dictionary
   size per active decode: 305 MiB for one archive here). Limit

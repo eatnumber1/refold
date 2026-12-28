@@ -704,11 +704,11 @@ cc_library(
         ":h264_syntax",
         ":mixing_coder",
         ":shared_blocks",
+        ":slice_chunks",
+        ":slice_items",
         "//refold/core:bytes",
-        "//refold/core:encoding",
         "//refold/core:pieces",
         "@absl//absl/container:btree",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:span_of",
@@ -750,6 +750,29 @@ cc_library(
     name = "h264_transform_step",
     hdrs = ["h264_transform_step.h"],
     visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "slice_chunks",
+    srcs = ["slice_chunks.cc"],
+    hdrs = ["slice_chunks.h"],
+    deps = [
+        ":chunk_table",
+        ":h264_nal",
+        "//refold/core:encoding",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "slice_items",
+    srcs = ["slice_items.cc"],
+    hdrs = ["slice_items.h"],
 )
 
 cc_library(
@@ -4255,6 +4278,24 @@ cc_test(
         ":h264_headers",
         ":h264_slice",
         "//refold/testonly:h264_payloads",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "slice_chunks_test",
+    size = "small",
+    srcs = ["slice_chunks_test.cc"],
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":slice_chunks",
+        "//refold/core:bytes",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

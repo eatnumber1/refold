@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// No proof: tried crux-llvm, which has no operator new, and packing and reading
+// both allocate their chunks and models. What is proved of the steps in them is
+// in core/proof/jpeg_*_proof.cc.
 #include "refold/jpeg_pack.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -14,6 +18,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -22,10 +27,13 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/jpeg_blocks.h"
+#include "refold/jpeg_scan.h"
 #include "refold/jpeg_writer.h"
+#include "refold/stream_parts.h"
 #include "refold/testonly/fake_jpeg.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/own.h"
@@ -88,11 +96,13 @@ INSTANTIATE_TEST_SUITE_P(Levels, JpegPackLevelTest,
                          testing::Values(JpegLevel::kQuick, JpegLevel::kSmall));
 
 TEST_P(JpegPackLevelTest, PicturesOfAnyKindComeBack) {
+  constexpr uint32_t kWide = 320;
   std::vector<FakeJpeg> pictures = {
       {},
-      {.components = 1, .across = 1, .down = 1},
+      // A row of these saves little, and has to save more than its chunk takes.
+      {.width = kWide, .components = 1, .across = 1, .down = 1},
       // Which means nothing if it is the only component.
-      {.components = 1},
+      {.width = kWide, .components = 1},
       {.across = 1, .down = 1},
       {.down = 1},
       {.across = 1},
@@ -211,24 +221,51 @@ TEST(JpegPackTest, WhatIsBeforeDamageIsPacked) {
   }
 }
 
-TEST(JpegPackTest, ARowThatIsTooLongForAChunkStaysAsItIs) {
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(JpegPackLevelTest, ARowThatIsTooLongForAChunkStaysAsItIs) {
+  uint64_t most = MostJpegChunk(GetParam());
+  constexpr uint32_t kWidest = 65'500;
+  constexpr uint32_t kTwoRows = 32;
+  constexpr int kBest = 100;
+  constexpr double kLoud = 400;
+  // As much less as its chunks may have.
+  auto width = static_cast<uint32_t>(kWidest * most / kMostQuickJpegChunk);
   // Two rows of blocks across, of which each is more than a chunk may have, or
   // together.
   for (int down : {4, 2}) {
-    std::string file = MakeJpeg({.width = 65'500,
-                                 .height = 32,
+    std::string file = MakeJpeg({.width = width,
+                                 .height = kTwoRows,
                                  .across = 1,
                                  .down = down,
-                                 .quality = 100,
-                                 .noise = 400});
+                                 .quality = kBest,
+                                 .noise = kLoud});
     size_t rows = down == 4 ? 1 : 2;
-    ASSERT_THAT((file.size() - 1'000) / rows, Gt(kMostJpegChunk / 2));
-    ASSERT_OK_AND_ASSIGN(Packed packed,
-                         Pack(file, {.usual_chunk = kMostJpegChunk}));
+    ASSERT_THAT((file.size() - 1'000) / rows, Gt(most / 2));
+    ASSERT_OK_AND_ASSIGN(
+        Packed packed, Pack(file, {.level = GetParam(), .usual_chunk = most}));
     EXPECT_THAT(packed.facts.pictures, Eq(rows - 1));
     ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(packed));
     EXPECT_TRUE(rebuilt == file);
   }
+}
+
+// One chunk could have all bytes and blocks of this, but not all numbers.
+TEST(JpegPackTest, APictureWithTooManyNumbersForAChunkComesBack) {
+  constexpr uint32_t kSide = 1'600;
+  constexpr int kGood = 98;
+  std::string file = MakeJpeg({.width = kSide,
+                               .height = kSide,
+                               .across = 1,
+                               .down = 1,
+                               .quality = kGood});
+  constexpr uint64_t kMost = MostJpegChunk(JpegLevel::kQuick);
+  ASSERT_THAT(file, SizeIs(Lt(kMost)));
+  ASSERT_OK_AND_ASSIGN(
+      Packed packed,
+      Pack(file, {.usual_chunk = kMost, .usual_blocks = kMostJpegChunkBlocks}));
+  EXPECT_THAT(packed.facts.pictures, Eq(1U));
+  ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(packed));
+  EXPECT_TRUE(rebuilt == file);
 }
 
 // Not all programs fill the last byte with ones.
@@ -289,50 +326,104 @@ absl::StatusOr<std::string> Forged(size_t contents_size, size_t packed_size,
   return ReadAll(*bytes);
 }
 
+// `packed` with so many more numbers said to be in each chunk than there are.
+absl::StatusOr<Packed> Miscounted(Packed packed, uint64_t more) {
+  std::unique_ptr<const Bytes> contents = InMemory(packed.rest);
+  std::unique_ptr<const Bytes> record = InMemory(packed.record);
+  ASSIGN_OR_RETURN(std::unique_ptr<const ChunkTable> table,
+                   ChunkTable::Open(contents.get(), *record));
+  ASSIGN_OR_RETURN(std::string file, Rebuild(packed));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out,
+                   OpenBytes("", testing::TempDir()));
+  ChunkTableWriter writer(out);
+  for (uint64_t i = 0; i < table->count(); ++i) {
+    ASSIGN_OR_RETURN(Chunk chunk, table->ChunkAt(i));
+    ASSIGN_OR_RETURN(std::string said, table->RecordOf(chunk));
+    ASSIGN_OR_RETURN(
+        std::vector<uint8_t> headers,
+        ReadPart(*contents, chunk.contents_offset, chunk.contents_size));
+    if (std::optional<JpegScan> scan = ReadJpegHeaders(headers);
+        scan.has_value() && !said.empty()) {
+      Decoder decoder = {.left = said};
+      std::optional<JpegRows> rows =
+          JpegRows::TakeFrom(packed.level, scan->layout, decoder);
+      if (!rows.has_value()) {
+        return bedrock::InternalErrorBuilder() << "no rows";
+      }
+      std::string coded(decoder.left);
+      rows->numbers += more;
+      said.clear();
+      rows->AppendTo(scan->layout, said);
+      said += coded;
+    }
+    RETURN_IF_ERROR(writer.Add(chunk.contents_offset, chunk.contents_size,
+                               bedrock::BlobOf(std::string_view(file).substr(
+                                   chunk.packed_offset, chunk.packed_size)),
+                               said));
+  }
+  RETURN_IF_ERROR(writer.Finish("").status());
+  ASSIGN_OR_RETURN(record, BorrowFile(out));
+  ASSIGN_OR_RETURN(packed.record, ReadAll(*record));
+  return packed;
+}
+
+// Or a read could take longer than what is calculated from it, for which
+// JpegModelTest.NoMoreNumbersAreCodedThanAreLeft has the other half.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(JpegPackLevelTest, AWrongCountOfNumbersIsRefused) {
+  std::string file = MakeJpeg({});
+  ASSERT_OK_AND_ASSIGN(Packed packed, Pack(file, {.level = GetParam()}));
+  ASSERT_OK_AND_ASSIGN(Packed same, Miscounted(packed, 0));
+  EXPECT_THAT(Rebuild(same), IsOkAndHolds(file));
+  for (uint64_t more : {uint64_t{1}, ~uint64_t{0}}) {
+    ASSERT_OK_AND_ASSIGN(Packed other, Miscounted(packed, more));
+    EXPECT_THAT(Rebuild(other), StatusIs(absl::StatusCode::kDataLoss)) << more;
+  }
+}
+
 // The cost of a read has a limit, whatever a record says.
-TEST(JpegPackTest, ChunksThatAreTooLargeAreRefused) {
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(JpegPackLevelTest, ChunksThatAreTooLargeAreRefused) {
+  uint64_t most = MostJpegChunk(GetParam());
   auto damaged = StatusIs(absl::StatusCode::kDataLoss);
-  std::string zeros(kMostJpegChunk + 1, '\0');
-  ASSERT_OK_AND_ASSIGN(std::string record,
-                       Forged(kMostJpegChunk, kMostJpegChunk, ""));
-  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
-                       .facts = {},
-                       .rest = zeros,
-                       .record = record}),
-              IsOkAndHolds(zeros.substr(1)));
-  ASSERT_OK_AND_ASSIGN(record,
-                       Forged(kMostJpegChunk + 1, kMostJpegChunk + 1, ""));
-  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
-                       .facts = {},
-                       .rest = zeros,
-                       .record = record}),
-              damaged);
-  ASSERT_OK_AND_ASSIGN(record, Forged(kMostJpegChunk + 1, 1, ""));
-  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
-                       .facts = {},
-                       .rest = zeros,
-                       .record = record}),
-              damaged);
-  ASSERT_OK_AND_ASSIGN(record, Forged(0, kMostJpegChunk + 1, "record"));
-  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
-                       .facts = {},
-                       .rest = zeros,
-                       .record = record}),
-              damaged);
+  std::string zeros(most + 1, '\0');
+  ASSERT_OK_AND_ASSIGN(std::string record, Forged(most, most, ""));
+  EXPECT_THAT(
+      Rebuild(
+          {.level = GetParam(), .facts = {}, .rest = zeros, .record = record}),
+      IsOkAndHolds(zeros.substr(1)));
+  ASSERT_OK_AND_ASSIGN(record, Forged(most + 1, most + 1, ""));
+  EXPECT_THAT(
+      Rebuild(
+          {.level = GetParam(), .facts = {}, .rest = zeros, .record = record}),
+      damaged);
+  ASSERT_OK_AND_ASSIGN(record, Forged(most + 1, 1, ""));
+  EXPECT_THAT(
+      Rebuild(
+          {.level = GetParam(), .facts = {}, .rest = zeros, .record = record}),
+      damaged);
+  ASSERT_OK_AND_ASSIGN(record, Forged(0, most + 1, "record"));
+  EXPECT_THAT(
+      Rebuild(
+          {.level = GetParam(), .facts = {}, .rest = zeros, .record = record}),
+      damaged);
   ASSERT_OK_AND_ASSIGN(record, Forged(0, 1, zeros));
-  EXPECT_THAT(Rebuild({.level = JpegLevel::kQuick,
-                       .facts = {},
-                       .rest = zeros,
-                       .record = record}),
-              damaged);
+  EXPECT_THAT(
+      Rebuild(
+          {.level = GetParam(), .facts = {}, .rest = zeros, .record = record}),
+      damaged);
 }
 
 TEST_P(JpegPackLevelTest, RowsThatThereCannotBeAreRefused) {
   JpegLayout layout = {.mcus_across = 1000,
                        .mcu_rows = 300,
                        .components = std::vector<JpegComponent>(1)};
-  JpegRows good = {
-      .first_row = 200, .rows = 100, .state = {}, .table_bits = 14};
+  constexpr uint64_t kNumbers = 100'000;
+  JpegRows good = {.first_row = 200,
+                   .rows = 100,
+                   .numbers = kNumbers,
+                   .state = {},
+                   .table_bits = 14};
   auto is_taken = [&](const JpegRows &rows) {
     std::string record;
     rows.AppendTo(layout, record);
@@ -340,8 +431,11 @@ TEST_P(JpegPackLevelTest, RowsThatThereCannotBeAreRefused) {
     return JpegRows::TakeFrom(GetParam(), layout, decoder).has_value();
   };
   EXPECT_TRUE(is_taken(good));
+  JpegRows most = good;
+  most.numbers = kMostJpegChunkNumbers;
+  EXPECT_TRUE(is_taken(most));
   std::vector<JpegRows> bad(8, good);
-  bad[0].first_row = 300;
+  bad[0].first_row = layout.mcu_rows;
   bad[1].rows = 0;
   bad[2].rows = 101;
   bad[3].table_bits = 9;
@@ -350,7 +444,13 @@ TEST_P(JpegPackLevelTest, RowsThatThereCannotBeAreRefused) {
   bad[6].state.left = {.bits = 4, .count = 2};
   // More blocks than a chunk may have.
   bad[7].first_row = 0;
-  bad[7].rows = 263;
+  bad[7].rows = (kMostJpegChunkBlocks / layout.mcus_across) + 1;
+  bad[7].numbers = kMostJpegChunkNumbers;
+  // Fewer numbers than blocks, and more than a chunk may have.
+  for (uint64_t numbers : {kNumbers - 1, kMostJpegChunkNumbers + 1}) {
+    bad.push_back(good);
+    bad.back().numbers = numbers;
+  }
   for (size_t i = 0; i < bad.size(); ++i) EXPECT_FALSE(is_taken(bad[i])) << i;
   std::string record;
   good.AppendTo(layout, record);

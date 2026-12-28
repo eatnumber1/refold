@@ -35,6 +35,11 @@ namespace {
 // The most that the chunks keep in memory after they were made: a photo.
 constexpr uint64_t kMostKept = uint64_t{32} << 20;
 
+// No store has the versions before these, 2 and 3 (DESIGN.md).
+constexpr uint32_t kSmallVersion = 4;
+// The next one.
+constexpr uint32_t kQuickVersion = 5;
+
 absl::Status Damaged() {
   return absl::DataLossError("A damaged record of JPEG pictures");
 }
@@ -48,13 +53,15 @@ absl::StatusOr<std::vector<uint8_t>> MakeRows(const JpegScan &scan,
   JpegMcuRow row(scan.layout);
   JpegScanState state = rows.state;
   std::vector<uint8_t> packed;
+  uint64_t numbers_left = rows.numbers;
   for (uint32_t i = 0; i < rows.rows; ++i) {
-    model.Code(row);
-    if (!WriteJpegRow(scan, rows.first_row + i, row, state, packed) ||
+    if (!model.Code(row, numbers_left) ||
+        !WriteJpegRow(scan, rows.first_row + i, row, state, packed) ||
         packed.size() > packed_size) {
       return Damaged();
     }
   }
+  if (numbers_left != 0) return Damaged();
   return packed;
 }
 
@@ -65,9 +72,9 @@ class JpegRebuilder : public ChunkRebuilder {
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
-    if (chunk.packed_size > kMostJpegChunk ||
-        chunk.record_size > kMostJpegChunk ||
-        chunk.contents_size > kMostJpegChunk) {
+    uint64_t most = MostJpegChunk(level_);
+    if (chunk.packed_size > most || chunk.record_size > most ||
+        chunk.contents_size > most) {
       return Damaged();
     }
     ASSIGN_OR_RETURN(std::vector<uint8_t> contents,
@@ -106,7 +113,7 @@ class JpegPacker : public Function {
 
   std::string_view name() const override { return "jpeg-pack"; }
   uint32_t version() const override {
-    return level_ == JpegLevel::kSmall ? 2 : 3;
+    return level_ == JpegLevel::kSmall ? kSmallVersion : kQuickVersion;
   }
   bool keeps_work() const override { return true; }
 
@@ -130,6 +137,7 @@ class JpegPacker : public Function {
 void JpegRows::AppendTo(const JpegLayout &layout, std::string &record) const {
   AppendShortNumber(record, first_row);
   AppendShortNumber(record, rows);
+  AppendShortNumber(record, numbers);
   AppendShortNumber(record, table_bits);
   AppendShortNumber(record, state.fills_with_ones ? 1 : 0);
   AppendShortNumber(record, state.left.count);
@@ -151,6 +159,7 @@ std::optional<JpegRows> JpegRows::TakeFrom(JpegLevel level,
   JpegRows rows;
   uint64_t first_row = record.ShortNumber();
   uint64_t count = record.ShortNumber();
+  uint64_t numbers = record.ShortNumber();
   uint64_t table_bits = record.ShortNumber();
   uint64_t fills = record.ShortNumber();
   uint64_t left_count = record.ShortNumber();
@@ -163,13 +172,15 @@ std::optional<JpegRows> JpegRows::TakeFrom(JpegLevel level,
   uint64_t blocks = uint64_t{layout.mcus_across} * layout.BlocksInMcu();
   if (!record.ok || first_row >= layout.mcu_rows || count == 0 ||
       count > layout.mcu_rows - first_row ||
-      count * blocks > kMostJpegChunkBlocks || table_bits < fewest_table_bits ||
+      count * blocks > kMostJpegChunkBlocks || numbers < count * blocks ||
+      numbers > kMostJpegChunkNumbers || table_bits < fewest_table_bits ||
       table_bits > most_table_bits || fills > 1 || left_count >= 8 ||
       left_bits >> left_count != 0) {
     return std::nullopt;
   }
   rows.first_row = static_cast<uint32_t>(first_row);
   rows.rows = static_cast<uint32_t>(count);
+  rows.numbers = numbers;
   rows.table_bits = static_cast<uint32_t>(table_bits);
   rows.state.fills_with_ones = fills == 1;
   rows.state.left = {.bits = static_cast<uint32_t>(left_bits),

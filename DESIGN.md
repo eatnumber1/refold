@@ -1444,8 +1444,8 @@ version of `jpeg-pack`:
 
 | Level | Seconds of a core for each MB, to pack or read | Of the size |
 |---|---|---|
-| quick, version 3, what refold writes (`refold/jpeg_quick_model.h`) | 0.7 to 0.9 | 75% |
-| small, version 2 (`refold/jpeg_model.h`) | 3.8 to 4.3 | 72.5% |
+| quick, version 5, what refold writes (`refold/jpeg_quick_model.h`) | 0.7 to 0.9 | 75% |
+| small, version 4 (`refold/jpeg_model.h`) | 3.8 to 4.3 | 72.5% |
 
 The seconds are those of a core of a cloud machine, for photos of 7 MB. The
 small level works out the chance of each bit from what is foreseen; the quick
@@ -1461,9 +1461,21 @@ A chunk is whole rows of MCUs, about 750 kB of the scan, and a read makes only
 those that it touches, each from its own record and the scan's headers. That
 takes about 0.6 s on one core, and 2 to 3 s with the small level. Chunks of
 250 kB would take 0.4% more, and one for the whole photo 0.2% less. The reader
-refuses chunks of more than 4 MiB or 2^18 blocks. A file of which less than a
-thousandth would be saved is left, as a film with a picture of its cover: each
-read would go through one layer more.
+refuses chunks of more than 2^18 blocks, or more than 4 MiB, 1 MiB at the small
+level. A file of which less than a thousandth would be saved is left, as a film
+with a picture of its cover: each read would go through one layer more.
+
+What a chunk takes follows from its bytes of the scan and from the numbers of
+its blocks, each up to the last that is not 0. On a core of a cloud machine it
+is about 0.4 s for each MB and 0.2 s for each million numbers, or 1.8 s and
+0.8 s with the small level, measured with one picture at eight qualities.
+So the record of a chunk says how many numbers it has, and the reader refuses
+more than 2^22, and any other count than what it finds. Photos have some 2 for
+each byte. A row of MCUs that has more alone stays as it is; those of the usual
+ways to sample colours have 2.1 million at most.
+Versions 2 and 3 took a block whose numbers are all 0 for one of 64 numbers, so
+pictures of low quality took 2 to 15 times as long (2026-12-28). No store has
+them, so they were taken out.
 
 The chunks of a progressive picture's scans are cut at the same rows as those
 of its plain scan, so each takes one of them. But the store reads 256 KiB at

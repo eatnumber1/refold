@@ -25,6 +25,8 @@ namespace refold {
 // About what the table has for a chunk, and the other chunk that it cuts in
 // two. A chunk that saves no more is stored as it is.
 inline constexpr size_t kJpegChunkCost = 32;
+// The most that a chunk of other bytes has.
+inline constexpr size_t kMostJpegOther = size_t{1} << 20;
 
 // The next headers of a picture from `looked` on that `is_known` takes. Moves
 // `looked` behind them, or to the end of the file. What is before the first

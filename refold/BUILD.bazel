@@ -2513,6 +2513,7 @@ cc_library(
         "//refold/core:manifest",
         "//refold/core:recipe",
         "@absl//absl/algorithm:container",
+        "@absl//absl/log",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

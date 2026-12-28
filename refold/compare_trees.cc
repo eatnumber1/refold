@@ -109,8 +109,8 @@ class Comparer {
     check(a.mode == b.mode, "mode");
     check(a.owner == b.owner, "owner");
     check(a.group == b.group, "group");
-    check(a.modified == b.modified, "time of the last modification");
-    check(a.accessed == b.accessed, "time of the last access");
+    check(a.modified == b.modified, kModifiedDiffers);
+    check(a.accessed == b.accessed, kAccessedDiffers);
     check(is_directory || a.links == b.links, "number of links");
     CompareAttributes(a.attributes, b.attributes, path);
     uint32_t flags = a.flags.value_or(0);

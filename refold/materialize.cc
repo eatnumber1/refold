@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -181,7 +182,11 @@ class Materializer {
       if (S_ISLNK(inode.mode)) {
         // Reading where it leads was an access.
         ASSIGN_OR_RETURN(bedrock::FileDescriptor file, paths_.Open(root_, i));
-        SetTimes(file, inode);
+        absl::Status status = SetTimes(file, inode);
+        if (!status.ok()) {
+          LogWhy(status);
+          RETURN_IF_ERROR(CompareTimes(i, file, found));
+        }
       } else if (!IsReadable(inode)) {
         ASSIGN_OR_RETURN(bedrock::FileDescriptor file, paths_.Open(root_, i));
         ASSIGN_OR_RETURN(mode_t mode, SetMode(file, inode, 0));
@@ -347,6 +352,15 @@ class Materializer {
            (inode.mode & needed) == needed;
   }
 
+  // What is not as it was is told of each file, by the comparison. The reason
+  // is not, and is often the same for all of them.
+  static void LogWhy(const absl::Status &status) {
+    if (!status.ok()) {
+      LOG_EVERY_N_SEC(WARNING, 60)
+          << "A file did not get all of its metadata back: " << status;
+    }
+  }
+
   // Returns the mode that the file then has. `more` is added to it.
   static absl::StatusOr<mode_t> SetMode(const bedrock::FileDescriptor &file,
                                         const Inode &inode, mode_t more) {
@@ -355,22 +369,37 @@ class Materializer {
     // Else a program would run as us that was to run as another.
     if (now.stx_uid != inode.owner) mode &= ~mode_t{S_ISUID | S_ISGID};
     if (now.stx_gid != inode.group) mode &= ~mode_t{S_ISGID};
-    bedrock::syscalls::fchmodat(bedrock::DirFd::kCwd, bedrock::ProcFdPath(file),
-                                mode | more, 0)
-        .IgnoreError();
+    LogWhy(bedrock::syscalls::fchmodat(
+        bedrock::DirFd::kCwd, bedrock::ProcFdPath(file), mode | more, 0));
     ASSIGN_OR_RETURN(now, StatOf(file));
     return now.stx_mode & kModeBits;
   }
 
-  static void SetTimes(const bedrock::FileDescriptor &file,
-                       const Inode &inode) {
+  static absl::Status SetTimes(const bedrock::FileDescriptor &file,
+                               const Inode &inode) {
     auto time_of = [](const TimeStamp &time) {
       return timespec{.tv_sec = time.seconds, .tv_nsec = time.nanoseconds};
     };
     const std::array times = {time_of(inode.accessed), time_of(inode.modified)};
-    bedrock::syscalls::utimensat(file, "", times.data(),
-                                 AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW)
-        .IgnoreError();
+    return bedrock::syscalls::utimensat(file, "", times.data(),
+                                        AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW);
+  }
+
+  // Adds to `found` which times the file does not have, if they are not there.
+  absl::Status CompareTimes(size_t node, const bedrock::FileDescriptor &file,
+                            std::vector<Difference> &found) const {
+    const Inode &inode = tree_.nodes[node].inode;
+    ASSIGN_OR_RETURN(struct statx stat, StatOf(file));
+    Inode now = InodeOf(stat);
+    auto check = [&](bool is_same, std::string_view what) {
+      Difference one = {.path = paths_.PathOf(node), .what = std::string(what)};
+      if (!is_same && !absl::c_linear_search(found, one)) {
+        found.push_back(std::move(one));
+      }
+    };
+    check(now.modified == inode.modified, kModifiedDiffers);
+    check(now.accessed == inode.accessed, kAccessedDiffers);
+    return absl::OkStatus();
   }
 
   static void SetOwner(const bedrock::FileDescriptor &file,
@@ -382,10 +411,8 @@ class Materializer {
       return;
     }
     // We may be in the group and not be the owner.
-    bedrock::syscalls::fchownat(file, "", kAsItIs, inode.group, kFlags)
-        .IgnoreError();
-    bedrock::syscalls::fchownat(file, "", inode.owner, kAsItIs, kFlags)
-        .IgnoreError();
+    LogWhy(bedrock::syscalls::fchownat(file, "", kAsItIs, inode.group, kFlags));
+    LogWhy(bedrock::syscalls::fchownat(file, "", inode.owner, kAsItIs, kFlags));
   }
 
   // Whatever cannot be set, the comparison finds.
@@ -410,7 +437,7 @@ class Materializer {
       RETURN_IF_ERROR(
           SetMode(file, inode, IsReadable(inode) ? 0 : more).status());
     }
-    SetTimes(file, inode);
+    LogWhy(SetTimes(file, inode));
     if (opened.has_value()) SetFlags(*opened, inode, WhichFlags::kAll);
     return absl::OkStatus();
   }
@@ -425,14 +452,13 @@ class Materializer {
       if (absl::c_none_of(inode.attributes, [&](const Attribute &wanted) {
             return wanted.name == attribute.name;
           })) {
-        bedrock::syscalls::removexattr(path, attribute.name).IgnoreError();
+        LogWhy(bedrock::syscalls::removexattr(path, attribute.name));
       }
     }
     for (const Attribute &attribute : inode.attributes) {
       if (absl::c_linear_search(now.attributes, attribute)) continue;
-      bedrock::syscalls::setxattr(path, attribute.name,
-                                  bedrock::BlobOf(attribute.value), 0)
-          .IgnoreError();
+      LogWhy(bedrock::syscalls::setxattr(path, attribute.name,
+                                         bedrock::BlobOf(attribute.value), 0));
     }
     return absl::OkStatus();
   }

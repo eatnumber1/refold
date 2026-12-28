@@ -28,7 +28,6 @@
 #include <system_error>
 #include <vector>
 
-#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -100,17 +99,21 @@ class StoreSampleTest : public testing::Test {
     ASSERT_NO_FATAL_FAILURE(Free(sample));
   }
 
-  // Of `before`, which the store had, all that was asked for, but for what only
-  // is a file outside.
-  static void ExpectNeededIsRead(Store &store,
-                                 const std::vector<ObjectId> &before) {
-    ASSERT_OK_AND_ASSIGN(absl::flat_hash_set<ObjectId> needed, store.Needed());
-    for (const ObjectId &id : before) {
-      if (!needed.contains(id)) continue;
-      ASSERT_OK_AND_ASSIGN(std::optional<Place> place, store.FindPlace(id));
-      if (place.has_value()) continue;
-      EXPECT_THAT(store.Verify(id), IsOk()) << id.Hex();
+  // All of which the sample itself says `kind`, but for what only is a file
+  // outside.
+  static void ExpectWhole(Store &store, const StoreSample &sample,
+                          std::string_view kind) {
+    size_t count = 0;
+    for (std::string_view line : sample.has) {
+      if (KindOf(line) != kind) continue;
+      std::optional<ObjectId> id =
+          ObjectId::FromHex(line.substr(kind.size() + 1));
+      ASSERT_TRUE(id.has_value()) << line;
+      ++count;
+      ASSERT_OK_AND_ASSIGN(std::optional<Place> place, store.FindPlace(*id));
+      if (!place.has_value()) EXPECT_THAT(store.Verify(*id), IsOk()) << line;
     }
+    EXPECT_THAT(count, Gt(0U));
   }
 
   void Undo(const StoreSample &sample) {
@@ -128,21 +131,18 @@ class StoreSampleTest : public testing::Test {
       ++undone;
     }
     EXPECT_THAT(undone, Gt(0U));
-    ExpectNeededIsRead(*store, all);
+    ExpectWhole(*store, sample, "asked-for");
   }
 
   void Free(const StoreSample &sample) {
     ASSERT_OK_AND_ASSIGN(std::string directory, Unpack(sample));
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
                          Store::Open(directory, AllFunctions(root_)));
-    ASSERT_OK_AND_ASSIGN(std::vector<ObjectId> all, store->List());
-    ASSERT_OK_AND_ASSIGN(absl::flat_hash_set<ObjectId> needed, store->Needed());
     ASSERT_THAT(store->Free([](const Store::Spare & /*spare*/,
                                const absl::Status &status) { return status; }),
                 IsOk());
     EXPECT_THAT(store->FindSpare(), IsOkAndHolds(IsEmpty()));
-    EXPECT_THAT(store->Needed(), IsOkAndHolds(Eq(needed)));
-    ExpectNeededIsRead(*store, all);
+    ExpectWhole(*store, sample, "needed");
   }
 
   std::string root_;
@@ -189,10 +189,10 @@ TEST_F(StoreSampleTest, TheNextSampleHasEverything) {
   for (const std::string &line : sample.has) {
     kinds.insert(KindOf(line));
   }
-  EXPECT_THAT(
-      kinds, UnorderedElementsAre("object", "recipe", "place", "root", "former",
-                                  "former-recipe", "written", "file-system",
-                                  "not-looked-for", "inode", "entry"));
+  EXPECT_THAT(kinds, UnorderedElementsAre(
+                         "object", "recipe", "place", "root", "former",
+                         "former-recipe", "asked-for", "needed", "written",
+                         "file-system", "not-looked-for", "inode", "entry"));
 }
 
 // Or a refold that reads one of them in another way would pass.

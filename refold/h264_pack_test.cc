@@ -652,6 +652,39 @@ TEST(H264PackTest, ARefusedSliceAfterManyLeavesNoTrace) {
   }
 }
 
+// A full chunk ends before a unit that then turns out to be no slice. The file
+// comes back as well if that is at the end of the chunk, but the same file is
+// to have the same record on every machine.
+TEST(H264PackTest, ARefusedSliceBeginsAChunk) {
+  std::mt19937 random(1);
+  H264ParameterSets::Slice slice;
+  slice.parameters.has_cabac = true;
+  std::vector<uint8_t> unit =
+      SmallSlice(slice, SliceHeader(slice, {}).Aligned(), random);
+  std::vector<uint8_t> other = unit;
+  other.push_back(1);
+  std::array<Packed, 2> packed;
+  for (bool looks_like_one : {false, true}) {
+    TestPacker packer({.usual_chunk = unit.size()}, 4);
+    packer.Show(Unit(0x67, SequencePayload(slice.sequence)));
+    packer.Show(Unit(0x68, ParametersPayload(slice.parameters)));
+    EXPECT_TRUE(packer.Unit(unit));
+    if (looks_like_one) {
+      EXPECT_FALSE(packer.Unit(other));
+    } else {
+      packer.Rest(WithLength(other));
+    }
+    EXPECT_TRUE(packer.Unit(unit));
+    Packed &all = packed[looks_like_one ? 1 : 0];
+    ASSERT_OK_AND_ASSIGN(all, packer.Finish());
+    ASSERT_OK_AND_ASSIGN(std::string rebuilt, Rebuild(all.rest, all.record));
+    EXPECT_TRUE(rebuilt == all.file);
+  }
+  EXPECT_TRUE(packed[0].file == packed[1].file);
+  // It is in the first chunk only if nothing shows that it may be a slice.
+  EXPECT_FALSE(packed[0].record == packed[1].record);
+}
+
 // Who reads a record needs the whole header at once, so a longer one stays in
 // the rest.
 TEST(H264PackTest, AHeaderMayBeTooLong) {

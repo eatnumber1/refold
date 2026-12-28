@@ -205,7 +205,9 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
   for (const RarMember *member : rebuilt_) {
     ASSIGN_OR_RETURN(BytesPointer bytes,
                      Slice(unpacked, unpacked_end, member->unpacked_size));
-    contents.push_back({.name = member->name, .bytes = std::move(bytes)});
+    contents.push_back({.name = member->name,
+                        .bytes = std::move(bytes),
+                        .is_packed_above = true});
     unpacked_end += member->unpacked_size;
     ASSIGN_OR_RETURN(packed_members.emplace_back(), PartsOf(*member));
   }

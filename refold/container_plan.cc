@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -17,6 +18,7 @@
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
+#include "refold/deflate_find.h"
 #include "refold/gamecube_plan.h"
 #include "refold/iso_plan.h"
 #include "refold/jpeg_plan.h"
@@ -44,6 +46,8 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
 absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
     int depth, const Content &content, Mode mode,
     const std::shared_ptr<Scratch> &scratch, ContainerFacts &facts) {
+  std::optional<Scratch::PackedAbove> above;
+  if (content.is_packed_above) above.emplace(*scratch);
   if (content.sound_channels != 0) {
     return PlanSound(content.bytes, content.sound_channels, mode, scratch);
   }
@@ -99,16 +103,23 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> video,
                    PlanVideo(content.bytes, mode, scratch, facts.videos));
   if (video.has_value() || depth > 0) return video;
-  // Whoever has it in a container looks for sound in all of that at once.
+  // Whoever has it in a container looks for these in all of that at once.
+  ASSIGN_OR_RETURN(std::vector<FoundDeflate> streams,
+                   FindDeflate(content.bytes, scratch->unpacked_left()));
   ASSIGN_OR_RETURN(std::vector<AdpcmSound> sounds, FindAdpcm(*content.bytes));
   ASSIGN_OR_RETURN(std::vector<AdxSound> of_adx, FindAdx(*content.bytes));
-  if (sounds.empty() && of_adx.empty()) return std::nullopt;
+  if (streams.empty() && sounds.empty() && of_adx.empty()) return std::nullopt;
+  facts.is_of_parts = true;
   ObjectPlan plan(scratch);
   RETURN_IF_ERROR(
       PlanContents(plan, std::span(&content, 1),
-                   [](std::span<const Content>)
+                   [&](std::span<const Content> inner)
                        -> absl::StatusOr<std::optional<ObjectPlan>> {
-                     return std::nullopt;
+                     // It was found to be none.
+                     if (inner[0].bytes == content.bytes) {
+                       return std::nullopt;
+                     }
+                     return plan_inner(inner);
                    })
           .status());
   return plan;
@@ -121,6 +132,12 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
     return PlanAtDepth(depth, volumes[0], mode, scratch, facts);
   }
   if (depth > kMostDepth) return std::nullopt;
+  std::optional<Scratch::PackedAbove> above;
+  if (absl::c_any_of(volumes, [](const Content &volume) {
+        return volume.is_packed_above;
+      })) {
+    above.emplace(*scratch);
+  }
   std::vector<std::shared_ptr<const Bytes>> bytes;
   for (const Content &volume : volumes) bytes.push_back(volume.bytes);
   ContainerFacts with_these = facts;

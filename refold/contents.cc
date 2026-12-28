@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/contents.h"
 
+#include <sys/types.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "refold/adpcm_find.h"
@@ -31,7 +34,11 @@
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/core/recipe.h"
+#include "refold/deflate_find.h"
+#include "refold/deflate_pack.h"
+#include "refold/deflate_undo.h"
 #include "refold/disc_forms.h"
+#include "refold/file_bytes.h"
 #include "refold/member_name.h"
 #include "refold/object_plan.h"
 #include "refold/planner.h"
@@ -77,10 +84,20 @@ bool IsOfStrangeDisc(const absl::Status &status) {
          absl::IsDataLoss(status) || absl::IsOutOfRange(status);
 }
 
+// PlanContents, with ContentsPlanner::deflated_levels_.
+absl::StatusOr<ObjectId> PlanContentsAt(ObjectPlan &plan,
+                                        std::span<const Content> contents,
+                                        ContainerPlanner plan_container,
+                                        int deflated_levels);
+
 class ContentsPlanner {
  public:
-  ContentsPlanner(ObjectPlan &plan, std::span<const Content> contents)
-      : plan_(plan), contents_(contents), stretches_(contents.size()) {}
+  ContentsPlanner(ObjectPlan &plan, std::span<const Content> contents,
+                  int deflated_levels)
+      : plan_(plan),
+        contents_(contents),
+        deflated_levels_(deflated_levels),
+        stretches_(contents.size()) {}
 
   // Finds the CD images, and makes them CHDs.
   absl::Status PlanDiscs(ContainerPlanner plan_container);
@@ -88,6 +105,9 @@ class ContentsPlanner {
   // Plans the volumes of each rar archive together.
   absl::Status PlanVolumes(ContainerPlanner plan_container);
   absl::Status PlanContainers(ContainerPlanner plan_container);
+  // Finds what is packed by Deflate, wherever it is in the others, and plans
+  // what that unpacks to.
+  absl::Status PlanDeflated(ContainerPlanner plan_container);
   // Finds sound that games have packed, wherever it is in the others.
   absl::Status PlanPackedSound();
   // Packs what has no object yet, and joins it all.
@@ -121,6 +141,18 @@ class ContentsPlanner {
   // plans take over a hundredth more: a record of sound does not see that
   // another file has nearly the same.
   absl::Status AddWaves(std::vector<PlannedWave> waves);
+  // Of one of the contents, what is packed by Deflate.
+  struct Deflated {
+    size_t index = 0;
+    std::vector<FoundDeflate> streams;
+    uint64_t packed_bytes = 0;
+  };
+  // Undoes the streams of a group together, unless packing them as they are is
+  // about as small.
+  absl::Status PlanDeflatedGroup(std::span<const Deflated> group,
+                                 ContainerPlanner plan_container);
+  // Has these stretches of one of the contents made from elsewhere.
+  void SetStretches(size_t index, std::span<const Stretch> made);
   // Sound that a game has packed, as ADX if it has a format, or as frames of
   // the PlayStation family.
   struct PackedSound {
@@ -172,6 +204,8 @@ class ContentsPlanner {
 
   ObjectPlan &plan_;
   std::span<const Content> contents_;
+  // How many more times what a stream unpacks to is searched for others.
+  const int deflated_levels_;
   // Of each of the contents, once it has a better form.
   std::vector<std::vector<Stretch>> stretches_;
 };
@@ -220,6 +254,12 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
   });
   if (forms.files.empty()) return absl::OkStatus();
   DiscObjects objects;
+  std::optional<Scratch::PackedAbove> above;
+  if (absl::c_any_of(forms.files, [&](const auto &file) {
+        return contents_[directory[file.first]].is_packed_above;
+      })) {
+    above.emplace(*plan_.scratch());
+  }
   ASSIGN_OR_RETURN(
       std::optional<DiscImage> image,
       PlanDiscImage(
@@ -382,6 +422,202 @@ absl::Status ContentsPlanner::AddWaves(std::vector<PlannedWave> waves) {
   return absl::OkStatus();
 }
 
+void ContentsPlanner::SetStretches(size_t index,
+                                   std::span<const Stretch> made) {
+  if (made.empty()) return;
+  uint64_t size = contents_[index].bytes->size();
+  std::vector<Stretch> before = std::move(stretches_[index]);
+  if (before.empty()) before = {{.offset = 0, .size = size, .object = {}}};
+  std::vector<Stretch> &after = stretches_[index];
+  after.clear();
+  for (const Stretch &old : before) {
+    uint64_t end = old.offset;
+    for (; !made.empty() && made.front().offset < old.offset + old.size;
+         made = made.subspan(1)) {
+      const Stretch &one = made.front();
+      if (end != one.offset) {
+        after.push_back(
+            {.offset = end, .size = one.offset - end, .object = {}});
+      }
+      if (!after.empty() && after.back().object == one.object &&
+          after.back().offset + after.back().size == one.offset &&
+          after.back().place + after.back().size == one.place) {
+        after.back().size += one.size;
+      } else {
+        after.push_back(one);
+      }
+      end = one.offset + one.size;
+    }
+    if (end == old.offset) {
+      after.push_back(old);
+    } else if (end != old.offset + old.size) {
+      after.push_back(
+          {.offset = end, .size = old.offset + old.size - end, .object = {}});
+    }
+  }
+}
+
+// What a stream unpacks to is named as its file, without the ending that says
+// that it is packed.
+std::string NameOfUnpacked(std::string_view name, bool is_gzip) {
+  if (is_gzip) {
+    if (absl::EndsWithIgnoreCase(name, ".gz")) {
+      name.remove_suffix(3);
+    } else if (absl::EndsWithIgnoreCase(name, ".tgz")) {
+      name.remove_suffix(4);
+      return absl::StrCat(name, ".tar");
+    }
+  }
+  return std::string(name);
+}
+
+absl::Status ContentsPlanner::PlanDeflated(ContainerPlanner plan_container) {
+  if (deflated_levels_ == 0) return absl::OkStatus();
+  std::vector<Deflated> small;
+  std::vector<Deflated> large;
+  for (size_t i = 0; i < contents_.size(); ++i) {
+    if (!stretches_[i].empty() || contents_[i].is_read_throughout) continue;
+    Deflated one = {.index = i, .streams = {}};
+    ASSIGN_OR_RETURN(
+        one.streams,
+        FindDeflate(contents_[i].bytes, plan_.scratch()->unpacked_left()));
+    for (const FoundDeflate &stream : one.streams) {
+      for (const DeflateStretch &stretch : stream.stretches) {
+        one.packed_bytes += stretch.size;
+      }
+    }
+    if (one.packed_bytes == 0) continue;
+    (one.packed_bytes >= kOwnObjectBytes ? large : small)
+        .push_back(std::move(one));
+  }
+  std::vector<Packable> things;
+  for (const Deflated &one : small) {
+    things.push_back(
+        {.name = contents_[one.index].name, .size = one.packed_bytes});
+  }
+  for (const std::vector<size_t> &group :
+       PackingGroups(things, kXzBlockBytes)) {
+    std::vector<Deflated> of_group;
+    for (size_t place : group) of_group.push_back(std::move(small[place]));
+    RETURN_IF_ERROR(PlanDeflatedGroup(of_group, plan_container));
+  }
+  // What each of these has is planned for itself, so that a store has it once
+  // however many archives have the file.
+  for (const Deflated &one : large) {
+    RETURN_IF_ERROR(PlanDeflatedGroup(std::span(&one, 1), plan_container));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::PlanDeflatedGroup(
+    std::span<const Deflated> group, ContainerPlanner plan_container) {
+  constexpr uint64_t kMostTimesInside = 8;
+  struct Unpacked {
+    std::string name;
+    uint64_t offset;
+    uint64_t size;
+  };
+  std::vector<Unpacked> unpacked;
+  uint64_t unpacked_end = 0;
+  std::vector<std::shared_ptr<const Bytes>> packed;
+  uint64_t packed_end = 0;
+  std::vector<std::vector<Stretch>> made;
+  made.resize(group.size());
+
+  auto undo = [&](const bedrock::FileDescriptor &contents,
+                  const bedrock::FileDescriptor &out) -> absl::Status {
+    DeflatePackWriter writer(out);
+    for (size_t i = 0; i < group.size(); ++i) {
+      const Content &content = contents_[group[i].index];
+      for (const FoundDeflate &stream : group[i].streams) {
+        std::vector<std::shared_ptr<const Bytes>> slices;
+        for (const DeflateStretch &stretch : stream.stretches) {
+          ASSIGN_OR_RETURN(slices.emplace_back(),
+                           Slice(content.bytes, stretch.offset, stretch.size));
+        }
+        ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> whole,
+                         Join(std::move(slices)));
+        ASSIGN_OR_RETURN(
+            UndoneDeflate undone,
+            UndoDeflate(*whole, *plan_.scratch(), contents, unpacked_end));
+        if (undone.packed_size == 0) continue;
+        // A read of what is packed above needs much of it, and so would make a
+        // lot of this again: of some pictures, seconds for each 100 kB.
+        if ((content.is_packed_above || plan_.scratch()->is_packed_above()) &&
+            undone.unpacked_size / kMostTimesInside > undone.packed_size) {
+          continue;
+        }
+        ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> so_far,
+                         BorrowFile(contents));
+        RETURN_IF_ERROR(writer.Add(*whole, undone.runs, *so_far, unpacked_end));
+        unpacked.push_back(
+            {.name = NameOfUnpacked(content.name, stream.is_gzip),
+             .offset = unpacked_end,
+             .size = undone.unpacked_size});
+        unpacked_end += undone.unpacked_size;
+        uint64_t left = undone.packed_size;
+        for (const DeflateStretch &stretch : stream.stretches) {
+          uint64_t size = std::min(left, stretch.size);
+          if (size == 0) break;
+          left -= size;
+          ASSIGN_OR_RETURN(packed.emplace_back(),
+                           Slice(content.bytes, stretch.offset, size));
+          made[i].push_back({.offset = stretch.offset,
+                             .size = size,
+                             .object = {},
+                             .place = packed_end});
+          packed_end += size;
+        }
+      }
+    }
+    // What a stream that stays packed left there.
+    RETURN_IF_ERROR(bedrock::syscalls::ftruncate(
+        contents, static_cast<off_t>(unpacked_end)));
+    return writer.Finish().status();
+  };
+  std::shared_ptr<const Bytes> record;
+  ASSIGN_OR_RETURN(
+      std::shared_ptr<const Bytes> all,
+      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &contents) {
+        absl::StatusOr<std::shared_ptr<const Bytes>> written =
+            plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+              return undo(contents, out);
+            });
+        if (written.ok()) record = *std::move(written);
+        return written.status();
+      }));
+  if (unpacked.empty()) return absl::OkStatus();
+
+  std::vector<Content> inner;
+  for (Unpacked &one : unpacked) {
+    Content &content = inner.emplace_back(Content{.name = std::move(one.name),
+                                                  .bytes = nullptr,
+                                                  .is_packed_above = true});
+    ASSIGN_OR_RETURN(content.bytes, Slice(all, one.offset, one.size));
+  }
+  ObjectPlan plan(plan_.scratch());
+  ASSIGN_OR_RETURN(
+      ObjectId contents_id,
+      PlanContentsAt(plan, inner, plan_container, deflated_levels_ - 1));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(std::move(record)));
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
+                   Join(std::move(packed)));
+  ASSIGN_OR_RETURN(ObjectId packed_id,
+                   plan.Make({.function = DeflatePackFunction(),
+                              .parameters = "",
+                              .inputs = {contents_id, record_id}},
+                             joined));
+  ASSIGN_OR_RETURN(bool is_better,
+                   IsBetterThanPacking(plan, std::move(joined)));
+  if (!is_better) return absl::OkStatus();
+  plan_.Add(std::move(plan));
+  for (size_t i = 0; i < group.size(); ++i) {
+    for (Stretch &stretch : made[i]) stretch.object = packed_id;
+    SetStretches(group[i].index, made[i]);
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::vector<ContentsPlanner::PackedSound>>
 ContentsPlanner::FindPackedSound(const Bytes &bytes) {
   std::vector<PackedSound> found;
@@ -415,8 +651,21 @@ absl::Status ContentsPlanner::PlanPackedSound() {
   found.resize(contents_.size());
   std::map<std::optional<AdxFormat>, std::vector<Sounding>> ways;
   for (size_t i = 0; i < contents_.size(); ++i) {
-    if (!stretches_[i].empty() || contents_[i].is_read_throughout) continue;
+    if (contents_[i].is_read_throughout) continue;
+    std::span<const Stretch> stretches = stretches_[i];
+    auto is_made = [](const Stretch &stretch) {
+      return stretch.object.has_value();
+    };
+    if (!stretches.empty() && absl::c_all_of(stretches, is_made)) continue;
     ASSIGN_OR_RETURN(found[i], FindPackedSound(*contents_[i].bytes));
+    // What lies in or over a stretch that is made already only looks like it.
+    for (const Stretch &stretch : stretches) {
+      if (!is_made(stretch)) continue;
+      std::erase_if(found[i], [&](const PackedSound &sound) {
+        return sound.offset < stretch.offset + stretch.size &&
+               stretch.offset < sound.offset + sound.size;
+      });
+    }
     for (PackedSound &sound : found[i]) {
       std::vector<Sounding> &of_way = ways[sound.adx];
       if (of_way.empty() || of_way.back().index != i) {
@@ -429,30 +678,15 @@ absl::Status ContentsPlanner::PlanPackedSound() {
   for (const auto &[adx, all] : ways) RETURN_IF_ERROR(PlanSoundsOf(adx, all));
 
   for (size_t i = 0; i < contents_.size(); ++i) {
-    std::vector<Stretch> stretches;
-    uint64_t end = 0;
-    auto add_other = [&](uint64_t until) {
-      if (end == until) return;
-      stretches.push_back({.offset = end, .size = until - end, .object = {}});
-      end = until;
-    };
+    std::vector<Stretch> made;
     for (const PackedSound &sound : found[i]) {
       if (!sound.object.has_value()) continue;
-      add_other(sound.offset);
-      if (!stretches.empty() && stretches.back().object == sound.object &&
-          stretches.back().place + stretches.back().size == sound.place) {
-        stretches.back().size += sound.size;
-      } else {
-        stretches.push_back({.offset = sound.offset,
-                             .size = sound.size,
-                             .object = sound.object,
-                             .place = sound.place});
-      }
-      end += sound.size;
+      made.push_back({.offset = sound.offset,
+                      .size = sound.size,
+                      .object = sound.object,
+                      .place = sound.place});
     }
-    if (stretches.empty()) continue;
-    add_other(contents_[i].bytes->size());
-    stretches_[i] = std::move(stretches);
+    SetStretches(i, made);
   }
   return absl::OkStatus();
 }
@@ -709,6 +943,20 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
                     std::move(original));
 }
 
+absl::StatusOr<ObjectId> PlanContentsAt(ObjectPlan &plan,
+                                        std::span<const Content> contents,
+                                        ContainerPlanner plan_container,
+                                        int deflated_levels) {
+  ContentsPlanner planner(plan, contents, deflated_levels);
+  RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
+  RETURN_IF_ERROR(planner.PlanSound(plan_container));
+  RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
+  RETURN_IF_ERROR(planner.PlanContainers(plan_container));
+  RETURN_IF_ERROR(planner.PlanDeflated(plan_container));
+  RETURN_IF_ERROR(planner.PlanPackedSound());
+  return planner.Finish();
+}
+
 }  // namespace
 
 std::vector<std::vector<size_t>> PackingGroups(std::span<const Packable> things,
@@ -792,13 +1040,9 @@ absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container) {
-  ContentsPlanner planner(plan, contents);
-  RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
-  RETURN_IF_ERROR(planner.PlanSound(plan_container));
-  RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
-  RETURN_IF_ERROR(planner.PlanContainers(plan_container));
-  RETURN_IF_ERROR(planner.PlanPackedSound());
-  return planner.Finish();
+  // A .tar.gz with a document that has pictures. Each level makes reads slower.
+  constexpr int kMostDeflatedLevels = 2;
+  return PlanContentsAt(plan, contents, plan_container, kMostDeflatedLevels);
 }
 
 }  // namespace refold

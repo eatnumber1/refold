@@ -42,6 +42,9 @@ struct ContainerFacts {
   IsoFacts isos;
   // Whether the container itself is an ISO 9660 image.
   bool is_iso = false;
+  // Whether the container itself is of no kind, and only some of its bytes are
+  // stored in another form. The others say what is in those.
+  bool is_of_parts = false;
 };
 
 // Plans `content` in the way of its kind, which its bytes say. The plan makes

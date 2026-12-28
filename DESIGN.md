@@ -1053,6 +1053,34 @@ large chunks: on 2 MiB of two files, a table with as little for each byte as 1 G
 for 256 MiB took 329,672 and 335,531 bytes, one with four times as much 313,748 and
 319,025, and one with 64 times as much 295,027 and 300,084. xz took 405,772 and 473,288.
 
+**What Deflate packed in any other file** is found by looking through the whole
+file for the headers of gzip, zlib and PNG (`refold/deflate_find.h`), so a
+`.tar.gz`, a PDF, a pack of Git and a program with pictures in it are stored by
+what they hold, and their containers are not parsed. A stream counts if the
+checksum of what it unpacks to is behind it, or if at least 64 KiB of it can be
+unpacked before it is cut or damaged. It is made again by `deflate-pack` from
+what it unpacks to, as the member of a zip is. That is planned by what it is,
+and searched for streams again, once. Streams of files under 4 MiB are packed
+together. If that takes no 2% less than packing the streams as they are, they
+stay. Raw Deflate has no header to be found by, so it stays packed. The
+search gives up after 64 MiB, and 16 bytes for each of the file, of work on what
+turns out to be no stream, as a file made for that could keep it busy for hours.
+
+A stream that lies in what is packed above it, however far above, stays if it
+unpacks to more than 8 times its size; an upgrade keeps to that too. A read
+makes much of what is above, and so would make a lot of this again: 10 s of work
+in a `.tar.gz` of pictures of flat colours. Of public files (2026-12-28):
+
+| File | Bytes | Stored | `xz -9e` of the file |
+|---|---|---|---|
+| A pack of Git's own source | 17,312,818 | 10,313,785 | 17,261,300 |
+| `grep-3.11.tar.gz` | 2,823,526 | 1,816,370 | 2,806,512 |
+| Seven PDFs in a tar | 7,383,040 | 2,582,402 | 5,084,524 |
+| PNG pictures in a tar | 33,433,600 | 27,656,971 | 32,088,816 |
+
+A read at a new place took 0.2 to 0.8 s, and up to 3 s in pictures of flat
+colours, as one block of zlib's can have 4 MB of them.
+
 **A rar archive** that RAR 3 or 4 packed is stored in the same way, all of
 its volumes from one contents object, inside another archive too. No free program packs as RAR does,
 so refold has its own record: which matches, codes, filters and models the

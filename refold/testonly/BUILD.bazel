@@ -4,6 +4,7 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
+load(":picture.bzl", "png_of")
 load(":programs.bzl", "program_directory")
 load(":sound.bzl", "adx_of")
 load(":video.bzl", "h264_of", "h265_of", "pictures_of", "stream_of")
@@ -758,6 +759,12 @@ adx_of(
         "0.2",
     ],
     seconds = 3,
+)
+
+png_of(
+    name = "png",
+    size = "640x360",
+    out = "picture.png",
 )
 
 cc_library(

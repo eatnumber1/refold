@@ -414,6 +414,13 @@ TEST_F(RecompressRarTest, ADiscInsideIsStoredAsALooseOneIs) {
   uint64_t more = stored.facts.rars.record_bytes + 4096;
   EXPECT_LT(stored.stored_bytes, disc.stored_bytes + more);
 
+  // A picture in it stays packed, as in recompress_deflate_test.cc.
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(OtherRar("picture"), stored));
+  EXPECT_EQ(stored.facts.rars.rebuilt_members, 1);
+  ASSERT_OK_AND_ASSIGN(std::string picture, bedrock::ReadFileToString(
+                                                "refold/testonly/picture.png"));
+  EXPECT_GT(stored.stored_bytes, picture.size() * 19 / 20);
+
   // And in a zip inside, or of a rar inside a zip.
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(OtherRar("zip_inside"), stored));
   EXPECT_EQ(stored.facts.rars.archives, 1);

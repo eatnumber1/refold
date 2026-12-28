@@ -10,6 +10,9 @@ today is at the end. They hold for normal mode. [The
 design](/DESIGN.md#60-constant-cost) says besides that a read may not get slower
 with the size of the object.
 
+"One core" on this page is a whole core with both of its threads. So half of the
+reference machine is two cores.
+
 ## The limits
 
 They hold on the reference machine, a home server from 2012: a Xeon E3-1290 V2
@@ -19,12 +22,15 @@ They hold on the reference machine, a home server from 2012: a Xeon E3-1290 V2
 |---|---|---|
 | Start a film or sound, or jump in it | 5 s | The owner's choice; viewers of web video begin to leave after 2 s |
 | Open anything else, or jump in it, archives in archives included | 10 s | Attention is lost after 10 s |
-| Play a film | At its own bitrate, with half of the processor | Peaks of about twice the average, and other programs on the machine |
+| Play a film | At its average bitrate with half of the processor, and at that of its busiest 30 s with all of it | Peaks of about twice the average, and other programs on the machine |
 | Open a photo | 10 s for a JPEG of 11 MB or a raw photo of 64 MB | Attention, and sizes of photos |
 | Copy any other file | None, the speed is reported | No data gives a number |
 | List folders, see sizes and dates | Nothing is unpacked | Arithmetic below |
 | Memory | 1 GiB for each file being read | The largest dictionary found, and the memory of the machine |
-| Save a new file | Taken in at 118 MB/s, shrunk afterwards with 1 s of one core for each MB | A gigabit line, and what heavy users download in a month |
+| Save a new file | Taken in at 118 MB/s, shrunk afterwards | A gigabit line |
+| Work in the background on new files, all together | On average 1 s of one core for each MB: packing, checking and making an index | What heavy users download in a month |
+| That work in any one format | 10 s of one core for each MB (proposed) | Below |
+| That work on any one file | One day with half of the processor (proposed) | Below |
 | Convert files that are there already | None | The owner's choice: new files come first |
 
 ## Starting and jumping
@@ -45,15 +51,22 @@ They hold on the reference machine, a home server from 2012: a Xeon E3-1290 V2
 
 ## Playing films
 
-With half of the processor, refold could unpack twice as fast as the film plays.
-Two things need that room:
+If half of the processor is enough for the average, all of it can unpack twice
+as fast as the film plays. Two things need that room:
 
 - **Busy scenes:** Apple tells makers of streams to keep the peak at no more
   than 200% of the average bitrate ([quoted
   here](https://streaminglearningcenter.com/blogs/encoding-hls-delivery-understanding-bitrate-rules.html)).
   Google's Android player plans with 70% of the speed that it measures
   ([source](https://github.com/androidx/media/blob/release/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/trackselection/AdaptiveTrackSelection.java)).
+- **How busy they get:** in 20 films, H.264 and H.265, the busiest 30 s had 1.6
+  times the average bitrate in the median, and 2.4 times at the most. The
+  busiest 10 s had up to 3.7 times, which a few seconds unpacked ahead even out.
+  Films with a high average have flatter peaks, since the disc allows no more.
 - **Other programs:** a media server on the same machine converts video.
+
+So each film is checked twice before a form is chosen for it: its average with
+half of the processor, and its busiest 30 s with all of it.
 
 How much time that leaves depends on the bitrate:
 
@@ -122,19 +135,32 @@ it. So new data is kept as it comes, and shrunk in the background.
 
 Until a file is shrunk it takes its full space, and reads like any other file.
 
+Work in the background may also make reading faster, for example by an index of
+places in a solid archive where reading can start. It counts as shrinking does,
+and two more limits are proposed, which the owner has not confirmed:
+
+- **10 s for each MB in any one format:** the average leaves room for a slow
+  format only while little of it arrives. Ten times the average lets it be a
+  tenth of the new data, if the rest costs next to nothing.
+- **One day for any one file, with half of the processor:** this decides about
+  algorithms that take very long to make an index. At 10 s for each MB, a day is
+  enough for 17 GB. A larger file needs a cheaper form.
+
 **What gives way:** the limits hold one at a time, and not all together on a
 busy machine. Shrinking takes only the time that nothing else wants, and stops
 while a film plays. A day with an unusual amount of new data is worked off over
 the next days.
 
-Two questions are open for the design of the file system:
+Questions that are open for the design of the file system:
 
 - **Order of writing:** torrent clients write in random order, some through
   `mmap`, so a file can only be shrunk once it is complete.
 - **Seeding:** a file that is still being seeded is read in small pieces all
   over. Once it is shrunk, a piece at a new place takes up to 5 s, and a client
   like Transmission does nothing else meanwhile. Such files may have to stay as
-  they are until seeding ends.
+  they are until seeding ends. Clients that leave the disk to threads of its own
+  suffer less: libtorrent 2.1 has 10 of them
+  ([source](https://github.com/arvidn/libtorrent/blob/RC_2_1/src/settings_pack.cpp)).
 
 ## What breaks the limits today
 

@@ -8,7 +8,6 @@
 
 #include "refold/core/proof/cabac_invariant.h"
 #include "refold/core/proof/harness.h"
-#include "refold/h264_cabac.h"
 
 namespace refold {
 namespace {

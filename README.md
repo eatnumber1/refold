@@ -532,13 +532,31 @@ what it does not see:
 ## Freezing
 
 What rebuilds a file whose original is gone may never change
-([the design](/DESIGN.md), section 6.8). Nothing is frozen yet. To freeze all
-functions as they are, just before the first such file is stored:
+([the design](/DESIGN.md), section 6.8). Nothing is frozen yet, so no original
+may be deleted yet. To freeze all functions and the form of the store as they
+are, just before the first such file is stored:
 
-```bash
-bazel build //refold:function_sources --remote_download_outputs=toplevel
-cp bazel-bin/refold/function_sources.txt refold/frozen_sources.txt
-```
+1. A library is frozen whole, also what in it only looks for a small form. Move
+   out of it what should stay free.
+2. Freeze the functions:
+
+   ```bash
+   bazel build //refold:function_sources --remote_download_outputs=toplevel
+   cp bazel-bin/refold/function_sources.txt refold/frozen_sources.txt
+   ```
+
+3. Freeze the form of the store, with a small store of made-up data that later
+   refolds have to read. The next form is `2.txt`:
+
+   ```bash
+   mkdir -p refold/testonly/stores
+   bazel run //refold:make_store_sample > refold/testonly/stores/1.txt
+   ```
+
+   Add its name to `kSamples` in `refold/store_sample_test.cc`. Its bytes are in
+   hexadecimal, which counts as a binary file, so the commit needs the approval
+   of russ.
+4. Once both are on `master`, [archive](#the-archive) that commit.
 
 From then on `//refold:frozen_sources_test` fails if a C++ library that a
 function is made of changes, refold's own or a borrowed one: its files, even in
@@ -554,8 +572,7 @@ says which, and prints the new line of each. Then undo the change, and
   The commit names the proof, and the reviewer looks for it.
 
 To freeze a new function, add the lines of its library and of all that this one
-is made of; the test prints those that are missing. A library is frozen whole,
-also what in it only looks for a small form, so move that out before.
+is made of; the test prints those that are missing.
 
 The test does not see the compiler, its C++ library, Abseil and bedrock, nor
 `isolated` and `store`, which run the functions and check what they give. It does
@@ -603,7 +620,9 @@ To make one, in a clean checkout of the commit that is frozen:
 3. Some of the downloads are packages of Debian's under the GPL or the LGPL,
    which may be published only with their source. Add the source packages, in
    the same versions, from snapshot.debian.org as `debian-sources/`. Read the
-   licence of each download that the last archive did not have.
+   licence of each download that the last archive did not have, and add as
+   `licenses/` the text of one that lacks it, as rules_kotlin's does (Apache
+   2.0).
 4. Pack it with `tar`, `split` it in parts of less than 2 GiB, the most that
    GitHub takes, and write their `SHA256SUMS`.
 5. Build from the parts as above, with a dead proxy in `HTTPS_PROXY` and an

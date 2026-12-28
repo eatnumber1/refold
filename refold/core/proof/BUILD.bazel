@@ -723,6 +723,37 @@ core_proof(
 )
 
 core_proof(
+    name = "level_size",
+    src = "//refold:level_size.h",
+    lib = "//refold:level_size",
+    parts = [
+        "largest",
+        "exact",
+    ],
+    plants = [
+        (
+            "a_rest_of_one_bit_less",
+            "again",
+            "less & ((uint32_t{1} << bits) - 1)",
+            "less & ((uint32_t{1} << bits) / 2 - 1)",
+        ),
+        (
+            "a_step_that_is_not_doubled",
+            "again",
+            "2 * bits + (less >> bits)",
+            "bits + (less >> bits)",
+        ),
+        (
+            "a_step_too_far",
+            "range",
+            "(2 + size.step % 2)",
+            "(3 + size.step % 2)",
+        ),
+    ],
+    source = "level_size_proof.cc",
+)
+
+core_proof(
     name = "plain_bits",
     src = "//refold:fast_step.h",
     lib = "//refold:fast_step",

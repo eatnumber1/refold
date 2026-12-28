@@ -7,23 +7,33 @@
 #include <cstdint>
 #include <random>
 #include <span>
-#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "absl/strings/escaping.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/fast_coder.h"
+#include "refold/fast_contexts.h"
+#include "refold/h264_fast_model.h"
 #include "refold/h264_headers.h"
 #include "refold/h264_slice.h"
 #include "refold/h264_syntax.h"
+#include "refold/hash.h"
 #include "refold/mixing_coder.h"
 #include "refold/testonly/h264_random_elements.h"
 #include "refold/testonly/h264_test_slices.h"
 #include "refold/testonly/test_videos.h"
 
+// The models of H.264 for the normal archive. These are tests, as no proof
+// could be made of the whole: what a slice gives back depends on some 70,000
+// cells or more and on loops over all of its elements, more than the solver
+// takes (DESIGN.md 7.1). What they are made of is proven: the steps of the
+// coders, the plain bits, and how a size is written (level_size_proof.cc). One
+// class with the same calls foresees both ways, so what is left to go wrong is
+// a value that is read before it is known, and that shows in these.
 namespace refold {
 namespace {
 
@@ -32,51 +42,110 @@ using ::testing::Gt;
 using ::testing::Lt;
 using ::testing::SizeIs;
 
+// H264Model, and what the test expects of it.
+struct SmallModel {
+  // Of what a stream is left with, in percent.
+  static constexpr size_t kMostLeft = 90;
+  // Of what is packed in WritesTheSameBytesForGood.
+  static constexpr size_t kSize = 105'550;
+  static constexpr std::string_view kHash =
+      "c26e6bb49cf41048369f9374947c270b8377422f96c81b372ad97b9b2ad72b81";
+
+  static bool Knows(const H264Sequence &sequence) {
+    return H264Model::Knows(sequence);
+  }
+
+  // Packs, or unpacks what it is given.
+  template <bool kReads>
+  class Both {
+   public:
+    template <class... Record>
+    explicit Both(const Record &...record) : coder_(record...) {}
+    H264Model &model() { return model_; }
+    std::vector<uint8_t> Finish() { return coder_.Finish(); }
+
+   private:
+    MixingCoder coder_;
+    H264Model model_{coder_};
+  };
+};
+
+// The same of H264FastModel.
+struct FastModel {
+  static constexpr size_t kMostLeft = 92;
+  static constexpr size_t kSize = 108'060;
+  static constexpr std::string_view kHash =
+      "cc602eb51fc391edfd7d3bb1215c865560c5d793d23a2d2d44a5dd3f4fc3e5d7";
+
+  static bool Knows(const H264Sequence &sequence) {
+    return H264FastModel<FastReader>::Knows(sequence);
+  }
+
+  template <bool kReads>
+  class Both {
+   public:
+    template <class... Record>
+    explicit Both(const Record &...record) : coder_(record...) {}
+    H264FastModel<FastCoder<kReads>> &model() { return model_; }
+    std::vector<uint8_t> Finish() { return coder_.Finish(); }
+
+   private:
+    FastCoder<kReads> coder_;
+    FastContexts<FastCoder<kReads>> rare_{
+        coder_, H264FastModel<FastCoder<kReads>>::kKinds};
+    H264FastModel<FastCoder<kReads>> model_{coder_, rare_};
+  };
+};
+
+template <class Model>
 std::vector<uint8_t> Pack(const std::vector<H264TestSlice> &slices) {
-  MixingCoder coder;
-  H264Model model(coder);
+  typename Model::template Both<false> packer;
   for (const H264TestSlice &test : slices) {
     H264BitsIn bits(test.data);
     H264Syntax in(bits, test.slice.header);
-    model.Begin(test.slice);
-    EXPECT_TRUE(H264Walk(test.slice, in, model).Run());
+    packer.model().Begin(test.slice);
+    EXPECT_TRUE(H264Walk(test.slice, in, packer.model()).Run());
   }
-  return coder.Finish();
+  return packer.Finish();
 }
 
-// Expects that they come out of `packed`, with nothing but their headers.
-void ExpectUnpacks(std::span<const uint8_t> packed,
-                   const std::vector<H264TestSlice> &slices) {
-  MixingCoder coder(packed);
-  H264Model model(coder);
+// Whether they come out of `packed`, with nothing but their headers.
+template <class Model>
+bool Unpacks(std::span<const uint8_t> packed,
+             const std::vector<H264TestSlice> &slices) {
+  typename Model::template Both<true> unpacker(packed);
+  bool is_same = true;
   for (const H264TestSlice &test : slices) {
     std::vector<uint8_t> written;
     H264BitsOut bits(written);
     H264Syntax out(bits, test.slice.header);
-    model.Begin(test.slice);
-    ASSERT_TRUE(H264Walk(test.slice, model, out).Run());
-    ASSERT_TRUE(written == test.data);
+    unpacker.model().Begin(test.slice);
+    is_same &= H264Walk(test.slice, unpacker.model(), out).Run() &&
+               written == test.data;
+  }
+  return is_same;
+}
+
+template <class Model>
+class H264ModelTest : public ::testing::Test {};
+
+using Models = ::testing::Types<SmallModel, FastModel>;
+TYPED_TEST_SUITE(H264ModelTest, Models);
+
+TYPED_TEST(H264ModelTest, GivesEachSliceBackInLess) {
+  for (std::string_view name : {"high", "intra", "main", "fine", "slices",
+                                "temporal", "ten_bits", "chroma_422", "mono"}) {
+    SCOPED_TRACE(name);
+    ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
+    std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
+    ASSERT_THAT(slices, SizeIs(Gt(29U)));
+    std::vector<uint8_t> packed = Pack<TypeParam>(slices);
+    size_t size = 0;
+    for (const H264TestSlice &test : slices) size += test.data.size();
+    EXPECT_THAT(packed.size(), Lt(size * TypeParam::kMostLeft / 100));
+    EXPECT_TRUE(Unpacks<TypeParam>(packed, slices));
   }
 }
-
-class H264ModelStreamTest : public ::testing::TestWithParam<std::string> {};
-
-TEST_P(H264ModelStreamTest, GivesEachSliceBackInLess) {
-  ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(GetParam()));
-  std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
-  ASSERT_THAT(slices, SizeIs(Gt(29U)));
-  std::vector<uint8_t> packed = Pack(slices);
-  size_t size = 0;
-  for (const H264TestSlice &test : slices) size += test.data.size();
-  EXPECT_THAT(packed.size(), Lt(size * 9 / 10));
-  ExpectUnpacks(packed, slices);
-}
-
-INSTANTIATE_TEST_SUITE_P(Streams, H264ModelStreamTest,
-                         ::testing::Values("high", "intra", "main", "fine",
-                                           "slices", "temporal", "ten_bits",
-                                           "chroma_422", "mono"),
-                         [](const auto &test) { return test.param; });
 
 // Pictures of random elements, some of them the largest that there are, in one
 // or two slices each. Some pictures are of another size or kind than the last.
@@ -122,28 +191,28 @@ std::vector<H264TestSlice> WildSlices(std::mt19937 &random, size_t pictures) {
   return slices;
 }
 
-TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
+TYPED_TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
   std::mt19937 random(1);
   for (int round = 0; round < 10; ++round) {
     std::vector<H264TestSlice> slices = WildSlices(random, 40);
-    ExpectUnpacks(Pack(slices), slices);
+    EXPECT_TRUE(Unpacks<TypeParam>(Pack<TypeParam>(slices), slices));
   }
 }
 
 // A slice may be lost, or stand elsewhere than it should.
-TEST(H264ModelTest, GivesBackSlicesInAnyOrder) {
+TYPED_TEST(H264ModelTest, GivesBackSlicesInAnyOrder) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo("slices"));
   std::vector<H264TestSlice> slices = H264TestSlicesOf(stream);
   std::ranges::shuffle(slices, std::mt19937(1));
-  ExpectUnpacks(Pack(slices), slices);
+  EXPECT_TRUE(Unpacks<TypeParam>(Pack<TypeParam>(slices), slices));
 }
 
 // Of a damaged record the walk may take what is still a slice, but nothing may
 // be read or written where it should not be.
-TEST(H264ModelTest, SurvivesDamage) {
+TYPED_TEST(H264ModelTest, SurvivesDamage) {
   std::mt19937 random(1);
   std::vector<H264TestSlice> slices = WildSlices(random, 8);
-  const std::vector<uint8_t> packed = Pack(slices);
+  const std::vector<uint8_t> packed = Pack<TypeParam>(slices);
   size_t differ = 0;
   for (int round = 0; round < 300; ++round) {
     std::vector<uint8_t> damaged = packed;
@@ -155,46 +224,34 @@ TEST(H264ModelTest, SurvivesDamage) {
     } else {
       for (uint8_t &byte : damaged) byte = static_cast<uint8_t>(random());
     }
-    MixingCoder coder(damaged);
-    H264Model model(coder);
-    bool is_same = true;
-    for (const H264TestSlice &test : slices) {
-      std::vector<uint8_t> written;
-      H264BitsOut bits(written);
-      H264Syntax out(bits, test.slice.header);
-      model.Begin(test.slice);
-      is_same &= H264Walk(test.slice, model, out).Run() && written == test.data;
-    }
-    if (!is_same) ++differ;
+    if (!Unpacks<TypeParam>(damaged, slices)) ++differ;
   }
   EXPECT_THAT(differ, Gt(290U));
 }
 
-TEST(H264ModelTest, KnowsPicturesUpToTheLargestOfLevel52) {
+TYPED_TEST(H264ModelTest, KnowsPicturesUpToTheLargestOfLevel52) {
   H264Sequence sequence;
   sequence.width = 256;
   sequence.height = 144;
-  EXPECT_TRUE(H264Model::Knows(sequence));
+  EXPECT_TRUE(TypeParam::Knows(sequence));
   sequence.height = 145;
-  EXPECT_FALSE(H264Model::Knows(sequence));
+  EXPECT_FALSE(TypeParam::Knows(sequence));
   sequence.height = 72;
   sequence.has_fields = true;
-  EXPECT_TRUE(H264Model::Knows(sequence));
+  EXPECT_TRUE(TypeParam::Knows(sequence));
   sequence.height = 73;
-  EXPECT_FALSE(H264Model::Knows(sequence));
+  EXPECT_FALSE(TypeParam::Knows(sequence));
 }
 
 // Stored data depends on these. If they differ, the format needs a new version,
 // and the old model stays.
-TEST(H264ModelTest, WritesTheSameBytesForGood) {
+TYPED_TEST(H264ModelTest, WritesTheSameBytesForGood) {
   std::mt19937 random(7);
-  std::vector<uint8_t> packed = Pack(WildSlices(random, 60));
-  EXPECT_THAT(packed, SizeIs(105'550U));
-  // The end shows what came before.
-  packed.erase(packed.begin(), packed.end() - 32);
-  EXPECT_THAT(
-      absl::BytesToHexString(std::string(packed.begin(), packed.end())),
-      Eq("a78f35c551da547721475cddcca5581155aefb325b346071c7eabc790f6b6b99"));
+  std::vector<uint8_t> packed = Pack<TypeParam>(WildSlices(random, 60));
+  EXPECT_THAT(packed, SizeIs(TypeParam::kSize));
+  Blake3 hash;
+  hash.Update(packed);
+  EXPECT_THAT(hash.Hex(), Eq(TypeParam::kHash));
 }
 
 }  // namespace

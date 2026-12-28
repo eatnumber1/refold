@@ -88,9 +88,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(const Bytes &file,
   };
   ASSIGN_OR_RETURN(bool has_h264, HasH264(file));
   if (has_h264) {
-    ASSIGN_OR_RETURN(PackedVideo packed,
-                     Pack<H264PackWriter>(file, scratch, H264PackFunction(),
-                                          H264PackOptions{}));
+    ASSIGN_OR_RETURN(
+        PackedVideo packed,
+        Pack<H264PackWriter>(file, scratch, H264FastPackFunction(),
+                             H264PackOptions{}));
     bool has_slices = packed.written.slices > 0;
     take(std::move(packed));
     if (has_slices && mode == Mode::kDeep) {
@@ -100,7 +101,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(const Bytes &file,
           Pack<H264PackWriter>(
               file, scratch, H264DeepPackFunction(),
               H264PackOptions{.usual_chunk = kUsualDeepChunk,
-                              .is_deep = true,
+                              .level = H264Level::kDeep,
                               .table_bits = TableBits(file.size())}));
       take(std::move(deep));
     }

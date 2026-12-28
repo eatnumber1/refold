@@ -732,6 +732,23 @@ cc_library(
 )
 
 cc_library(
+    name = "h264_fast_model",
+    srcs = ["h264_fast_model.cc"],
+    hdrs = ["h264_fast_model.h"],
+    deps = [
+        ":fast_coder",
+        ":fast_contexts",
+        ":fast_step",
+        ":h264_headers",
+        ":h264_history",
+        ":h264_measures",
+        ":h264_slice",
+        ":h264_syntax",
+        ":level_size",
+    ],
+)
+
+cc_library(
     name = "h264_headers",
     srcs = ["h264_headers.cc"],
     hdrs = ["h264_headers.h"],
@@ -798,6 +815,12 @@ cc_library(
 )
 
 cc_library(
+    name = "level_size",
+    hdrs = ["level_size.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
     name = "h264_model",
     srcs = ["h264_model.cc"],
     hdrs = ["h264_model.h"],
@@ -830,8 +853,12 @@ cc_library(
         ":chunk_table",
         ":deep_coder",
         ":exact_float",
+        ":fast_coder",
+        ":fast_contexts",
         ":h264_deep_model",
+        ":h264_fast_model",
         ":h264_headers",
+        ":h264_history",
         ":h264_model",
         ":h264_nal",
         ":h264_slice",
@@ -3383,6 +3410,7 @@ exports_files(
         "general_step.h",
         "h264_cabac_step.h",
         "h264_transform_step.h",
+        "level_size.h",
         "mixing_step.h",
         "jpeg_part_step.h",
         "jpeg_quick_number.h",
@@ -5358,16 +5386,19 @@ cc_test(
     timeout = "short",
     srcs = ["h264_model_test.cc"],
     deps = [
+        ":fast_coder",
+        ":fast_contexts",
+        ":h264_fast_model",
         ":h264_headers",
         ":h264_model",
         ":h264_slice",
         ":h264_syntax",
+        ":hash",
         ":mixing_coder",
         "//refold/testonly:h264_random_elements",
         "//refold/testonly:h264_test_slices",
         "//refold/testonly:test_videos",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -7706,7 +7737,7 @@ counted_test(
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
     srcs = ["read_work_test.cc"],
-    shard_count = 39,
+    shard_count = 43,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -7727,8 +7758,12 @@ counted_test(
     name = "shrink_work_test",
     size = "medium",
     srcs = ["shrink_work_test.cc"],
-    shard_count = 2,
+    shard_count = 3,
     deps = [
+        ":fast_coder",
+        ":fast_contexts",
+        ":h264_fast_model",
+        ":h264_headers",
         ":sound_matches",
         ":sound_model",
         ":xz_blocks",

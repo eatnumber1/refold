@@ -23,8 +23,12 @@
 #include "refold/core/pieces.h"
 #include "refold/deep_coder.h"
 #include "refold/exact_float.h"
+#include "refold/fast_coder.h"
+#include "refold/fast_contexts.h"
 #include "refold/h264_deep_model.h"
+#include "refold/h264_fast_model.h"
 #include "refold/h264_headers.h"
+#include "refold/h264_history.h"
 #include "refold/h264_model.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_slice.h"
@@ -56,7 +60,7 @@ std::optional<H264ParameterSets::Slice> ReadSlice(
   std::optional<H264ParameterSets::Slice> slice =
       sets.ReadSlice(unit_header & 31U, unit_header >> 5 & 3U, header);
   if (!slice.has_value() || !CanWalkH264Slice(*slice) ||
-      !H264Model::Knows(slice->sequence) ||
+      !H264History::Knows(slice->sequence) ||
       (is_deep && !H264DeepModel<ExactFloat>::Knows(*slice))) {
     return std::nullopt;
   }
@@ -85,6 +89,47 @@ class H264ChunkCoder : public SliceItems {
 H264ChunkCoder::~H264ChunkCoder() = default;
 
 namespace {
+
+// Of H264Level::kFast.
+template <class Coder>
+class FastChunkCoder : public H264ChunkCoder {
+ public:
+  FastChunkCoder() = default;
+  explicit FastChunkCoder(std::span<const uint8_t> record) : coder_(record) {}
+
+  std::vector<uint8_t> Finish() override {
+    if constexpr (Coder::reads()) {
+      return {};
+    } else {
+      return coder_.Finish();
+    }
+  }
+  bool Write(const H264ParameterSets::Slice &slice,
+             H264Syntax<H264BitsIn> &in) override {
+    model_.Begin(slice);
+    return H264Walk(slice, in, model_).Run();
+  }
+  bool Read(const H264ParameterSets::Slice &slice,
+            H264Syntax<H264BitsOut> &out) override {
+    model_.Begin(slice);
+    return H264Walk(slice, model_, out).Run();
+  }
+
+ private:
+  using Model = H264FastModel<Coder>;
+
+  // The kinds of the model come before those of the items.
+  bool Code(bool bit, uint32_t kind,
+            std::span<const uint32_t> contexts) override {
+    std::array<uint32_t, 3> all = {};
+    std::ranges::copy(contexts, all.begin());
+    return rare_.Bit(bit, Model::kKinds + kind, 0, all);
+  }
+
+  Coder coder_;
+  FastContexts<Coder> rare_{coder_, Model::kKinds + SliceItems::kEndOfKinds};
+  Model model_{coder_, rare_};
+};
 
 // With a coder, and a model of H.264 that writes to it.
 template <class Coder, class Model>
@@ -139,8 +184,13 @@ std::unique_ptr<H264ChunkCoder> DeepChunkWriter(uint32_t table_bits) {
 }
 
 std::unique_ptr<H264ChunkCoder> ChunkWriter(const H264PackOptions &options) {
-  if (!options.is_deep) {
-    return std::make_unique<ModelChunkCoder<MixingCoder, H264Model>>();
+  switch (options.level) {
+    case H264Level::kFast:
+      return std::make_unique<FastChunkCoder<FastWriter>>();
+    case H264Level::kSmall:
+      return std::make_unique<ModelChunkCoder<MixingCoder, H264Model>>();
+    case H264Level::kDeep:
+      break;
   }
   return HasExactFloats() ? DeepChunkWriter<ExactFloat>(options.table_bits)
                           : DeepChunkWriter<SoftFloat>(options.table_bits);
@@ -149,8 +199,8 @@ std::unique_ptr<H264ChunkCoder> ChunkWriter(const H264PackOptions &options) {
 class H264Rebuilder : public ChunkRebuilder {
  public:
   H264Rebuilder(const ChunkTable &table, std::vector<H264ParameterSets> sets,
-                bool is_deep)
-      : table_(table), all_sets_(std::move(sets)), is_deep_(is_deep) {}
+                H264Level level)
+      : table_(table), all_sets_(std::move(sets)), level_(level) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     ASSIGN_OR_RETURN(Chunk chunk, table_.ChunkAt(index));
@@ -159,7 +209,11 @@ class H264Rebuilder : public ChunkRebuilder {
     RETURN_IF_ERROR(table_.contents().ReadAt(chunk.contents_offset, rest));
     if (record.empty()) return rest;
     std::span<const uint8_t> bytes = bedrock::BlobOf(record);
-    if (!is_deep_) {
+    if (level_ == H264Level::kFast) {
+      return Rebuild(chunk, rest,
+                     std::make_unique<FastChunkCoder<FastReader>>(bytes));
+    }
+    if (level_ == H264Level::kSmall) {
       return Rebuild(
           chunk, rest,
           std::make_unique<ModelChunkCoder<MixingCoder, H264Model>>(bytes));
@@ -200,7 +254,7 @@ class H264Rebuilder : public ChunkRebuilder {
     if (header.empty()) return DamagedSlices();
     std::vector<uint8_t> payload(header.begin() + 1, header.end());
     std::optional<H264ParameterSets::Slice> slice =
-        ReadSlice(sets, header[0], payload, is_deep_);
+        ReadSlice(sets, header[0], payload, level_ == H264Level::kDeep);
     if (!slice.has_value() || HeaderSize(slice->header) != payload.size()) {
       return DamagedSlices();
     }
@@ -216,21 +270,39 @@ class H264Rebuilder : public ChunkRebuilder {
 
   const ChunkTable &table_;
   const std::vector<H264ParameterSets> all_sets_;
-  const bool is_deep_;
+  const H264Level level_;
 };
 
 class H264Packer : public Function {
  public:
-  explicit H264Packer(bool is_deep) : is_deep_(is_deep) {}
+  explicit H264Packer(H264Level level) : level_(level) {}
 
   std::string_view name() const override {
-    return is_deep_ ? "h264-deep-pack" : "h264-pack";
+    switch (level_) {
+      case H264Level::kFast:
+        return "h264-fast-pack";
+      case H264Level::kSmall:
+        return "h264-pack";
+      case H264Level::kDeep:
+        break;
+    }
+    return "h264-deep-pack";
   }
   // Version 1 of h264-pack had another coder. It was taken out, as no store has
   // it.
-  uint32_t version() const override { return is_deep_ ? 2 : 3; }
+  uint32_t version() const override {
+    switch (level_) {
+      case H264Level::kFast:
+        return 1;
+      case H264Level::kSmall:
+        return 3;
+      case H264Level::kDeep:
+        break;
+    }
+    return 2;
+  }
   bool keeps_work() const override { return true; }
-  bool is_deep() const override { return is_deep_; }
+  bool is_deep() const override { return level_ == H264Level::kDeep; }
 
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
       std::string_view parameters, Inputs inputs) const override {
@@ -241,12 +313,12 @@ class H264Packer : public Function {
         std::vector<H264ParameterSets> sets,
         DecodeSliceSets<H264ParameterSets>(table->file_record(), kSetTypes));
     auto rebuilder =
-        std::make_unique<H264Rebuilder>(*table, std::move(sets), is_deep_);
+        std::make_unique<H264Rebuilder>(*table, std::move(sets), level_);
     return RebuiltChunks(std::move(table), std::move(rebuilder), kept_);
   }
 
  private:
-  const bool is_deep_;
+  const H264Level level_;
   mutable SharedBlocks kept_{kMostKept};
 };
 
@@ -345,7 +417,8 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
   std::optional<std::vector<uint8_t>> payload = UnescapeNal(unit.subspan(1));
   if (!payload.has_value()) return false;
   std::optional<H264ParameterSets::Slice> slice =
-      ReadSlice(stream.sets_, unit[0], *payload, options_.is_deep);
+      ReadSlice(stream.sets_, unit[0], *payload,
+                options_.level == H264Level::kDeep);
   if (!slice.has_value()) return false;
   // What reads a chunk has no more than the header.
   size_t size = HeaderSize(slice->header);
@@ -396,12 +469,16 @@ absl::StatusOr<H264PackWriter::Written> H264PackWriter::Finish() {
   return chunks_.files().Finish();
 }
 
+std::unique_ptr<const Function> H264FastPackFunction() {
+  return std::make_unique<H264Packer>(H264Level::kFast);
+}
+
 std::unique_ptr<const Function> H264PackFunction() {
-  return std::make_unique<H264Packer>(/*is_deep=*/false);
+  return std::make_unique<H264Packer>(H264Level::kSmall);
 }
 
 std::unique_ptr<const Function> H264DeepPackFunction() {
-  return std::make_unique<H264Packer>(/*is_deep=*/true);
+  return std::make_unique<H264Packer>(H264Level::kDeep);
 }
 
 }  // namespace refold

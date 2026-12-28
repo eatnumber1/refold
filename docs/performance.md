@@ -172,6 +172,9 @@ Questions that are open for the design of the file system:
 | H.264, playing | 2 to 4 s of one core for each MB (cloud) | 0.4 s | 5 to 10 |
 | H.265, playing | 6.6 s for each MB (reference) | 0.2 s | about 33 |
 | H.264, shrinking | 5 to 9 s for each MB (cloud) | 1 s | 5 to 9 |
+| WAVE, shrinking | 7 s for each MB (cloud) | 1 s, and 10 s at most | 7 |
+| .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |
+| Small PNG of flat colours, shrinking | 74 s for each MB (cloud) | 1 s, and 10 s at most | 74 |
 | H.265, a jump | 7.8 s, 9.0 s at worst (reference) | 5 s | 1.6 to 1.8 |
 | Video in a RAR 4 | 12 to 23 s (cloud) | 5 s | 2.4 to 4.6 |
 | WAVE in a RAR 4 | 7 to 13 s (cloud) | 5 s | 1.4 to 2.6 |

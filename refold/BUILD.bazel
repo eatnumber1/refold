@@ -2459,10 +2459,8 @@ cc_library(
     hdrs = ["sound_pack.h"],
     deps = [
         ":chunk_table",
-        ":missing_values",
         ":shared_blocks",
         ":sound_deep_model",
-        ":sound_matches",
         ":sound_model",
         ":sound_values",
         "//refold/core:bytes",
@@ -2470,6 +2468,25 @@ cc_library(
         "//refold/core:join",
         "//refold/core:pieces",
         "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "sound_writer",
+    srcs = ["sound_writer.cc"],
+    hdrs = ["sound_writer.h"],
+    deps = [
+        ":chunk_table",
+        ":missing_values",
+        ":sound_deep_model",
+        ":sound_matches",
+        ":sound_model",
+        ":sound_pack",
+        ":sound_values",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
@@ -2538,6 +2555,7 @@ cc_test(
     deps = [
         ":file_bytes",
         ":sound_pack",
+        ":sound_writer",
         "//refold/core:bytes",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:fake_sound",
@@ -2560,6 +2578,7 @@ cc_library(
         ":object_plan",
         ":scratch",
         ":sound_pack",
+        ":sound_writer",
         "//refold/core:bytes",
         "//refold/core:mode",
         "//refold/core:recipe",

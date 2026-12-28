@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <random>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
@@ -186,6 +188,67 @@ TEST(XzBlocksTest, FramesOfEightBytesArePackedAsSuch) {
   EXPECT_LT(packed.size(), frames + 200);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> unpacked, Unpack(packed));
   EXPECT_THAT(ReadAll(*unpacked), IsOkAndHolds(content));
+}
+
+// Machine code of x86: calls of many functions, and a number after each.
+std::string MachineCode(size_t size) {
+  std::mt19937 random(1);
+  std::string code;
+  while (code.size() < size) {
+    uint32_t distance =
+        random() % 4'000 * 64 - static_cast<uint32_t>(code.size() + 5);
+    code.push_back('\xE8');
+    for (int shift = 0; shift < 32; shift += 8) {
+      code.push_back(static_cast<char>(distance >> shift & 0xFF));
+    }
+    code.append({'\x6A', static_cast<char>(random() % 16)});
+  }
+  return code;
+}
+
+// Frames of 8 bytes.
+std::string Frames(size_t size) {
+  std::mt19937 random(1);
+  std::string frames(size, '\0');
+  for (size_t i = 0; i < size; ++i) {
+    frames[i] =
+        static_cast<char>(random() % 16 * 16 + i % 8 * 2 + random() % 2);
+  }
+  return frames;
+}
+
+// Such blocks are only tried on a sample. What is best for them is known from
+// packing them in each way.
+TEST(XzBlocksTest, ALongBlockIsPackedAboutAsWellAsAnyWayCan) {
+  constexpr size_t kMebibyte = size_t{1} << 20;
+  std::string scattered(8 * kMebibyte, '\0');
+  constexpr size_t kLong = kMebibyte * 7 / 8;
+  for (size_t at : {kMebibyte / 8, kMebibyte * 7 / 2}) {
+    scattered.replace(at, kLong, Frames(kLong));
+  }
+  std::string units;
+  for (int i = 0; i < 6; ++i) {
+    units += MachineCode(kMebibyte / 32) + Frames(kMebibyte * 7 / 32);
+  }
+  const std::pair<std::string_view, std::string> kContents[] = {
+      {"code", MachineCode(2 * kMebibyte)},
+      {"frames", Frames(2 * kMebibyte)},
+      // The sample shows less of what the code gains than there is.
+      {"code and frames",
+       MachineCode(5 * kMebibyte) + Frames(kMebibyte * 7 / 8)},
+      {"units", units},
+      {"frames between zeros", scattered},
+  };
+  for (const auto &[name, content] : kContents) {
+    SCOPED_TRACE(name);
+    std::span<const uint8_t> bytes = bedrock::BlobOf(content);
+    uint64_t least = std::numeric_limits<uint64_t>::max();
+    for (std::string_view way : {"xz", "xz_x86", "xz_lc1_lp3_pb3"}) {
+      least = std::min(least, SizeBy(way, bytes));
+    }
+    ASSERT_OK_AND_ASSIGN(std::string packed, Pack(content));
+    EXPECT_LT(packed.size(), least * 101 / 100 + 200);
+  }
 }
 
 // Counts the reads.

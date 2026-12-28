@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/fixed_array.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -94,7 +96,47 @@ absl::StatusOr<PackedBlock> PackBlock(std::span<const uint8_t> data,
   return packed;
 }
 
-// The smallest that any of the ways makes.
+// A block up to so long is packed in each way.
+constexpr size_t kMostTriedBytes = size_t{1} << 20;
+
+// A sixteenth of a longer block: a piece of each stretch, at another place in
+// each, as data often comes in units of a round size.
+ByteVector SampleOf(std::span<const uint8_t> data) {
+  constexpr size_t kPieceBytes = size_t{1} << 14;
+  constexpr size_t kPieces = 16;
+  ByteVector sample;
+  sample.reserve(data.size() / kPieces + kPieceBytes);
+  // Frames of 8 bytes stay where they are in their 8.
+  for (size_t i = 0; i * kPieces * kPieceBytes < data.size(); ++i) {
+    // Five goes through all sixteen places.
+    size_t at = (i * kPieces + i * 5 % kPieces) * kPieceBytes;
+    if (at >= data.size()) break;
+    std::span<const uint8_t> piece = data.subspan(at);
+    std::ranges::copy(piece.first(std::min(kPieceBytes, piece.size())),
+                      std::back_inserter(sample));
+  }
+  return sample;
+}
+
+absl::StatusOr<std::vector<PackedBlock>> PackEach(
+    std::span<const uint8_t> data, std::span<const Filters> ways) {
+  absl::FixedArray<absl::StatusOr<PackedBlock>> tried(ways.size());
+  {
+    // Each takes long, so they run at the same time.
+    std::vector<std::jthread> threads;
+    for (size_t i = 0; i < ways.size(); ++i) {
+      threads.emplace_back([&, i] { tried[i] = PackBlock(data, ways[i]); });
+    }
+  }
+  std::vector<PackedBlock> packed;
+  for (absl::StatusOr<PackedBlock> &one : tried) {
+    ASSIGN_OR_RETURN(packed.emplace_back(), std::move(one));
+  }
+  return packed;
+}
+
+// The smallest that any of the ways makes, or for a long block those that a
+// sample does not rule out.
 absl::StatusOr<PackedBlock> PackBest(std::span<const uint8_t> data) {
   lzma_options_lzma strongest;
   if (lzma_lzma_preset(&strongest, 9 | LZMA_PRESET_EXTREME)) {
@@ -118,22 +160,26 @@ absl::StatusOr<PackedBlock> PackBest(std::span<const uint8_t> data) {
       {lzma_filter{.id = LZMA_FILTER_X86, .options = nullptr}, lzma2, kEnd},
       {lzma_filter{.id = LZMA_FILTER_LZMA2, .options = &aligned}, kEnd},
   }};
-  // Each takes minutes for a long block, so they run at the same time.
-  std::array<absl::StatusOr<PackedBlock>, ways.size()> packed;
-  {
-    std::vector<std::jthread> threads;
-    for (size_t i = 0; i < ways.size(); ++i) {
-      threads.emplace_back([&, i] { packed[i] = PackBlock(data, ways[i]); });
+  std::vector<Filters> left(ways.begin(), ways.end());
+  if (data.size() > kMostTriedBytes) {
+    ASSIGN_OR_RETURN(std::vector<PackedBlock> samples,
+                     PackEach(SampleOf(data), ways));
+    auto size_of = [&](size_t way) { return samples[way].bytes.size(); };
+    size_t best = size_of(1) < size_of(0) ? 1 : 0;
+    size_t other = 2;
+    if (size_of(other) < size_of(best)) std::swap(best, other);
+    left = {ways.at(best)};
+    // Calls in machine code go to the same places from far apart, which a
+    // sample shows too little of. So where the filter for it is of use, it has
+    // to be clearly better or worse than the third way, or both are tried.
+    bool is_code = size_of(1) < size_of(0) / 100 * 99;
+    if (is_code && size_of(other) < size_of(best) / 100 * 105) {
+      left.push_back(ways.at(other));
     }
   }
-  for (const absl::StatusOr<PackedBlock> &one : packed) {
-    RETURN_IF_ERROR(one.status());
-  }
-  absl::StatusOr<PackedBlock> best = std::move(*std::ranges::min_element(
-      packed, {}, [](const absl::StatusOr<PackedBlock> &one) {
-        return one->bytes.size();
-      }));
-  return best;
+  ASSIGN_OR_RETURN(std::vector<PackedBlock> packed, PackEach(data, left));
+  return std::move(*std::ranges::min_element(
+      packed, {}, [](const PackedBlock &one) { return one.bytes.size(); }));
 }
 
 struct IndexDeleter {

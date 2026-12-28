@@ -478,6 +478,7 @@ cc_library(
         "//refold/core:join",
         "//refold/core:pieces",
         "@absl//absl/cleanup",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -7448,6 +7449,24 @@ counted_test(
         "@absl//absl/functional:function_ref",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+counted_test(
+    name = "shrink_work_test",
+    size = "medium",
+    srcs = ["shrink_work_test.cc"],
+    deps = [
+        ":xz_blocks",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:work_meter",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

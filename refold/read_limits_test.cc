@@ -40,11 +40,27 @@ TEST(ReadLimitsTest, WhatIsLeftOutIsAsUsual) {
   EXPECT_EQ(limits.cores, ReadLimits().cores);
 }
 
+TEST(ReadLimitsTest, SaysWhatAFunctionTakes) {
+  EXPECT_THAT(TimesOf({}, "sound 2"), DoubleEq(1));
+  ASSERT_OK_AND_ASSIGN(
+      ReadLimits limits,
+      ParseReadLimits("takes sound 2 0.64\ntakes adx 2 0.8\n"));
+  EXPECT_THAT(TimesOf(limits, "sound 2"), DoubleEq(0.64));
+  EXPECT_THAT(TimesOf(limits, "adx 2"), DoubleEq(0.8));
+  // Another version is another function.
+  EXPECT_THAT(TimesOf(limits, "sound 3"), DoubleEq(0.8));
+  EXPECT_EQ(ReadLimitsText(limits),
+            "open 10s\nplay 5s\ncores 4\n"
+            "takes sound 2 0.64\ntakes adx 2 0.8\n");
+}
+
 TEST(ReadLimitsTest, RefusesWhatIsNoLimit) {
   for (std::string_view text :
        {"open", "open 10", "open 10s 5s", "open 0", "open -1s", "open inf",
         "play 0s", "play inf", "cores 0", "cores 1025", "cores -1", "cores 2.5",
-        "shut 10s", "open 10s\nopen 9s"}) {
+        "takes sound 0.64", "takes sound 2 0", "takes sound 2 1001",
+        "takes sound 2 nan", "takes sound 2 1\ntakes sound 2 1", "shut 10s",
+        "open 10s\nopen 9s"}) {
     EXPECT_THAT(ParseReadLimits(text),
                 StatusIs(absl::StatusCode::kInvalidArgument))
         << text;

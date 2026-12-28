@@ -3279,6 +3279,42 @@ commit_header(
     ]
 ]
 
+# Not a part of refold itself, as it makes files of every format.
+cc_binary(
+    name = "benchmark",
+    testonly = True,
+    srcs = ["benchmark_main.cc"],
+    deps = [
+        ":read_limits",
+        ":store",
+        "//refold/core:recipe",
+        "//refold/testonly:benchmark",
+        "//refold/testonly:cost_forms",
+        "//refold/testonly:form_times",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "benchmark_test",
+    size = "small",
+    srcs = ["benchmark_test.cc"],
+    deps = [
+        ":read_limits",
+        "//refold/testonly:benchmark",
+        "//refold/testonly:cost_forms",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 thin_test(
     name = "refold_goes_through_the_core_test",
     size = "small",
@@ -7854,7 +7890,9 @@ cc_library(
     name = "read_limits",
     srcs = ["read_limits.cc"],
     hdrs = ["read_limits.h"],
+    visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/status",
         "@absl//absl/status:statusor",

@@ -32,7 +32,7 @@ namespace {
 using Reads = FormWork::Reads;
 
 // The steps are some tenths more than what is counted. The nanoseconds follow
-// from what testonly/form_times took on the reference machine (2026-12-28).
+// from what testonly:time_forms took on the reference machine (2026-12-28).
 // Other programs used both threads of each core then. Those do at most 1.3
 // times the work of one alone, by Intel's own account, so a core that has
 // nothing else to do takes 0.65 of the time. These are 0.7 of it.
@@ -579,7 +579,8 @@ absl::StatusOr<const ReadTimes::Needs *absl_nonnull> ReadTimes::NeedsOf(
       (is_alone ? form.steps_per_contents_alone : form.steps_per_contents) *
           static_cast<double>(contents) +
       form.steps_per_record * static_cast<double>(record);
-  needs.seconds = steps * form.nanoseconds * 1e-9;
+  needs.seconds =
+      steps * form.nanoseconds * 1e-9 * TimesOf(limits_, form.function);
   return &opened->needs.emplace(index, std::move(needs)).first->second;
 }
 

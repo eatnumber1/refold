@@ -432,8 +432,15 @@ bazel run //refold -- --store=DIR [--open=TIME] [--play=TIME] [--cores=N] limits
 now on, and changes it: `--open=10s` for any file, `--play=5s` for sound and
 films, and with `--cores` how many processor cores one read may use. A file that
 takes longer in its smallest form is stored in a faster one. The times are
-calculated for the machine of [docs/performance.md](docs/performance.md).
-Another may be faster or slower.
+calculated for the machine of [docs/performance.md](docs/performance.md). For
+another, run this once on the machine that is to read the store, while it has
+little else to do. It takes a quarter of an hour, and notes in the store how
+fast each format is there. If that machine has fewer than four cores, set
+`--cores` too:
+
+```bash
+bazel run //refold:benchmark -- DIR
+```
 
 With `--mode=deep`, `put`, `locate` and `ingest` mark what they store for the deep
 archive, where only the size counts and reading may take any time. `roots` lists what was

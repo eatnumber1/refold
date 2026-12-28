@@ -953,6 +953,18 @@ TEST_F(RefoldTest, RefusesLimitsThatItDoesNotUnderstand) {
   EXPECT_EQ(result.status, 0);
   ASSERT_OK_AND_ASSIGN(result, Refold({"limits"}));
   EXPECT_EQ(result.output, "{\"open\":\"9s\",\"play\":\"4s\",\"cores\":1}\n");
+
+  // As refold/benchmark_main.cc notes them. Another limit leaves them there.
+  ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/store/limits",
+                                         "takes sound 2 0.64\n"),
+              IsOk());
+  for (const std::vector<std::string> &arguments :
+       {std::vector<std::string>{"--open=9s", "limits"}, {"limits"}}) {
+    ASSERT_OK_AND_ASSIGN(result, Refold(arguments));
+    EXPECT_EQ(result.output,
+              "{\"open\":\"9s\",\"play\":\"5s\",\"cores\":4,"
+              "\"takes\":{\"sound 2\":0.64}}\n");
+  }
 }
 
 TEST_F(RefoldTest, SaysWhenItIsNotUnderstood) {

@@ -97,6 +97,12 @@ class H264ChunkCoder;
 
 // Takes a file from the first byte to the last, and writes the rest and the
 // record.
+//
+// To read a slice, to make sure that it comes back, and to store it are one
+// walk. If that shows that it is none, the chunk's slices are written anew
+// without it, and the rest of the chunk's are written with CABAC and compared
+// before they are stored. For kDeep that is done from the start, as to write a
+// chunk anew takes it long.
 class H264PackWriter {
  public:
   using Written = WrittenSlices;
@@ -126,8 +132,24 @@ class H264PackWriter {
   absl::StatusOr<Written> Finish();
 
  private:
+  struct Kept;
+
+  // Begins anew what is said of the chunk's slices, if it is another chunk.
+  void SeeChunk();
+  // Writes one whose unit begins with `type`. False if it is no slice that
+  // comes back: then `chunk` has some of it.
+  static bool Write(const Kept &kept, uint8_t type,
+                    std::span<const uint8_t> payload, H264ChunkCoder &chunk);
+  // Drops what the chunk's coder has of a slice that was not taken.
+  absl::Status Undo();
+
   const H264PackOptions options_;
   SliceChunks<H264ChunkCoder> chunks_;
+  // Those of the chunk with this number, unless it has too many.
+  std::vector<Kept> kept_;
+  uint64_t kept_of_ = 0;
+  // Whether the next slice is looked at before it is stored.
+  bool looks_first_;
 };
 
 // "h264-fast-pack": the file, from the rest and the record that were written

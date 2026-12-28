@@ -169,7 +169,7 @@ Questions that are open for the design of the file system:
 
 | Form | Today | Limit | Factor missing |
 |---|---|---|---|
-| H.264, shrinking | 0.9 to 1.1 s for each MB (cloud) | 1 s | up to 1.1 |
+| H.264, shrinking | 0.9 to 1.2 s for each MB (cloud) | 1 s | up to 1.2 |
 | H.265, playing | 6.6 s for each MB (reference) | 0.2 s | about 33 |
 | WAVE, shrinking | 7 s for each MB (cloud) | 1 s, and 10 s at most | 7 |
 | .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |

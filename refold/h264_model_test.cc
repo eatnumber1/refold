@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <span>
 #include <string_view>
@@ -197,6 +198,49 @@ TYPED_TEST(H264ModelTest, GivesBackWhatNoEncoderWouldMake) {
     std::vector<H264TestSlice> slices = WildSlices(random, 40);
     EXPECT_TRUE(Unpacks<TypeParam>(Pack<TypeParam>(slices), slices));
   }
+}
+
+// H264PackWriter only reads a slice, and takes it if is_exact() says so;
+// CheckH264Slice writes it too, and compares. Each finds the same to be slices.
+// That CABAC comes back is proven (core/proof/cabac_step_proof.cc). That each
+// element is read in only one way is not: the walk has loops over all elements,
+// and the solver takes no more than some steps of it.
+TEST(H264FastModelTest, ToReadASliceTellsAsMuchAsToWriteItToo) {
+  std::mt19937 random(3);
+  size_t taken = 0;
+  size_t inexact = 0;
+  size_t refused = 0;
+  for (const H264TestSlice &test : WildSlices(random, 150)) {
+    for (int round = 0; round < 40; ++round) {
+      std::vector<uint8_t> data = test.data;
+      // The first bits, the last ones, any others, or none.
+      size_t at = random() % data.size();
+      if (round % 4 == 1) at = random() % std::min<size_t>(data.size(), 2);
+      if (round % 4 == 2) at = data.size() - 1;
+      if (round % 4 != 0) data[at] ^= static_cast<uint8_t>(1U << random() % 8);
+      if (round % 8 == 1) data[0] = 0xFF;
+      if (round % 8 == 3) data.resize(at);
+
+      std::optional<size_t> end = CheckH264Slice(test.slice, data);
+
+      FastModel::Both<false> packer;
+      H264BitsIn bits(data);
+      H264Syntax in(bits, test.slice.header);
+      packer.model().Begin(test.slice);
+      bool is_slice =
+          H264Walk(test.slice, in, packer.model()).Run() && bits.ok();
+      ASSERT_EQ(is_slice && bits.is_exact(), end.has_value())
+          << "round " << round;
+      if (!is_slice) ++refused;
+      if (is_slice && !bits.is_exact()) ++inexact;
+      if (!end.has_value()) continue;
+      ++taken;
+      EXPECT_EQ((bits.position() + 7) / 8, *end);
+    }
+  }
+  EXPECT_THAT(taken, Gt(1000U));
+  EXPECT_THAT(inexact, Gt(100U));
+  EXPECT_THAT(refused, Gt(1000U));
 }
 
 // A slice may be lost, or stand elsewhere than it should.

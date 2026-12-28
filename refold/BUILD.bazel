@@ -7459,9 +7459,13 @@ counted_test(
     name = "shrink_work_test",
     size = "medium",
     srcs = ["shrink_work_test.cc"],
+    shard_count = 2,
     deps = [
+        ":sound_matches",
+        ":sound_model",
         ":xz_blocks",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_sound",
         "//refold/testonly:work_meter",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

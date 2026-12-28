@@ -298,6 +298,16 @@ TEST(SoundModelTest, NotesTakeLittleMoreThanTheirNoise) {
   EXPECT_THAT(chunk.size() * 8, Lt(kFrames * 2 * 6));
 }
 
+TEST(SoundModelTest, SilenceAtTheStartDoesNotChooseTheSettings) {
+  constexpr size_t kFrames = size_t{1} << 16;
+  std::vector<int16_t> samples =
+      MakeSound({.channels = 1, .frames = kFrames, .noise = 2'000});
+  samples.insert(samples.begin(), kFrames, 0);
+  ASSERT_OK_AND_ASSIGN(SoundSettings settings, FitSound(1, samples));
+  // Noise is foreseen best by weights that forget slowly.
+  EXPECT_GT(settings.keep, 0);
+}
+
 TEST(SoundModelTest, WhatComesAgainIsFound) {
   constexpr size_t kFrames = 60'000;
   // No filter foresees noise.

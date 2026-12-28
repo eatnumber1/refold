@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "absl/status/statusor.h"
+#include "refold/contents.h"
 #include "refold/core/bytes.h"
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
@@ -23,10 +24,12 @@ struct WaveFacts {
 // The plan makes the object that has the bytes of `file`. Whether that is any
 // smaller is for the caller to look at. nullopt if it is no WAVE file, or one
 // whose samples have no form of their own: they have other than 16 bits, or
-// more than two channels. `scratch` is as in ObjectPlan.
+// more than two channels. `plan_sound` is as for PlanContents, and is given the
+// samples. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanWave(
     const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, WaveFacts &facts);
+    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_sound,
+    WaveFacts &facts);
 
 }  // namespace refold
 

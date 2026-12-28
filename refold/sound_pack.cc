@@ -24,6 +24,7 @@
 #include "refold/core/pieces.h"
 #include "refold/missing_values.h"
 #include "refold/shared_blocks.h"
+#include "refold/sound_deep_model.h"
 #include "refold/sound_matches.h"
 #include "refold/sound_model.h"
 #include "refold/sound_values.h"
@@ -46,18 +47,21 @@ std::vector<int16_t> SamplesOf(std::span<const uint8_t> bytes) {
 class SoundRebuilder : public ChunkRebuilder {
  public:
   SoundRebuilder(std::shared_ptr<const ChunkTable> table, size_t channels,
-                 SoundValues values)
+                 SoundValues values, bool is_deep)
       : table_(std::move(table)),
         channels_(channels),
-        values_(std::move(values)) {}
+        values_(std::move(values)),
+        is_deep_(is_deep) {}
 
   absl::StatusOr<std::vector<uint8_t>> Rebuild(size_t index) override {
     uint64_t frame_bytes = channels_ * kSoundSampleBytes;
     uint64_t size = table_->chunks()[index].packed_size;
     if (size % frame_bytes != 0) return Damaged();
     ASSIGN_OR_RETURN(std::string record, table_->RecordOf(index));
-    ASSIGN_OR_RETURN(std::vector<int16_t> samples,
-                     ReadSoundChunk(record, channels_, size / frame_bytes));
+    ASSIGN_OR_RETURN(
+        std::vector<int16_t> samples,
+        (is_deep_ ? ReadDeepSoundChunk : ReadSoundChunk)(
+            record, channels_, size / frame_bytes, SoundNumbers::kExact));
     values_.Restore(samples);
     std::vector<uint8_t> bytes;
     bytes.reserve(size);
@@ -73,11 +77,17 @@ class SoundRebuilder : public ChunkRebuilder {
   std::shared_ptr<const ChunkTable> table_;
   size_t channels_;
   SoundValues values_;
+  const bool is_deep_;
 };
 
 class SoundMaker : public Function {
  public:
-  std::string_view name() const override { return "sound"; }
+  explicit SoundMaker(bool is_deep) : is_deep_(is_deep) {}
+
+  std::string_view name() const override {
+    return is_deep_ ? "sound-deep" : "sound";
+  }
+  bool is_deep() const override { return is_deep_; }
   uint32_t version() const override { return 1; }
   bool keeps_work() const override { return true; }
 
@@ -96,14 +106,16 @@ class SoundMaker : public Function {
         channels > kMostSoundChannels) {
       return Damaged();
     }
-    return RebuiltChunks(table,
-                         std::make_unique<SoundRebuilder>(
-                             table, channels, SoundValues::Read(values)),
-                         kept_);
+    return RebuiltChunks(
+        table,
+        std::make_unique<SoundRebuilder>(table, channels,
+                                         SoundValues::Read(values), is_deep_),
+        kept_);
   }
 
  private:
-  // Some chunks of a CD.
+  const bool is_deep_;
+  // Some chunks of a CD, or the last one of the deep archive.
   std::shared_ptr<SharedBlocks> kept_ =
       std::make_shared<SharedBlocks>(uint64_t{32} << 20);
 };
@@ -114,12 +126,13 @@ struct Part {
 };
 
 absl::StatusOr<std::string> RecordOf(std::span<const uint8_t> bytes,
-                                     size_t channels,
-                                     const SoundValues &values) {
+                                     size_t channels, const SoundValues &values,
+                                     bool is_deep) {
   std::vector<int16_t> samples = SamplesOf(bytes);
   values.Number(samples);
   ASSIGN_OR_RETURN(SoundSettings settings, FitSound(channels, samples));
-  return WriteSoundChunk(settings, channels, samples);
+  return (is_deep ? WriteDeepSoundChunk : WriteSoundChunk)(
+      settings, channels, samples, SoundNumbers::kExact);
 }
 
 }  // namespace
@@ -152,7 +165,9 @@ absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
   SoundValues values(used);
 
   // Chunks have nothing to do with each other, and each takes long.
-  size_t workers = std::clamp(std::thread::hardware_concurrency(), 1U, 16U);
+  // Each of the deep archive's takes up to some 500 MB.
+  size_t workers = std::clamp(std::thread::hardware_concurrency(), 1U,
+                              options.is_deep ? 4U : 16U);
   ChunkTableWriter table(out);
   for (uint64_t offset = 0; offset < sound.size();) {
     std::vector<Part> parts;
@@ -168,8 +183,8 @@ absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
     }
     std::vector<std::thread> threads;
     for (Part &part : parts) {
-      threads.emplace_back([&part, &values, channels] {
-        part.record = RecordOf(part.bytes, channels, values);
+      threads.emplace_back([&part, &values, &options, channels] {
+        part.record = RecordOf(part.bytes, channels, values, options.is_deep);
       });
     }
     for (std::thread &thread : threads) thread.join();
@@ -186,7 +201,11 @@ absl::StatusOr<bool> WriteSound(const SoundPackOptions &options,
 }
 
 std::shared_ptr<const Function> SoundFunction() {
-  return std::make_shared<SoundMaker>();
+  return std::make_shared<SoundMaker>(/*is_deep=*/false);
+}
+
+std::shared_ptr<const Function> DeepSoundFunction() {
+  return std::make_shared<SoundMaker>(/*is_deep=*/true);
 }
 
 }  // namespace refold

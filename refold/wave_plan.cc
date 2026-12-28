@@ -22,7 +22,8 @@ namespace refold {
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanWave(
     const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, WaveFacts &facts) {
+    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_sound,
+    WaveFacts &facts) {
   ASSIGN_OR_RETURN(std::optional<WaveSamples> samples, FindWaveSamples(*file));
   if (!samples.has_value() || samples->bits != 8 * kSoundSampleBytes ||
       samples->channels == 0 || samples->channels > kMostSoundChannels) {
@@ -40,9 +41,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanWave(
   ObjectPlan plan(scratch);
   RETURN_IF_ERROR(
       PlanContents(plan, contents,
-                   [](std::span<const Content>)
+                   [&](std::span<const Content> inner)
                        -> absl::StatusOr<std::optional<ObjectPlan>> {
-                     return std::nullopt;
+                     if (inner[0].sound_channels == 0) return std::nullopt;
+                     return plan_sound(inner);
                    })
           .status());
   ++facts.files;

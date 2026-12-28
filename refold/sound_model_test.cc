@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,11 +15,13 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/hash.h"
+#include "refold/sound_deep_model.h"
 #include "refold/sound_matches.h"
 #include "refold/testonly/fake_sound.h"
 
@@ -28,6 +31,38 @@ namespace {
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::Lt;
+
+// The two forms that sound is stored in.
+struct Form {
+  std::string_view name;
+  absl::StatusOr<std::string> (*write)(const SoundSettings &, size_t,
+                                       std::span<const int16_t>, SoundNumbers);
+  absl::StatusOr<std::vector<int16_t>> (*read)(std::string_view, size_t, size_t,
+                                               SoundNumbers);
+  // How many samples are tried of each sound, and with integers.
+  size_t samples;
+  size_t soft_samples;
+};
+class SoundFormTest : public testing::TestWithParam<Form> {
+ protected:
+  static absl::StatusOr<std::string> Write(
+      const SoundSettings &settings, size_t channels,
+      std::span<const int16_t> samples,
+      SoundNumbers numbers = SoundNumbers::kExact) {
+    return GetParam().write(settings, channels, samples, numbers);
+  }
+  static absl::StatusOr<std::vector<int16_t>> Read(
+      std::string_view chunk, size_t channels, size_t frames,
+      SoundNumbers numbers = SoundNumbers::kExact) {
+    return GetParam().read(chunk, channels, frames, numbers);
+  }
+};
+INSTANTIATE_TEST_SUITE_P(
+    All, SoundFormTest,
+    testing::Values(
+        Form{"Normal", WriteSoundChunk, ReadSoundChunk, 20'000, 5'000},
+        Form{"Deep", WriteDeepSoundChunk, ReadDeepSoundChunk, 6'000, 1'000}),
+    [](const auto &form) { return std::string(form.param.name); });
 
 struct NamedSound {
   std::string name;
@@ -59,30 +94,29 @@ std::vector<NamedSound> Sounds(size_t samples) {
   return sounds;
 }
 
-TEST(SoundModelTest, AnySoundComesBack) {
-  for (const NamedSound &sound : Sounds(20'000)) {
+TEST_P(SoundFormTest, AnySoundComesBack) {
+  for (const NamedSound &sound : Sounds(GetParam().samples)) {
     for (size_t channels : {1U, 2U}) {
       SCOPED_TRACE(testing::Message() << sound.name << " " << channels);
       ASSERT_OK_AND_ASSIGN(SoundSettings settings,
                            FitSound(channels, sound.samples));
       ASSERT_OK_AND_ASSIGN(std::string chunk,
-                           WriteSoundChunk(settings, channels, sound.samples));
-      EXPECT_THAT(
-          ReadSoundChunk(chunk, channels, sound.samples.size() / channels),
-          IsOkAndHolds(sound.samples));
+                           Write(settings, channels, sound.samples));
+      EXPECT_THAT(Read(chunk, channels, sound.samples.size() / channels),
+                  IsOkAndHolds(sound.samples));
       // At worst it is a little more than the samples.
       EXPECT_THAT(chunk.size(), Lt(sound.samples.size() * 2 * 103 / 100));
     }
   }
 }
 
-TEST(SoundModelTest, SoundOfAnyLengthComesBack) {
+TEST_P(SoundFormTest, SoundOfAnyLengthComesBack) {
   std::vector<int16_t> all = MakeSound({.frames = 40});
   for (size_t frames = 0; frames <= 40; ++frames) {
     std::vector<int16_t> samples = all;
     samples.resize(2 * frames);
-    ASSERT_OK_AND_ASSIGN(std::string chunk, WriteSoundChunk({}, 2, samples));
-    EXPECT_THAT(ReadSoundChunk(chunk, 2, frames), IsOkAndHolds(samples));
+    ASSERT_OK_AND_ASSIGN(std::string chunk, Write({}, 2, samples));
+    EXPECT_THAT(Read(chunk, 2, frames), IsOkAndHolds(samples));
   }
 }
 
@@ -103,18 +137,16 @@ SoundSettings AnySettings(uint32_t keep, size_t channels, size_t frames) {
 }
 
 // So what is written does not hang on the processor.
-TEST(SoundModelTest, IntegersAloneWriteAndReadTheSame) {
-  constexpr size_t kFrames = 2'500;
+TEST_P(SoundFormTest, IntegersAloneWriteAndReadTheSame) {
+  const size_t frames = GetParam().soft_samples / 2;
   uint32_t keep = 0;
-  for (const NamedSound &sound : Sounds(2 * kFrames)) {
+  for (const NamedSound &sound : Sounds(2 * frames)) {
     SCOPED_TRACE(sound.name);
-    SoundSettings settings = AnySettings(keep++ % kSoundKeeps, 2, kFrames);
-    ASSERT_OK_AND_ASSIGN(std::string chunk,
-                         WriteSoundChunk(settings, 2, sound.samples));
-    EXPECT_THAT(
-        WriteSoundChunk(settings, 2, sound.samples, SoundNumbers::kSoft),
-        IsOkAndHolds(chunk));
-    EXPECT_THAT(ReadSoundChunk(chunk, 2, kFrames, SoundNumbers::kSoft),
+    SoundSettings settings = AnySettings(keep++ % kSoundKeeps, 2, frames);
+    ASSERT_OK_AND_ASSIGN(std::string chunk, Write(settings, 2, sound.samples));
+    EXPECT_THAT(Write(settings, 2, sound.samples, SoundNumbers::kSoft),
+                IsOkAndHolds(chunk));
+    EXPECT_THAT(Read(chunk, 2, frames, SoundNumbers::kSoft),
                 IsOkAndHolds(sound.samples));
   }
 }
@@ -180,6 +212,56 @@ TEST(SoundModelTest, TheFormNeverChanges) {
   }
 }
 
+// Longer than the longest filter and what it keeps before it moves that.
+TEST(SoundModelTest, TheDeepFormNeverChanges) {
+  struct Pin {
+    size_t channels;
+    uint32_t keep;
+    size_t frames;
+    std::string_view hash;
+  };
+  for (const Pin &pin :
+       {Pin{1, 0, 9'000,
+            "87204175a5af9a1e91945c2005c0d0d7a9c9d4905a6f914c32391c8859dd8a5a"},
+        Pin{2, 1, 9'000,
+            "35f443b9e75ce07b271edcbb81ec650be4647b02fd013b7fdb666f2a3187de6e"},
+        Pin{2, 2, 9'000,
+            "8e34a662b8c27ef7398b9238fcc1739b4d30b186136822a87bc9d64a9dfefe0b"},
+        Pin{2, 3, 9'000,
+            "f116898ca61505ba2aa130c95c1d27a289b626cd71cedd779d22f28db2f4022"
+            "2"},
+        // Long enough for the largest table, and for one of twice that.
+        Pin{2, 0, 35'000,
+            "b368f7db1fff7dc2222ec14fa989ba54f5aebe5db209d5c330ae49b8cb5eded"
+            "c"}}) {
+    std::vector<int16_t> samples = PinnedSound(pin.channels, pin.frames);
+    ASSERT_OK_AND_ASSIGN(
+        std::string chunk,
+        WriteDeepSoundChunk(AnySettings(pin.keep, pin.channels, pin.frames),
+                            pin.channels, samples));
+    Blake3 hash;
+    hash.Update(bedrock::BlobOf(chunk));
+    EXPECT_EQ(hash.Hex(), pin.hash) << pin.channels << " " << pin.keep;
+    EXPECT_THAT(ReadDeepSoundChunk(chunk, pin.channels, pin.frames),
+                IsOkAndHolds(samples));
+  }
+}
+
+TEST(SoundModelTest, TheDeepFormIsSmaller) {
+  for (const FakeSound &fake :
+       {FakeSound{.frames = 12'000}, FakeSound{.channels = 1, .frames = 12'000},
+        FakeSound{.frames = 12'000, .loudness = 3'000, .noise = 2}}) {
+    std::vector<int16_t> samples = MakeSound(fake);
+    ASSERT_OK_AND_ASSIGN(SoundSettings settings,
+                         FitSound(fake.channels, samples));
+    ASSERT_OK_AND_ASSIGN(std::string normal,
+                         WriteSoundChunk(settings, fake.channels, samples));
+    ASSERT_OK_AND_ASSIGN(std::string deep,
+                         WriteDeepSoundChunk(settings, fake.channels, samples));
+    EXPECT_THAT(deep.size(), Lt(normal.size()));
+  }
+}
+
 TEST(SoundModelTest, NotesTakeLittleMoreThanTheirNoise) {
   constexpr size_t kFrames = 40'000;
   // The noise has 41 values, which is 5.4 bits.
@@ -208,11 +290,11 @@ TEST(SoundModelTest, WhatComesAgainIsFound) {
   EXPECT_THAT(twice.size(), Lt(alone.size() * 13 / 10));
 }
 
-TEST(SoundModelTest, DamagedDataIsAnErrorOrOtherSamples) {
-  constexpr size_t kFrames = 5'000;
-  std::vector<int16_t> samples = MakeSound({.frames = kFrames});
+TEST_P(SoundFormTest, DamagedDataIsAnErrorOrOtherSamples) {
+  const size_t frames = GetParam().samples / 4;
+  std::vector<int16_t> samples = MakeSound({.frames = frames});
   ASSERT_OK_AND_ASSIGN(std::string chunk,
-                       WriteSoundChunk(AnySettings(0, 2, kFrames), 2, samples));
+                       Write(AnySettings(0, 2, frames), 2, samples));
   std::mt19937 random(1);
   size_t errors = 0;
   for (size_t i = 0; i < 60; ++i) {
@@ -221,10 +303,9 @@ TEST(SoundModelTest, DamagedDataIsAnErrorOrOtherSamples) {
       damaged[j] = static_cast<char>(random());
     }
     if (i % 3 == 0) damaged.resize(random() % damaged.size());
-    absl::StatusOr<std::vector<int16_t>> read =
-        ReadSoundChunk(damaged, 2, kFrames);
+    absl::StatusOr<std::vector<int16_t>> read = Read(damaged, 2, frames);
     if (read.ok()) {
-      EXPECT_EQ(read->size(), 2 * kFrames);
+      EXPECT_EQ(read->size(), 2 * frames);
       continue;
     }
     EXPECT_THAT(read, StatusIs(absl::StatusCode::kDataLoss));
@@ -234,25 +315,23 @@ TEST(SoundModelTest, DamagedDataIsAnErrorOrOtherSamples) {
   EXPECT_GT(errors, 0U);
 }
 
-TEST(SoundModelTest, WhatHasNoFormIsRefused) {
+TEST_P(SoundFormTest, WhatHasNoFormIsRefused) {
   std::vector<int16_t> samples(12);
   auto refuses = StatusIs(absl::StatusCode::kInvalidArgument);
-  EXPECT_THAT(WriteSoundChunk({}, 0, samples), refuses);
-  EXPECT_THAT(WriteSoundChunk({}, 3, samples), refuses);
-  EXPECT_THAT(WriteSoundChunk({.keep = kSoundKeeps, .matches = {}}, 2, samples),
-              refuses);
+  EXPECT_THAT(Write({}, 0, samples), refuses);
+  EXPECT_THAT(Write({}, 3, samples), refuses);
+  EXPECT_THAT(Write({.keep = kSoundKeeps, .matches = {}}, 2, samples), refuses);
   samples.pop_back();
-  EXPECT_THAT(WriteSoundChunk({}, 2, samples), refuses);
-  EXPECT_THAT(ReadSoundChunk("abc", 3, 5),
-              StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(ReadSoundChunk("abc", 2, kMostSoundFrames + 1),
+  EXPECT_THAT(Write({}, 2, samples), refuses);
+  EXPECT_THAT(Read("abc", 3, 5), StatusIs(absl::StatusCode::kDataLoss));
+  EXPECT_THAT(Read("abc", 2, kMostSoundFrames + 1),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
-TEST(SoundModelTest, AProcessorThatRoundsInAnotherWayIsRefused) {
+TEST_P(SoundFormTest, AProcessorThatRoundsInAnotherWayIsRefused) {
   std::vector<int16_t> samples(12);
   ASSERT_EQ(std::fesetround(FE_UPWARD), 0);
-  auto written = WriteSoundChunk({}, 2, samples);
+  auto written = Write({}, 2, samples);
   ASSERT_EQ(std::fesetround(FE_TONEAREST), 0);
   EXPECT_THAT(written, StatusIs(absl::StatusCode::kFailedPrecondition));
 }

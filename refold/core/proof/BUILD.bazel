@@ -802,6 +802,45 @@ core_proof(
 )
 
 core_proof(
+    name = "sound_split",
+    src = "//refold:sound_split.h",
+    lib = "//refold:sound_split",
+    plants = [
+        (
+            "a_side_with_nothing",
+            "begins-right",
+            "if (foreseen == low_) part_",
+            "if (foreseen < low_) part_",
+        ),
+        (
+            "a_step_as_large_as_the_rest",
+            "stays-right",
+            "high_ - low_ <= size_) part_",
+            "high_ - low_ < size_) part_",
+        ),
+        (
+            "a_sample_on_the_other_side",
+            "keeps-it",
+            "(is_upper ? low_ : high_) = middle;",
+            "(is_upper ? low_ : high_) = middle + (level_ == 9);",
+        ),
+        (
+            "a_half_that_is_all",
+            "two-sides",
+            "(high_ - low_)) / 2);",
+            "(high_ - low_ + 1)) / 2);",
+        ),
+        (
+            "a_choice_beyond_the_last",
+            "node",
+            "? 60 : 62)",
+            "? 60 : 63)",
+        ),
+    ],
+    source = "sound_split_proof.cc",
+)
+
+core_proof(
     name = "sound_step",
     src = "//refold:sound_step.h",
     lib = "//refold:sound_step",

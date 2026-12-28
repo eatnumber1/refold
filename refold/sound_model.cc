@@ -19,6 +19,7 @@
 #include "bedrock/status.h"
 #include "refold/exact_float.h"
 #include "refold/mixing_coder.h"
+#include "refold/sound_solver.h"
 #include "refold/sound_step.h"
 
 namespace refold {
@@ -44,107 +45,13 @@ constexpr size_t kOtherAfter = 8;
 constexpr size_t kOther = kOtherBefore + kOtherAfter;
 constexpr size_t kMatchTaps = 2 * kSoundMatchReach + 1;
 constexpr size_t kOfMatches = kSoundMatches * kMatchTaps;
-constexpr size_t kLanes = 4;
 constexpr size_t kMostInputs = kOwn + kOther + kOfMatches;
-static_assert(kMostInputs % kLanes == 0 && (kOwn + kOfMatches) % kLanes == 0);
+static_assert(kMostInputs % kSolverLanes == 0 &&
+              (kOwn + kOfMatches) % kSolverLanes == 0);
 
 // What was learned counts so much after each sample.
 constexpr std::array<double, kSoundKeeps> kKeeps = {0.998, 0.999, 0.9995,
                                                     0.9998};
-// How often the weights are solved for.
-constexpr uint32_t kSolveEvery = 32;
-
-// The sum of the products, in the order that `lanes` numbers added side by side
-// have.
-template <size_t lanes, class Number>
-Number SumOfProducts(std::span<const Number> some,
-                     std::span<const Number> others) {
-  std::array<Number, lanes> sums = {};
-  size_t i = 0;
-  for (; i + lanes <= some.size(); i += lanes) {
-    for (size_t lane = 0; lane < lanes; ++lane) {
-      sums[lane] = sums[lane] + some[i + lane] * others[i + lane];
-    }
-  }
-  Number sum;
-  for (Number of_lane : sums) sum = sum + of_lane;
-  for (; i < some.size(); ++i) sum = sum + some[i] * others[i];
-  return sum;
-}
-
-// The weights that would have been best for the samples so far.
-template <class Double>
-class Solver {
- public:
-  Solver(size_t count, Double keep)
-      : count_(count), keep_(keep), rate_(Double(1.0) - keep) {}
-
-  std::span<Double> inputs() { return std::span(inputs_).first(count_); }
-  Double Foresee() const {
-    return SumOfProducts<kLanes>(std::span<const Double>(inputs_).first(count_),
-                                 std::span<const Double>(weights_));
-  }
-  void Learn(Double value) {
-    for (size_t i = 0; i < count_; ++i) {
-      Double part = inputs_[i] * rate_;
-      Row &row = products_[i];
-      // Those beyond i are not used, but full vectors are faster.
-      size_t end = i / kLanes * kLanes + kLanes;
-      for (size_t j = 0; j < end; ++j) {
-        row[j] = row[j] * keep_ + part * inputs_[j];
-      }
-      values_[i] = values_[i] * keep_ + part * value;
-    }
-    if (++learned_ % kSolveEvery == 0) Solve();
-  }
-
- private:
-  using Row = std::array<Double, kMostInputs>;
-
-  // By the factors of Cholesky: products_ = factors * its mirror image.
-  void Solve() {
-    auto sum = [](const Row &some, const Row &others, size_t count) {
-      return SumOfProducts<kLanes>(std::span<const Double>(some).first(count),
-                                   std::span<const Double>(others));
-    };
-    for (size_t i = 0; i < count_; ++i) {
-      for (size_t j = 0; j < i; ++j) {
-        factors_[i][j] =
-            (products_[i][j] - sum(factors_[i], factors_[j], j)) * inverses_[j];
-      }
-      // A little more than there is, for inputs that say the same.
-      Double square =
-          products_[i][i] + Double(1e-8) - sum(factors_[i], factors_[i], i);
-      if (!(Double(1e-12) < square)) return;
-      inverses_[i] = Double(1.0) / SquareRoot(square);
-    }
-    Row half = {};
-    for (size_t i = 0; i < count_; ++i) {
-      half[i] = (values_[i] - sum(factors_[i], half, i)) * inverses_[i];
-    }
-    Row weights = {};
-    for (size_t i = count_; i-- > 0;) {
-      weights[i] = half[i] * inverses_[i];
-      for (size_t j = 0; j < i; ++j) {
-        half[j] = half[j] - factors_[i][j] * weights[i];
-      }
-      if (!(Double(-1e6) < weights[i] && weights[i] < Double(1e6))) return;
-    }
-    weights_ = weights;
-  }
-
-  size_t count_;
-  Double keep_;
-  Double rate_;
-  uint32_t learned_ = 0;
-  Row inputs_ = {};
-  Row weights_ = {};
-  Row values_ = {};
-  std::array<Row, kMostInputs> products_ = {};
-  std::array<Row, kMostInputs> factors_ = {};
-  Row inverses_ = {};
-};
-
 // A sum of the last kTaps values, each with a weight, which moves with each
 // error.
 template <class Float, size_t kTaps>
@@ -212,7 +119,7 @@ class Channel {
   Channel(bool has_other, uint32_t keep)
       : has_other_(has_other),
         solver_(kOwn + kOfMatches + (has_other ? kOther : 0),
-                Double(kKeeps[keep])) {
+                Double(kKeeps[keep]), /*solve_every=*/32) {
     parts_.fill(Float(1.0F));
   }
 
@@ -247,7 +154,7 @@ class Channel {
   }
 
   void Learn(Double value) {
-    solver_.Learn(value);
+    solver_.Learn(value, Double(1.0), Double(1e-8));
     Float sample = value.Narrow();
     Float rest = sample - solved_;
     long_.Learn(rest);
@@ -272,7 +179,7 @@ class Channel {
   static constexpr size_t kFilters = 3;
 
   bool has_other_;
-  Solver<Double> solver_;
+  SoundSolver<Double, kMostInputs> solver_;
   LongFilter<Float, 2048> long_{Float(0.1F)};
   LongFilter<Float, 256> middle_{Float(0.06F)};
   LongFilter<Float, 32> short_{Float(0.06F)};

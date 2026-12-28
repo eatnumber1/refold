@@ -36,34 +36,54 @@ std::string Sound(size_t frames, size_t channels = 2) {
 
 // "" if there is none.
 absl::StatusOr<std::string> RecordOf(std::string_view sound, size_t channels,
-                                     size_t chunk_frames) {
+                                     size_t chunk_frames,
+                                     bool is_deep = false) {
   ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
                    OpenBytes("", testing::TempDir()));
-  ASSIGN_OR_RETURN(bool is_written,
-                   WriteSound({.chunk_frames = chunk_frames}, *InMemory(sound),
-                              channels, file));
+  ASSIGN_OR_RETURN(
+      bool is_written,
+      WriteSound({.chunk_frames = chunk_frames, .is_deep = is_deep},
+                 *InMemory(sound), channels, file));
   if (!is_written) return "";
   ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
   return ReadAll(*bytes);
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record) {
-  return SoundFunction()->Open("", {InMemory(record)});
+absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record,
+                                                  bool is_deep = false) {
+  return (is_deep ? DeepSoundFunction() : SoundFunction())
+      ->Open("", {InMemory(record)});
 }
 
-absl::StatusOr<std::string> Rebuild(std::string_view record) {
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> sound, Open(record));
+absl::StatusOr<std::string> Rebuild(std::string_view record,
+                                    bool is_deep = false) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> sound, Open(record, is_deep));
   return ReadAll(*sound);
 }
 
 TEST(SoundPackTest, SoundOfAnyLengthComesBack) {
-  for (size_t channels : {1U, 2U}) {
-    for (size_t frames : {1U, 7U, 8U, 12U, 13U, 100U}) {
-      std::string sound = Sound(frames, channels);
-      ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, channels, 8));
-      EXPECT_THAT(Rebuild(record), IsOkAndHolds(sound)) << frames;
+  for (bool is_deep : {false, true}) {
+    for (size_t channels : {1U, 2U}) {
+      for (size_t frames : {1U, 7U, 8U, 12U, 13U, 100U}) {
+        std::string sound = Sound(frames, channels);
+        ASSERT_OK_AND_ASSIGN(std::string record,
+                             RecordOf(sound, channels, 8, is_deep));
+        EXPECT_THAT(Rebuild(record, is_deep), IsOkAndHolds(sound)) << frames;
+      }
     }
   }
+}
+
+TEST(SoundPackTest, TheDeepFormIsAnotherAndSmaller) {
+  std::string sound = Sound(10'000);
+  ASSERT_OK_AND_ASSIGN(std::string normal, RecordOf(sound, 2, 10'000));
+  ASSERT_OK_AND_ASSIGN(std::string deep,
+                       RecordOf(sound, 2, 10'000, /*is_deep=*/true));
+  EXPECT_THAT(deep.size(), Lt(normal.size()));
+  // Neither reads the other's.
+  auto refuses = StatusIs(absl::StatusCode::kDataLoss);
+  EXPECT_THAT(Rebuild(deep), refuses);
+  EXPECT_THAT(Rebuild(normal, /*is_deep=*/true), refuses);
 }
 
 TEST(SoundPackTest, AnyPartCanBeReadAlone) {

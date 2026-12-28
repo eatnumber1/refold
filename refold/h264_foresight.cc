@@ -805,7 +805,7 @@ std::array<uint32_t, 2> H264Foresight<Float>::OfMode(const H264Place &place) {
     second = 9;
   }
   int64_t share = all == 0 ? 0 : ways[best] * 4 / all;
-  int32_t mode = decoder_.ForeseeMode(place);
+  auto mode = int32_t{decoder_.ForeseeMode(place)};
   // At most 32 places with 8 times the largest sample each.
   Float strength = Whole<Float>(all / 4) / Step(0) *
                    Float(size == 8 ? 1.0F / 32 : 1.0F / 16);

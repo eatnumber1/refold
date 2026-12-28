@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "refold/h264_frame.h"
@@ -53,8 +54,8 @@ class H264References {
   int32_t OrderOf(const H264ParameterSets::Slice &slice);
   void MakeRoom(const H264ParameterSets::Slice &slice);
   void RemoveOldest(uint32_t now, uint32_t numbers);
-  void Mark(const H264ParameterSets::Slice &slice, H264Frame &frame,
-            Kept &picture);
+  void Mark(const H264ParameterSets::Slice &slice,
+            std::span<const H264Step> steps, H264Frame &frame, Kept &picture);
   std::vector<H264Reference> InOrder(const H264ParameterSets::Slice &slice,
                                      int32_t order, size_t list) const;
   void Reorder(const H264ParameterSets::Slice &slice, size_t list,

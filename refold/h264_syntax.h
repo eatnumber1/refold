@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -165,15 +164,15 @@ class H264BitsOut {
   // `out` must outlive this.
   explicit H264BitsOut(std::vector<uint8_t> &out) : out_(out), writer_(out) {}
   bool Decision(CabacContext &context, bool bit) {
-    writer_->Decision(context, bit);
+    writer_.Decision(context, bit);
     return bit;
   }
   bool Bypass(bool bit) {
-    writer_->Bypass(bit);
+    writer_.Bypass(bit);
     return bit;
   }
   bool Terminate(bool bit) {
-    writer_->Terminate(bit);
+    writer_.Terminate(bit);
     return bit;
   }
   // Returns only those of `bits` that stand after the end of the codeword,
@@ -186,14 +185,14 @@ class H264BitsOut {
   }
   void Bytes(std::span<const uint8_t> bytes) {
     out_.insert(out_.end(), bytes.begin(), bytes.end());
-    writer_.emplace(out_);
+    writer_.Restart();
   }
   // How many bits were written, up to the end of the last codeword's byte.
   size_t position() const { return out_.size() * 8; }
 
  private:
   std::vector<uint8_t> &out_;
-  std::optional<CabacWriter> writer_;
+  CabacWriter writer_;
 };
 
 template <class Bits>

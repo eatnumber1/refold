@@ -73,7 +73,8 @@ class Line {
  public:
   Line(const H264Around &around, const H264Area &block);
   int32_t operator[](int32_t at) const {
-    return at_[static_cast<size_t>(at + kMost)];
+    int32_t place = at + kMost;
+    return at_[static_cast<size_t>(place)];
   }
   // Between two and at one, smoothed.
   int32_t Two(int32_t at) const {
@@ -85,7 +86,10 @@ class Line {
 
  private:
   static constexpr int32_t kMost = 8;
-  int32_t &At(int32_t at) { return at_[static_cast<size_t>(at + kMost)]; }
+  int32_t &At(int32_t at) {
+    int32_t place = at + kMost;
+    return at_[static_cast<size_t>(place)];
+  }
   void Smooth(const H264Around &around);
 
   std::array<int32_t, 3 * kMost + 1> at_ = {};

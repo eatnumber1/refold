@@ -83,8 +83,8 @@ absl::StatusOr<std::optional<StreamEntry>> Rar4Reader::Next() {
   // A solid member needs all of the one before it, even if nobody else does.
   while (is_needed && !ended_) {
     absl::StatusOr<size_t> count = Read(scratch_);
-    if (absl::IsCancelled(count.status()) || !can_go_on_) return count.status();
     if (count.ok()) continue;
+    if (absl::IsCancelled(count.status()) || !can_go_on_) return count.status();
     solid_status_ = absl::DataLossError(
         "It needs a member before it that could not be unpacked");
     break;

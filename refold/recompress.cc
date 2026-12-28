@@ -230,6 +230,9 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
                              .size = file.bytes->size(),
                              .named_as = std::move(forms.named_as[place])});
   }
+  std::vector<ObjectId> ids;
+  for (const StoredFile &file : stored_.files) ids.push_back(file.id);
+  ASSIGN_OR_RETURN(*plan_, plan_->WithinLimits(ids, options_.limits));
   if (options_.dry_run) {
     RETURN_IF_ERROR(plan_->Try());
   } else {
@@ -285,6 +288,15 @@ absl::StatusOr<StoredObjects> StoreByPlan(Store &store,
   ObjectPlan as_they_are(scratch);
   for (const Archive &file : files) {
     RETURN_IF_ERROR(as_they_are.Keep(*file.bytes).status());
+  }
+  if (plan.has_value()) {
+    std::vector<ObjectId> ids;
+    for (const Archive &file : files) ids.push_back(file.id);
+    if (!absl::c_all_of(ids,
+                        [&](const ObjectId &id) { return plan->Has(id); })) {
+      return absl::AbortedError("the file changed as it was read");
+    }
+    ASSIGN_OR_RETURN(plan, plan->WithinLimits(ids, options.limits));
   }
   if (!plan.has_value() || !plan->IsBetterThan(as_they_are.stored_bytes())) {
     plan = as_they_are;

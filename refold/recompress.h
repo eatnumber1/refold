@@ -18,6 +18,7 @@
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/packed_objects.h"
+#include "refold/read_time.h"
 #include "refold/store.h"
 
 namespace refold {
@@ -69,6 +70,8 @@ struct RecompressOptions {
   // knows it of all of its files, and what is known here takes room in
   // `scratch`. For RecompressContainer and RecompressRar.
   PackedObjects *absl_nullable packed = nullptr;
+  // What would take longer to read is stored in another way.
+  ReadLimits limits = {};
 };
 
 // For `packed`.

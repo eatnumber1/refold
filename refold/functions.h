@@ -3,16 +3,11 @@
 #ifndef REFOLD_FUNCTIONS_H_
 #define REFOLD_FUNCTIONS_H_
 
-#include <memory>
 #include <string>
 
-#include "refold/core/pieces.h"
 #include "refold/store.h"
 
 namespace refold {
-
-// "join": its inputs, one after another. It has no parameters.
-std::shared_ptr<const Function> JoinFunction();
 
 // A store that is opened without one of them cannot read what that one makes.
 // Old versions stay in it, unless the owner says that no store needs one

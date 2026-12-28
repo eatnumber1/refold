@@ -3,6 +3,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
 load("//tools:commit_header.bzl", "commit_header")
+load("//tools:source_hashes.bzl", "source_hashes")
 load("//tools:type_names.bzl", "shared_names_test")
 load(":thin.bzl", "thin_test")
 
@@ -1546,25 +1547,62 @@ cc_test(
     ],
 )
 
+# What makes the bytes of a function: all that is frozen with it (README.md,
+# "Freezing"). One that is only among the deps of `functions` is never frozen.
+_FUNCTION_LIBRARIES = [
+    ":archive_functions",
+    ":cd_image_split",
+    ":deflate_pack",
+    ":disc_functions",
+    ":gamecube_disc",
+    ":gcz",
+    ":h264_pack",
+    ":join_function",
+    ":lossless_tiles",
+    ":rar3_pack",
+    ":sensor_pack",
+    ":transport_pack",
+    ":xz_blocks",
+    "//refold/core:pieces",
+]
+
+source_hashes(
+    name = "function_sources",
+    libraries = _FUNCTION_LIBRARIES,
+)
+
+cc_test(
+    name = "frozen_sources_test",
+    size = "small",
+    srcs = ["frozen_sources_test.cc"],
+    data = [
+        "frozen_sources.txt",
+        ":function_sources",
+    ],
+    deps = [
+        "//tools:source_hashes_lib",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "functions",
     srcs = ["functions.cc"],
     hdrs = ["functions.h"],
-    deps = [
-        ":archive_functions",
-        ":cd_image_split",
-        ":deflate_pack",
-        ":disc_functions",
-        ":gamecube_disc",
-        ":gcz",
-        ":h264_pack",
+    deps = _FUNCTION_LIBRARIES + [
         ":isolated",
-        ":lossless_tiles",
-        ":rar3_pack",
-        ":sensor_pack",
         ":store",
-        ":transport_pack",
-        ":xz_blocks",
+    ],
+)
+
+cc_library(
+    name = "join_function",
+    srcs = ["join_function.cc"],
+    hdrs = ["join_function.h"],
+    deps = [
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:pieces",
@@ -1578,7 +1616,7 @@ cc_library(
     srcs = ["planner.cc"],
     hdrs = ["planner.h"],
     deps = [
-        ":functions",
+        ":join_function",
         ":store",
         "//refold/core:bytes",
         "//refold/core:gate",
@@ -1911,6 +1949,7 @@ cc_test(
     deps = [
         ":archive_functions",
         ":functions",
+        ":join_function",
         ":object_plan",
         ":scratch",
         ":store",
@@ -1947,7 +1986,7 @@ cc_library(
         ":directory",
         ":disc_forms",
         ":file_bytes",
-        ":functions",
+        ":join_function",
         ":object_plan",
         ":member_name",
         ":rar_archive",
@@ -2056,7 +2095,10 @@ cc_library(
     name = "hash",
     srcs = ["hash.cc"],
     hdrs = ["hash.h"],
-    visibility = ["//refold:__subpackages__"],
+    visibility = [
+        "//refold:__subpackages__",
+        "//tools:__pkg__",
+    ],
     deps = [
         "@blake3",
     ],
@@ -2725,6 +2767,7 @@ cc_test(
         ":chd_writer",
         ":disc_functions",
         ":functions",
+        ":join_function",
         ":planner",
         ":store",
         "//refold/core:bytes",

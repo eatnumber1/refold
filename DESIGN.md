@@ -1123,8 +1123,8 @@ distance, of which only some cases were run, and six planted bugs were found.
 zlib's fast loop and the making of its tables, and most of preflate, were not
 tried.
 
-Not built yet: the archive, and a check that a
-released function or its library did not change.
+`//refold:frozen_sources_test` fails if a released function or its library
+changed ([README.md](/README.md#freezing)). Not built yet: the archive.
 
 **What is free** is everything that looks for a small form: match
 finders, parameters, models of cost, the choice between forms. It may

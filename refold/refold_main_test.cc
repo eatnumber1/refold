@@ -396,14 +396,22 @@ TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {
       Result deep, Refold({"--dry_run", "--mode=deep", "recompress", kVideo}));
   EXPECT_EQ(deep.status, 0);
   EXPECT_LT(stored_size(deep), stored_size(result));
-  // It is not stored, as nothing would say that it is slow to read.
+  // It is there as normal already.
   ASSERT_OK_AND_ASSIGN(deep, Refold({"--mode=deep", "recompress", kVideo}));
-  EXPECT_EQ(deep.status, 1);
-  EXPECT_THAT(deep.output, HasSubstr("only be tried with a dry run"));
-  ASSERT_OK_AND_ASSIGN(deep, Refold({"--mode=deep", "recompress",
-                                     "refold/testonly/discs/full.cue"}));
-  EXPECT_EQ(deep.status, 1);
-  EXPECT_THAT(deep.output, HasSubstr("only be tried with a dry run"));
+  EXPECT_EQ(deep.status, 0);
+  EXPECT_THAT(deep.output, HasSubstr("\"mode\":\"normal\""));
+  EXPECT_EQ(stored_size(deep), stored_size(result));
+}
+
+TEST_F(RefoldTest, StoresADiscAndARarForTheDeepArchive) {
+  for (std::string path : {"refold/testonly/discs/full.cue",
+                           "refold/testonly/rar/track/track.rar"}) {
+    ASSERT_OK_AND_ASSIGN(Result result,
+                         Refold({"--mode=deep", "recompress", path}));
+    EXPECT_EQ(result.status, 0);
+    EXPECT_THAT(result.output, HasSubstr("\"mode\":\"deep\""));
+    EXPECT_THAT(result.output, Not(HasSubstr("\"mode\":\"normal\"")));
+  }
 }
 
 TEST_F(RefoldTest, RecompressesACdImageWithoutASheet) {

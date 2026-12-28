@@ -366,9 +366,13 @@ them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
-With `--mode=deep` too it says that for the deep archive, whose forms take the least room
-and are very slow to make and to read: of a video some 10 kB a second. So far that is
-only for a dry run, and only videos have such a form.
+With `--mode=deep` it stores for the deep archive, whose forms take the least room and
+are very slow to make and to read: of a video some 10 kB a second. So far only videos
+have such a form. A file that the store has as normal already, or that something normal
+is made from, gets a normal form all the same, and so do the files of a disc or of a set
+of volumes if that holds for one of them. The `mode` in the output is the one that the
+file has then. With `--dry_run` too it says what the file would take in the deep archive
+if the store did not have it.
 Of those, `shared_size` counts what the archives and GameCube discs named before it
 on the same command line are made from too. `packed_size` is how many bytes had to be
 packed, which takes most of the time: what the store has packed already is taken from
@@ -389,11 +393,11 @@ bazel run //refold -- --store=DIR upgrade [--dry_run|--apply] [--mode=normal|dee
 bazel run //refold -- --store=DIR roots
 ```
 
-With `--mode=deep`, `put`, `locate` and `ingest` mark what they store for the deep
+With `--mode=deep`, `put`, `locate`, `ingest` and `recompress` mark what they store for the deep
 archive, where only the size counts and reading may take any time. `roots` lists what was
 asked for, with its mode, and `upgrade --apply --mode=deep OBJECT...` changes the mode of
-what is there: a file that the store has as normal already stays so if it is put again. So far nothing gets smaller by it: `upgrade` has no form of the deep
-archive yet.
+what is there: a file that the store has as normal already stays so if it is put again. `upgrade --apply` also gives
+what is in the deep archive its forms there, whichever command stored it.
 
 A program over the library may use no codec or format library itself:
 `thin_test` (`refold/thin.bzl`) fails if one does.

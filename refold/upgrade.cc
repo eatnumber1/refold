@@ -641,19 +641,25 @@ class Upgrader {
   absl::flat_hash_map<ObjectId, std::map<std::string, uint32_t>> tried_;
 };
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanAsContents(
-    const std::shared_ptr<const Bytes> &bytes,
-    const std::shared_ptr<Scratch> &scratch) {
-  ObjectPlan plan(scratch);
-  Content content = {.name = "", .bytes = bytes};
-  ContainerFacts facts;
-  RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
-                               [&](std::span<const Content> inner) {
-                                 return PlanContainer(inner[0], Mode::kNormal,
-                                                      scratch, facts);
-                               })
-                      .status());
-  return plan;
+Candidate AsContents(std::string_view name, uint32_t number, Mode mode) {
+  auto plan_contents = [mode](const std::shared_ptr<const Bytes> &bytes,
+                              const std::shared_ptr<Scratch> &scratch)
+      -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ObjectPlan plan(scratch);
+    Content content = {.name = "", .bytes = bytes};
+    ContainerFacts facts;
+    RETURN_IF_ERROR(PlanContents(plan, std::span(&content, 1),
+                                 [&](std::span<const Content> inner) {
+                                   return PlanContainer(inner[0], mode, scratch,
+                                                        facts);
+                                 })
+                        .status());
+    return plan;
+  };
+  return {.name = std::string(name),
+          .number = number,
+          .plan = plan_contents,
+          .mode = mode};
 }
 
 struct Needs {
@@ -689,7 +695,8 @@ absl::StatusOr<Needs> NeedsOf(const Store &store,
 }  // namespace
 
 std::vector<Candidate> AllCandidates() {
-  return {{.name = "contents", .number = 9, .plan = PlanAsContents}};
+  return {AsContents("contents", 9, Mode::kNormal),
+          AsContents("deep contents", 1, Mode::kDeep)};
 }
 
 absl::StatusOr<std::vector<Untried>> FindUntried(

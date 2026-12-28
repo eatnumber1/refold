@@ -3411,6 +3411,7 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["recompress_video_test.cc"],
+    shard_count = 5,
     deps = [
         "//refold/core:recipe",
         "//refold/testonly:real_rar",
@@ -3418,6 +3419,7 @@ cc_test(
         ":functions",
         ":recompress",
         ":store",
+        ":upgrade",
         "//refold/core:bytes",
         "//refold/core/testonly:memory_bytes",
         "//refold/testonly:real_zip",
@@ -3426,6 +3428,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",

@@ -110,7 +110,9 @@ refold/testonly/BUILD.bazel | wrapped before the check came | long_lines | 2
 refold/testonly/archives.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/guest.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/pc/BUILD.bazel | wrapped before the check came | long_lines | 1
+refold/testonly/pc/guest/dos.sh | it runs in a guest, whose DOS programs it starts | shell_in_the_tree | 1
 refold/testonly/pc/guest/windows.sh | wrapped before the check came | long_lines | 1
+refold/testonly/pc/guest/windows.sh | it runs in a guest, whose Windows programs it starts | shell_in_the_tree | 1
 refold/testonly/pc/pc.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/rar/rar.bzl | wrapped before the check came | long_lines | 1
 refold/testonly/video.bzl | wrapped before the check came | long_lines | 3
@@ -120,9 +122,10 @@ refold/transport_pack.h | written before the check came | long_comment_blocks | 
 refold/upgrade.h | written before the check came | long_comment_blocks | 1
 tools/changed_code.bzl | wrapped before the check came | long_lines | 5
 tools/changed_code.h | written before the check came | long_comment_blocks | 1
-tools/host_programs.bzl | wrapped before the check came | long_lines | 3
 tools/make_archive.sh | written before the check came | long_comment_blocks | 1
 tools/make_archive.sh | wrapped before the check came | long_lines | 8
+tools/make_archive.sh | it runs Bazel, and is run by hand for a release | shell_in_the_tree | 1
 tools/source_hashes.bzl | wrapped before the check came | long_lines | 5
 tools/type_names.bzl | wrapped before the check came | long_lines | 1
 tools/verdict.bzl | wrapped before the check came | long_lines | 1
+tools/workspace_status.sh | Bazel runs it before it has built anything | shell_in_the_tree | 1

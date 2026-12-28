@@ -3,7 +3,7 @@
 // counts. It foresees each from the elements around it, as H264Model does, and
 // from the pictures, which it makes along the way (refold/h264_foresight.h).
 //
-// It is a side of WalkH264Slice (refold/h264_slice.h), and one class both ways:
+// It is a side of H264Walk (refold/h264_slice.h), and one class both ways:
 // with a DeepCoder that writes it takes the elements that the walk gives it,
 // and with one that reads it gives them.
 //

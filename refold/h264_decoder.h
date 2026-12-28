@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Makes the pictures of an H.264 stream of its elements (ITU-T H.264, 8).
 //
-// It is a side of WalkH264Slice (refold/h264_slice.h) that is given the
+// It is a side of H264Walk (refold/h264_slice.h) that is given the
 // elements. A model that sees the pictures foresees more than one that knows
 // only the elements, and whoever reads needs the same pictures as the writer.
 // So all is done in integers, and whatever a stream has, also one that is cut

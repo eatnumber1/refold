@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Codes bits like MixingCoder, for the deep archive, where time does not count:
 // three memories of each context, six sets of weights whose results are mixed
-// again, and opinions of the caller's own, such as those of a DeepNetwork.
+// again, and opinions of the caller's own, such as those of a SmallNetwork.
 //
 // One class writes and reads. When it writes, Bit() takes the bit; when it
 // reads, it returns the one that was written, if the contexts and the opinions

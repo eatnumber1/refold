@@ -19,6 +19,7 @@ def _debian_packages_impl(repository_ctx):
         )
         repository_ctx.delete("packages/" + name)
     repository_ctx.symlink(repository_ctx.attr.build_file, "BUILD.bazel")
+    return repository_ctx.repo_metadata(reproducible = True)
 
 debian_packages = repository_rule(
     implementation = _debian_packages_impl,

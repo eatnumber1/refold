@@ -2,7 +2,7 @@
 // The macroblocks of a slice, element by element (ITU-T H.264, 7.3.4
 // and 7.3.5).
 //
-// WalkH264Slice takes each element from one side and gives it to another. Which
+// H264Walk takes each element from one side and gives it to another. Which
 // element comes next, and with which context, depends only on those before it
 // and on the headers. So one walk reads a stream into something else, and that
 // back into the stream.
@@ -88,7 +88,7 @@ struct H264Contents {
   std::vector<uint8_t> samples;
 };
 
-// Whether WalkH264Slice knows this kind of slice. It does not know CAVLC,
+// Whether H264Walk knows this kind of slice. It does not know CAVLC,
 // fields, or 4:4:4.
 bool CanWalkH264Slice(const H264ParameterSets::Slice &slice);
 

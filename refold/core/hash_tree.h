@@ -41,7 +41,7 @@ using NodeHash = std::array<uint8_t, 32>;
 uint64_t PartsOf(uint64_t size);
 // Whether the object needs a kept tree. The id is the hash of a single part.
 bool HasTree(uint64_t size);
-// How many bytes EncodeTree makes. 0 without a tree.
+// How many bytes TreeHasher::Tree::kept has. 0 without a tree.
 uint64_t TreeBytes(uint64_t size);
 
 // Hashes an object that comes in blocks of any size, in their order.

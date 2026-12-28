@@ -290,6 +290,7 @@ absl::StatusOr<ObjectPlan> ObjectPlan::WithinLimits(
     }
     if (too_slow.empty()) return plan;
     ASSIGN_OR_RETURN(plan, plan.Without(roots, too_slow));
+    plan.is_held_back_ = true;
   }
 }
 

@@ -425,7 +425,15 @@ bazel run //refold -- --store=DIR materialize MANIFEST DIRECTORY
 bazel run //refold -- --store=DIR recompress SHEET|FILE...
 bazel run //refold -- --store=DIR upgrade [--dry_run|--apply] [--mode=normal|deep] [OBJECT...]
 bazel run //refold -- --store=DIR roots
+bazel run //refold -- --store=DIR [--open=TIME] [--play=TIME] [--cores=N] limits
 ```
+
+`limits` shows how long a read at a new place may take in what is packed from
+now on, and changes it: `--open=10s` for any file, `--play=5s` for sound and
+films, and with `--cores` how many processor cores one read may use. A file that
+takes longer in its smallest form is stored in a faster one. The times are
+calculated for the machine of [docs/performance.md](docs/performance.md).
+Another may be faster or slower.
 
 With `--mode=deep`, `put`, `locate` and `ingest` mark what they store for the deep
 archive, where only the size counts and reading may take any time. `roots` lists what was

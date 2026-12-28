@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/upgrade.h"
 
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <map>
@@ -36,6 +37,22 @@
 
 namespace refold {
 namespace {
+
+// What the store notes in place of the candidate's name if these limits kept
+// something out of its form.
+std::string NameWithin(const Candidate &candidate, const ReadLimits &limits) {
+  return absl::StrCat(candidate.name, " within ", ReadLimitsText(limits));
+}
+// Whether the store noted so that the candidate needs no other try.
+bool IsAmong(const std::map<std::string, uint32_t> &tried,
+             const Candidate &candidate, const ReadLimits &limits) {
+  return absl::c_any_of(
+      std::array{candidate.name, NameWithin(candidate, limits)},
+      [&](const std::string &name) {
+        auto number = tried.find(name);
+        return number != tried.end() && number->second >= candidate.number;
+      });
+}
 
 // What the store has for one object, without what it is made from.
 struct Form {
@@ -432,7 +449,8 @@ class Upgrader {
     }
     const uint64_t kWithoutPlan = least;
     const bool kMustChange = !too_deep.empty() && stored_anyway.empty();
-    std::vector<const Candidate *> tried;
+    // And whether the limits held the form back.
+    std::vector<std::pair<const Candidate *, bool>> tried;
     const Candidate *best_candidate = nullptr;
     for (const Candidate &candidate : candidates_) {
       if (!IsFor(candidate, id)) continue;
@@ -445,7 +463,7 @@ class Upgrader {
       if (below_packers_.contains(id)) above.emplace(*scratch);
       ASSIGN_OR_RETURN(std::optional<ObjectPlan> plan,
                        candidate.plan(*bytes, *scratch));
-      tried.push_back(&candidate);
+      tried.emplace_back(&candidate, false);
       if (!plan.has_value()) continue;
       if (!plan->Has(id)) {
         return absl::InternalError(
@@ -453,6 +471,7 @@ class Upgrader {
       }
       ASSIGN_OR_RETURN(plan,
                        plan->WithinLimits(std::span(&id, 1), options_.limits));
+      tried.back().second = plan->IsHeldBack();
       // Whether it is best stored as it is was weighed above.
       if (!too_deep.empty() && !plan->Makes(id)) continue;
       ASSIGN_OR_RETURN(Usage::Before before, usage_.TakeBytes(stored_anyway));
@@ -494,13 +513,15 @@ class Upgrader {
     if (kAfter < kBefore) result.saved = kBefore - kAfter;
     if (kAfter > kBefore) result.added = kAfter - kBefore;
     // Only now: if it is stopped before, it is tried again.
-    for (const Candidate *candidate : tried) Note(id, *candidate, result);
+    for (const auto &[candidate, is_held_back] : tried) {
+      Note(id, *candidate, is_held_back, result);
+    }
     if (best.has_value()) {
       // A plan that was not taken may have had better forms of its parts, so
       // only of this one they need not be tried.
       for (const ObjectPlan::Part &part : best->Parts()) {
         if (part.id != id && usage_.IsNeeded(part.id)) {
-          Note(part.id, *best_candidate, result);
+          Note(part.id, *best_candidate, best->IsHeldBack(), result);
         }
       }
     }
@@ -638,11 +659,13 @@ class Upgrader {
     RETURN_IF_ERROR(usage_.Undo(*std::move(changes)));
     return bytes;
   }
-  void Note(const ObjectId &id, const Candidate &candidate, Upgraded &result) {
-    tried_[id][candidate.name] = candidate.number;
+  void Note(const ObjectId &id, const Candidate &candidate, bool is_held_back,
+            Upgraded &result) {
+    std::string name =
+        is_held_back ? NameWithin(candidate, options_.limits) : candidate.name;
+    tried_[id][name] = candidate.number;
     if (options_.apply) {
-      result.noted.Update(
-          store_.NoteTried(id, candidate.name, candidate.number));
+      result.noted.Update(store_.NoteTried(id, name, candidate.number));
     }
   }
   absl::StatusOr<bool> WasTried(const ObjectId &id,
@@ -652,8 +675,7 @@ class Upgrader {
       ASSIGN_OR_RETURN(Tried noted, store_.FindTried(id));
       tried->second = std::move(noted.candidates);
     }
-    auto number = tried->second.find(candidate.name);
-    return number != tried->second.end() && number->second >= candidate.number;
+    return IsAmong(tried->second, candidate, options_.limits);
   }
 
   Store &store_;
@@ -736,9 +758,7 @@ absl::StatusOr<std::vector<Untried>> FindUntried(
     if (too_deep.empty() &&
         absl::c_all_of(candidates, [&](const Candidate &candidate) {
           if (is_normal && candidate.mode == Mode::kDeep) return true;
-          auto number = tried.candidates.find(candidate.name);
-          return number != tried.candidates.end() &&
-                 number->second >= candidate.number;
+          return IsAmong(tried.candidates, candidate, options.limits);
         })) {
       continue;
     }

@@ -36,7 +36,7 @@
 #include "refold/functions.h"
 #include "refold/join_function.h"
 #include "refold/object_plan.h"
-#include "refold/read_time.h"
+#include "refold/read_limits.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/testonly/disk_recorder.h"
@@ -1221,6 +1221,29 @@ TEST_F(UpgradeTest, TakesNoFormThatWouldTakeTooLongToRead) {
   };
   EXPECT_THAT(saved({.seconds = 1e-6}), ElementsAre(0));
   EXPECT_THAT(saved({}), ElementsAre(Gt(0)));
+}
+
+// No proof, as the one above.
+TEST_F(UpgradeTest, TriesAgainWhatOtherLimitsHeldBack) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i * i, "\n");
+  ObjectId id = Ask(text);
+  auto untried = [&](const ReadLimits &limits) {
+    return ValueOrFailure(
+               FindUntried(*store_, AllCandidates(), {.limits = limits}))
+        .size();
+  };
+  const ReadLimits kStrict = {.seconds = 1e-6};
+  RunAll(AllCandidates(), {.apply = true, .limits = kStrict});
+  EXPECT_EQ(untried(kStrict), 0);
+  EXPECT_EQ(untried({}), 1);
+  std::vector<Report> reports = RunAll(AllCandidates(), {.apply = true});
+  ASSERT_THAT(reports, SizeIs(1));
+  ASSERT_THAT(reports[0].result, IsOk());
+  EXPECT_GT(reports[0].result->saved, text.size() / 2);
+  // Nothing held that one back.
+  EXPECT_EQ(untried({.seconds = 9}), 0);
+  EXPECT_EQ(Read(id), text);
 }
 
 // Stopped at any step, by a kill, a power cut or a full disk, the store still

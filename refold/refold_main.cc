@@ -26,6 +26,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
+#include "absl/time/time.h"
 #include "bedrock/escape.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -39,6 +40,7 @@
 #include "refold/functions.h"
 #include "refold/ingest.h"
 #include "refold/materialize.h"
+#include "refold/read_limits.h"
 #include "refold/recompress.h"
 #include "refold/refold_commit.h"
 #include "refold/store.h"
@@ -61,7 +63,7 @@ ABSL_FLAG(double, checkpoint_seconds,
           "take, by an estimate for each method");
 ABSL_FLAG(bool, dry_run, false,
           "for put, ingest, recompress, materialize, restore, forget, gc, "
-          "upgrade and undo: say what would be done, and do nothing");
+          "upgrade, undo and limits: say what would be done, and do nothing");
 ABSL_FLAG(
     std::string, mode, "",
     "for put, locate, ingest and upgrade: normal, or deep for the deep "
@@ -74,6 +76,13 @@ ABSL_FLAG(bool, apply, false,
           "stays until gc --delete");
 ABSL_FLAG(bool, delete, false,
           "for gc: remove for good what nothing needs, instead of listing it");
+ABSL_FLAG(std::optional<absl::Duration>, open, std::nullopt,
+          "for limits: the longest that a read at a new place in a file may "
+          "take, such as 10s");
+ABSL_FLAG(std::optional<absl::Duration>, play, std::nullopt,
+          "for limits: the same for sound and films");
+ABSL_FLAG(std::optional<uint32_t>, cores, std::nullopt,
+          "for limits: how many processor cores one read may use");
 
 namespace refold {
 namespace {
@@ -390,18 +399,61 @@ uint64_t SharedBytes(const std::vector<std::pair<ObjectId, uint64_t>> &kept) {
   return shared;
 }
 
-absl::StatusOr<RecompressOptions> OptionsForFile() {
+// The store's own, or the usual ones.
+absl::StatusOr<ReadLimits> LimitsOf(const Store &store) {
+  ASSIGN_OR_RETURN(std::string text, store.ReadLimitsFile());
+  absl::StatusOr<ReadLimits> limits = ParseReadLimits(text);
+  if (limits.ok()) return limits;
+  return absl::FailedPreconditionError(absl::StrCat(
+      "The limits of the store cannot be read: ", limits.status().message()));
+}
+
+bool AnyLimitIsGiven() {
+  return absl::GetFlag(FLAGS_open).has_value() ||
+         absl::GetFlag(FLAGS_play).has_value() ||
+         absl::GetFlag(FLAGS_cores).has_value();
+}
+
+// Shows them, after it changed those that are given.
+absl::Status ShowLimits(Store &store) {
+  absl::StatusOr<ReadLimits> limits = LimitsOf(store);
+  std::optional<absl::Duration> open = absl::GetFlag(FLAGS_open);
+  std::optional<absl::Duration> play = absl::GetFlag(FLAGS_play);
+  std::optional<uint32_t> cores = absl::GetFlag(FLAGS_cores);
+  if (!limits.ok()) {
+    // All of them in place of what cannot be read.
+    if (!open.has_value() || !play.has_value() || !cores.has_value()) {
+      return limits.status();
+    }
+    limits.emplace();
+  }
+  if (open.has_value()) limits->seconds = absl::ToDoubleSeconds(*open);
+  if (play.has_value()) limits->playing_seconds = absl::ToDoubleSeconds(*play);
+  if (cores.has_value()) limits->cores = *cores;
+  RETURN_IF_ERROR(CheckReadLimits(*limits));
+  if (AnyLimitIsGiven() && !absl::GetFlag(FLAGS_dry_run)) {
+    RETURN_IF_ERROR(store.WriteLimitsFile(ReadLimitsText(*limits)));
+  }
+  return WriteLine(
+      {{"open", absl::FormatDuration(absl::Seconds(limits->seconds))},
+       {"play", absl::FormatDuration(absl::Seconds(limits->playing_seconds))},
+       {"cores", limits->cores}});
+}
+
+absl::StatusOr<RecompressOptions> OptionsForFile(const Store &store) {
+  ASSIGN_OR_RETURN(ReadLimits limits, LimitsOf(store));
   ASSIGN_OR_RETURN(Mode mode, ModeToPlanFor());
   bool dry_run = absl::GetFlag(FLAGS_dry_run);
   static const absl::NoDestructor packed(NewPackedObjects());
   return RecompressOptions{.scratch = absl::GetFlag(FLAGS_store),
                            .dry_run = dry_run,
                            .mode = mode,
-                           .packed = dry_run ? packed->get() : nullptr};
+                           .packed = dry_run ? packed->get() : nullptr,
+                           .limits = limits};
 }
 
 absl::Status RecompressFile(Store &store, std::string_view path) {
-  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile(store));
   absl::StatusOr<StoredContainer> stored =
       RecompressContainer(store, std::string(path), options);
   if (!stored.ok()) {
@@ -450,7 +502,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
 }
 
 absl::Status RecompressRarFile(Store &store, std::string_view path) {
-  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile());
+  ASSIGN_OR_RETURN(RecompressOptions options, OptionsForFile(store));
   absl::StatusOr<StoredRar> rar =
       RecompressRar(store, std::string(path), options);
   Json line = {{"rar", bedrock::EscapeBytes(path)}, {"ok", rar.ok()}};
@@ -604,8 +656,10 @@ absl::Status Forget(Store &store, std::string_view text) {
 absl::Status UpgradeRoots(Store &store, std::span<const std::string> texts) {
   const std::vector<Candidate> kCandidates = AllCandidates();
   bool applies = absl::GetFlag(FLAGS_apply) && !absl::GetFlag(FLAGS_dry_run);
+  ASSIGN_OR_RETURN(ReadLimits limits, LimitsOf(store));
   UpgradeOptions options = {.scratch = absl::GetFlag(FLAGS_store),
-                            .apply = applies};
+                            .apply = applies,
+                            .limits = limits};
   for (const std::string &text : texts) {
     ASSIGN_OR_RETURN(options.roots.emplace_back(), ParseId(text));
   }
@@ -752,7 +806,8 @@ constexpr Command kCommands[] = {{"put", Put, nullptr, true},
                                  {"upgrade", nullptr, nullptr, true},
                                  {"undo", Undo},
                                  {"roots", nullptr, ListRoots},
-                                 {"functions", nullptr, ListFunctions}};
+                                 {"functions", nullptr, ListFunctions},
+                                 {"limits", nullptr, ShowLimits}};
 
 int Fail(const absl::Status &status, int exit_status) {
   absl::FPrintF(stderr, "refold: %s\n", status.ToString());
@@ -786,8 +841,14 @@ int Main(Arguments arguments) {
                     absl::StrCat(command->name, " takes no --mode")),
                 kBadUsage);
   }
+  if (AnyLimitIsGiven() && command->run_whole != ShowLimits) {
+    return Fail(absl::InvalidArgumentError(
+                    absl::StrCat(command->name, " takes no limits")),
+                kBadUsage);
+  }
   bool makes_store = (command->run == Put || command->run == Locate ||
-                      command->run == Ingest || command->run == Recompress) &&
+                      command->run == Ingest || command->run == Recompress ||
+                      AnyLimitIsGiven()) &&
                      !absl::GetFlag(FLAGS_dry_run);
   absl::StatusOr<std::unique_ptr<Store>> store = Store::Open(
       path, AllFunctions(path),
@@ -856,7 +917,9 @@ int main(int argc, char *argv[]) {
       "[--mode=normal|deep] [OBJECT...]\n"
       "       refold --store=DIR undo OBJECT...\n"
       "       refold --store=DIR roots\n"
-      "       refold --store=DIR functions");
+      "       refold --store=DIR functions\n"
+      "       refold --store=DIR [--open=TIME] [--play=TIME] [--cores=NUMBER] "
+      "[--dry_run] limits");
   std::vector<char *> arguments = absl::ParseCommandLine(argc, argv);
   return refold::Main(std::span<char *const>(arguments).subspan(1));
 }

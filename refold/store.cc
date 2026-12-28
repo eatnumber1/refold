@@ -66,6 +66,9 @@ constexpr std::string_view kRoots = "roots";
 constexpr std::string_view kFormer = "former";
 constexpr std::string_view kTried = "tried";
 constexpr std::string_view kNewNote = "new-note";
+constexpr std::string_view kLimits = "limits";
+// More than any that is of use.
+constexpr uint64_t kMostLimits = 4096;
 constexpr std::string_view kMarker = "refold-store";
 // The number is that of the form of the whole store.
 constexpr std::string_view kMarkerText = "refold store 4\n";
@@ -262,6 +265,16 @@ absl::Status WriteFile(const bedrock::FileDescriptor &directory,
   return ReadWhole(
       *written, {.hash = hash.Digest()},
       [](uint64_t, std::span<const uint8_t>) { return absl::OkStatus(); });
+}
+
+absl::StatusOr<std::string> TextIn(const Bytes &bytes) {
+  std::string text;
+  RETURN_IF_ERROR(ForEachBlock(
+      bytes, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
+        text.append(data.begin(), data.end());
+        return absl::OkStatus();
+      }));
+  return text;
 }
 
 // Before anything else is made in it, so that nobody's own file is ever taken
@@ -529,13 +542,7 @@ absl::StatusOr<std::optional<std::string>> Store::ReadNamed(
   absl::StatusOr<std::unique_ptr<const Bytes>> file = OpenNamed(kind, id, care);
   if (bedrock::CarriedErrno(file.status()) == ENOENT) return std::nullopt;
   RETURN_IF_ERROR(file.status());
-  std::string text;
-  RETURN_IF_ERROR(ForEachBlock(
-      **file, [&](uint64_t /*offset*/, std::span<const uint8_t> data) {
-        text.append(data.begin(), data.end());
-        return absl::OkStatus();
-      }));
-  return text;
+  return TextIn(**file);
 }
 
 absl::StatusOr<std::optional<Place>> Store::FindPlace(
@@ -1238,6 +1245,25 @@ absl::Status Store::SetMode(const ObjectId &id, Mode mode) {
   if (!root.has_value()) return NoRoot(id);
   root->mode = mode;
   return WriteNote(kRoots, id, EncodeRoot(*root));
+}
+
+absl::StatusOr<std::string> Store::ReadLimitsFile() const {
+  absl::StatusOr<std::unique_ptr<const Bytes>> file =
+      OpenFile(directory_, kLimits);
+  if (bedrock::CarriedErrno(file.status()) == ENOENT) return "";
+  RETURN_IF_ERROR(file.status());
+  if ((*file)->size() > kMostLimits) {
+    return absl::FailedPreconditionError(
+        absl::StrCat("The file ", kLimits, " of the store is too long"));
+  }
+  return TextIn(**file);
+}
+absl::Status Store::WriteLimitsFile(std::string_view text) {
+  RETURN_IF_ERROR(WriteFile(directory_, kNewNote, TextBytes(std::string(text)),
+                            [](std::span<const uint8_t>) {}));
+  RETURN_IF_ERROR(bedrock::syscalls::renameat2(directory_, kNewNote, directory_,
+                                               kLimits, 0));
+  return SyncDirectory(directory_, ".");
 }
 
 absl::StatusOr<std::optional<Root>> Store::FindRoot(const ObjectId &id) const {

@@ -19,6 +19,7 @@ _CORE = [
     "//refold:functions",
     "//refold:ingest",
     "//refold:materialize",
+    "//refold:read_limits",
     "//refold:recompress",
     "//refold:store",
     "//refold:upgrade",

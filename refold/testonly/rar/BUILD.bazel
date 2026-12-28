@@ -188,6 +188,8 @@ OTHERS = {
 
 rar_archive(
     name = "with_empty_files",
+    # The order of the members in the archive.
+    # do not sort
     srcs = [
         "empty.txt",
         "text.txt",
@@ -245,6 +247,8 @@ rar_archive(
 # zip is in one.
 rar_archive(
     name = "volumes_of_text",
+    # The order of the members in the archive.
+    # do not sort
     srcs = [
         "//refold/testonly:disc.zip",
         "text.txt",

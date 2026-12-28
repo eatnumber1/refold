@@ -2,9 +2,9 @@
 # Mergify's merge queue, as in dircachefs (README.md, "Submitting a change"). A
 # pull request enters it when somebody with write access puts the label `submit`
 # on it, or comments `@mergifyio queue`, and is submitted once the check
-# `//:presubmit` (.github/workflows/presubmit.yml) passed on what master will
-# hold. Mergify reads this file from master, so a pull request can't change the
-# rules it is submitted by.
+# `//:presubmit` (buildbuddy.yaml) passed on what master will hold. Mergify reads
+# this file from master, so a pull request can't change the rules it is submitted
+# by.
 #
 # Pull requests that wait together are tested together, in a batch. If a batch
 # fails, Mergify splits it to find the pull request at fault.
@@ -20,9 +20,13 @@ merge_protections_settings:
   auto_merge_conditions:
     - label = submit
     # After a push, submit-label.yml takes the label off. The queue waits until
-    # it has, and takes no pull request where it failed to.
-    - -check-pending = take-off
-    - -check-failure = take-off
+    # it has. It asks for the job's success, not only for no failure: GitHub may
+    # never start the job, as for a push while the branch conflicts with master,
+    # and the label is then still on.
+    - check-success = take-off
+    # A check belongs to a commit, so one that passed before, in this pull
+    # request or another, might otherwise count until the new run ends.
+    - -check-pending = //:presubmit
 
 queue_rules:
   - name: default
@@ -36,7 +40,7 @@ queue_rules:
     # How long a batch's check may take, the wait for a runner included. By
     # default Mergify works it out from recent checks, which take 3 minutes here,
     # and throws a pull request out that waits longer for a runner. The job has a
-    # limit of its own (presubmit.yml), so this only ends a check that never
+    # limit of its own (buildbuddy.yaml), so this only ends a check that never
     # comes.
     checks_timeout: 6 hours
     queue_conditions:

@@ -519,11 +519,14 @@ and none may be another pull request's.
 - The queue takes no pull request from a fork, whose code could then read the key
   for BuildBuddy. Read it, and push its commits to a branch of this repository.
 
-`//:presubmit` (`.github/workflows/presubmit.yml`) builds everything, runs
-every test and makes the Weakens check below, on BuildBuddy if the repository has
-the secret `BUILDBUDDY_API_KEY` and otherwise on GitHub's runner. A pull request
-runs its own version of it, so whoever reviews one reads what it changes under
-`.github`.
+`//:presubmit` (`buildbuddy.yaml`) builds everything, runs every test and makes
+the Weakens check below.
+[BuildBuddy](https://www.buildbuddy.io/docs/workflows-config) runs it on a saved
+machine, whose Bazel has read the tree already; `master`'s run every two hours
+keeps the machine fresh. A step that fails lets the next ones run, and the last
+step lists those that failed. A pull request from a fork gets no key and fails
+at once. Any other runs its own version of the check, so whoever reviews one
+reads what it changes in `buildbuddy.yaml` and under `.github`.
 
 ### The checks of the shared rules
 

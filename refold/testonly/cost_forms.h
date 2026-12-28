@@ -63,6 +63,11 @@ struct Form {
   // takes about 2 s for 1,200, and what misses the caches more, as rar4-pack,
   // 6 s for 650. 0 only for what has none, as its reads grow.
   uint64_t most_million_steps = 0;
+  // How long the slowest of the reads that read_work_test has takes on one core
+  // of the reference machine (docs/performance.md), by the times of FormWorks.
+  // refold/testonly/benchmark.h compares other machines with it. 0 for one that
+  // was not measured, or that is over too soon for it.
+  double reference_seconds = 0;
 
   friend void PrintTo(const Form &form, std::ostream *out) {
     *out << form.function;

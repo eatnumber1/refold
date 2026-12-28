@@ -2,16 +2,11 @@
 // How long a machine takes for a read of the largest chunks of each function,
 // on the made-up objects of read_work_test:
 //
-//   form_times make DIRECTORY    makes the objects, once
-//   form_times time DIRECTORY    prints the processor time of a read of each
+//   time_forms make DIRECTORY    makes the objects, once
+//   time_forms time DIRECTORY    prints the processor time of a read of each
 //
 // The second needs nothing but the directory, so it runs on any machine.
-#include <time.h>
-
-#include <algorithm>
-#include <array>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -21,7 +16,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -34,15 +28,11 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/cost_forms.h"
+#include "refold/testonly/form_times.h"
 #include "refold/testonly/own.h"
 
 namespace refold {
 namespace {
-
-// Of an object's size, as in read_work_test.
-constexpr std::array kPlaces = {0.1, 0.3, 0.5, 0.7, 0.9};
-// Other programs only make a run slower, so the fastest counts.
-constexpr int kRuns = 5;
 
 absl::Status Write(const std::string &path, std::string_view bytes) {
   std::ofstream file(path, std::ios::binary);
@@ -96,57 +86,16 @@ absl::Status Make(const std::string &directory) {
   return absl::OkStatus();
 }
 
-double ProcessorSeconds() {
-  timespec now{};
-  ::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
-  return static_cast<double>(now.tv_sec) +
-         1e-9 * static_cast<double>(now.tv_nsec);
-}
-
-// Of a read of one byte at `place`, by new readers, which have nothing at hand.
-absl::StatusOr<double> TimeRead(const Made &made, std::string_view function,
-                                const Made &made_below, std::string_view below,
-                                double place) {
-  std::vector<std::unique_ptr<const Bytes>> inputs = InputsOf(made);
-  double start = ProcessorSeconds();
-  if (!below.empty()) {
-    ASSIGN_OR_RETURN(inputs[0],
-                     OpenOwning(*FindFunction(below), made_below.parameters,
-                                InputsOf(made_below)));
-  }
-  ASSIGN_OR_RETURN(
-      std::unique_ptr<const Bytes> object,
-      OpenOwning(*FindFunction(function), made.parameters, std::move(inputs)));
-  std::array<uint8_t, 1> out{};
-  auto offset =
-      static_cast<uint64_t>(static_cast<double>(object->size()) * place);
-  RETURN_IF_ERROR(object->ReadAt(offset, out));
-  return ProcessorSeconds() - start;
-}
-
 absl::Status Time(const std::string &directory, std::string_view name,
                   std::string_view function, std::string_view below) {
   std::string path = absl::StrCat(directory, "/", name);
   Made made = Load(path);
   Made made_below;
   if (!below.empty()) made_below = Load(absl::StrCat(path, ".below"));
-  std::array<double, kPlaces.size()> seconds{};
-  for (size_t i = 0; i < kPlaces.size(); ++i) {
-    ASSIGN_OR_RETURN(seconds.at(i), TimeRead(made, function, made_below, below,
-                                             kPlaces.at(i)));
-  }
-  auto slowest = std::ranges::max_element(seconds);
-  double place = kPlaces.at(static_cast<size_t>(slowest - seconds.begin()));
-  double fastest = *slowest;
-  double last = *slowest;
-  for (int run = 1; run < kRuns; ++run) {
-    ASSIGN_OR_RETURN(double again,
-                     TimeRead(made, function, made_below, below, place));
-    fastest = std::min(fastest, again);
-    last = std::max(last, again);
-  }
+  ASSIGN_OR_RETURN(std::vector<double> seconds,
+                   TimeReads(made, function, made_below, below));
   std::cout << absl::StrFormat("%-28s %-20s %8.3f s, %8.3f s at most\n", name,
-                               function, fastest, last)
+                               function, seconds.front(), seconds.back())
             << std::flush;
   return absl::OkStatus();
 }
@@ -169,7 +118,7 @@ int main(int argc, char **argv) {
   std::span<char *> given = bedrock::SpanOf(argv, static_cast<size_t>(argc));
   std::vector<std::string> args(given.begin(), given.end());
   absl::Status status = absl::InvalidArgumentError(
-      "usage: form_times make DIRECTORY, or form_times time DIRECTORY");
+      "usage: time_forms make DIRECTORY, or time_forms time DIRECTORY");
   if (args.size() == 3 && args[1] == "make") status = refold::Make(args[2]);
   if (args.size() == 3 && args[1] == "time") status = refold::TimeAll(args[2]);
   if (status.ok()) return 0;

@@ -1950,11 +1950,27 @@ cc_library(
     ],
 )
 
-cc_binary(
+cc_library(
     name = "form_times",
-    srcs = ["form_times_main.cc"],
+    srcs = ["form_times.cc"],
+    hdrs = ["form_times.h"],
     deps = [
         ":cost_forms",
+        ":own",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_binary(
+    name = "time_forms",
+    srcs = ["time_forms_main.cc"],
+    deps = [
+        ":cost_forms",
+        ":form_times",
         ":own",
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -1964,6 +1980,23 @@ cc_binary(
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "benchmark",
+    srcs = ["benchmark.cc"],
+    hdrs = ["benchmark.h"],
+    deps = [
+        ":cost_forms",
+        ":form_times",
+        "//refold:read_limits",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
     ],
 )

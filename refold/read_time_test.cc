@@ -42,6 +42,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::DoubleNear;
 using ::testing::IsEmpty;
 using ::testing::UnorderedElementsAre;
 using Reads = FormWork::Reads;
@@ -189,6 +190,15 @@ TEST_F(ReadTimesTest, SeveralCoresMakeTheChunksBelowAtOnceAndNotTheOneAbove) {
   EXPECT_GT(many, 0);
 }
 
+TEST_F(ReadTimesTest, AFunctionTakesWhatWasMeasured) {
+  ObjectId sound = MakeSound(1);
+  double usual = Slowest(sound, 1);
+  EXPECT_THAT(ReadTimes(all_, {.cores = 1,
+                               .takes = {{.function = "sound 2", .times = 3}}})
+                  .Slowest(sound),
+              IsOkAndHolds(DoubleNear(3 * usual, 1e-9)));
+}
+
 TEST_F(ReadTimesTest, SeveralObjectsAreReadOneAfterAnother) {
   ObjectId first = MakeSound(1);
   ObjectId second = MakeSound(2);
@@ -327,6 +337,10 @@ TEST_P(ReadTimeTest, IsWhatItTakes) {
     // ones, for contents that repeat than for these.
     double most = form.function == "rar4-pack 3" ? 10 : 4;
     if (counted > 2e7) EXPECT_LE(calculated, most * counted);
+    if (&made != &objects.back()) continue;
+    // Else a machine that takes as long would seem to be fast enough.
+    EXPECT_GE(calculated * WorkOf(form.function).nanoseconds * 1e-9,
+              form.reference_seconds);
   }
 }
 

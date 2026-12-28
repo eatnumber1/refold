@@ -434,10 +434,14 @@ absl::Status ShowLimits(Store &store) {
   if (AnyLimitIsGiven() && !absl::GetFlag(FLAGS_dry_run)) {
     RETURN_IF_ERROR(store.WriteLimitsFile(ReadLimitsText(*limits)));
   }
-  return WriteLine(
-      {{"open", absl::FormatDuration(absl::Seconds(limits->seconds))},
-       {"play", absl::FormatDuration(absl::Seconds(limits->playing_seconds))},
-       {"cores", limits->cores}});
+  Json line = {
+      {"open", absl::FormatDuration(absl::Seconds(limits->seconds))},
+      {"play", absl::FormatDuration(absl::Seconds(limits->playing_seconds))},
+      {"cores", limits->cores}};
+  for (const Takes &takes : limits->takes) {
+    line["takes"][takes.function] = takes.times;
+  }
+  return WriteLine(line);
 }
 
 absl::StatusOr<RecompressOptions> OptionsForFile(const Store &store) {

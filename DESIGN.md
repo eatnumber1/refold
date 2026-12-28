@@ -535,8 +535,17 @@ films, and `cores 4`. All that packs files into the store keeps them:
 which it has flags of its own.) A read never looks at them, so what is stored
 stays readable whatever they are. A change says nothing about what is stored
 already, and starts no work. But `upgrade` tries again what other limits held
-back. The seconds are still those of the reference
-machine, whatever machine the store is on.
+back.
+
+**The seconds are those of the machine that reads.** `refold:benchmark` reads
+made-up files of each format on it, compares the processor time with that of
+the reference machine, and notes in `limits` how much longer each function
+takes: `takes sound 2 0.64`. The calculation takes that into account, and is
+still a calculation: nothing is timed when a file is stored. The numbers are
+rounded up in steps of a quarter, so another run seldom changes a form. If
+the runs of a format differ much, nothing is noted. A function that was not
+measured counts as the slowest of those that were. It is a program of its
+own, because only what the tests use can make files of every format.
 
 The times of a step were measured on the reference machine while other
 programs kept both threads of each core busy. Two threads do at most 1.3

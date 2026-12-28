@@ -717,26 +717,44 @@ inline constexpr std::array<std::array<uint8_t, 16>, 3>
       return contexts;
     }();
 
+// The contexts of the spots of a square that say so, less kH265Significant.
+class H265SignificantContextsOf {
+ public:
+  static constexpr uint32_t kCount = kH265OverOne - kH265Significant;
+
+  H265SignificantContextsOf(const H265Block &block, const H265SquarePlace &at)
+      : corner_(block.plane != 0 ? 27 : 0),
+        first_(corner_),
+        rest_(&kH265SmallSignificantContexts[block.scan]) {
+    if (block.size > 2) {
+      rest_ = &kH265SignificantContexts[block.scan][at.near];
+      if (block.plane != 0) {
+        first_ += block.size == 3 ? 9 : 12;
+      } else {
+        first_ += block.size > 3 ? 21 : block.scan == 0 ? 9 : 15;
+        if (at.number > 0) first_ += 3;
+      }
+    }
+    if (at.number > 0) corner_ = first_ + (*rest_)[0];
+  }
+
+  uint32_t operator[](uint32_t spot) const {
+    return spot == 0 ? corner_ : first_ + (*rest_)[spot];
+  }
+
+ private:
+  // That of spot 0, which is one of its own in the block's first square; and
+  // that of the others where the table has 0.
+  uint32_t corner_;
+  uint32_t first_;
+  const std::array<uint8_t, 16> *rest_;
+};
+
 template <class Bits>
 void H265Syntax<Bits>::Coefficients(const H265Block &block,
                                     const H265SquarePlace &at,
                                     H265Square &square) {
-  bool is_chroma = block.plane != 0;
-  // The context of the block's first coefficient, and that of the others where
-  // the table has 0.
-  uint32_t corner = kH265Significant + (is_chroma ? 27 : 0);
-  uint32_t context = corner;
-  const std::array<uint8_t, 16> *contexts =
-      &kH265SmallSignificantContexts[block.scan];
-  if (block.size > 2) {
-    contexts = &kH265SignificantContexts[block.scan][at.near];
-    if (is_chroma) {
-      context += block.size == 3 ? 9 : 12;
-    } else {
-      context += block.size > 3 ? 21 : block.scan == 0 ? 9 : 15;
-      if (at.number > 0) context += 3;
-    }
-  }
+  H265SignificantContextsOf contexts(block, at);
   // A bit for each spot that has any.
   uint32_t wanted = 0;
   for (uint32_t i = 0; i < square.count; ++i) wanted |= 1U << square.spots[i];
@@ -749,13 +767,13 @@ void H265Syntax<Bits>::Coefficients(const H265Block &block,
   if (at.has_first) add(--spot, true);
   while (spot > 1) {
     --spot;
-    add(spot, Decision(context + (*contexts)[spot], (wanted >> spot & 1) != 0));
+    add(spot,
+        Decision(kH265Significant + contexts[spot], (wanted >> spot & 1) != 0));
   }
   if (spot == 1) {
     // The only one left of which it is known that there is one.
     bool must = at.has_any && count == 0;
-    uint32_t last = at.number == 0 ? corner : context + (*contexts)[0];
-    add(0, must || Decision(last, (wanted & 1) != 0));
+    add(0, must || Decision(kH265Significant + contexts[0], (wanted & 1) != 0));
   }
   square.count = count;
   if (count > 0) Levels(block, at, square);

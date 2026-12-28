@@ -1980,7 +1980,9 @@ cc_library(
         "//refold/core:pieces",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@absl//absl/time",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -1994,6 +1996,7 @@ cc_binary(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

@@ -28,11 +28,11 @@ namespace {
 absl::StatusOr<std::vector<double>> TimeForm(const Form &form) {
   ASSIGN_OR_RETURN(
       Made made, form.make_whole == nullptr ? form.make(1) : form.make_whole());
-  ASSIGN_OR_RETURN(std::vector<double> seconds, TimeReads(made, form.function));
+  ASSIGN_OR_RETURN(ReadSeconds seconds, TimeReads(made, form.function));
   absl::FPrintF(stderr, "%s, %s: %.3f s, on the reference machine %.3f s\n",
-                form.name, form.function, seconds.front(),
+                form.name, form.function, seconds.processor.front(),
                 form.reference_seconds);
-  return seconds;
+  return std::move(seconds.processor);
 }
 
 absl::StatusOr<ReadLimits> LimitsOf(const Store &store) {

@@ -73,24 +73,18 @@ struct H264Place {
   uint32_t rows = 4;
 };
 
-// The elements of the macroblock that nothing after it needs.
-struct H264Contents {
-  std::array<uint8_t, 4> quarter_types = {};
-  // By block in the order of coding, and of an 8x8 block for its first.
-  std::array<int8_t, 16> modes = {};
-  int32_t quantizer_change = 0;
-  std::array<int32_t, 16> luma_dc = {};
-  // By block in the order of coding, in scanning order.
-  std::array<int32_t, 256> luma = {};
-  std::array<std::array<int32_t, 8>, 2> chroma_dc = {};
-  std::array<std::array<int32_t, 128>, 2> chroma = {};
-  // Luma and then chroma.
-  std::vector<uint8_t> samples;
-};
-
 // Whether H264Walk knows this kind of slice. It does not know CAVLC,
 // fields, or 4:4:4.
 bool CanWalkH264Slice(const H264ParameterSets::Slice &slice);
+
+// Whether a side has the method Levels() of H264Syntax. Others have instead
+// Coefficients(), which gives or gets all of a block in scanning order, also
+// those that are 0, and says whether any is not.
+template <class Side>
+concept TakesH264Levels =
+    requires(Side &side, const H264Place &place, H264Levels &levels) {
+      side.Levels(place, H264Block::kLumaDc, 0, 0, levels);
+    };
 
 template <class In, class Out>
 class H264Walk {
@@ -170,7 +164,12 @@ class H264Walk {
   // coefficients to its left and above it.
   uint32_t NearBlocks(size_t plane, uint32_t column, uint32_t row,
                       uint32_t columns, uint32_t rows) const;
-  bool Coefficients(H264Block kind, uint32_t near, std::span<int32_t> values);
+  // Whether there are any.
+  bool Coefficients(H264Block kind, uint32_t near);
+  // To or from one side. One that gives them gets none.
+  template <class Side>
+  void PassLevels(Side &side, H264Block kind, uint32_t near,
+                  H264Levels &levels);
 
   uint32_t chroma_rows() const { return slice_.sequence.chroma == 2 ? 4 : 2; }
 
@@ -185,7 +184,7 @@ class H264Walk {
   const H264Macroblock *left_ = nullptr;
   const H264Macroblock *above_ = nullptr;
   H264Place place_;
-  H264Contents contents_;
+  std::vector<uint8_t> samples_;
   bool changed_quantizer_ = false;
   bool is_valid_ = true;
 };
@@ -232,7 +231,6 @@ bool H264Walk<In, Out>::Run() {
 
 template <class In, class Out>
 bool H264Walk<In, Out>::Macroblock() {
-  contents_ = {};
   uint32_t near = 0;
   if (slice_.header.type == H264SliceType::kI) {
     near = CountNear(
@@ -268,11 +266,10 @@ bool H264Walk<In, Out>::Macroblock() {
   if (now_->luma == 0 && now_->chroma == 0 && !now_->is_whole_intra()) {
     return true;
   }
-  contents_.quantizer_change =
+  now_->changes_quantizer =
       Pass<int32_t>(-100, 100, [&](auto &side, int32_t value) {
         return side.QuantizerChange(place_, changed_quantizer_, value);
-      });
-  now_->changes_quantizer = contents_.quantizer_change != 0;
+      }) != 0;
   Residual();
   return true;
 }
@@ -282,11 +279,11 @@ void H264Walk<In, Out>::Samples() {
   static constexpr std::array<size_t, 3> kChromaSamples = {0, 128, 256};
   const H264Sequence &sequence = slice_.sequence;
   size_t chroma = kChromaSamples[sequence.chroma];
-  contents_.samples.resize(
+  samples_.resize(
       (256 * sequence.luma_bits + chroma * sequence.chroma_bits) / 8);
   Padding();
-  in_.Samples(contents_.samples);
-  out_.Samples(contents_.samples);
+  in_.Samples(samples_);
+  out_.Samples(samples_);
   now_->luma = 15;
   now_->chroma = 2;
   now_->has_dc = {true, true, true};
@@ -307,7 +304,7 @@ void H264Walk<In, Out>::Modes() {
   if (!now_->is_whole_intra()) {
     for (uint32_t i = 0; i < 16; i += now_->has_8x8 ? 4 : 1) {
       place_.block = i;
-      contents_.modes[i] = Pass<int8_t>(-1, 7, [&](auto &side, int8_t value) {
+      Pass<int8_t>(-1, 7, [&](auto &side, int8_t value) {
         return side.IntraMode(place_, value);
       });
     }
@@ -366,7 +363,6 @@ auto H264Walk<In, Out>::ReadParts() -> Parts {
         Pass<uint8_t>(0, is_b ? 12 : 3, [&](auto &side, uint8_t value) {
           return side.QuarterType(place_, value);
         });
-    contents_.quarter_types[i] = quarter;
     if (is_b) {
       parts.quarters[i] = static_cast<Shape>(kQuarterTypes[quarter][0]);
       parts.lists[i] = kQuarterTypes[quarter][1];
@@ -527,18 +523,42 @@ void H264Walk<In, Out>::HasCoefficients(bool may_have_8x8) {
 }
 
 template <class In, class Out>
-bool H264Walk<In, Out>::Coefficients(H264Block kind, uint32_t near,
-                                     std::span<int32_t> values) {
-  in_.Coefficients(place_, kind, near, chroma_rows(), values);
-  bool has = false;
-  for (int32_t &value : values) {
-    value = Within(-kH264MostCoefficient, kH264MostCoefficient, value);
-    has |= value != 0;
+template <class Side>
+void H264Walk<In, Out>::PassLevels(Side &side, H264Block kind, uint32_t near,
+                                   H264Levels &levels) {
+  if constexpr (TakesH264Levels<Side>) {
+    side.Levels(place_, kind, near, chroma_rows(), levels);
+  } else {
+    std::array<int32_t, H264Levels::kMost> all = {};
+    std::span<int32_t> values =
+        std::span(all).first(H264SpotsOf(kind, chroma_rows()));
+    levels.PutInto(values);
+    side.Coefficients(place_, kind, near, chroma_rows(), values);
+    levels = {};
+    levels.TakeFrom(values);
   }
-  // Such a block has no way to say that it has none.
-  if (kind == H264Block::kLuma8x8 && !has) is_valid_ = false;
-  out_.Coefficients(place_, kind, near, chroma_rows(), values);
-  return has;
+}
+
+template <class In, class Out>
+bool H264Walk<In, Out>::Coefficients(H264Block kind, uint32_t near) {
+  H264Levels levels;
+  PassLevels(in_, kind, near, levels);
+  uint32_t end = H264SpotsOf(kind, chroma_rows());
+  for (uint32_t i = 0; i < levels.count; ++i) {
+    // Each is before the last one, and is not 0.
+    if (levels.spots[i] >= end || levels.sizes[i] - 1 >= kH264MostCoefficient) {
+      is_valid_ = false;
+      return false;
+    }
+    end = levels.spots[i];
+  }
+  // An 8x8 block has no way to say that it has none.
+  if (kind == H264Block::kLuma8x8 && levels.count == 0) {
+    is_valid_ = false;
+    return false;
+  }
+  PassLevels(out_, kind, near, levels);
+  return levels.count > 0;
 }
 
 template <class In, class Out>
@@ -566,10 +586,8 @@ void H264Walk<In, Out>::Residual() {
   place_.block = 0;
   place_.plane = 0;
   if (now_->is_whole_intra()) {
-    now_->has_dc[0] =
-        Coefficients(H264Block::kLumaDc, has_dc(0), contents_.luma_dc);
+    now_->has_dc[0] = Coefficients(H264Block::kLumaDc, has_dc(0));
   }
-  std::span<int32_t> luma = contents_.luma;
   for (uint32_t i = 0; i < 16; ++i) {
     if ((now_->luma >> i / 4 & 1) == 0) continue;
     place_.block = i;
@@ -577,35 +595,31 @@ void H264Walk<In, Out>::Residual() {
     uint32_t row = i / 8 * 2 + i / 2 % 2;
     if (now_->has_8x8) {
       if (i % 4 != 0) continue;
-      Coefficients(H264Block::kLuma8x8, 0, luma.subspan(size_t{i} * 16, 64));
+      Coefficients(H264Block::kLuma8x8, 0);
       now_->has_ac[0] |= static_cast<uint16_t>(0x33U << (row * 4 + column));
       continue;
     }
     uint32_t near = NearBlocks(0, column, row, 4, 4);
-    std::span<int32_t> block = luma.subspan(size_t{i} * 16, 16);
-    bool has = now_->is_whole_intra()
-                   ? Coefficients(H264Block::kLumaAc, near, block.subspan(1))
-                   : Coefficients(H264Block::kLuma4x4, near, block);
-    if (has) now_->has_ac[0] |= static_cast<uint16_t>(1U << (row * 4 + column));
+    if (Coefficients(now_->is_whole_intra() ? H264Block::kLumaAc
+                                            : H264Block::kLuma4x4,
+                     near)) {
+      now_->has_ac[0] |= static_cast<uint16_t>(1U << (row * 4 + column));
+    }
   }
-  uint32_t rows = chroma_rows();
   if (now_->chroma == 0) return;
-  for (size_t plane = 1; plane <= 2; ++plane) {
-    std::span<int32_t> all = contents_.chroma_dc[plane - 1];
+  for (uint32_t plane = 1; plane <= 2; ++plane) {
     place_.block = 0;
-    place_.plane = static_cast<uint32_t>(plane);
-    now_->has_dc[plane] = Coefficients(H264Block::kChromaDc, has_dc(plane),
-                                       all.first(size_t{rows} * 2));
+    place_.plane = plane;
+    now_->has_dc[plane] = Coefficients(H264Block::kChromaDc, has_dc(plane));
   }
   if (now_->chroma != 2) return;
-  for (size_t plane = 1; plane <= 2; ++plane) {
-    std::span<int32_t> all = contents_.chroma[plane - 1];
-    place_.plane = static_cast<uint32_t>(plane);
+  uint32_t rows = chroma_rows();
+  for (uint32_t plane = 1; plane <= 2; ++plane) {
+    place_.plane = plane;
     for (uint32_t i = 0; i < rows * 2; ++i) {
       place_.block = i;
       uint32_t near = NearBlocks(plane, i % 2, i / 2, 2, rows);
-      if (Coefficients(H264Block::kChromaAc, near,
-                       all.subspan(size_t{i} * 16 + 1, 15))) {
+      if (Coefficients(H264Block::kChromaAc, near)) {
         now_->has_ac[plane] |= static_cast<uint16_t>(1U << i);
       }
     }

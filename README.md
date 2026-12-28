@@ -560,7 +560,7 @@ are, just before the first such file is stored:
    Add its name to `kSamples` in `refold/store_sample_test.cc`. Its bytes are in
    hexadecimal, which counts as a binary file, so the commit needs the approval
    of russ.
-4. Once both are on `master`, [archive](#the-archive) that commit.
+4. Once both are on `master`, make a [release](#releases) of that commit.
 
 From then on `//refold:frozen_sources_test` fails if a C++ library that a
 function is made of changes, refold's own or a borrowed one: its files, even in
@@ -586,13 +586,14 @@ one of those that build moves, `refold verify` reads the stores with the new
 program. If the commands of all libraries then change with it, that stands in
 place of the proof.
 
-## The archive
+## Releases
 
 What builds a refold may stop being downloadable, and a frozen function has to
-be built for as long as its data is there. So each freeze is archived: on
-GitHub, as the release `archive-DATE`, and in a copy that lies next to each
-store. To keep that copy, download all files of the release into one directory
-of the disk that has the store. To build refold from them, without a network:
+be built for as long as its data is there. So each release has an archive of
+refold's history, Bazel, the compiler and every other download that building
+`refold` takes. It has none that only tests use. Keep a copy next to each store:
+download all files of the release into one directory of the disk that has the
+store. To build refold from them, without a network:
 
 ```bash
 sha256sum --check SHA256SUMS
@@ -606,32 +607,19 @@ cd refold
 
 It needs Linux on x86-64, git and Java 21 or later (`JAVA_HOME`).
 
-To make one, in a clean checkout of the commit that is frozen:
+To make a release of `master`, run the
+[Release workflow](https://github.com/eatnumber1/refold/actions/workflows/release.yml)
+on GitHub with the name of the new tag. It makes the archive
+(`tools/make_archive.sh`), builds refold from it on a machine without a network,
+compares the program with the usual one, and leaves a draft of the release. A pull
+request that changes the workflow or the script does the same, without the draft.
 
-1. Fetch what is downloaded for `refold` itself, which has no program that only
-   tests use. Both directories have to be new: what Bazel has already, it does
-   not put in the cache.
-
-   ```bash
-   bazel --output_base=NEW fetch --config=local \
-     --repository_cache=ARCHIVE/cache --repo_contents_cache= //refold
-   git bundle create ARCHIVE/refold.bundle HEAD
-   ```
-
-2. Add as `bazel` the release `bazel_nojdk` of the version in `.bazelversion`:
-   the usual one has a Java in it, whose source we would then have to publish
-   too.
-3. Some of the downloads are packages of Debian's under the GPL or the LGPL,
-   which may be published only with their source. Add the source packages, in
-   the same versions, from snapshot.debian.org as `debian-sources/`. Read the
-   licence of each download that the last archive did not have, and add as
-   `licenses/` the text of one that lacks it, as rules_kotlin's does (Apache
-   2.0).
-4. Pack it with `tar`, `split` it in parts of less than 2 GiB, the most that
-   GitHub takes, and write their `SHA256SUMS`.
-5. Build from the parts as above, with a dead proxy in `HTTPS_PROXY` and an
-   `--output_base` that is new, and compare the program with the usual one's:
-   both have the same bytes.
+Before you publish the draft, compare its `CONTENTS.txt`, which lists the files of
+the archive, with that of the last release. Read the license of each download that
+is new: everything in the archive is published again. Its text has to go along if
+the license asks for that, and the source if it is the GPL or the LGPL. The script
+adds the sources of Debian's packages by itself. If a download lacks the text of its
+license, add it to this repository, as `third_party/rules_kotlin/LICENSE`.
 
 ## The bedrock pin
 

@@ -1367,5 +1367,20 @@ TEST_F(FreeTest, SaysWhichFunctionsAreNeeded) {
   EXPECT_THAT(Read("abx"), IsOkAndHolds("abx"));
 }
 
+// Until the new one is on the disk there may be nothing else.
+TEST_F(FreeTest, AFormerRecipeStaysWhereThePresentOneIsLost) {
+  ASSERT_THAT(Put("a"), IsOk());
+  ASSERT_THAT(Put("ab"), IsOk());
+  ASSERT_THAT(MakeFrom("a", "abc"), IsOk());
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  ASSERT_THAT(bedrock::syscalls::unlink(FileOf("recipes", "abc")), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::optional<Former> former,
+                       store_->FindFormer(IdOf("abc")));
+  ASSERT_THAT(former, Optional(testing::Field(&Former::recipe,
+                                              testing::Ne(std::nullopt))));
+  ASSERT_THAT(MakeFrom("ab", "abc"), IsOk());
+  EXPECT_THAT(store_->FindFormer(IdOf("abc")), IsOkAndHolds(former));
+}
+
 }  // namespace
 }  // namespace refold

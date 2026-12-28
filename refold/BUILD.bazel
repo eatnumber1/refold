@@ -623,7 +623,6 @@ cc_library(
 # The proofs plant breaks in them.
 exports_files(
     [
-        "h264_cabac.cc",
         "h264_nal.cc",
     ],
     visibility = ["//refold/core/proof:__pkg__"],
@@ -633,6 +632,12 @@ cc_library(
     name = "h264_cabac",
     srcs = ["h264_cabac.cc"],
     hdrs = ["h264_cabac.h"],
+    deps = [":h264_cabac_step"],
+)
+
+cc_library(
+    name = "h264_cabac_step",
+    hdrs = ["h264_cabac_step.h"],
     visibility = ["//refold/core/proof:__pkg__"],
 )
 
@@ -849,11 +854,23 @@ cc_library(
 )
 
 cc_library(
+    name = "h265_around",
+    srcs = ["h265_around.cc"],
+    hdrs = ["h265_around.h"],
+    deps = [
+        ":h264_measures",
+        ":h265_headers",
+        ":h265_picture",
+    ],
+)
+
+cc_library(
     name = "h265_model",
     srcs = ["h265_model.cc"],
     hdrs = ["h265_model.h"],
     deps = [
         ":h264_measures",
+        ":h265_around",
         ":h265_headers",
         ":h265_picture",
         ":h265_slice",
@@ -2980,6 +2997,7 @@ exports_files(
         "choice_number.h",
         "coder_range.h",
         "general_step.h",
+        "h264_cabac_step.h",
         "h264_transform_step.h",
         "mixing_step.h",
         "lossless_jpeg_step.h",

@@ -7,10 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <utility>
 
 #include "refold/h264_measures.h"
+#include "refold/h265_around.h"
 #include "refold/h265_headers.h"
 #include "refold/h265_picture.h"
 #include "refold/h265_slice.h"
@@ -23,6 +25,17 @@ namespace {
 using h264_measures::All;
 using h264_measures::Rough;
 using h264_measures::RoughWithSign;
+using h265_measures::CandidateOf;
+using h265_measures::CountOf;
+using h265_measures::Has;
+using h265_measures::IsMerged;
+using h265_measures::KindOf;
+using h265_measures::ListsOf;
+using h265_measures::ModeOf;
+using h265_measures::MotionKind;
+using h265_measures::MotionOf;
+using h265_measures::Of;
+using h265_measures::ReferenceOf;
 
 // Kinds of bits.
 enum Kind : uint32_t {
@@ -72,11 +85,6 @@ enum Kind : uint32_t {
   kEndOfKinds = kSign + 8,
 };
 static_assert(kEndOfKinds <= H265Model::kKinds);
-
-// How many pictures are remembered, and how many cells they have at most. The
-// last picture is, if it is as large.
-constexpr size_t kMostBefore = 6;
-constexpr size_t kMostCells = 3'500'000;
 
 // How many levels have decisions of their own.
 constexpr uint32_t kMostUnary = 15;
@@ -138,48 +146,6 @@ const Wave &WaveOf(const H265Block &block) {
 }
 
 int32_t SignOf(int32_t value) { return value > 0 ? 1 : value < 0 ? -1 : 0; }
-
-// What a cell says, or `none` if it is not there.
-template <class Value>
-int32_t Of(const H265Cell *cell, Value H265Cell::*member, int32_t none) {
-  return cell == nullptr ? none : static_cast<int32_t>(cell->*member);
-}
-int32_t KindOf(const H265Cell *cell) { return Of(cell, &H265Cell::kind, 0); }
-int32_t CountOf(const H265Cell *cell) {
-  return Rough(Of(cell, &H265Cell::count, 0));
-}
-int32_t CandidateOf(const H265Cell *cell) {
-  return Of(cell, &H265Cell::candidate, 12);
-}
-bool IsMerged(const H265Cell *cell) {
-  return CandidateOf(cell) < H265Cell::kNoCandidate;
-}
-int32_t ModeOf(const H265Cell *cell) {
-  return cell != nullptr && cell->is_intra() ? cell->mode : 40;
-}
-// Whether it has coefficients of a plane, or 2.
-int32_t Has(const H265Cell *cell, uint32_t plane) {
-  return cell == nullptr ? 2 : cell->has >> plane & 1;
-}
-// Which lists it uses.
-int32_t ListsOf(const H265Cell *cell) {
-  if (cell == nullptr) return 9;
-  return (cell->references[0] >= 0 ? 1 : 0) +
-         (cell->references[1] >= 0 ? 2 : 0) + (IsMerged(cell) ? 4 : 0);
-}
-int32_t ReferenceOf(const H265Cell *cell, uint32_t list) {
-  return cell == nullptr ? -3 : cell->references[list];
-}
-int32_t MotionOf(const H265Cell *cell, uint32_t list, uint32_t coordinate) {
-  return cell == nullptr ? 0 : cell->motion[list][coordinate];
-}
-// How its motion of a list is known.
-int32_t MotionKind(const H265Cell *cell, uint32_t list) {
-  if (cell == nullptr) return 4;
-  if (cell->is_intra()) return 3;
-  if (IsMerged(cell)) return 2;
-  return cell->references[list] >= 0 ? 1 : 0;
-}
 
 }  // namespace
 
@@ -325,40 +291,17 @@ bool H265Model::Begin(const H265ParameterSets::Slice &slice) {
   slice_quantizer_ = slice.header.quantizer;
   temporal_ = slice.header.temporal;
   chroma_ = slice.sequence.planes_chroma();
-  if (slice.header.is_dependent) return picture_.IsNext(slice);
-  if (!picture_.GoesOnWith(slice)) {
-    size_t cells = size_t{picture_.cell_columns()} * picture_.cell_rows();
-    if (cells != 0) before_.push_back(std::move(picture_));
-    picture_ = {};
-    size_t most =
-        cells == 0 ? 0 : std::clamp<size_t>(kMostCells / cells, 1, kMostBefore);
-    while (before_.size() > most) {
-      // Its memory is used again.
-      picture_ = std::move(before_.front());
-      before_.pop_front();
-    }
-    if (!picture_.Begin(slice)) return false;
-    levels_.clear();
-    kept_.clear();
-    kept_of_cells_.resize(size_t{picture_.cell_columns()} *
-                          picture_.cell_rows());
-    // With room for a block that reaches out of the picture.
-    for (uint32_t plane = 0; plane < 3; ++plane) {
-      right_edges_[plane].resize(size_t{picture_.cell_rows()} * 4 + 64);
-      lower_edges_[plane].resize(size_t{picture_.cell_columns()} * 4 + 64);
-    }
-  }
-  closest_ = nullptr;
-  int64_t least = INT64_MAX;
-  for (const H265Picture &other : before_) {
-    int64_t distance = std::abs(int64_t{other.order()} - picture_.order());
-    if (distance > least || other.cell_columns() != picture_.cell_columns() ||
-        other.cell_rows() != picture_.cell_rows() ||
-        other.tree() != picture_.tree()) {
-      continue;
-    }
-    least = distance;
-    closest_ = &other;
+  std::optional<bool> begins = pictures_.Begin(slice);
+  if (!begins.has_value()) return false;
+  if (!*begins) return true;
+  levels_.clear();
+  kept_.clear();
+  kept_of_cells_.resize(size_t{picture().cell_columns()} *
+                        picture().cell_rows());
+  // With room for a block that reaches out of the picture.
+  for (uint32_t plane = 0; plane < 3; ++plane) {
+    right_edges_[plane].resize(size_t{picture().cell_rows()} * 4 + 64);
+    lower_edges_[plane].resize(size_t{picture().cell_columns()} * 4 + 64);
   }
   return true;
 }
@@ -430,25 +373,12 @@ uint32_t H265Model::Tree(uint32_t value, uint32_t bits, uint32_t kind,
   return node - (1U << bits);
 }
 
-const H265Cell *H265Model::Before(uint32_t x, uint32_t y) const {
-  return closest_ == nullptr ? nullptr : closest_->Find(x, y);
-}
-
-H265Model::Around H265Model::AroundOf(uint32_t x, uint32_t y,
-                                      uint32_t width) const {
-  // One less than 0 is no place of the picture.
-  return {.left = picture_.Find(x - 1, y),
-          .above = picture_.Find(x, y - 1),
-          .right = picture_.Find(x + width, y - 1),
-          .before = Before(x, y)};
-}
-
 bool H265Model::EndOfSlice(const H265Place &place, bool value) {
   uint32_t tree = place.tree;
-  bool is_last = tree + 1 == picture_.trees();
+  bool is_last = tree + 1 == picture().trees();
   return Bit(
       value, kEnd, is_last ? 1 : 0,
-      {is_last ? 1U : 0U, (tree + 1) % picture_.columns() == 0 ? 1U : 0U});
+      {is_last ? 1U : 0U, (tree + 1) % picture().columns() == 0 ? 1U : 0U});
 }
 
 uint8_t H265Model::Padding(uint8_t value) {
@@ -461,32 +391,20 @@ void H265Model::Samples(std::span<uint8_t> samples) {
   }
 }
 
-// What the trees to the left and above have for a plane, or for the class of
-// their edges.
-uint32_t H265Model::OffsetsNear(const H265Place &place, uint32_t plane) const {
-  uint32_t tree = place.tree;
-  uint32_t columns = picture_.columns();
-  uint32_t left = 9;
-  uint32_t above = 9;
-  if (tree % columns != 0) left = picture_.OffsetsOf(tree - 1)[plane];
-  if (tree >= columns) above = picture_.OffsetsOf(tree - columns)[plane];
-  return left * 10 + above;
-}
-
 bool H265Model::MergesOffsets(const H265Place &place, bool is_above,
                               bool value) {
-  uint32_t luma = OffsetsNear(place, 0);
+  uint32_t luma = pictures_.OffsetsNear(place.tree, 0);
   return Bit(value, kMergesOffsets, is_above ? 1 : 0,
              {All(is_above), All(luma, is_above),
-              All(luma, OffsetsNear(place, 1), is_above)});
+              All(luma, pictures_.OffsetsNear(place.tree, 1), is_above)});
 }
 
 uint32_t H265Model::OffsetType(const H265Place &place, uint32_t plane,
                                uint32_t value) {
-  uint32_t luma = plane == 0 ? 5 : picture_.OffsetsOf(place.tree)[0];
-  return Tree(
-      value, 2, kOffsetType, plane,
-      {All(plane), All(OffsetsNear(place, plane), plane), All(plane, luma)});
+  uint32_t luma = plane == 0 ? 5 : picture().OffsetsOf(place.tree)[0];
+  return Tree(value, 2, kOffsetType, plane,
+              {All(plane), All(pictures_.OffsetsNear(place.tree, plane), plane),
+               All(plane, luma)});
 }
 
 uint32_t H265Model::Offset(const H265Place &, uint32_t plane, uint32_t type,
@@ -508,8 +426,9 @@ uint32_t H265Model::OffsetBand(const H265Place &, uint32_t plane,
 
 uint32_t H265Model::OffsetEdge(const H265Place &place, uint32_t plane,
                                uint32_t value) {
-  return Tree(value, 2, kOffsetPlace, 2,
-              {All(plane, 2), All(OffsetsNear(place, 3), plane, 3)});
+  return Tree(
+      value, 2, kOffsetPlace, 2,
+      {All(plane, 2), All(pictures_.OffsetsNear(place.tree, 3), plane, 3)});
 }
 
 bool H265Model::Split(const H265Place &place, uint32_t near, bool value) {
@@ -517,23 +436,23 @@ bool H265Model::Split(const H265Place &place, uint32_t near, bool value) {
   uint32_t y = place.y;
   uint32_t side = 1U << place.size;
   uint32_t depth = place.depth;
-  Around around = AroundOf(x, y, side);
+  H265Around around = pictures_.AroundOf(x, y, side);
   auto depth_of = [](const H265Cell *cell) {
     return Of(cell, &H265Cell::depth, 5);
   };
   int32_t left = depth_of(around.left);
   int32_t above = depth_of(around.above);
   // At the other ends of the left and of the upper side.
-  int32_t lower_left = depth_of(picture_.Find(x - 1, y + side - 1));
-  int32_t upper_right = depth_of(picture_.Find(x + side - 1, y - 1));
+  int32_t lower_left = depth_of(picture().Find(x - 1, y + side - 1));
+  int32_t upper_right = depth_of(picture().Find(x + side - 1, y - 1));
   // How many quarters were split further in the picture before.
   uint32_t deeper = 0;
   for (uint32_t i = 0; i < 4; ++i) {
-    const H265Cell *cell = Before(x + i % 2 * side / 2 + side / 4,
-                                  y + i / 2 * side / 2 + side / 4);
+    const H265Cell *cell = pictures_.Before(x + i % 2 * side / 2 + side / 4,
+                                            y + i / 2 * side / 2 + side / 4);
     if (cell != nullptr && cell->depth > depth) ++deeper;
   }
-  int32_t kind = KindOf(Before(x + side / 2, y + side / 2));
+  int32_t kind = KindOf(pictures_.Before(x + side / 2, y + side / 2));
   return Bit(
       value, kSplit, depth * 4 + near,
       {All(depth, near), All(depth, left, above),
@@ -541,7 +460,7 @@ bool H265Model::Split(const H265Place &place, uint32_t near, bool value) {
        All(depth, depth_of(around.before), deeper), All(depth, deeper, near),
        All(depth, deeper, left, above, kind),
        All(depth, KindOf(around.left), KindOf(around.above), near),
-       All(depth, near, picture_.last_quantizer),
+       All(depth, near, picture().last_quantizer),
        All(depth, depth_of(around.right), left, above),
        All(depth, Of(around.left, &H265Cell::transform, 0),
            Of(around.above, &H265Cell::transform, 0)),
@@ -550,7 +469,7 @@ bool H265Model::Split(const H265Place &place, uint32_t near, bool value) {
 
 bool H265Model::Lossless(const H265Place &place, bool value) {
   return Bit(value, kLossless, 0,
-             {All(Of(picture_.Find(place.x - 1, place.y),
+             {All(Of(picture().Find(place.x - 1, place.y),
                      &H265Cell::is_lossless, 2))});
 }
 
@@ -559,13 +478,13 @@ bool H265Model::Skipped(const H265Place &place, uint32_t near, bool value) {
   uint32_t y = place.y;
   uint32_t side = 1U << place.size;
   uint32_t size = place.size;
-  Around around = AroundOf(x, y, side);
-  const H265Cell *middle = Before(x + side / 2, y + side / 2);
+  H265Around around = pictures_.AroundOf(x, y, side);
+  const H265Cell *middle = pictures_.Before(x + side / 2, y + side / 2);
   int32_t left = KindOf(around.left);
   int32_t above = KindOf(around.above);
   int32_t right = KindOf(around.right);
-  int32_t upper_left = KindOf(picture_.Find(x - 1, y - 1));
-  int32_t lower_left = KindOf(picture_.Find(x - 1, y + side - 1));
+  int32_t upper_left = KindOf(picture().Find(x - 1, y - 1));
+  int32_t lower_left = KindOf(picture().Find(x - 1, y + side - 1));
   int32_t before = KindOf(middle);
   return Bit(value, kSkipped, near * 4 + size - 3,
              {All(near, size), All(left, above, size),
@@ -583,7 +502,7 @@ bool H265Model::Skipped(const H265Place &place, uint32_t near, bool value) {
 
 bool H265Model::Intra(const H265Place &place, bool value) {
   uint32_t size = place.size;
-  Around around = AroundOf(place.x, place.y, 1U << size);
+  H265Around around = pictures_.AroundOf(place.x, place.y, 1U << size);
   int32_t left = KindOf(around.left);
   int32_t above = KindOf(around.above);
   int32_t before = KindOf(around.before);
@@ -596,7 +515,7 @@ bool H265Model::Intra(const H265Place &place, bool value) {
 H265Shape H265Model::Shape(const H265Place &place, bool, bool,
                            H265Shape value) {
   uint32_t size = place.size;
-  Around around = AroundOf(place.x, place.y, 1U << size);
+  H265Around around = pictures_.AroundOf(place.x, place.y, 1U << size);
   auto shape_of = [](const H265Cell *cell) {
     return Of(cell, &H265Cell::shape, 9);
   };
@@ -631,8 +550,8 @@ bool H265Model::IsForeseen(const H265Place &place, uint32_t number,
   bool is_quartered = place.shape == H265Shape::kQuarters;
   uint32_t size = place.size;
   uint32_t half = is_quartered ? (1U << size) / 2 : 0;
-  Around around =
-      AroundOf(place.x + number % 2 * half, place.y + number / 2 * half, 1);
+  H265Around around = pictures_.AroundOf(place.x + number % 2 * half,
+                                         place.y + number / 2 * half, 1);
   int32_t left = ModeOf(around.left);
   int32_t above = ModeOf(around.above);
   return Bit(
@@ -656,12 +575,12 @@ uint32_t H265Model::OtherMode(const H265Place &place, uint32_t number,
       place.shape == H265Shape::kQuarters ? (1U << place.size) / 2 : 0;
   uint32_t x = place.x + number % 2 * half;
   uint32_t y = place.y + number / 2 * half;
-  int32_t left = ModeOf(picture_.Find(x - 1, y));
-  int32_t above = ModeOf(picture_.Find(x, y - 1));
+  int32_t left = ModeOf(picture().Find(x - 1, y));
+  int32_t above = ModeOf(picture().Find(x, y - 1));
   return Tree(value, 5, kOtherMode, number,
               {All(place.size), All(left, 1), All(above, 2), All(left, above),
                All(foreseen[0], foreseen[1], foreseen[2]),
-               All(ModeOf(picture_.Find(x - 1, y - 1)), 4), 0});
+               All(ModeOf(picture().Find(x - 1, y - 1)), 4), 0});
 }
 
 uint32_t H265Model::ChromaMode(const H265Place &place, uint32_t luma,
@@ -671,23 +590,23 @@ uint32_t H265Model::ChromaMode(const H265Place &place, uint32_t luma,
   return 4 -
          Unary(4 - value, 4, kChromaMode, size - 3,
                {All(luma), All(size, place.shape), All(luma, size, place.shape),
-                All(KindOf(picture_.Find(place.x - 1, place.y)),
-                    KindOf(picture_.Find(place.x, place.y - 1)), 1),
+                All(KindOf(picture().Find(place.x - 1, place.y)),
+                    KindOf(picture().Find(place.x, place.y - 1)), 1),
                 0});
 }
 
 bool H265Model::Merges(const H265Place &place, const H265Part &part,
                        bool value) {
-  Around around = AroundOf(part.x, part.y, part.width);
+  H265Around around = pictures_.AroundOf(part.x, part.y, part.width);
   uint32_t size = place.size;
   uint32_t area = part.width * 128 + part.height;
   bool left = IsMerged(around.left);
   bool above = IsMerged(around.above);
   bool before = IsMerged(around.before);
   // Whether the first part of the block does.
-  uint32_t first = part.number == 0                           ? 2
-                   : IsMerged(&picture_.At(place.x, place.y)) ? 1
-                                                              : 0;
+  uint32_t first = part.number == 0                            ? 2
+                   : IsMerged(&picture().At(place.x, place.y)) ? 1
+                                                               : 0;
   return Bit(value, kMerges, first * 4 + size - 3,
              {All(size, place.shape), All(area, part.number, first),
               All(left, above, area),
@@ -698,9 +617,9 @@ bool H265Model::Merges(const H265Place &place, const H265Part &part,
 
 uint32_t H265Model::Candidate(const H265Place &place, const H265Part &part,
                               uint32_t most, uint32_t value) {
-  Around around = AroundOf(part.x, part.y, part.width);
+  H265Around around = pictures_.AroundOf(part.x, part.y, part.width);
   uint32_t size = place.size;
-  bool is_skipped = picture_.At(part.x, part.y).kind == H265Kind::kSkipped;
+  bool is_skipped = picture().At(part.x, part.y).kind == H265Kind::kSkipped;
   int32_t left = CandidateOf(around.left);
   int32_t above = CandidateOf(around.above);
   return Unary(
@@ -714,12 +633,12 @@ uint32_t H265Model::Candidate(const H265Place &place, const H265Part &part,
 
 uint32_t H265Model::Lists(const H265Place &place, const H265Part &part,
                           bool may_be_both, uint32_t value) {
-  Around around = AroundOf(part.x, part.y, part.width);
+  H265Around around = pictures_.AroundOf(part.x, part.y, part.width);
   int32_t left = ListsOf(around.left);
   int32_t above = ListsOf(around.above);
   int32_t before = ListsOf(around.before);
   int32_t first =
-      part.number == 0 ? 9 : ListsOf(&picture_.At(place.x, place.y));
+      part.number == 0 ? 9 : ListsOf(&picture().At(place.x, place.y));
   return Tree(value, 2, kLists, place.depth + (may_be_both ? 4 : 0),
               {All(may_be_both, place.depth), All(left, above, may_be_both),
                All(before, may_be_both), All(first, place.shape, may_be_both),
@@ -728,12 +647,13 @@ uint32_t H265Model::Lists(const H265Place &place, const H265Part &part,
 
 uint32_t H265Model::Reference(const H265Place &place, const H265Part &part,
                               uint32_t most, uint32_t value) {
-  Around around = AroundOf(part.x, part.y, part.width);
+  H265Around around = pictures_.AroundOf(part.x, part.y, part.width);
   uint32_t list = part.list;
   int32_t left = ReferenceOf(around.left, list);
   int32_t above = ReferenceOf(around.above, list);
-  int32_t first =
-      part.number == 0 ? 20 : ReferenceOf(&picture_.At(place.x, place.y), list);
+  int32_t first = part.number == 0
+                      ? 20
+                      : ReferenceOf(&picture().At(place.x, place.y), list);
   return Unary(value, most, kReference, list * 4 + place.size - 3,
                {All(list, most), All(left, above, list),
                 All(left, above, ReferenceOf(around.right, list), list),
@@ -750,16 +670,16 @@ bool H265Model::Predictor(const H265Place &place, const H265Part &part,
       value, kPredictor, list,
       {All(list), All(Rough(part.motion[list][0]), Rough(part.motion[list][1])),
        All(place.size, place.shape, part.number),
-       All(ListsOf(picture_.Find(part.x - 1, part.y)),
-           ListsOf(picture_.Find(part.x, part.y - 1)))});
+       All(ListsOf(picture().Find(part.x - 1, part.y)),
+           ListsOf(picture().Find(part.x, part.y - 1)))});
 }
 
 std::array<int32_t, 2> H265Model::Motion(const H265Place &place,
                                          const H265Part &part,
                                          std::array<int32_t, 2> value) {
-  Around around = AroundOf(part.x, part.y, part.width);
+  H265Around around = pictures_.AroundOf(part.x, part.y, part.width);
   const H265Cell *first =
-      part.number == 0 ? nullptr : &picture_.At(place.x, place.y);
+      part.number == 0 ? nullptr : &picture().At(place.x, place.y);
   uint32_t list = part.list;
   int32_t reference = part.references[list];
   bool has_both = part.references[0] >= 0 && part.references[1] >= 0;
@@ -816,8 +736,8 @@ std::array<int32_t, 2> H265Model::Motion(const H265Place &place,
 
 bool H265Model::HasResidual(const H265Place &place, bool value) {
   uint32_t size = place.size;
-  Around around = AroundOf(place.x, place.y, 1U << size);
-  const H265Cell &cell = picture_.At(place.x, place.y);
+  H265Around around = pictures_.AroundOf(place.x, place.y, 1U << size);
+  const H265Cell &cell = picture().At(place.x, place.y);
   int32_t left = CountOf(around.left);
   int32_t above = CountOf(around.above);
   return Bit(value, kHasResidual, size - 3,
@@ -834,8 +754,8 @@ bool H265Model::SplitTransform(const H265Place &place,
                                const H265Transform &transform, bool value) {
   uint32_t size = transform.size;
   bool is_intra = place.is_intra;
-  Around around = AroundOf(transform.x, transform.y, 1U << size);
-  const H265Cell &cell = picture_.At(transform.x, transform.y);
+  H265Around around = pictures_.AroundOf(transform.x, transform.y, 1U << size);
+  const H265Cell &cell = picture().At(transform.x, transform.y);
   int32_t left = Of(around.left, &H265Cell::transform, 0);
   int32_t above = Of(around.above, &H265Cell::transform, 0);
   return Bit(value, kSplitTransform, size - 2 + (is_intra ? 4 : 0),
@@ -855,7 +775,7 @@ bool H265Model::HasChroma(const H265Place &place,
                           bool value) {
   uint32_t size = transform.size;
   bool is_intra = place.is_intra;
-  Around around = AroundOf(transform.x, transform.y, 1U << size);
+  H265Around around = pictures_.AroundOf(transform.x, transform.y, 1U << size);
   int32_t left = Has(around.left, plane);
   int32_t above = Has(around.above, plane);
   // What the first chroma plane has here.
@@ -871,7 +791,7 @@ bool H265Model::HasChroma(const H265Place &place,
               All(Has(around.before, plane), size, plane, first),
               All(place.quantizer, size, plane), All(mode, plane, first),
               All(CountOf(around.left), CountOf(around.above), plane, first),
-              All(picture_.At(transform.x, transform.y).candidate, place.size,
+              All(picture().At(transform.x, transform.y).candidate, place.size,
                   size, plane, first),
               All(place.size, size, is_intra, plane, first), 0});
 }
@@ -882,8 +802,8 @@ bool H265Model::HasLuma(const H265Place &place, const H265Transform &transform,
   uint32_t y = transform.y;
   uint32_t size = transform.size;
   bool is_intra = place.is_intra;
-  Around around = AroundOf(x, y, 1U << size);
-  const H265Cell &cell = picture_.At(x, y);
+  H265Around around = pictures_.AroundOf(x, y, 1U << size);
+  const H265Cell &cell = picture().At(x, y);
   int32_t left = Has(around.left, 0);
   int32_t above = Has(around.above, 0);
   int32_t left_count = CountOf(around.left);
@@ -900,13 +820,13 @@ bool H265Model::HasLuma(const H265Place &place, const H265Transform &transform,
        All(Has(around.before, 0), size, chroma), All(mode, size),
        All(cell.candidate, size, chroma), All(place.quantizer, size, is_intra),
        All(left, above, Has(around.right, 0),
-           Has(picture_.Find(x - 1, y - 1), 0), size, chroma),
+           Has(picture().Find(x - 1, y - 1), 0), size, chroma),
        0});
 }
 
 int32_t H265Model::QuantizerChange(const H265Place &place, int32_t value) {
   constexpr int32_t kNone = 99;
-  Around around = AroundOf(place.x, place.y, 1U << place.size);
+  H265Around around = pictures_.AroundOf(place.x, place.y, 1U << place.size);
   auto change_of = [&](const H265Cell *cell) {
     return Of(cell, &H265Cell::quantizer, kNone) - place.foreseen_quantizer;
   };
@@ -939,11 +859,11 @@ uint32_t H265Model::ChromaQuantizer(const H265Place &, uint32_t most,
 H265Model::Neighbour H265Model::NeighbourOf(uint32_t plane, uint32_t x,
                                             uint32_t y) const {
   Neighbour neighbour;
-  const H265Cell *cell = picture_.Find(x, y);
+  const H265Cell *cell = picture().Find(x, y);
   if (cell == nullptr) return neighbour;
   neighbour.count = 0;
   if ((cell->has >> plane & 1) == 0) return neighbour;
-  const Kept &kept = kept_[kept_of_cells_[picture_.CellAt(x, y)][plane]];
+  const Kept &kept = kept_[kept_of_cells_[picture().CellAt(x, y)][plane]];
   neighbour.levels =
       std::span(levels_).subspan(kept.at, size_t{1} << (2 * kept.size));
   neighbour.size = kept.size;
@@ -1183,7 +1103,7 @@ void H265Model::ForeseeEdges(const H265Block &block, Work &work) const {
   uint32_t left = block.x >> (is_narrow ? 1 : 0);
   uint32_t top = block.y >> (is_low ? 1 : 0);
   auto has = [&](uint32_t x, uint32_t y) {
-    const H265Cell *cell = picture_.Find(x, y);
+    const H265Cell *cell = picture().Find(x, y);
     return cell != nullptr && (cell->has >> block.plane & 1) != 0;
   };
   std::array<int32_t, 32> beside = {};
@@ -1283,18 +1203,18 @@ void H265Model::Keep(const H265Block &block, std::span<const int32_t> values) {
   uint32_t width = side << (block.plane != 0 && chroma_ != 3 ? 1 : 0);
   uint32_t height = side << (block.plane != 0 && chroma_ == 1 ? 1 : 0);
   uint32_t end_column =
-      std::min((block.x + width) / 4, picture_.cell_columns());
-  uint32_t end_row = std::min((block.y + height) / 4, picture_.cell_rows());
+      std::min((block.x + width) / 4, picture().cell_columns());
+  uint32_t end_row = std::min((block.y + height) / 4, picture().cell_rows());
   for (uint32_t row = block.y / 4; row < end_row; ++row) {
     for (uint32_t column = block.x / 4; column < end_column; ++column) {
-      kept_of_cells_[size_t{row} * picture_.cell_columns() + column]
+      kept_of_cells_[size_t{row} * picture().cell_columns() + column]
                     [block.plane] = number;
     }
   }
 }
 
-void H265Model::Coefficients(const H265Place &place, H265Block &block,
-                             std::span<int32_t> values) {
+void H265Model::Block(const H265Place &place, H265Block &block,
+                      std::span<int32_t> values) {
   bool reads = coder_.reads();
   uint32_t size = block.size;
   Work work;
@@ -1306,7 +1226,7 @@ void H265Model::Coefficients(const H265Place &place, H265Block &block,
   if (block.plane != 0 && work.other.levels.empty()) {
     work.other = NeighbourOf(0, block.x, block.y);
   }
-  const H265Cell &cell = picture_.At(block.x, block.y);
+  const H265Cell &cell = picture().At(block.x, block.y);
   work.density = Rough(((work.left.sum + work.above.sum) * 16) >> (size + 2));
   work.type = (work.kind * 4 + (block.is_intra ? 1 + block.scan : 0)) * 2 +
               (slice_type_ == 2 ? 1 : 0);

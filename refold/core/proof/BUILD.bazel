@@ -838,13 +838,13 @@ cc_library(
     hdrs = ["cabac_invariant.h"],
     deps = [
         ":harness",
-        "//refold:h264_cabac",
+        "//refold:h264_cabac_step",
     ],
 )
 
 core_proof(
     name = "cabac_ahead",
-    src = "//refold:h264_cabac.cc",
+    src = "//refold:h264_cabac_step.h",
     lib = ":cabac_invariant",
     plants = [
         (
@@ -855,12 +855,11 @@ core_proof(
         ),
     ],
     source = "cabac_ahead_proof.cc",
-    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(
     name = "cabac_byte",
-    src = "//refold:h264_cabac.cc",
+    src = "//refold:h264_cabac_step.h",
     lib = ":cabac_invariant",
     plants = [
         (
@@ -877,12 +876,11 @@ core_proof(
         ),
     ],
     source = "cabac_byte_proof.cc",
-    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(
     name = "cabac_step",
-    src = "//refold:h264_cabac.cc",
+    src = "//refold:h264_cabac_step.h",
     lib = ":cabac_invariant",
     parts = [
         "reached_bit",
@@ -905,13 +903,12 @@ core_proof(
             "a_bypass_that_adds_before_it_shifts",
             "sum",
             "  state.low <<= 1;\n  ++state.bits;\n" +
-            "  if (bit) state.low += state.range;",
-            "  if (bit) state.low += state.range;\n" +
+            "  state.low += bit ? state.range : 0;",
+            "  state.low += bit ? state.range : 0;\n" +
             "  state.low <<= 1;\n  ++state.bits;",
         ),
     ],
     source = "cabac_step_proof.cc",
-    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(

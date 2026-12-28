@@ -8,7 +8,11 @@
 #include <cstdint>
 
 #include "refold/core/proof/harness.h"
-#include "refold/h264_cabac.h"
+
+#ifndef PROVED_HEADER
+#define PROVED_HEADER "refold/h264_cabac_step.h"
+#endif
+#include PROVED_HEADER
 
 namespace refold {
 

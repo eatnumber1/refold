@@ -75,62 +75,141 @@ Limits LimitsOf(int32_t quantizer, const H264Edges &macroblock, uint32_t bits) {
           .bits = bits};
 }
 
-// One row of samples across an edge, which are `step` apart and begin after it
-// `at`. `strength` is bS, from 1 to 4.
-void Smooth(std::span<uint16_t> samples, size_t at, size_t step,
-            uint32_t strength, bool is_luma, const Limits &limits) {
-  auto p = [&](size_t i) -> uint16_t & { return samples[at - (i + 1) * step]; };
-  auto q = [&](size_t i) -> uint16_t & { return samples[at + i * step]; };
-  int32_t p0 = p(0);
-  int32_t p1 = p(1);
-  int32_t q0 = q(0);
-  int32_t q1 = q(1);
-  if (std::abs(p0 - q0) >= limits.alpha || std::abs(p1 - p0) >= limits.beta ||
-      std::abs(q1 - q0) >= limits.beta) {
-    return;
+// Rows of samples across an edge that have the same bS: two of chroma, or four
+// of any. They are worked on beside each other, without a branch for any one of
+// them, so that the compiler makes them all at once.
+template <size_t kRows>
+class Rows {
+ public:
+  // The samples of a row are `step` apart, and those behind the edge begin at
+  // `at`. The rows are `next` apart.
+  Rows(std::span<uint16_t> samples, size_t at, size_t step, size_t next)
+      : samples_(samples), at_(at), step_(step), next_(next) {}
+
+  // `strength` is bS, from 1 to 4.
+  void Smooth(uint32_t strength, bool is_luma, const Limits &limits);
+
+ private:
+  using Row = std::array<int32_t, kRows>;
+
+  // The one that is `i` before the edge, or behind it.
+  Row Before(size_t i) const { return Load(at_ - (i + 1) * step_); }
+  Row Behind(size_t i) const { return Load(at_ + i * step_); }
+  void SetBefore(size_t i, const Row &row) { Store(at_ - (i + 1) * step_, row); }
+  void SetBehind(size_t i, const Row &row) { Store(at_ + i * step_, row); }
+  Row Load(size_t from) const {
+    Row row;
+    for (size_t i = 0; i < kRows; ++i) row[i] = samples_[from + i * next_];
+    return row;
   }
-  int32_t p2 = is_luma ? p(2) : 0;
-  int32_t q2 = is_luma ? q(2) : 0;
-  bool is_p_flat = is_luma && std::abs(p2 - p0) < limits.beta;
-  bool is_q_flat = is_luma && std::abs(q2 - q0) < limits.beta;
-  auto set = [](uint16_t &sample, int32_t value) {
-    sample = static_cast<uint16_t>(value);
-  };
-  if (strength < 4) {
+  void Store(size_t to, const Row &row) {
+    for (size_t i = 0; i < kRows; ++i) {
+      samples_[to + i * next_] = static_cast<uint16_t>(row[i]);
+    }
+  }
+  // One side of the edge where bS is 4: `p` are its samples, `q` the first two
+  // of the other side.
+  static void SmoothSide(const Row &smoothed, const Row &is_flat,
+                         std::array<Row, 4> &p, const std::array<Row, 2> &q);
+
+  std::span<uint16_t> samples_;
+  size_t at_;
+  size_t step_;
+  size_t next_;
+};
+
+template <size_t kRows>
+void Rows<kRows>::SmoothSide(const Row &smoothed, const Row &is_flat,
+                             std::array<Row, 4> &p,
+                             const std::array<Row, 2> &q) {
+  const std::array<Row, 4> from = p;
+  for (size_t i = 0; i < kRows; ++i) {
+    int32_t p0 = from[0][i];
+    int32_t p1 = from[1][i];
+    int32_t p2 = from[2][i];
+    int32_t p3 = from[3][i];
+    int32_t q0 = q[0][i];
+    int32_t q1 = q[1][i];
+    int32_t near = is_flat[i] != 0 ? (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3
+                                   : (2 * p1 + p0 + q1 + 2) >> 2;
+    int32_t middle = is_flat[i] != 0 ? (p2 + p1 + p0 + q0 + 2) >> 2 : p1;
+    int32_t far =
+        is_flat[i] != 0 ? (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3 : p2;
+    p[0][i] = smoothed[i] != 0 ? near : p0;
+    p[1][i] = smoothed[i] != 0 ? middle : p1;
+    p[2][i] = smoothed[i] != 0 ? far : p2;
+  }
+}
+
+template <size_t kRows>
+void Rows<kRows>::Smooth(uint32_t strength, bool is_luma,
+                         const Limits &limits) {
+  std::array<Row, 4> p = {Before(0), Before(1)};
+  std::array<Row, 4> q = {Behind(0), Behind(1)};
+  // Each is 1 or 0.
+  Row smoothed;
+  int32_t any = 0;
+  for (size_t i = 0; i < kRows; ++i) {
+    smoothed[i] = (std::abs(p[0][i] - q[0][i]) < limits.alpha ? 1 : 0) &
+                  (std::abs(p[1][i] - p[0][i]) < limits.beta ? 1 : 0) &
+                  (std::abs(q[1][i] - q[0][i]) < limits.beta ? 1 : 0);
+    any |= smoothed[i];
+  }
+  if (any == 0) return;
+  Row is_p_flat = {};
+  Row is_q_flat = {};
+  if (is_luma) {
+    p[2] = Before(2);
+    q[2] = Behind(2);
+    for (size_t i = 0; i < kRows; ++i) {
+      is_p_flat[i] = std::abs(p[2][i] - p[0][i]) < limits.beta ? 1 : 0;
+      is_q_flat[i] = std::abs(q[2][i] - q[0][i]) < limits.beta ? 1 : 0;
+    }
+  }
+  if (strength == 4) {
+    if (is_luma) {
+      p[3] = Before(3);
+      q[3] = Behind(3);
+    }
+    for (size_t i = 0; i < kRows; ++i) {
+      int32_t is_even =
+          std::abs(p[0][i] - q[0][i]) < (limits.alpha >> 2) + 2 ? 1 : 0;
+      is_p_flat[i] &= is_even;
+      is_q_flat[i] &= is_even;
+    }
+    const std::array<Row, 2> p_near = {p[0], p[1]};
+    SmoothSide(smoothed, is_p_flat, p, {q[0], q[1]});
+    SmoothSide(smoothed, is_q_flat, q, p_near);
+  } else {
     int32_t most = (*limits.most)[strength - 1] * (1 << (limits.bits - 8));
-    int32_t both =
-        is_luma ? most + (is_p_flat ? 1 : 0) + (is_q_flat ? 1 : 0) : most + 1;
-    int32_t change =
-        std::clamp(((q0 - p0) * 4 + (p1 - q1) + 4) >> 3, -both, both);
     int32_t highest = (1 << limits.bits) - 1;
-    set(p(0), std::clamp(p0 + change, 0, highest));
-    set(q(0), std::clamp(q0 - change, 0, highest));
-    int32_t middle = (p0 + q0 + 1) >> 1;
-    if (is_p_flat) {
-      set(p(1), p1 + std::clamp((p2 + middle - 2 * p1) >> 1, -most, most));
+    for (size_t i = 0; i < kRows; ++i) {
+      int32_t p0 = p[0][i];
+      int32_t p1 = p[1][i];
+      int32_t q0 = q[0][i];
+      int32_t q1 = q[1][i];
+      int32_t both = most + (is_luma ? is_p_flat[i] + is_q_flat[i] : 1);
+      int32_t change =
+          std::clamp(((q0 - p0) * 4 + (p1 - q1) + 4) >> 3, -both, both);
+      int32_t middle = (p0 + q0 + 1) >> 1;
+      int32_t p_change =
+          std::clamp((p[2][i] + middle - 2 * p1) >> 1, -most, most);
+      int32_t q_change =
+          std::clamp((q[2][i] + middle - 2 * q1) >> 1, -most, most);
+      p[0][i] = smoothed[i] != 0 ? std::clamp(p0 + change, 0, highest) : p0;
+      q[0][i] = smoothed[i] != 0 ? std::clamp(q0 - change, 0, highest) : q0;
+      p[1][i] = p1 + p_change * (smoothed[i] & is_p_flat[i]);
+      q[1][i] = q1 + q_change * (smoothed[i] & is_q_flat[i]);
     }
-    if (is_q_flat) {
-      set(q(1), q1 + std::clamp((q2 + middle - 2 * q1) >> 1, -most, most));
-    }
-    return;
   }
-  bool is_even = std::abs(p0 - q0) < (limits.alpha >> 2) + 2;
-  if (is_p_flat && is_even) {
-    int32_t p3 = p(3);
-    set(p(0), (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3);
-    set(p(1), (p2 + p1 + p0 + q0 + 2) >> 2);
-    set(p(2), (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3);
-  } else {
-    set(p(0), (2 * p1 + p0 + q1 + 2) >> 2);
-  }
-  if (is_q_flat && is_even) {
-    int32_t q3 = q(3);
-    set(q(0), (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3);
-    set(q(1), (p0 + q0 + q1 + q2 + 2) >> 2);
-    set(q(2), (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3);
-  } else {
-    set(q(0), (2 * q1 + q0 + p1 + 2) >> 2);
-  }
+  SetBefore(0, p[0]);
+  SetBehind(0, q[0]);
+  if (!is_luma) return;
+  SetBefore(1, p[1]);
+  SetBehind(1, q[1]);
+  if (strength != 4) return;
+  SetBefore(2, p[2]);
+  SetBehind(2, q[2]);
 }
 
 class Deblocker {
@@ -230,11 +309,20 @@ void Deblocker::Edge(size_t at, bool is_down, size_t edge) {
     size_t x = at % width_ * columns + (is_down ? 0 : from);
     size_t y = at / width_ * rows + (is_down ? from : 0);
     size_t start = y * plane.width + x;
-    for (size_t i = 0; i < along; ++i) {
-      uint32_t strength = strengths[i * 4 / along];
-      if (strength == 0) continue;
-      Smooth(plane.samples, start + (is_down ? i : i * plane.width),
-             is_down ? plane.width : 1, strength, number == 0, limits);
+    size_t step = is_down ? plane.width : 1;
+    size_t next = is_down ? 1 : plane.width;
+    // Chroma that is half as long has two rows of samples for each bS.
+    size_t rows_of_each = along / 4;
+    for (size_t i = 0; i < 4; ++i) {
+      if (strengths[i] == 0) continue;
+      size_t begin = start + i * rows_of_each * next;
+      if (rows_of_each == 4) {
+        Rows<4>(plane.samples, begin, step, next)
+            .Smooth(strengths[i], number == 0, limits);
+      } else {
+        Rows<2>(plane.samples, begin, step, next)
+            .Smooth(strengths[i], number == 0, limits);
+      }
     }
   }
 }

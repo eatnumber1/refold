@@ -27,14 +27,33 @@ class Edge {
   const H264Area &block_;
 };
 
-template <class Value>
-void Fill(const H264Area &block, Value value) {
+// Each row is made apart from the block first: then the compiler knows that no
+// value hangs on another, and makes several at once.
+template <uint32_t kWidth, class Value>
+void FillRows(const H264Area &block, Value value) {
   for (uint32_t y = 0; y < block.height; ++y) {
-    std::span<uint16_t> row = block.Row(y);
-    for (uint32_t x = 0; x < block.width; ++x) {
+    std::array<uint16_t, kWidth> row;
+    for (uint32_t x = 0; x < kWidth; ++x) {
       row[x] = static_cast<uint16_t>(
           value(static_cast<int32_t>(x), static_cast<int32_t>(y)));
     }
+    std::ranges::copy(row, block.Row(y).begin());
+  }
+}
+
+template <class Value>
+void Fill(const H264Area &block, Value value) {
+  switch (block.width) {
+    case 1:
+      return FillRows<1>(block, value);
+    case 2:
+      return FillRows<2>(block, value);
+    case 4:
+      return FillRows<4>(block, value);
+    case 8:
+      return FillRows<8>(block, value);
+    default:
+      return FillRows<16>(block, value);
   }
 }
 
@@ -199,6 +218,25 @@ void Cut(const H264Plane &plane, int32_t x, int32_t y, uint32_t width,
   }
 }
 
+// Writes the samples of a plane from (x, y) on. False if some are outside of it:
+// then nothing was written.
+bool Copy(const H264Plane &plane, int32_t x, int32_t y, const H264Area &block) {
+  if (x < 0 || y < 0) return false;
+  auto from_x = static_cast<size_t>(x);
+  auto from_y = static_cast<size_t>(y);
+  if (from_x + block.width > plane.width ||
+      from_y + block.height > plane.height) {
+    return false;
+  }
+  for (size_t j = 0; j < block.height; ++j) {
+    std::ranges::copy(
+        std::span(plane.samples)
+            .subspan((from_y + j) * plane.width + from_x, block.width),
+        block.Row(j).begin());
+  }
+  return true;
+}
+
 int32_t SixTaps(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e,
                 int32_t f) {
   return a - 5 * b + 20 * c + 20 * d - 5 * e + f;
@@ -309,6 +347,9 @@ void PredictH264Chroma(H264WholeMode mode, const H264Around &around,
 
 void SampleH264Luma(const H264Plane &plane, int32_t x, int32_t y, uint32_t bits,
                     const H264Area &block) {
+  if ((x & 3) == 0 && (y & 3) == 0 && Copy(plane, x >> 2, y >> 2, block)) {
+    return;
+  }
   Patch patch;
   Cut(plane, (x >> 2) - int32_t{kBefore}, (y >> 2) - int32_t{kBefore},
       block.width + kBefore + kAfter, block.height + kBefore + kAfter, patch);
@@ -382,6 +423,9 @@ void SampleH264Luma(const H264Plane &plane, int32_t x, int32_t y, uint32_t bits,
 
 void SampleH264Chroma(const H264Plane &plane, int32_t x, int32_t y,
                       const H264Area &block) {
+  if ((x & 7) == 0 && (y & 7) == 0 && Copy(plane, x >> 3, y >> 3, block)) {
+    return;
+  }
   Patch patch;
   Cut(plane, x >> 3, y >> 3, block.width + 1, block.height + 1, patch);
   int32_t right = x & 7;
@@ -401,6 +445,13 @@ void SampleH264Chroma(const H264Plane &plane, int32_t x, int32_t y,
 
 void WeighH264(std::span<const uint16_t> from, int32_t weight, int32_t offset,
                uint32_t shift, uint32_t bits, const H264Area &block) {
+  if (weight == 1 && offset == 0 && shift == 0) {
+    for (uint32_t y = 0; y < block.height; ++y) {
+      std::ranges::copy(from.subspan(y * block.stride, block.width),
+                        block.Row(y).begin());
+    }
+    return;
+  }
   int32_t half = shift == 0 ? 0 : 1 << (shift - 1);
   Fill(block, [&](int32_t x, int32_t y) {
     int32_t sample =

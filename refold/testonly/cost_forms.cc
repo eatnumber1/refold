@@ -1,0 +1,1098 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/testonly/cost_forms.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/cleanup/cleanup.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "gtest/gtest.h"
+#include "lzma_sdk/7zTypes.h"
+#include "lzma_sdk/LzmaDec.h"
+#include "lzma_sdk/LzmaEnc.h"
+#include "refold/adpcm_model.h"
+#include "refold/adpcm_pack.h"
+#include "refold/archive_7z.h"
+#include "refold/archive_functions.h"
+#include "refold/cd_image_split.h"
+#include "refold/cd_sector.h"
+#include "refold/cd_sheet.h"
+#include "refold/chd_track.h"
+#include "refold/chd_writer.h"
+#include "refold/checkpoints.h"
+#include "refold/core/bytes.h"
+#include "refold/core/pieces.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/deflate_pack.h"
+#include "refold/deflate_run.h"
+#include "refold/disc_functions.h"
+#include "refold/file_bytes.h"
+#include "refold/functions.h"
+#include "refold/gamecube_disc.h"
+#include "refold/gcz.h"
+#include "refold/gcz_table.h"
+#include "refold/h264_pack.h"
+#include "refold/h265_pack.h"
+#include "refold/jpeg_writer.h"
+#include "refold/lossless_jpeg.h"
+#include "refold/lossless_tiles.h"
+#include "refold/program_stream_pack.h"
+#include "refold/rar3_chunks.h"
+#include "refold/rar3_pack.h"
+#include "refold/rar_archive.h"
+#include "refold/sdk.h"
+#include "refold/sensor_pack.h"
+#include "refold/sound_writer.h"
+#include "refold/store.h"
+#include "refold/subchannel_codec.h"
+#include "refold/testonly/fake_cd_image.h"
+#include "refold/testonly/fake_gamecube.h"
+#include "refold/testonly/fake_jpeg.h"
+#include "refold/testonly/fake_photo.h"
+#include "refold/testonly/fake_sound.h"
+#include "refold/testonly/fake_zip.h"
+#include "refold/testonly/rar3_encoder.h"
+#include "refold/testonly/real_rar.h"
+#include "refold/testonly/test_videos.h"
+#include "refold/transport_pack.h"
+#include "refold/xz_blocks.h"
+#include "zlib.h"
+
+namespace refold {
+namespace {
+
+std::string Times(std::string_view part, size_t times) {
+  std::string all;
+  for (size_t i = 0; i < times; ++i) all += part;
+  return all;
+}
+
+// Lines of numbers and some noise.
+std::string Text(size_t size) {
+  std::mt19937 random(1);
+  std::string text;
+  while (text.size() < size) {
+    absl::StrAppend(&text, random() % 1000, random() % 3 == 0 ? "\n" : " and ");
+  }
+  text.resize(size);
+  return text;
+}
+
+absl::StatusOr<bedrock::FileDescriptor> EmptyFile() {
+  return OpenBytes("", testing::TempDir());
+}
+
+absl::StatusOr<std::string> Contents(const bedrock::FileDescriptor &file) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+absl::StatusOr<Made> MakeJoin(size_t times) {
+  return Made{.parameters = "",
+              .inputs = std::vector<std::string>(50 * times, Text(1000))};
+}
+
+absl::StatusOr<Made> MakeSlice(size_t times) {
+  return Made{.parameters = SliceParameters(10, 5000 * times),
+              .inputs = {Text(5000 * times + 20)}};
+}
+
+std::vector<GatheredPart> PartsToGather(size_t times) {
+  std::vector<GatheredPart> parts;
+  for (size_t i = 0; i < 50 * times; ++i) {
+    parts.push_back({.input = i % 2, .offset = i / 2 * 1000, .size = 900});
+  }
+  return parts;
+}
+
+absl::StatusOr<Made> MakeGather(size_t times) {
+  std::string input = Text(25'000 * times);
+  return Made{.parameters = GatherParameters(PartsToGather(times)),
+              .inputs = {input, input}};
+}
+
+absl::StatusOr<Made> MakeShortGather(size_t times) {
+  std::string input = Text(25'000 * times);
+  return Made{.parameters = ShortGatherParameters(PartsToGather(times)),
+              .inputs = {input, input}};
+}
+
+absl::StatusOr<Made> MakeUnxz(size_t times) {
+  std::string group = Text(20'000);
+  std::vector<uint64_t> groups(8 * times, group.size());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(
+      WriteXzBlocks(*InMemory(Times(group, 8 * times)), groups, out).status());
+  ASSIGN_OR_RETURN(std::string packed, Contents(out));
+  return Made{.parameters = "", .inputs = {packed}};
+}
+
+absl::StatusOr<Made> MakeWholeUnxz() {
+  std::vector<uint64_t> groups = {kXzBlockBytes};
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(
+      WriteXzBlocks(*InMemory(Text(kXzBlockBytes)), groups, out).status());
+  ASSIGN_OR_RETURN(std::string packed, Contents(out));
+  return Made{.parameters = "", .inputs = {packed}};
+}
+
+absl::StatusOr<Made> DeflatePackOf(std::string_view content,
+                                   const std::string &stream, size_t streams) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  std::vector<DeflateRun> runs;
+  RETURN_IF_ERROR(
+      SplitDeflate(*InMemory(stream), [&](DeflateRun run, auto /*unpacked*/) {
+        runs.push_back(std::move(run));
+        return absl::OkStatus();
+      }).status());
+  std::string contents = Times(content, streams);
+  DeflatePackWriter writer(out);
+  for (size_t i = 0; i < streams; ++i) {
+    RETURN_IF_ERROR(writer.Add(*InMemory(stream), runs, *InMemory(contents),
+                               i * content.size()));
+  }
+  RETURN_IF_ERROR(writer.Finish().status());
+  ASSIGN_OR_RETURN(std::string record, Contents(out));
+  return Made{.parameters = "", .inputs = {contents, record}};
+}
+
+// One stream of `part` some times, each packed as the others and from a whole
+// byte on.
+absl::StatusOr<std::string> DeflateParts(const std::string &part, size_t times,
+                                         int level) {
+  // Zlib does so if it is told to end a block after each part.
+  z_stream zlib{};
+  if (deflateInit2(&zlib, level, Z_DEFLATED, -MAX_WBITS, 8,
+                   Z_DEFAULT_STRATEGY) != Z_OK) {
+    return absl::InternalError("zlib");
+  }
+  absl::Cleanup end = [&] { deflateEnd(&zlib); };
+  std::vector<uint8_t> in(part.begin(), part.end());
+  std::vector<uint8_t> stream(part.size() * times);
+  zlib.next_out = stream.data();
+  zlib.avail_out = static_cast<uInt>(stream.size());
+  for (size_t i = 0; i < times; ++i) {
+    zlib.next_in = in.data();
+    zlib.avail_in = static_cast<uInt>(in.size());
+    deflate(&zlib, i + 1 < times ? Z_FULL_FLUSH : Z_FINISH);
+  }
+  stream.resize(zlib.total_out);
+  return std::string(stream.begin(), stream.end());
+}
+
+// One stream, whose blocks are so long that each is a chunk.
+absl::StatusOr<Made> MakeDeflatePack(size_t times) {
+  std::string part = Times(Text(200), 5500);
+  ASSIGN_OR_RETURN(std::string stream, DeflateParts(part, 8 * times, 9));
+  return DeflatePackOf(Times(part, 8 * times), stream, 1);
+}
+
+absl::StatusOr<Made> MakeWholeDeflatePack() {
+  std::string content = Text(size_t{4} << 20);
+  return DeflatePackOf(content, ZlibDeflate(content, 9), 1);
+}
+
+absl::StatusOr<Made> MakeDeflatePackOfSmallStreams(size_t times) {
+  std::string content = Text(30'000);
+  return DeflatePackOf(content, ZlibDeflate(content, 1), 160 * times);
+}
+
+struct RarFiles {
+  std::string contents;
+  std::vector<std::string> packed;
+  std::vector<bool> solid;
+};
+
+enum class RarKind : uint8_t { kLz, kPpmd, kFilters };
+
+// Files of two blocks. Every four of them are the same, and need no others.
+RarFiles PackRarFiles(size_t count, RarKind kind) {
+  RarFiles files;
+  std::string text = Text(20'000);
+  std::optional<Rar3Encoder> encoder;
+  for (size_t i = 0; i < count; ++i) {
+    if (i % 4 == 0) encoder.emplace(/*seed=*/1);
+    files.solid.push_back(i % 4 != 0);
+    encoder->Begin(files.solid.back());
+    for (bool keep_model : {false, true}) {
+      Rar3Block block = {.contents = text,
+                         .ppmd = kind == RarKind::kPpmd,
+                         .keep_model = keep_model};
+      if (kind == RarKind::kFilters) block.filter = Rar3Filter::kDelta;
+      encoder->Add(block);
+      files.contents += text;
+    }
+    files.packed.push_back(encoder->End());
+  }
+  return files;
+}
+
+absl::StatusOr<Made> Rar4PackOf(size_t times, RarKind kind) {
+  RarFiles files = PackRarFiles(8 * times, kind);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor contents, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  Rar3PackWriter writer(contents, record, {.usual_size = 15'000});
+  size_t size = files.contents.size() / files.packed.size();
+  for (size_t begin = 0; begin < files.packed.size(); begin += 4) {
+    std::vector<Rar3PackedFile> run;
+    for (size_t i = begin; i < begin + 4; ++i) {
+      run.push_back({.packed = InMemory(files.packed[i]),
+                     .size = size,
+                     .solid = files.solid[i]});
+    }
+    ASSIGN_OR_RETURN(Rar3PackWriter::Added added,
+                     writer.Add(run, [](uint64_t) { return true; }));
+    RETURN_IF_ERROR(added.why);
+  }
+  RETURN_IF_ERROR(writer.Finish().status());
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(contents));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+
+absl::StatusOr<Made> MakeRar4Pack(size_t times) {
+  return Rar4PackOf(times, RarKind::kLz);
+}
+absl::StatusOr<Made> MakeRar4PackWithPpmd(size_t times) {
+  return Rar4PackOf(times, RarKind::kPpmd);
+}
+absl::StatusOr<Made> MakeRar4PackWithFilters(size_t times) {
+  return Rar4PackOf(times, RarKind::kFilters);
+}
+
+absl::StatusOr<Made> WholeRar4PackOf(RarKind kind, std::string_view text,
+                                     size_t block_bytes = 100'000) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor contents, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  Rar3PackWriter writer(contents, record);
+  Rar3Encoder encoder(1);
+  encoder.Begin(false);
+  for (size_t at = 0; at < text.size(); at += block_bytes) {
+    Rar3Block block = {.contents = text.substr(at, block_bytes),
+                       .ppmd = kind == RarKind::kPpmd,
+                       .keep_model = at != 0,
+                       .mebibytes = 256};
+    if (kind == RarKind::kFilters) block.filter = Rar3Filter::kDelta;
+    encoder.Add(block);
+  }
+  std::vector<Rar3PackedFile> run = {
+      {.packed = InMemory(encoder.End()), .size = text.size(), .solid = false}};
+  ASSIGN_OR_RETURN(Rar3PackWriter::Added added,
+                   writer.Add(run, [](uint64_t) { return true; }));
+  RETURN_IF_ERROR(added.why);
+  RETURN_IF_ERROR(writer.Finish().status());
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(contents));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+absl::StatusOr<Made> MakeWholeRar4Pack() {
+  // A chunk can only end where a block does, or at its largest size.
+  std::string text = Text(size_t{16} << 20);
+  return WholeRar4PackOf(RarKind::kLz, text, text.size());
+}
+absl::StatusOr<Made> MakeWholeRar4PackWithPpmd() {
+  // The model of the last chunks has learned nearly as much as it may have.
+  return WholeRar4PackOf(RarKind::kPpmd, Text(size_t{34} << 20));
+}
+absl::StatusOr<Made> MakeWholeRar4PackWithFilters() {
+  return WholeRar4PackOf(RarKind::kFilters, Text(size_t{16} << 20));
+}
+
+absl::StatusOr<Made> MakeUnrar4(size_t times) {
+  RarFiles files = PackRarFiles(64 * times, RarKind::kLz);
+  std::string volume;
+  std::vector<PackedRarMember> members;
+  for (size_t i = 0; i < files.packed.size(); ++i) {
+    members.push_back(
+        {.size = files.contents.size() / files.packed.size(),
+         .is_stored = false,
+         .solid = files.solid[i],
+         .parts = {{.offset = volume.size(), .size = files.packed[i].size()}}});
+    volume += files.packed[i];
+  }
+  return Made{.parameters = Unrar4Parameters(files.contents.size(), members),
+              .inputs = {volume}};
+}
+
+// Puts them behind the volume.
+absl::StatusOr<Made> WithUnrar4Checkpoints(Made made,
+                                           const CheckpointSpacing &spacing) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteUnrar4Checkpoints(made.parameters,
+                                         {InMemory(made.inputs.at(0))}, spacing,
+                                         out)
+                      .status());
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+absl::StatusOr<Made> MakeUnrar4WithCheckpoints(size_t times) {
+  ASSIGN_OR_RETURN(Made made, MakeUnrar4(times));
+  // Two files, so that there is one between those that need each other.
+  return WithUnrar4Checkpoints(std::move(made), {.bytes = 80'000});
+}
+// Longer than a stretch between two checkpoints, of what takes PPMd most.
+absl::StatusOr<Made> MakeWholeUnrar4WithCheckpoints() {
+  std::mt19937 random(1);
+  std::string contents(24'000'000, '\0');
+  absl::c_generate(contents, [&] { return static_cast<char>(random()); });
+  Rar3Encoder encoder(1);
+  encoder.Begin(false);
+  encoder.Add(
+      {.contents = contents, .ppmd = true, .mebibytes = 128, .order = 31});
+  std::string packed = encoder.End();
+  std::vector<PackedRarMember> members = {
+      {.size = contents.size(),
+       .is_stored = false,
+       .solid = false,
+       .parts = {{.offset = 0, .size = packed.size()}}}};
+  return WithUnrar4Checkpoints(
+      {.parameters = Unrar4Parameters(contents.size(), members),
+       .inputs = {packed}},
+      {});
+}
+
+absl::StatusOr<Made> MakeUnrar(size_t times) {
+  std::string contents = Times(Text(100'000), 25 * times);
+  std::string file = Rar(
+      std::array{RarredFile{.name = "a", .contents = contents}}, 5, {"-m1"});
+  ASSIGN_OR_RETURN(RarArchive archive, ReadRarVolume(*InMemory(file)));
+  return Made{
+      .parameters = UnrarParameters(contents.size(), archive.header_ends.at(0),
+                                    archive.members.at(0).parts.at(0).header),
+      .inputs = {file}};
+}
+
+struct PackedBlock {
+  std::string packed;
+  Block block;
+};
+absl::StatusOr<PackedBlock> MakeBlock(size_t times) {
+  std::string part = Times(Text(100'000), 25);
+  PackedBlock made;
+  ASSIGN_OR_RETURN(made.packed, DeflateParts(part, times, 1));
+  made.block.coders.push_back({.method = Method::kDeflate,
+                               .props = {},
+                               .unpacked_size = part.size() * times,
+                               .inputs = {0}});
+  made.block.inputs.push_back(
+      {.coder = std::nullopt, .offset = 0, .size = made.packed.size()});
+  return made;
+}
+
+absl::StatusOr<Made> MakeUnpack(size_t times) {
+  ASSIGN_OR_RETURN(PackedBlock made, MakeBlock(times));
+  return Made{
+      .parameters = UnpackParameters(made.block, made.block.unpacked_size()),
+      .inputs = {made.packed}};
+}
+
+absl::StatusOr<Made> MakeUnpackWithCheckpoints(size_t times) {
+  ASSIGN_OR_RETURN(PackedBlock made, MakeBlock(times));
+  std::string parameters =
+      UnpackParameters(made.block, made.block.unpacked_size());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteUnpackCheckpoints(parameters, {InMemory(made.packed)},
+                                         {.bytes = 100'000}, out)
+                      .status());
+  ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
+  return Made{.parameters = parameters, .inputs = {made.packed, checkpoints}};
+}
+
+// Longer than a stretch between two checkpoints, of what takes LZMA most.
+absl::StatusOr<Made> MakeWholeUnpackWithCheckpoints() {
+  std::vector<uint8_t> contents(100'000'000);
+  std::mt19937 random(1);
+  absl::c_generate(contents, [&] { return static_cast<uint8_t>(random()); });
+  CLzmaEncProps props;
+  LzmaEncProps_Init(&props);
+  props.level = 1;
+  props.numThreads = 1;
+  std::vector<uint8_t> packed(contents.size() + contents.size() / 50);
+  size_t size = packed.size();
+  std::vector<uint8_t> packed_props(LZMA_PROPS_SIZE);
+  size_t props_size = packed_props.size();
+  if (LzmaEncode(packed.data(), &size, contents.data(), contents.size(), &props,
+                 packed_props.data(), &props_size, /*writeEndMark=*/0,
+                 /*progress=*/nullptr, SdkAllocator(),
+                 SdkAllocator()) != SZ_OK) {
+    return absl::InternalError("LZMA");
+  }
+  packed.resize(size);
+  Block block;
+  block.coders.push_back({.method = Method::kLzma,
+                          .props = packed_props,
+                          .unpacked_size = contents.size(),
+                          .inputs = {0}});
+  block.inputs.push_back(
+      {.coder = std::nullopt, .offset = 0, .size = packed.size()});
+  std::string parameters = UnpackParameters(block, contents.size());
+  std::string archive(packed.begin(), packed.end());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(
+      WriteUnpackCheckpoints(parameters, {InMemory(archive)}, {}, out)
+          .status());
+  ASSIGN_OR_RETURN(std::string checkpoints, Contents(out));
+  return Made{.parameters = parameters, .inputs = {archive, checkpoints}};
+}
+
+absl::StatusOr<Made> ChdOf(CdSheet::TrackType type, const std::string &image) {
+  std::vector<ChdTrack> tracks = {{.type = type,
+                                   .sector_bytes = kChdSectorBytes,
+                                   .sectors = image.size() / kChdSectorBytes}};
+  MemoryBytes bytes(image);
+  BytesSource source(bytes);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteChd(tracks, source, nullptr, out).status());
+  ASSIGN_OR_RETURN(std::string chd, Contents(out));
+  return Made{.parameters = ChdImageParameters(0, image.size()),
+              .inputs = {chd}};
+}
+
+// A hunk that is the same as another is not stored again, so each differs.
+absl::StatusOr<Made> MakeChdOfData(size_t times) {
+  std::string image;
+  for (uint32_t i = 0; i < times; ++i) {
+    std::mt19937 random(1);
+    image += MakeCdSectors(CdSectorKind::kMode1, 80, 80 * i, random, 16);
+  }
+  return ChdOf(CdSheet::TrackType::kMode1, image);
+}
+
+absl::StatusOr<Made> MakeChdOfSound(size_t times) {
+  std::string part =
+      SoundBytes(MakeSound({.frames = 80 * kChdSectorBytes / 4}));
+  std::string image;
+  for (size_t i = 0; i < times; ++i) {
+    for (size_t at = 0; at < part.size(); at += kChdSectorBytes) {
+      // Hardly another number, so that it takes as many steps.
+      part[at] = static_cast<char>((part[at] & ~7) | static_cast<int>(i));
+    }
+    image += part;
+  }
+  return ChdOf(CdSheet::TrackType::kAudio, image);
+}
+
+absl::StatusOr<Made> MakeSubchannel(size_t times) {
+  // One block of it.
+  std::string part(size_t{16'384} * kChdSubchannelBytes, '\0');
+  std::mt19937 random(1);
+  for (size_t i = 0; i < 500; ++i) {
+    part[random() % part.size()] = static_cast<char>(random());
+  }
+  MemoryBytes bytes(Times(part, 5 * times));
+  BytesSource source(bytes);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteSubchannel(source, bytes.size(), out).status());
+  ASSIGN_OR_RETURN(std::string packed, Contents(out));
+  return Made{.parameters = "", .inputs = {packed}};
+}
+
+absl::StatusOr<Made> MakeGameCubeDisc(size_t times) {
+  std::string image =
+      MakeGameCube({.files = std::vector<std::string>(20 * times, Text(9'000)),
+                    .gap = 3'000,
+                    .size = 400'000 * times});
+  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+  Made made = {.parameters = "", .inputs = {std::move(split.map)}};
+  for (const std::shared_ptr<const Bytes> &part : split.data) {
+    ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*part));
+  }
+  return made;
+}
+
+absl::StatusOr<Made> GczOf(size_t blocks, size_t block_bytes) {
+  std::string block = Text(block_bytes);
+  uLongf size = compressBound(block_bytes);
+  std::vector<uint8_t> bytes(size);
+  if (compress(bytes.data(), &size, bedrock::BlobOf(block).data(),
+               block_bytes) != Z_OK) {
+    return absl::InternalError("zlib");
+  }
+  bytes.resize(size);
+  std::string packed(bytes.begin(), bytes.end());
+  std::string gcz = LittleEndian(0xB10BC001, 4) + LittleEndian(0, 4) +
+                    LittleEndian(blocks * size, 8) +
+                    LittleEndian(blocks * block_bytes, 8) +
+                    LittleEndian(block_bytes, 4) + LittleEndian(blocks, 4);
+  for (size_t i = 0; i < blocks; ++i) gcz += LittleEndian(i * size, 8);
+  uLong checksum = adler32(1, bedrock::BlobOf(packed).data(),
+                           static_cast<uInt>(packed.size()));
+  for (size_t i = 0; i < blocks; ++i) gcz += LittleEndian(checksum, 4);
+  gcz += Times(packed, blocks);
+
+  std::shared_ptr<const Bytes> file = InMemory(gcz);
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
+  ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(file, *image));
+  if (split.rest_blocks != 0) return absl::InternalError("not made again");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*image));
+  made.inputs.push_back(std::move(split.record));
+  return made;
+}
+absl::StatusOr<Made> MakeGcz(size_t times) { return GczOf(20 * times, 16'384); }
+absl::StatusOr<Made> MakeWholeGcz() { return GczOf(4, kMaxGczBlockBytes); }
+
+absl::StatusOr<Made> MakeCdImageOfRuns(size_t times) {
+  std::string image;
+  std::mt19937 random(1);
+  for (uint64_t frame = 0; frame < 400 * times; frame += 20) {
+    image += MakeCdSectors(CdSectorKind::kMode2Form1, 10, frame, random, 16);
+    image +=
+        MakeCdSectors(CdSectorKind::kMode2Form2, 10, frame + 10, random, 16);
+  }
+  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(InMemory(image)));
+  Made made = {.parameters = "", .inputs = {std::move(split.record)}};
+  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+    if (stream == nullptr) continue;
+    ASSIGN_OR_RETURN(made.inputs.emplace_back(), ReadAll(*stream));
+  }
+  return made;
+}
+
+template <class Writer, class Stream, class Options>
+absl::StatusOr<Made> VideoPackOf(std::string_view name, size_t times,
+                                 const Options &options) {
+  ASSIGN_OR_RETURN(std::vector<uint8_t> video, ReadTestVideo(name));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  Writer writer(options, rest, record);
+  Stream stream;
+  for (size_t i = 0; i < 2 * times; ++i) {
+    for (std::span<const uint8_t> unit : UnitsOf(video)) {
+      stream.Show(unit);
+      ASSIGN_OR_RETURN(bool is_slice, writer.Slice(stream, unit, 4));
+      if (is_slice) continue;
+      RETURN_IF_ERROR(writer.Rest(bedrock::BlobOf("size")));
+      RETURN_IF_ERROR(writer.Rest(unit));
+    }
+  }
+  RETURN_IF_ERROR(writer.Finish().status());
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+
+absl::StatusOr<Made> H264PackOf(size_t times, const H264PackOptions &options) {
+  return VideoPackOf<H264PackWriter, H264Stream>("main", times, options);
+}
+absl::StatusOr<Made> H265PackOf(size_t times, const H265PackOptions &options) {
+  return VideoPackOf<H265PackWriter, H265Stream>("h265_usual.265", times,
+                                                 options);
+}
+
+// Each picture that can begin a chunk does.
+absl::StatusOr<Made> MakeH264Pack(size_t times) {
+  return H264PackOf(times, {.usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeH265Pack(size_t times) {
+  return H265PackOf(times, {.usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeWholeH264Pack() { return H264PackOf(40, {}); }
+absl::StatusOr<Made> MakeWholeH265Pack() { return H265PackOf(200, {}); }
+
+absl::StatusOr<Made> JpegPackOf(const FakeJpeg &picture, size_t times,
+                                const JpegPackOptions &options) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(
+      JpegPackFacts facts,
+      WriteJpegPack(options, *InMemory(Times(MakeJpeg(picture), times)), rest,
+                    record));
+  if (facts.pictures != times) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+absl::StatusOr<Made> MakeJpegPack(size_t times) {
+  // Every row of a small picture is a chunk.
+  return JpegPackOf({.width = 160, .height = 128, .quality = 95}, times,
+                    {.usual_chunk = 1});
+}
+absl::StatusOr<Made> MakeWholeJpegPack() {
+  return JpegPackOf({.width = 2400, .height = 1600, .quality = 95}, 1, {});
+}
+
+struct Picture {
+  bool has_lenses = false;
+  size_t width = 200;
+  size_t rows = 16;
+  size_t chunk_rows = 16;
+  // This many times the same, one below the other.
+  size_t times = 1;
+};
+absl::StatusOr<Made> PictureOf(const Picture &picture) {
+  std::vector<uint16_t> samples =
+      MakeSensorPicture({.width = picture.width,
+                         .rows = picture.rows,
+                         .has_lenses = picture.has_lenses});
+  std::string part =
+      picture.has_lenses ? LensBytes(samples) : SensorBytes(samples);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(
+      bool is_picture,
+      WriteSensorPicture(
+          {.has_lenses = picture.has_lenses, .chunk_rows = picture.chunk_rows},
+          *InMemory(Times(part, picture.times)), picture.width, out));
+  if (!is_picture) return absl::InternalError("no picture");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+
+absl::StatusOr<Made> MakeSensor(size_t times) {
+  return PictureOf({.times = 8 * times});
+}
+absl::StatusOr<Made> MakeLens(size_t times) {
+  return PictureOf({.has_lenses = true, .times = 8 * times});
+}
+
+// The last chunk may have half as many rows more. The widths are of cameras.
+absl::StatusOr<Made> MakeWholeSensor() {
+  constexpr size_t kRows = SensorPackOptions().chunk_rows;
+  return PictureOf(
+      {.width = 8000, .rows = kRows + kRows / 2, .chunk_rows = kRows});
+}
+absl::StatusOr<Made> MakeWholeLens() {
+  constexpr size_t kRows = SensorPackOptions().chunk_rows;
+  return PictureOf({.has_lenses = true,
+                    .width = 7728,
+                    .rows = kRows + kRows / 2,
+                    .chunk_rows = kRows});
+}
+
+struct Tiles {
+  uint16_t width = 0;
+  uint16_t rows = 0;
+  size_t across = 1;
+  size_t down = 1;
+};
+// All tiles are the same, of samples of two components.
+absl::StatusOr<Made> LosslessTilesOf(const Tiles &tiles) {
+  std::vector<uint8_t> header = {0xFF, 0xD8, 0xFF, 0xC4, 0, 36, 0};
+  for (int bits = 1; bits <= 16; ++bits) header.push_back(bits == 5 ? 17 : 0);
+  for (uint8_t bits = 0; bits <= 16; ++bits) header.push_back(bits);
+  std::string frame = {'\xFF', '\xC3', '\0', '\x0E', '\x10'};
+  for (int number : {int{tiles.rows}, tiles.width / 2}) {
+    frame.push_back(static_cast<char>(number >> 8));
+    frame.push_back(static_cast<char>(number));
+  }
+  frame += std::string("\2\0\x11\0\1\x11\0\xFF\xDA\0\n\2\0\0\1\0\1\0\0", 19);
+  header.insert(header.end(), frame.begin(), frame.end());
+  std::vector<uint16_t> tile =
+      MakeSensorPicture({.width = tiles.width, .rows = tiles.rows});
+  ASSIGN_OR_RETURN(std::vector<uint8_t> packed,
+                   WriteLosslessJpeg(header, tile, false));
+  std::string band;
+  for (size_t row = 0; row < tiles.rows; ++row) {
+    band += Times(
+        SensorBytes(std::span(tile).subspan(row * tiles.width, tiles.width)),
+        tiles.across);
+  }
+  std::string samples = Times(band, tiles.down);
+  std::shared_ptr<const Bytes> bytes = InMemory(samples);
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  LosslessTilesWriter writer({.stride = tiles.width * tiles.across,
+                              .width = tiles.width * tiles.across,
+                              .rows = tiles.rows * tiles.down,
+                              .tile_width = tiles.width,
+                              .tile_rows = tiles.rows},
+                             *bytes, out);
+  std::vector<std::vector<uint8_t>> row(tiles.across, packed);
+  for (size_t i = 0; i < tiles.down; ++i) RETURN_IF_ERROR(writer.AddRow(row));
+  ASSIGN_OR_RETURN(TileCounts counts, writer.Finish());
+  if (counts.kept != 0) return absl::InternalError("not made again");
+  Made made = {.parameters = "", .inputs = {samples}};
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+absl::StatusOr<Made> MakeLosslessTiles(size_t times) {
+  return LosslessTilesOf({.width = 64, .rows = 32, .down = 8 * times});
+}
+absl::StatusOr<Made> MakeWholeLosslessTiles() {
+  // A row of tiles is made at once, of up to 2^25 samples.
+  return LosslessTilesOf({.width = 500, .rows = 5000, .across = 12});
+}
+
+absl::StatusOr<Made> TransportStreamOf(size_t times, size_t chunk_packets) {
+  constexpr size_t kPacket = 188;
+  std::string noise = Text(kPacket);
+  std::string part;
+  for (size_t i = 0; i < chunk_packets; ++i) {
+    // One of four is of sound.
+    bool is_video = i % 4 != 3;
+    std::string packet = {'\x47', i == 0 ? '\x50' : '\x10',
+                          is_video ? '\x11' : '\x12',
+                          static_cast<char>(0x10 | (i % 16))};
+    if (i == 0) {
+      packet += std::string(
+          {'\0', '\0', '\1', '\xE0', '\0', '\0', '\x80', '\x80', '\0'});
+    }
+    packet += noise;
+    packet.resize(kPacket);
+    part += packet;
+  }
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor video, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(bool is_transport,
+                   WriteTransportParts({.chunk_packets = chunk_packets},
+                                       *InMemory(Times(part, 8 * times)), video,
+                                       rest, record));
+  if (!is_transport) return absl::InternalError("no transport stream");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(video));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+
+absl::StatusOr<Made> ProgramStreamOf(size_t times, size_t packets) {
+  constexpr size_t kPayload = 200;
+  // The header of a pack, always of one time.
+  std::string pack("\0\0\1\xBA\x44\0\4\0\4\1\1\x89\xC3\xF8", 14);
+  std::string part;
+  for (size_t i = 0; i < packets; ++i) {
+    // One of four is of sound.
+    part += pack;
+    part += std::string("\0\0\1", 3);
+    part += i % 4 == 3 ? '\xBD' : '\xE0';
+    part += std::string(
+        {'\0', static_cast<char>(kPayload + 3), '\x81', '\0', '\0'});
+    part += Text(kPayload);
+  }
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor video, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(bool is_program,
+                   WriteProgramStreamParts({.usual_chunk = part.size() - 1},
+                                           *InMemory(Times(part, 8 * times)),
+                                           video, rest, record));
+  if (!is_program) return absl::InternalError("no program stream");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(video));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+absl::StatusOr<Made> MakeProgramStream(size_t times) {
+  return ProgramStreamOf(times, 16);
+}
+absl::StatusOr<Made> MakeWholeProgramStream() {
+  return ProgramStreamOf(1, ProgramStreamPackOptions().usual_chunk / 200);
+}
+
+absl::StatusOr<Made> MakeTransportStream(size_t times) {
+  return TransportStreamOf(times, 64);
+}
+absl::StatusOr<Made> MakeWholeTransportStream() {
+  return TransportStreamOf(1, TransportPackOptions().chunk_packets);
+}
+
+absl::StatusOr<Made> SoundOf(size_t parts, size_t frames, size_t chunk_frames) {
+  std::string part = SoundBytes(MakeSound({.frames = frames}));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  ASSIGN_OR_RETURN(bool is_sound,
+                   WriteSound({.chunk_frames = chunk_frames},
+                              *InMemory(Times(part, parts)), 2, out));
+  if (!is_sound) return absl::InternalError("no sound");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+
+absl::StatusOr<Made> MakeSoundRecord(size_t times) {
+  return SoundOf(4 * times, 2048, 2048);
+}
+// The last chunk may be half as long again.
+absl::StatusOr<Made> MakeWholeSound() {
+  constexpr size_t kChunk = SoundPackOptions().chunk_frames;
+  return SoundOf(1, kChunk + kChunk / 2, kChunk);
+}
+
+absl::StatusOr<Made> AdpcmPackOf(size_t chunks, size_t frames) {
+  std::string part = AdpcmOf(
+      MakeSound({.channels = 1, .frames = frames * kAdpcmFrameSamples}));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor out, EmptyFile());
+  RETURN_IF_ERROR(WriteAdpcm({.chunk_frames = frames},
+                             *InMemory(Times(part, chunks)), out));
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(out));
+  return made;
+}
+absl::StatusOr<Made> MakeAdpcm(size_t times) {
+  return AdpcmPackOf(8 * times, 128);
+}
+absl::StatusOr<Made> MakeWholeAdpcm() {
+  return AdpcmPackOf(1, AdpcmPackOptions().chunk_frames);
+}
+
+// A new function has to be here, with something that makes such objects, each
+// of the same thing over and over. The larger one needs at least 32 chunks more
+// than the smaller one, or a look at each of them does not show.
+constexpr Form kForms[] = {
+    {.name = "Join",
+     .function = "join 1",
+     .make = MakeJoin,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "Slice",
+     .function = "slice 1",
+     .make = MakeSlice,
+     .most_million_steps = 1},
+    {.name = "Gather",
+     .function = "gather 1",
+     .make = MakeGather,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "ShortGather",
+     .function = "gather 2",
+     .make = MakeShortGather,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "Unxz",
+     .function = "unxz 1",
+     .make = MakeUnxz,
+     .make_whole = MakeWholeUnxz,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 450},
+    {.name = "DeflatePack",
+     .function = "deflate-pack 1",
+     .make = MakeDeflatePack,
+     .make_whole = MakeWholeDeflatePack,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 500},
+    {.name = "DeflatePackOfSmallStreams",
+     .function = "deflate-pack 1",
+     .make = MakeDeflatePackOfSmallStreams,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 20},
+    {.name = "Rar4Pack",
+     .function = "rar4-pack 1",
+     .make = MakeRar4Pack,
+     .make_whole = MakeWholeRar4Pack,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 750},
+    {.name = "Rar4PackWithPpmd",
+     .function = "rar4-pack 1",
+     .make = MakeRar4PackWithPpmd,
+     .make_whole = MakeWholeRar4PackWithPpmd,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 900},
+    {.name = "Rar4PackWithFilters",
+     .function = "rar4-pack 1",
+     .make = MakeRar4PackWithFilters,
+     .make_whole = MakeWholeRar4PackWithFilters,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 550},
+    {.name = "Unrar4",
+     .function = "unrar4 1",
+     .make = MakeUnrar4,
+     .known = Known::kBothGrow},
+    {.name = "Unrar4WithCheckpoints",
+     .function = "unrar4 2",
+     .make = MakeUnrar4WithCheckpoints,
+     .make_whole = MakeWholeUnrar4WithCheckpoints,
+     .known = Known::kOpenGrows,
+     // As that of "unpack".
+     .search = {.steps = 60, .copied = 48, .input_bytes = 48},
+     .most_million_steps = 2600},
+    {.name = "Unrar",
+     .function = "unrar 1",
+     .make = MakeUnrar,
+     .known = Known::kReadGrows},
+    {.name = "Unpack",
+     .function = "unpack 1",
+     .make = MakeUnpack,
+     .known = Known::kReadGrows},
+    {.name = "UnpackWithCheckpoints",
+     .function = "unpack 2",
+     .make = MakeUnpackWithCheckpoints,
+     .make_whole = MakeWholeUnpackWithCheckpoints,
+     // It reads three rows more of the table.
+     .search = {.steps = 60, .copied = 48, .input_bytes = 48},
+     .most_million_steps = 950},
+    {.name = "ChdOfData",
+     .function = "chd-image 1",
+     .make = MakeChdOfData,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "ChdOfSound",
+     .function = "chd-image 1",
+     .make = MakeChdOfSound,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "Subchannel",
+     .function = "subchannel 1",
+     .make = MakeSubchannel,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "GameCubeDisc",
+     .function = "gamecube-disc 1",
+     .make = MakeGameCubeDisc,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "Gcz",
+     .function = "gcz 1",
+     .make = MakeGcz,
+     .make_whole = MakeWholeGcz,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 130},
+    {.name = "CdImage",
+     .function = "cd-image 1",
+     .make = MakeCdImageOfRuns,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 1},
+    {.name = "H264Pack",
+     .function = "h264-pack 2",
+     .make = MakeH264Pack,
+     .make_whole = MakeWholeH264Pack,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 250},
+    {.name = "H265Pack",
+     .function = "h265-pack 1",
+     .make = MakeH265Pack,
+     .make_whole = MakeWholeH265Pack,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 360},
+    {.name = "JpegPack",
+     .function = "jpeg-pack 1",
+     .make = MakeJpegPack,
+     .make_whole = MakeWholeJpegPack,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 560},
+    {.name = "SensorPicture",
+     .function = "sensor-picture 1",
+     .make = MakeSensor,
+     .make_whole = MakeWholeSensor,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 130},
+    {.name = "LensPicture",
+     .function = "lens-picture 1",
+     .make = MakeLens,
+     .make_whole = MakeWholeLens,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 80},
+    {.name = "LosslessTiles",
+     .function = "lossless-tiles 1",
+     .make = MakeLosslessTiles,
+     .make_whole = MakeWholeLosslessTiles,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 450},
+    {.name = "TransportStream",
+     .function = "transport-stream 1",
+     .make = MakeTransportStream,
+     .make_whole = MakeWholeTransportStream,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 4},
+    {.name = "ProgramStream",
+     .function = "program-stream 1",
+     .make = MakeProgramStream,
+     .make_whole = MakeWholeProgramStream,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 4},
+    {.name = "Sound",
+     .function = "sound 1",
+     .make = MakeSoundRecord,
+     .make_whole = MakeWholeSound,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 2000},
+    {.name = "Adpcm",
+     .function = "adpcm 1",
+     .make = MakeAdpcm,
+     .make_whole = MakeWholeAdpcm,
+     .known = Known::kOpenGrows,
+     .most_million_steps = 280},
+};
+
+// More than any chunk of an archive needs.
+absl::StatusOr<Made> MakeMuchSound() {
+  constexpr size_t kChunk = SoundPackOptions().chunk_frames;
+  return SoundOf(1, 5 * kChunk + kChunk / 2, kChunk);
+}
+absl::StatusOr<Made> MakeMuchVideo() { return H264PackOf(500, {}); }
+
+absl::StatusOr<Made> InDeflate(std::string_view contents) {
+  return DeflatePackOf(contents, ZlibDeflate(contents, 6), 1);
+}
+absl::StatusOr<Made> InRar4(std::string_view contents) {
+  return WholeRar4PackOf(RarKind::kLz, contents);
+}
+
+constexpr FormOnForm kFormsOnForms[] = {
+    {.name = "SoundInDeflate",
+     .below = "sound 1",
+     .make_below = MakeMuchSound,
+     .function = "deflate-pack 1",
+     .make = InDeflate,
+     .most_million_steps = 3400},
+    {.name = "SoundInRar4",
+     .below = "sound 1",
+     .make_below = MakeMuchSound,
+     .function = "rar4-pack 1",
+     .make = InRar4,
+     .most_million_steps = 7500},
+    {.name = "VideoInDeflate",
+     .below = "h264-pack 2",
+     .make_below = MakeMuchVideo,
+     .function = "deflate-pack 1",
+     .make = InDeflate,
+     .most_million_steps = 2600},
+    {.name = "VideoInRar4",
+     .below = "h264-pack 2",
+     .make_below = MakeMuchVideo,
+     .function = "rar4-pack 1",
+     .make = InRar4,
+     .most_million_steps = 6000},
+};
+
+}  // namespace
+
+std::span<const Form> CostForms() { return kForms; }
+std::span<const FormOnForm> CostFormsOnForms() { return kFormsOnForms; }
+
+Functions FunctionsHere() {
+  Functions functions = DecodingFunctions(testing::TempDir());
+  for (const auto &function : OrderingFunctions()) {
+    functions.push_back(function);
+  }
+  return functions;
+}
+
+std::string NameOf(const Function &function) {
+  return absl::StrCat(function.name(), " ", function.version());
+}
+
+std::shared_ptr<const Function> FindFunction(std::string_view name) {
+  Functions all = FunctionsHere();
+  auto found = absl::c_find_if(
+      all, [&](const auto &one) { return NameOf(*one) == name; });
+  return found == all.end() ? nullptr : *found;
+}
+
+std::vector<std::shared_ptr<const Bytes>> InputsOf(const Made &made) {
+  std::vector<std::shared_ptr<const Bytes>> inputs;
+  for (const std::string &input : made.inputs)
+    inputs.push_back(InMemory(input));
+  return inputs;
+}
+
+}  // namespace refold

@@ -55,6 +55,10 @@ struct Rar3Block {
   bool ppmd = false;
   // For PPMd: whether it goes on with the model of the one before.
   bool keep_model = false;
+  // Of a new model, 1 to 256. Left out, it is any of up to 8.
+  std::optional<uint32_t> mebibytes = {};
+  // The same: 2 to 16, or up to 76 in steps of 3.
+  std::optional<uint32_t> order = {};
   // What says that a byte with the value of the escape is itself. RAR writes 1,
   // and a decoder takes 6 and more for the same.
   uint8_t itself = 1;

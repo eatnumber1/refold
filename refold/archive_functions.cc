@@ -28,6 +28,8 @@
 #include "refold/core/pieces.h"
 #include "refold/libarchive_reader.h"
 #include "refold/rar3_decoder.h"
+#include "refold/rar5_decoder.h"
+#include "refold/rar_decoder.h"
 #include "refold/spool.h"
 #include "refold/stream_reader.h"
 
@@ -339,31 +341,19 @@ constexpr uint64_t kStoredMember = 0;
 constexpr uint64_t kPackedMember = 1;
 constexpr uint64_t kSolidMember = 2;
 
-struct Rar4Member {
+struct PackedMember {
   uint64_t size = 0;
   uint64_t kind = kStoredMember;
   std::shared_ptr<const Bytes> packed;
 };
 
-// Of the bytes, PPMd took `ppmd_packed` and made `ppmd_unpacked`.
-double Rar4Seconds(uint64_t packed, uint64_t unpacked, uint64_t ppmd_packed,
-                   uint64_t ppmd_unpacked) {
-  // For each byte, as in DecodeSeconds.
-  constexpr double kLzPacked = 20e-9;
-  constexpr double kLzUnpacked = 5e-9;
-  constexpr double kPpmdPacked = 1000e-9;
-  constexpr double kPpmdUnpacked = 60e-9;
-  return kLzPacked * static_cast<double>(packed) +
-         kLzUnpacked * static_cast<double>(unpacked) +
-         kPpmdPacked * static_cast<double>(ppmd_packed) +
-         kPpmdUnpacked * static_cast<double>(ppmd_unpacked);
-}
-
 // The contents of the members, one after another.
-class Rar4Source : public ByteSource {
+class MembersSource : public ByteSource {
  public:
-  explicit Rar4Source(std::shared_ptr<const std::vector<Rar4Member>> members)
-      : members_(std::move(members)) {}
+  // `decoder` is a new one.
+  MembersSource(std::shared_ptr<const std::vector<PackedMember>> members,
+                std::unique_ptr<RarDecoder> decoder)
+      : members_(std::move(members)), decoder_(std::move(decoder)) {}
 
   absl::StatusOr<size_t> Read(std::span<uint8_t> out) override {
     if (out.empty()) return 0;
@@ -378,7 +368,7 @@ class Rar4Source : public ByteSource {
     }
     out = out.first(static_cast<size_t>(std::min<uint64_t>(out.size(), left_)));
     ASSIGN_OR_RETURN(size_t count,
-                     is_stored_ ? packed_->Read(out) : decoder_.Read(out));
+                     is_stored_ ? packed_->Read(out) : decoder_->Read(out));
     // It would be taken for the next member's.
     if (count == 0) return absl::DataLossError("A rar member is too short");
     left_ -= count;
@@ -394,11 +384,11 @@ class Rar4Source : public ByteSource {
       RETURN_IF_ERROR(packed_->Save(state, unread));
     }
     // Also within a stored one, as those behind it may need it.
-    return decoder_.Save(state);
+    return decoder_->Save(state);
   }
 
   absl::Status SaveNeeded(std::string &needed) override {
-    return decoder_.SaveNeeded(needed);
+    return decoder_->SaveNeeded(needed);
   }
 
   absl::Status Restore(Decoder &state, Decoder &needed) override {
@@ -415,18 +405,17 @@ class Rar4Source : public ByteSource {
       if (is_stored_) RETURN_IF_ERROR(packed_->Restore(state, needed));
     }
     if (has_begun && !is_stored_) {
-      return decoder_.Restore(*packed_, state, needed);
+      return decoder_->Restore(*packed_, state, needed);
     }
-    return decoder_.Restore(nothing_, state, needed);
+    return decoder_->Restore(nothing_, state, needed);
   }
 
   // Also within a stored one, behind which the model may be used again.
-  Forgets forgets() const override { return decoder_.forgets(); }
+  Forgets forgets() const override { return decoder_->forgets(); }
 
   // About how long a processor core took to make `unpacked` bytes of `packed`.
   double Seconds(uint64_t packed, uint64_t unpacked) const {
-    return Rar4Seconds(packed, unpacked, decoder_.ppmd_packed(),
-                       decoder_.ppmd_unpacked());
+    return decoder_->Seconds(packed, unpacked);
   }
 
  private:
@@ -435,14 +424,14 @@ class Rar4Source : public ByteSource {
     if (packed_.has_value() && !is_stored_) {
       // What is behind its last byte may be for the next one.
       std::array<uint8_t, 1> end{};
-      ASSIGN_OR_RETURN(size_t count, decoder_.Read(end));
+      ASSIGN_OR_RETURN(size_t count, decoder_->Read(end));
       if (count > 0) return absl::DataLossError("A rar member is too long");
     }
-    const Rar4Member &member = (*members_)[next_++];
+    const PackedMember &member = (*members_)[next_++];
     left_ = member.size;
     Open(member);
     if (!is_stored_) {
-      decoder_.Begin(*packed_, member.size, member.kind == kSolidMember);
+      decoder_->Begin(*packed_, member.size, member.kind == kSolidMember);
     }
     return absl::OkStatus();
   }
@@ -455,38 +444,51 @@ class Rar4Source : public ByteSource {
     }
   };
 
-  void Open(const Rar4Member &member) {
+  void Open(const PackedMember &member) {
     is_stored_ = member.kind == kStoredMember;
     packed_.emplace(*member.packed);
   }
 
-  std::shared_ptr<const std::vector<Rar4Member>> members_;
+  std::shared_ptr<const std::vector<PackedMember>> members_;
   size_t next_ = 0;
   // Of the member before next_.
   std::optional<BytesSource> packed_;
   bool is_stored_ = false;
   uint64_t left_ = 0;
   Nothing nothing_;
-  Rar3Decoder decoder_;
+  const std::unique_ptr<RarDecoder> decoder_;
 };
 
-struct Rar4Pack {
-  uint64_t size = 0;
-  std::shared_ptr<const std::vector<Rar4Member>> members;
+enum class RarFormat : uint8_t { kRar3, kRar5 };
 
-  std::unique_ptr<Rar4Source> Open() const {
-    return std::make_unique<Rar4Source>(members);
+struct RarPack {
+  uint64_t size = 0;
+  RarFormat format = RarFormat::kRar3;
+  // Of kRar5.
+  uint64_t dictionary = 0;
+  std::shared_ptr<const std::vector<PackedMember>> members;
+
+  std::unique_ptr<MembersSource> Open() const {
+    std::unique_ptr<RarDecoder> decoder;
+    if (format == RarFormat::kRar5) {
+      decoder = std::make_unique<Rar5Decoder>(dictionary);
+    } else {
+      decoder = std::make_unique<Rar3Decoder>();
+    }
+    return std::make_unique<MembersSource>(members, std::move(decoder));
   }
 };
 
-absl::StatusOr<Rar4Pack> OpenRar4Pack(
-    std::string_view parameters,
+absl::StatusOr<RarPack> OpenRarPack(
+    RarFormat format, std::string_view parameters,
     const std::vector<std::shared_ptr<const Bytes>> &volumes) {
   Decoder decoder = {.left = parameters};
-  uint64_t size = decoder.Number();
-  std::vector<Rar4Member> members;
+  RarPack pack = {.size = decoder.Number(), .format = format, .members = {}};
+  if (format == RarFormat::kRar5) pack.dictionary = decoder.Number();
+  if (pack.dictionary > kMostRar5Dictionary) return Damaged();
+  std::vector<PackedMember> members;
   while (decoder.ok && !decoder.left.empty()) {
-    Rar4Member member = {
+    PackedMember member = {
         .size = decoder.Number(), .kind = decoder.Number(), .packed = nullptr};
     uint64_t count = decoder.Number();
     if (!decoder.ok || member.kind > kSolidMember) return Damaged();
@@ -501,37 +503,48 @@ absl::StatusOr<Rar4Pack> OpenRar4Pack(
     members.push_back(std::move(member));
   }
   if (!decoder.ok) return Damaged();
-  return Rar4Pack{.size = size,
-                  .members = std::make_shared<const std::vector<Rar4Member>>(
-                      std::move(members))};
+  pack.members =
+      std::make_shared<const std::vector<PackedMember>>(std::move(members));
+  return pack;
 }
 
-class Unrarer4 : public Function {
+// Without checkpoints.
+class MembersUnrarer : public Function {
  public:
-  explicit Unrarer4(std::string directory) : directory_(std::move(directory)) {}
+  MembersUnrarer(RarFormat format, std::string directory)
+      : format_(format), directory_(std::move(directory)) {}
 
-  std::string_view name() const override { return "unrar4"; }
-  uint32_t version() const override { return 1; }
+  std::string_view name() const override {
+    return format_ == RarFormat::kRar5 ? "unrar" : "unrar4";
+  }
+  uint32_t version() const override {
+    return format_ == RarFormat::kRar5 ? 2 : 1;
+  }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
       std::string_view parameters,
       std::vector<std::shared_ptr<const Bytes>> inputs) const override {
-    ASSIGN_OR_RETURN(Rar4Pack pack, OpenRar4Pack(parameters, inputs));
+    ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format_, parameters, inputs));
     return Spool(directory_, pack.size, [pack] { return pack.Open(); });
   }
 
  private:
-  std::string directory_;
+  const RarFormat format_;
+  const std::string directory_;
 };
 
-class CheckpointedUnrarer4 : public Function {
+class CheckpointedUnrarer : public Function {
  public:
-  explicit CheckpointedUnrarer4(std::string directory)
-      : directory_(std::move(directory)) {}
+  CheckpointedUnrarer(RarFormat format, std::string directory)
+      : format_(format), directory_(std::move(directory)) {}
 
-  std::string_view name() const override { return "unrar4"; }
-  uint32_t version() const override { return 2; }
+  std::string_view name() const override {
+    return format_ == RarFormat::kRar5 ? "unrar" : "unrar4";
+  }
+  uint32_t version() const override {
+    return format_ == RarFormat::kRar5 ? 3 : 2;
+  }
   bool keeps_work() const override { return true; }
 
   absl::StatusOr<std::shared_ptr<const Bytes>> Open(
@@ -540,15 +553,47 @@ class CheckpointedUnrarer4 : public Function {
     if (inputs.empty()) return Damaged();
     std::shared_ptr<const Bytes> checkpoints = std::move(inputs.back());
     inputs.pop_back();
-    ASSIGN_OR_RETURN(Rar4Pack pack, OpenRar4Pack(parameters, inputs));
+    ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format_, parameters, inputs));
     return OpenWithCheckpoints(
         directory_, [pack] { return pack.Open(); }, std::move(checkpoints),
         pack.size);
   }
 
  private:
-  std::string directory_;
+  const RarFormat format_;
+  const std::string directory_;
 };
+
+absl::StatusOr<std::vector<uint64_t>> WriteUnrarCheckpoints(
+    RarFormat format, std::string_view parameters,
+    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
+  std::vector<std::shared_ptr<const CountedBytes>> counted;
+  for (const std::shared_ptr<const Bytes> &input : inputs) {
+    counted.push_back(std::make_shared<const CountedBytes>(*input));
+  }
+  ASSIGN_OR_RETURN(RarPack pack, OpenRarPack(format, parameters,
+                                             {counted.begin(), counted.end()}));
+  std::unique_ptr<MembersSource> source = pack.Open();
+  auto seconds = [&](uint64_t unpacked) {
+    uint64_t packed = 0;
+    for (const auto &input : counted) packed += input->count();
+    return source->Seconds(packed, unpacked);
+  };
+  return WriteCheckpoints(*source, pack.size, spacing, seconds, out);
+}
+
+void AppendRarMembers(std::string &parameters,
+                      std::span<const PackedRarMember> members) {
+  for (const PackedRarMember &member : members) {
+    AppendNumber(parameters, member.size);
+    AppendNumber(parameters, member.is_stored ? kStoredMember
+                             : member.solid   ? kSolidMember
+                                              : kPackedMember);
+    AppendNumber(parameters, member.parts.size());
+    for (const GatheredPart &part : member.parts) AppendPart(parameters, part);
+  }
+}
 
 }  // namespace
 
@@ -630,49 +675,66 @@ std::string UnrarParameters(uint64_t size, uint64_t header_end,
 }
 
 std::shared_ptr<const Function> Unrar4Function(std::string directory) {
-  return std::make_shared<Unrarer4>(std::move(directory));
+  return std::make_shared<MembersUnrarer>(RarFormat::kRar3,
+                                          std::move(directory));
 }
 
 std::shared_ptr<const Function> CheckpointedUnrar4Function(
     std::string directory) {
-  return std::make_shared<CheckpointedUnrarer4>(std::move(directory));
+  return std::make_shared<CheckpointedUnrarer>(RarFormat::kRar3,
+                                               std::move(directory));
 }
 
 absl::StatusOr<std::vector<uint64_t>> WriteUnrar4Checkpoints(
     std::string_view parameters,
     const std::vector<std::shared_ptr<const Bytes>> &inputs,
     const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
-  std::vector<std::shared_ptr<const CountedBytes>> counted;
-  for (const std::shared_ptr<const Bytes> &input : inputs) {
-    counted.push_back(std::make_shared<const CountedBytes>(*input));
-  }
-  ASSIGN_OR_RETURN(Rar4Pack pack,
-                   OpenRar4Pack(parameters, {counted.begin(), counted.end()}));
-  std::unique_ptr<Rar4Source> source = pack.Open();
-  auto seconds = [&](uint64_t unpacked) {
-    uint64_t packed = 0;
-    for (const auto &input : counted) packed += input->count();
-    return source->Seconds(packed, unpacked);
-  };
-  return WriteCheckpoints(*source, pack.size, spacing, seconds, out);
+  return WriteUnrarCheckpoints(RarFormat::kRar3, parameters, inputs, spacing,
+                               out);
 }
 
 double MostUnrar4Seconds(uint64_t packed, uint64_t unpacked) {
-  return Rar4Seconds(packed, unpacked, packed, unpacked);
+  return Rar3Seconds(packed, unpacked, packed, unpacked);
 }
 
 std::string Unrar4Parameters(uint64_t size,
                              std::span<const PackedRarMember> members) {
   std::string parameters;
   AppendNumber(parameters, size);
-  for (const PackedRarMember &member : members) {
-    AppendNumber(parameters, member.size);
-    AppendNumber(parameters, member.is_stored ? kStoredMember
-                             : member.solid   ? kSolidMember
-                                              : kPackedMember);
-    AppendNumber(parameters, member.parts.size());
-    for (const GatheredPart &part : member.parts) AppendPart(parameters, part);
-  }
+  AppendRarMembers(parameters, members);
+  return parameters;
+}
+
+std::shared_ptr<const Function> Unrar5Function(std::string directory) {
+  return std::make_shared<MembersUnrarer>(RarFormat::kRar5,
+                                          std::move(directory));
+}
+
+std::shared_ptr<const Function> CheckpointedUnrar5Function(
+    std::string directory) {
+  return std::make_shared<CheckpointedUnrarer>(RarFormat::kRar5,
+                                               std::move(directory));
+}
+
+absl::StatusOr<std::vector<uint64_t>> WriteUnrar5Checkpoints(
+    std::string_view parameters,
+    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out) {
+  return WriteUnrarCheckpoints(RarFormat::kRar5, parameters, inputs, spacing,
+                               out);
+}
+
+double Unrar5Seconds(uint64_t packed, uint64_t unpacked) {
+  return Rar5Seconds(packed, unpacked);
+}
+
+std::string Unrar5Parameters(uint64_t size, uint64_t dictionary,
+                             std::span<const PackedRarMember> members) {
+  std::string parameters;
+  AppendNumber(parameters, size);
+  // Nothing lies farther back.
+  AppendNumber(parameters, std::min(size, dictionary));
+  AppendRarMembers(parameters, members);
   return parameters;
 }
 

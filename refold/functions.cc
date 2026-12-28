@@ -45,6 +45,8 @@ Functions DecodingFunctions(const std::string &scratch) {
           UnpackFunction(scratch),
           CheckpointedUnpackFunction(scratch),
           UnrarFunction(scratch),
+          Unrar5Function(scratch),
+          CheckpointedUnrar5Function(scratch),
           Unrar4Function(scratch),
           CheckpointedUnrar4Function(scratch),
           UnxzFunction(),

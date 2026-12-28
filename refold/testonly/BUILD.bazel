@@ -216,6 +216,7 @@ copy_file(
 
 # From libarchive's tests: compressed archives, which only WinRAR makes.
 RAR_SAMPLES = [
+    "test_read_format_rar5_arm.rar",
     "test_read_format_rar5_compressed.rar",
     "test_read_format_rar5_multiple_files_solid.rar",
     "test_read_format_rar_compress_best.rar",
@@ -832,16 +833,54 @@ cc_library(
 )
 
 cc_library(
+    name = "rar_bit_writer",
+    srcs = ["rar_bit_writer.cc"],
+    hdrs = ["rar_bit_writer.h"],
+    deps = [
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/log:absl_check",
+    ],
+)
+
+cc_library(
+    name = "rar5_encoder",
+    srcs = ["rar5_encoder.cc"],
+    hdrs = ["rar5_encoder.h"],
+    deps = [
+        ":rar_bit_writer",
+        "//refold:rar3_filters",
+        "//refold:rar5_decoder",
+    ],
+)
+
+cc_library(
     name = "rar3_encoder",
     srcs = ["rar3_encoder.cc"],
     hdrs = ["rar3_encoder.h"],
     deps = [
+        ":rar_bit_writer",
         "//refold:sdk",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/log:absl_check",
         "@bedrock//bedrock:span_of",
         "@lzma_sdk",
         "@lzma_sdk//:ppmd7a_encoder",
+    ],
+)
+
+cc_library(
+    name = "rar_contents",
+    srcs = ["rar_contents.cc"],
+    hdrs = ["rar_contents.h"],
+    deps = ["@absl//absl/strings"],
+)
+
+cc_library(
+    name = "rar5_files",
+    srcs = ["rar5_files.cc"],
+    hdrs = ["rar5_files.h"],
+    deps = [
+        ":rar5_encoder",
+        ":rar_contents",
     ],
 )
 
@@ -855,7 +894,7 @@ cc_library(
     ],
     deps = [
         ":rar3_encoder",
-        "@absl//absl/strings",
+        ":rar_contents",
     ],
 )
 
@@ -887,7 +926,6 @@ cc_library(
         ":test_archives",
         "@absl//absl/log:absl_check",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
         "@bedrock//bedrock:subprocess",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",
@@ -1806,6 +1844,7 @@ cc_library(
         ":fake_sound",
         ":fake_zip",
         ":rar3_encoder",
+        ":rar5_encoder",
         ":read_cost",
         ":real_rar",
         ":test_sounds",

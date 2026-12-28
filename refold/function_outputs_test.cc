@@ -67,6 +67,7 @@
 #include "refold/testonly/fake_gamecube.h"
 #include "refold/testonly/file_bytes.h"
 #include "refold/testonly/rar3_files.h"
+#include "refold/testonly/rar5_files.h"
 #include "refold/testonly/test_archives.h"
 #include "refold/xz_blocks.h"
 
@@ -180,6 +181,42 @@ absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnrar4() {
         bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
                                   O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
     RETURN_IF_ERROR(WriteUnrar4Checkpoints(use.parameters,
+                                           {InMemory(use.inputs.at(0))},
+                                           kSpacing, file)
+                        .status());
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> written, BorrowFile(file));
+    ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*written));
+  }
+  return uses;
+}
+
+Use UseOfUnrar5(uint32_t seed) {
+  Use use;
+  uint64_t size = 0;
+  std::string volume;
+  std::vector<PackedRarMember> members;
+  for (const Rar5File &file : RandomRar5Files(seed)) {
+    members.push_back(
+        {.size = file.contents.size(),
+         .solid = file.solid,
+         .parts = {{.offset = volume.size(), .size = file.packed.size()}}});
+    volume += file.packed;
+    size += file.contents.size();
+  }
+  return {.parameters = Unrar5Parameters(size, kRar5FilesDictionary, members),
+          .inputs = {volume}};
+}
+
+absl::StatusOr<std::vector<Use>> UsesOfCheckpointedUnrar5() {
+  constexpr CheckpointSpacing kSpacing = {.bytes = 50'000};
+  // Of several files.
+  std::vector<Use> uses = {UseOfUnrar5(3), UseOfUnrar5(7)};
+  for (Use &use : uses) {
+    ASSIGN_OR_RETURN(
+        bedrock::FileDescriptor file,
+        bedrock::syscalls::openat(bedrock::DirFd::kCwd, testing::TempDir(),
+                                  O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
+    RETURN_IF_ERROR(WriteUnrar5Checkpoints(use.parameters,
                                            {InMemory(use.inputs.at(0))},
                                            kSpacing, file)
                         .status());
@@ -1225,6 +1262,8 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
   ASSIGN_OR_RETURN(uses["unpack 2"], UsesOfCheckpointedUnpack());
   ASSIGN_OR_RETURN(uses["unrar 1"], UsesOfUnrar());
+  uses["unrar 2"] = {UseOfUnrar5(3), UseOfUnrar5(4)};
+  ASSIGN_OR_RETURN(uses["unrar 3"], UsesOfCheckpointedUnrar5());
   uses["unrar4 1"] = UsesOfUnrar4(0);
   ASSIGN_OR_RETURN(uses["unrar4 2"], UsesOfCheckpointedUnrar4());
   ASSIGN_OR_RETURN(uses["chd-image 1"], UsesOfChdImage());
@@ -1332,6 +1371,12 @@ constexpr Pin kPins[] = {
     {"unrar 1",
      "934531b58e5ebd67c69a01521a23199b7e5dd85dcba85f6c1a5e6f59191de3e6",
      "67c6d415bbc885cf832d9892181878d5532ced57efdc20617cb7c62f2db0edd3"},
+    {"unrar 2",
+     "c877e0efa1f5f5fedbe78b624384c9c6c48dd86b67367083cf2b8a3f1e9115f6",
+     "0872186df153ccffb35507e13506de7ee6e6e68d3939b9d21420bbe536595d46"},
+    {"unrar 3",
+     "5d1edd624e7c589ba3fb764fe2bc3f702b40046a0d3dadc7b981f6abfbf4e965",
+     "3dbfcbfd305aa869d4fd6fa7fa41936d60c8e5bbc140a1930ef20c6bb7d6c9b1"},
     {"unrar4 1",
      "aea10ef9a7ce738116f0206e7f1f09e96d7f1b46040a0b4db092f954a71e21f4",
      "bb9b23d70b18ed9b232cabe6e21da2b0258d8c0c5dd47ab89b5726dfdc7b5806"},

@@ -64,11 +64,11 @@ std::string GatherParameters(std::span<const GatheredPart> parts);
 std::shared_ptr<const Function> ShortGatherFunction();
 std::string ShortGatherParameters(std::span<const GatheredPart> parts);
 
-// "unrar": the first bytes, or all, of the members of a RAR 5 archive one after
-// another, from one on that can be unpacked without those before it. The inputs
-// are the volumes from the one on that this member begins in. The parameters
-// are how many bytes, where the archive's own header ends in the first input,
-// and where the member's header is.
+// Version 1 of "unrar": the first bytes, or all, of the members of a RAR 5
+// archive one after another, from one on that can be unpacked without those
+// before it. The inputs are the volumes from the one on that this member begins
+// in. The parameters are how many bytes, where the archive's own header ends in
+// the first input, and where the member's header is.
 //
 // What it makes is kept as by "unpack".
 std::shared_ptr<const Function> UnrarFunction(std::string directory);
@@ -100,6 +100,22 @@ absl::StatusOr<std::vector<uint64_t>> WriteUnrar4Checkpoints(
 // before RAR 5, at most: only while it unpacks does it turn out which method
 // has how much of it.
 double MostUnrar4Seconds(uint64_t packed, uint64_t unpacked);
+
+// Version 2 of "unrar": the same of RAR 5, by the parameters of "unrar4", which
+// have the largest dictionary of a member behind the size. It is not above
+// kMostRar5Dictionary (refold/rar5_decoder.h) if `size` is not either.
+std::shared_ptr<const Function> Unrar5Function(std::string directory);
+std::string Unrar5Parameters(uint64_t size, uint64_t dictionary,
+                             std::span<const PackedRarMember> members);
+
+// Version 3, as for "unrar4".
+std::shared_ptr<const Function> CheckpointedUnrar5Function(
+    std::string directory);
+absl::StatusOr<std::vector<uint64_t>> WriteUnrar5Checkpoints(
+    std::string_view parameters,
+    const std::vector<std::shared_ptr<const Bytes>> &inputs,
+    const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
+double Unrar5Seconds(uint64_t packed, uint64_t unpacked);
 
 }  // namespace refold
 

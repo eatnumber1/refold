@@ -82,10 +82,10 @@ class WindowReads {
   std::vector<Piece> pieces_;
 };
 
-// Puts back what WindowReads::Save wrote at a checkpoint at `position`.
-// `window` has the byte at each position of the output at that position modulo
-// its size.
-absl::Status RestoreWindow(Decoder &needed, uint64_t position,
+// Puts back what WindowReads::Save wrote at a checkpoint at `position`, whose
+// Create had `reach`. `window`, which is not smaller, has the byte at each
+// position of the output at that position modulo its size.
+absl::Status RestoreWindow(Decoder &needed, uint64_t position, uint64_t reach,
                            std::span<uint8_t> window);
 
 }  // namespace refold

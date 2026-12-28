@@ -159,10 +159,10 @@ void WindowReads::Save(std::string &needed) const {
   });
 }
 
-absl::Status RestoreWindow(Decoder &needed, uint64_t position,
+absl::Status RestoreWindow(Decoder &needed, uint64_t position, uint64_t reach,
                            std::span<uint8_t> window) {
   std::vector<ByteRange> ranges;
-  uint64_t at = position - std::min<uint64_t>(position, window.size());
+  uint64_t at = position - std::min(position, reach);
   for (uint64_t left = needed.ShortNumber(); needed.ok && left != 0; --left) {
     uint64_t gap = needed.ShortNumber();
     uint64_t length = needed.ShortNumber();

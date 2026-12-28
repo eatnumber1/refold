@@ -3208,6 +3208,7 @@ exports_files(
         "branch_step.h",
         "choice_number.h",
         "coder_range.h",
+        "fast_step.h",
         "general_step.h",
         "h264_cabac_step.h",
         "h264_transform_step.h",
@@ -3337,6 +3338,22 @@ cc_library(
 cc_library(
     name = "logits",
     hdrs = ["logits.h"],
+)
+
+cc_library(
+    name = "fast_step",
+    hdrs = ["fast_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "fast_coder",
+    hdrs = ["fast_coder.h"],
+    deps = [
+        ":coder_range",
+        ":fast_step",
+        ":logits",
+    ],
 )
 
 cc_library(
@@ -6266,6 +6283,30 @@ cc_test(
     srcs = ["exact_float_test.cc"],
     deps = [
         ":exact_float",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "fast_step_test",
+    size = "small",
+    srcs = ["fast_step_test.cc"],
+    deps = [
+        ":fast_step",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "fast_coder_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["fast_coder_test.cc"],
+    deps = [
+        ":fast_coder",
+        ":fast_step",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

@@ -10,6 +10,7 @@
 #include "bedrock/span_of.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/hash.h"
 
@@ -25,6 +26,9 @@ ObjectId AnId(uint8_t first) {
   return id;
 }
 Root ARoot() { return {.object = AnId(1), .is_manifest = true}; }
+Root ADeepRoot() {
+  return {.object = AnId(1), .is_manifest = true, .mode = Mode::kDeep};
+}
 Former AFormer() {
   return {.object = AnId(1),
           .has_bytes = true,
@@ -48,6 +52,7 @@ std::string HashOf(std::string_view text) {
 TEST(NoteTest, ComesBackFromItsBytes) {
   EXPECT_THAT(DecodeRoot(EncodeRoot(ARoot())), IsOkAndHolds(ARoot()));
   EXPECT_THAT(DecodeRoot(EncodeRoot(Root())), IsOkAndHolds(Root()));
+  EXPECT_THAT(DecodeRoot(EncodeRoot(ADeepRoot())), IsOkAndHolds(ADeepRoot()));
   EXPECT_THAT(DecodeFormer(EncodeFormer(AFormer())), IsOkAndHolds(AFormer()));
   EXPECT_THAT(DecodeFormer(EncodeFormer(Former())), IsOkAndHolds(Former()));
   EXPECT_THAT(DecodeTried(EncodeTried(ATried())), IsOkAndHolds(ATried()));
@@ -58,6 +63,8 @@ TEST(NoteTest, ItsFormStaysAsItIs) {
   // As that of a recipe (recipe_test.cc).
   EXPECT_EQ(HashOf(EncodeRoot(ARoot())),
             "99418933bc825121e881855728f5ac2b1a9282f626a60567e3fa3a50e536ffb8");
+  EXPECT_EQ(HashOf(EncodeRoot(ADeepRoot())),
+            "9cbf8a1a4d1f0edbb89edd3ede9c8c1da99f70b2a46a5d978d980c9b000482fb");
   EXPECT_EQ(HashOf(EncodeFormer(AFormer())),
             "31a45afede73547db002525ea75700187515625d056322fdb5dc05690877e709");
   EXPECT_EQ(HashOf(EncodeTried(ATried())),

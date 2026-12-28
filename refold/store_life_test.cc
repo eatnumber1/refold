@@ -40,6 +40,7 @@
 #include "refold/core/hash_tree.h"
 #include "refold/core/join.h"
 #include "refold/core/manifest.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
@@ -81,6 +82,13 @@ class Joiner : public Function {
       std::vector<std::shared_ptr<const Bytes>> inputs) const override {
     return Join(std::move(inputs));
   }
+};
+
+// The same as Append, but only for the deep archive.
+class DeepAppend : public Append {
+ public:
+  std::string_view name() const override { return "deep-append"; }
+  bool is_deep() const override { return true; }
 };
 
 // What is so once a call has said that it is done, whatever happens then.
@@ -127,6 +135,9 @@ struct Makes {
   // The roots alone, if all of them can be read.
   std::optional<std::set<std::string>> asked_for;
   std::set<std::string> needed_by_manifests;
+  // Those that a normal root needs, by whether a read may take any time.
+  std::set<std::string> fast;
+  std::set<std::string> slow;
 };
 
 class StoreLifeTest : public testing::Test {
@@ -220,6 +231,21 @@ class StoreLifeTest : public testing::Test {
         .done = Done::kOnlyBytes,
         .object = object};
   }
+  static Call CommitDeep(const std::string &input, const std::string &object) {
+    Conversion deep = AppendTo(input, object);
+    deep.recipe.function = "deep-append";
+    Call call = CommitAll(absl::StrCat("make ", object, " deep from ", input),
+                          object, {deep});
+    return call;
+  }
+  static Call AskIn(Mode mode, const std::string &object) {
+    Call call = Ask(object);
+    absl::StrAppend(&call.name, mode == Mode::kDeep ? " deep" : " normal");
+    call.run = [=](Store &store) {
+      return store.AddRoot(IdOf(object), /*is_manifest=*/false, mode);
+    };
+    return call;
+  }
   static Call NoteTried(const std::string &object) {
     return {.name = "note what was tried on " + object,
             .run =
@@ -271,7 +297,8 @@ class StoreLifeTest : public testing::Test {
 
   absl::StatusOr<std::unique_ptr<Store>> Open() {
     return Store::Open(
-        path_, {std::make_shared<Append>(), std::make_shared<Joiner>()});
+        path_, {std::make_shared<Append>(), std::make_shared<DeepAppend>(),
+                std::make_shared<Joiner>()});
   }
   // `emptied` are directories that have no file of these, or are among those
   // that have.
@@ -337,6 +364,17 @@ class StoreLifeTest : public testing::Test {
         }
       }
     }
+    if (auto normal = (*store)->NeededByNormal(); normal.ok()) {
+      for (const std::string &object : objects_) {
+        if (!normal->contains(IdOf(object))) continue;
+        absl::StatusOr<bool> is_deep = (*store)->IsDeep(IdOf(object));
+        // Better slow than lost.
+        if (!is_deep.ok() || !known->second.with_files.contains(object)) {
+          continue;
+        }
+        (*is_deep ? known->second.slow : known->second.fast).insert(object);
+      }
+    }
     for (const std::string &object : objects_) {
       auto former = (*store)->FindFormer(IdOf(object));
       if (known->second.with_files.contains(object) || !former.ok() ||
@@ -400,6 +438,11 @@ class StoreLifeTest : public testing::Test {
             !(old.needed.has_value() && !old.needed->contains(object))) {
           absl::StrAppend(&lost, "the former form of ", object, "; ");
         }
+      }
+    }
+    for (const std::string &object : old.fast) {
+      if (now.slow.contains(object)) {
+        absl::StrAppend(&lost, "the fast form of ", object, "; ");
       }
     }
     // A mark may be on an object that could not be made before, or on one whose
@@ -706,6 +749,43 @@ TEST_F(StoreLifeTest, LosesNothingOfAnUpgrade) {
                                     Free()};
   LiveAll(kCalls, kCalls);
   EXPECT_GT(known_.size(), 50);
+}
+
+// A root in and out of the deep archive. What a normal one needs stays fast to
+// read, whatever is done and wherever it is stopped.
+TEST_F(StoreLifeTest, LosesNothingOfTheDeepArchive) {
+  objects_ = {"a", "ab", "abc"};
+  const std::vector<Call> kCalls = {Put("a"),
+                                    Put("ab"),
+                                    Commit("a", "ab"),
+                                    CommitDeep("a", "ab"),
+                                    Commit("ab", "abc"),
+                                    AskIn(Mode::kNormal, "ab"),
+                                    AskIn(Mode::kDeep, "ab"),
+                                    AskIn(Mode::kNormal, "abc"),
+                                    RemoveStored("ab"),
+                                    Undo("ab"),
+                                    Forget("ab"),
+                                    Free()};
+  LiveAll(kCalls, {{Free()}});
+  EXPECT_GT(known_.size(), 100);
+}
+
+// The same with a file outside, and where it leaves as its bytes.
+TEST_F(StoreLifeTest, LosesNothingThatLeavesTheDeepArchive) {
+  objects_ = {"a", "ab", "abc"};
+  const std::vector<Call> kCalls = {Locate("a"),
+                                    Put("ab"),
+                                    Put("abc"),
+                                    Commit("a", "abc"),
+                                    CommitDeep("ab", "abc"),
+                                    KeepOnlyBytes("abc"),
+                                    AskIn(Mode::kNormal, "abc"),
+                                    AskIn(Mode::kDeep, "abc"),
+                                    Forget("abc"),
+                                    Free()};
+  LiveAll(kCalls, {{Free()}});
+  EXPECT_GT(known_.size(), 100);
 }
 
 // Objects that are made from two, two files outside, and two recipes at once.

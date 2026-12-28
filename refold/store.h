@@ -48,6 +48,7 @@
 #include "refold/checked_bytes.h"
 #include "refold/core/bytes.h"
 #include "refold/core/hash_tree.h"
+#include "refold/core/mode.h"
 #include "refold/core/note.h"
 #include "refold/core/pieces.h"
 #include "refold/core/place.h"
@@ -140,13 +141,18 @@ class Store {
   // original and what the store has of it. kInvalidArgument for a recipe that
   // needs the object that it makes. Removes nothing. An object that the store
   // can make without a file outside it keeps the recipe or the bytes that it
-  // has, if the new recipe needs one.
+  // has, if the new recipe needs one. Nor does one that a normal root needs
+  // take a recipe that is deep (IsDeep), unless what it has is no better.
   absl::Status Commit(std::span<const Conversion> plan);
 
   // Notes that the store was asked to keep the object. It keeps the objects of
-  // the files of a manifest too. kNotFound for one that the store has nothing
-  // of.
-  absl::Status AddRoot(const ObjectId &id, bool is_manifest = false);
+  // the files of a manifest too. Without a mode it is that of the root if it is
+  // one, and else normal. kNotFound for one that the store has nothing of.
+  absl::Status AddRoot(const ObjectId &id, bool is_manifest = false,
+                       std::optional<Mode> mode = std::nullopt);
+  // Of a root. What the store has stays as it is (refold/upgrade.h). kNotFound
+  // if it is none.
+  absl::Status SetMode(const ObjectId &id, Mode mode);
   // That it was asked to keep it no longer. Removes nothing else. kNotFound if
   // it is no root.
   absl::Status RemoveRoot(const ObjectId &id);
@@ -156,6 +162,23 @@ class Store {
   absl::StatusOr<absl::flat_hash_set<ObjectId>> Needed() const;
   // The roots, and the files of their manifests.
   absl::StatusOr<std::vector<ObjectId>> AskedFor() const;
+  // Those of the normal roots. The roots of `instead` count as if they had that
+  // mode.
+  using Modes = absl::flat_hash_map<ObjectId, Mode>;
+  absl::StatusOr<std::vector<ObjectId>> AskedForNormal(
+      const Modes &instead = {}) const;
+  // The root, and the files of its manifest if it is one. kNotFound if it is no
+  // root.
+  absl::StatusOr<std::vector<ObjectId>> AskedForBy(const ObjectId &root) const;
+  // Those that a normal root needs, as Needed has them. All others are of the
+  // deep archive, or are not needed.
+  absl::StatusOr<absl::flat_hash_set<ObjectId>> NeededByNormal() const;
+  // Whether a read of the object may take any time: its bytes are not stored,
+  // and a deep function makes it, or something that it is made from.
+  absl::StatusOr<bool> IsDeep(const ObjectId &id) const;
+  // Whether it has a recipe of a deep function, whatever its inputs are and
+  // whether or not its bytes are stored too.
+  absl::StatusOr<bool> IsMadeDeep(const ObjectId &id) const;
   // What the store had of an object before its recipe.
   absl::StatusOr<std::optional<Former>> FindFormer(const ObjectId &id) const;
 
@@ -173,15 +196,17 @@ class Store {
   // is made by its recipe, from what the disk has, and is compared with its id
   // and with its former bytes. For one that comes out wrong, `report` gets the
   // error, and its former form stays with all that it needs. For the others
-  // `report` gets OK once they are removed. Stops at the first error of
-  // `report`, and removes nothing if it is not known what is needed.
+  // `report` gets OK once they are removed. The bytes of an object that a
+  // normal root needs, and that is deep without them, stay. Stops at the first
+  // error of `report`, and removes nothing if it is not known what is needed.
   absl::Status Free(absl::FunctionRef<absl::Status(const Spare &spare,
                                                    const absl::Status &status)>
                         report);
 
   // How many bytes the store has for the object itself, and not for what it is
   // made from: its own, its recipe and its hashes. Without bytes that Free
-  // removes. 0 for a file outside, and for what the store has nothing of.
+  // removes, or would if no normal root needed them. 0 for a file outside, and
+  // for what the store has nothing of.
   absl::StatusOr<uint64_t> BytesFor(const ObjectId &id) const;
   // How many of these are its own bytes beside a recipe, by Restore. They stay
   // whatever other recipe it gets.
@@ -228,7 +253,8 @@ class Store {
   // Removes the bytes of an object that has a recipe, also one that needs a
   // file outside the store, after it was made by that recipe once more and
   // compared with them, and each object that it is made from was found whole.
-  // kFailedPrecondition if there is no recipe.
+  // kFailedPrecondition if there is no recipe, or if it is deep and a normal
+  // root needs the object.
   absl::Status RemoveStored(const ObjectId &id);
 
  private:
@@ -319,10 +345,15 @@ class Store {
   absl::StatusOr<std::shared_ptr<const Bytes>> MakeAgain(
       const ObjectId &id, Care care, absl::flat_hash_set<ObjectId> &proved,
       Places places) const;
-  // Returns the hashes of the object, as TreeHasher::Tree has them.
-  absl::StatusOr<std::string> Check(
-      const Conversion &conversion, const Recipes &before,
-      absl::flat_hash_set<ObjectId> &proved) const;
+  struct Proof {
+    // Of the object, as TreeHasher::Tree has them.
+    std::string hashes;
+    // Whether the store could not give the object until now.
+    bool was_lost = false;
+  };
+  absl::StatusOr<Proof> Check(const Conversion &conversion,
+                              const Recipes &before,
+                              absl::flat_hash_set<ObjectId> &proved) const;
   absl::Status WriteRecipe(const Recipe &recipe);
   // Writes `bytes` to the file `new` and syncs it, and returns its id.
   absl::StatusOr<TreeHasher::Tree> WriteNew(const Bytes &bytes);
@@ -342,6 +373,8 @@ class Store {
   absl::Status ListKind(std::string_view kind,
                         std::vector<ObjectId> &ids) const;
   absl::StatusOr<std::optional<Root>> FindRoot(const ObjectId &id) const;
+  // Adds the root, and the files of its manifest if it is one.
+  absl::Status AddAskedFor(const Root &root, std::vector<ObjectId> &ids) const;
   // Before the object's bytes are stored: that its recipe does without them, if
   // it has one that needs no file outside the store. If that cannot be read,
   // nothing says so and the bytes stay.
@@ -351,6 +384,15 @@ class Store {
   // Whether its object would then need a file outside the store, and needs none
   // now.
   absl::StatusOr<bool> WouldNeedFiles(const Recipe &recipe) const;
+  // The same as IsDeep of an object that has only this recipe.
+  absl::StatusOr<bool> IsDeep(const Recipe &recipe) const;
+  // Whether its object, which the store has, would be deep by it, and must not
+  // be, and is not now.
+  absl::StatusOr<bool> WouldBeTooDeep(const Recipe &recipe) const;
+  // Whether its stored bytes are all that keeps it from being deep, and it is
+  // one of `normal`, those that a normal root needs.
+  absl::StatusOr<bool> IsOnlyFastForm(
+      const ObjectId &id, const absl::flat_hash_set<ObjectId> &normal) const;
   // Adds the objects and all that they are made from by their recipes.
   absl::Status AddNeeded(std::vector<ObjectId> next,
                          absl::flat_hash_set<ObjectId> &needed) const;

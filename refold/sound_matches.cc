@@ -192,10 +192,24 @@ absl::StatusOr<SoundSettings> FitSound(size_t channels,
   for (size_t i = 0; i < channels; ++i) {
     settings.matches[i] = MatchesOf(*transform, errors[i]);
   }
+  // Each try takes as long as to write what is tried, and the start of the
+  // sound chooses nearly as well as all of it. The start goes on until it has a
+  // quarter of all the loudness, as silence chooses nothing.
+  constexpr size_t kLeastTried = size_t{1} << 16;
+  double loudness = 0;
+  for (int16_t sample : samples)
+    loudness += std::abs(static_cast<double>(sample));
+  size_t tried = std::min(channels * kLeastTried, samples.size());
+  double heard = 0;
+  for (size_t i = 0; i < samples.size() && heard < loudness / 4; ++i) {
+    heard += std::abs(static_cast<double>(samples[i]));
+    tried = std::max(tried, i / channels * channels + channels);
+  }
   uint32_t best = 0;
   double least = std::numeric_limits<double>::infinity();
   for (; settings.keep < kSoundKeeps; ++settings.keep) {
-    ASSIGN_OR_RETURN(errors, SoundErrors(settings, channels, samples));
+    ASSIGN_OR_RETURN(errors,
+                     SoundErrors(settings, channels, samples.first(tried)));
     double bits = 0;
     for (const std::vector<float> &channel : errors) bits += BitsOf(channel);
     // It is worse than the one before, so the next will be too.

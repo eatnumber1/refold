@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // That storing something takes no more work than its choices need. The work is
 // counted, and not timed. No proof was tried: a prover would have to go through
-// each step of liblzma for a mebibyte of data.
+// each step of liblzma, or of the model of sound, for a mebibyte of data.
 #include <fcntl.h>
 #include <sched.h>
 
@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -21,6 +22,9 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/sound_matches.h"
+#include "refold/sound_model.h"
+#include "refold/testonly/fake_sound.h"
 #include "refold/testonly/work_meter.h"
 #include "refold/xz_blocks.h"
 
@@ -60,6 +64,18 @@ TEST(ShrinkWorkTest, ALongBlockIsNotPackedInEachWay) {
   ASSERT_OK_AND_ASSIGN(uint64_t short_steps, StepsToPack(kShort));
   ASSERT_OK_AND_ASSIGN(uint64_t long_steps, StepsToPack(kTimes * kShort));
   EXPECT_THAT(long_steps, Lt(kTimes * short_steps * 6 / 10));
+}
+
+TEST(ShrinkWorkTest, SettingsForSoundAreChosenFromSomeOfIt) {
+  constexpr size_t kChannels = 2;
+  std::vector<int16_t> samples =
+      MakeSound({.channels = kChannels, .frames = size_t{1} << 18});
+  StartWork();
+  ASSERT_OK_AND_ASSIGN(auto errors, SoundErrors({}, kChannels, samples));
+  uint64_t once = WorkSoFar().steps;
+  StartWork();
+  ASSERT_OK_AND_ASSIGN(SoundSettings settings, FitSound(kChannels, samples));
+  EXPECT_THAT(WorkSoFar().steps, Lt(4 * once));
 }
 
 }  // namespace

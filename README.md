@@ -530,8 +530,12 @@ what it does not see:
 - a function that says less: `Check` itself, or one that a `Check` calls;
 - a test that the macros in `proofs.bzl` and `lean.bzl` no longer make, or
   that expects less;
-- a line of `refold/frozen_sources.txt` that is gone or has another hash
-  ([Freezing](#freezing)).
+- a line of `refold/frozen_sources.txt` that is gone or has another hash, a name
+  that is gone from `_FROZEN_FUNCTIONS` in `refold/BUILD.bazel`, a library that is
+  gone from `_FUNCTION_LIBRARIES` there, another `before` of `function_code`, a
+  change of `frozen_refold` in `MODULE.bazel` or of one of its patches, or a change
+  of `_OUTSIDE` or `_FLAGS` in `tools/changed_code.bzl` or
+  `tools/source_hashes.bzl` ([Freezing](#freezing)).
 
 ## Freezing
 
@@ -540,16 +544,14 @@ What rebuilds a file whose original is gone may never change
 may be deleted yet. To freeze all functions and the form of the store as they
 are, just before the first such file is stored:
 
-1. A library is frozen whole, also what in it only looks for a small form. Move
-   out of it what should stay free.
-2. Freeze the functions:
+1. Freeze the borrowed libraries:
 
    ```bash
    bazel build //refold:function_sources --remote_download_outputs=toplevel
    cp bazel-bin/refold/function_sources.txt refold/frozen_sources.txt
    ```
 
-3. Freeze the form of the store, with a small store of made-up data that later
+2. Freeze the form of the store, with a small store of made-up data that later
    refolds have to read. The next form is `2.txt`:
 
    ```bash
@@ -560,31 +562,70 @@ are, just before the first such file is stored:
    Add its name to `kSamples` in `refold/store_sample_test.cc`. Its bytes are in
    hexadecimal, which counts as a binary file, so the commit needs the approval
    of russ.
-4. Once both are on `master`, make a [release](#releases) of that commit.
+3. Once both are on `master`, freeze refold's own code as that COMMIT has it. In
+   `MODULE.bazel`, with the `sha256` of that file:
 
-From then on `//refold:frozen_sources_test` fails if a C++ library that a
-function is made of changes, refold's own or a borrowed one: its files, even in
-a comment, its patches, the commands that compile it or what it depends on. It
-says which, and prints the new line of each. Then undo the change, and
+   ```starlark
+   # What is frozen (README.md, "Freezing").
+   http_archive(
+       name = "frozen_refold",
+       sha256 = "SHA256",
+       strip_prefix = "refold-COMMIT",
+       urls = ["https://github.com/eatnumber1/refold/archive/COMMIT.tar.gz"],
+   )
+   ```
 
-- for another output, add a function, or a version of one, that has code and
-  libraries of its own;
-- for other code with the same output, keep the old code in the repository,
-  prove that both give the same bytes and refuse the same input, for every
-  input, and only then put the printed lines, and no others, in
-  `refold/frozen_sources.txt`, without the lines of libraries that are gone.
-  The commit names the proof, and the reviewer looks for it.
+   In `refold/BUILD.bazel`, name in `_FROZEN_FUNCTIONS` what `functions.cc` calls
+   each function, such as `"GczFunction"`, and give `function_code` what follows.
+   The test fails for a function that is neither there nor in
+   `_NOT_FROZEN_FUNCTIONS`.
 
-To freeze a new function, add the lines of its library and of all that this one
-is made of; the test prints those that are missing.
+   ```starlark
+       before = "@frozen_refold//refold:functions",
+   ```
 
-The test does not see the compiler, its C++ library, Abseil and bedrock, nor
-`isolated` and `store`, which run the functions and check what they give. It does
-not see either which code `refold/functions.cc` takes for a name and version: a
-reviewer asks for the proof when that changes. Before
-one of those that build moves, `refold verify` reads the stores with the new
-program. If the commands of all libraries then change with it, that stands in
-place of the proof.
+4. Once that is on `master`, make a [release](#releases) of it.
+
+From then on `//refold:frozen_sources_test` fails in two cases.
+
+**The code of a frozen function changed.** The test compiles the frozen commit and
+today's with the same compiler and options, and compares all that each function
+reaches, before any optimization (`tools/changed_code.bzl`). A comment, another
+name, a moved line or a change of what only writes is no difference. A type that
+gets a member is one, and so is code that does the same in another way. The test
+says which parts changed and which functions reach them. Then undo the change, or
+
+- for another output, add a function, or a version of one, that has code of its
+  own;
+- for other code with the same output, keep the old code in the repository, prove
+  that both give the same bytes and refuse the same input, for every input, and
+  only then make the same change in the frozen copy, with a file in the `patches`
+  of `frozen_refold`. The commit names the proof, and the reviewer looks for it.
+
+To freeze a new function, take for `frozen_refold` a later commit of `master` that
+has it, without the patches, and add its name. That commit passed the test, so all
+that was frozen is the same in it. The line of each library that it borrows has to be
+in `refold/frozen_sources.txt`: once one library is frozen, the test prints those
+that are missing, also of a function that is not frozen yet.
+
+**A borrowed library changed**: its files, even in a comment, its patches, the
+commands that compile it or what it depends on. Both sides of the comparison above
+are made with today's, so these are compared by their sources. The test prints the
+new line of each. Then undo the change, give what wants the newer one a copy of its
+own, or prove it as above and put the printed lines, and no others, in
+`refold/frozen_sources.txt`, without the lines of libraries that are gone.
+
+The test does not see the compiler, its options, its C++ library, Abseil and
+bedrock, nor `isolated` and `store`, which run the functions and check what they
+give. `function_outputs_test` fails if two functions have one name and version.
+How `AllFunctions` calls a frozen function, or wraps it, a reviewer has to see.
+Before one of those that build moves, `refold verify` reads the stores with
+the new program. An option for all code changes the lines of all borrowed libraries:
+that check then stands in place of the proof.
+
+On 2026-12-28 the test was tried on 81 commits of refold, as if each had been frozen
+when the next was made. It failed for 17, and one that compares the sources of all
+libraries for 22. The other 5 changed only what writes, or what no function used.
 
 ## Releases
 

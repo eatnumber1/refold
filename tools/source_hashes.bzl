@@ -3,8 +3,9 @@
 
 `source_hashes` hashes each C++ library that its `libraries` are made of: its
 files, as the build has them, patches included, the commands that compile it, and
-the names of what it depends on. frozen_sources_test compares the hashes with
-those of what is frozen.
+the names of what it depends on. frozen_sources_test compares the hashes of the
+borrowed ones with those of what is frozen. Of refold's own, changed_code.bzl
+compares the code.
 
 Not in a hash: the compiler and its C++ library, and what _OUTSIDE names.
 """
@@ -85,11 +86,17 @@ _without_coverage = transition(
     outputs = ["//command_line_option:collect_code_coverage"],
 )
 
+def _borrowed(lines):
+    return None if lines.startswith("library @@//") else lines
+
 def _source_hashes_impl(ctx):
     sources = [each[_Sources] for each in ctx.attr.libraries]
     content = ctx.actions.args()
     content.set_param_file_format("multiline")
-    content.add_all(depset(transitive = [each.lines for each in sources]))
+    content.add_all(
+        depset(transitive = [each.lines for each in sources]),
+        map_each = _borrowed if ctx.attr.only_borrowed else None,
+    )
     lines = ctx.actions.declare_file(ctx.label.name + ".lines")
     ctx.actions.write(lines, content)
     out = ctx.actions.declare_file(ctx.label.name + ".txt")
@@ -115,6 +122,7 @@ source_hashes = rule(
             cfg = _without_coverage,
             mandatory = True,
         ),
+        "only_borrowed": attr.bool(doc = "Leave out this repository's own."),
         "_program": attr.label(
             default = "//tools:source_hashes",
             executable = True,

@@ -3,6 +3,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
 load("//tools:commit_header.bzl", "commit_header")
+load("//tools:changed_code.bzl", "changed_code")
 load("//tools:source_hashes.bzl", "source_hashes")
 load("//tools:type_names.bzl", "shared_names_test")
 load(":thin.bzl", "thin_test")
@@ -1549,8 +1550,9 @@ cc_test(
     ],
 )
 
-# What makes the bytes of a function: all that is frozen with it (README.md,
-# "Freezing"). One that is only among the deps of `functions` is never frozen.
+# What makes the bytes of a function. The borrowed libraries of these are frozen
+# with it (README.md, "Freezing"). One that is only among the deps of `functions`
+# is never frozen.
 _FUNCTION_LIBRARIES = [
     ":archive_functions",
     ":cd_image_split",
@@ -1572,6 +1574,20 @@ _FUNCTION_LIBRARIES = [
 source_hashes(
     name = "function_sources",
     libraries = _FUNCTION_LIBRARIES,
+    only_borrowed = True,
+)
+
+# What functions.cc calls the functions that are frozen (README.md, "Freezing").
+_FROZEN_FUNCTIONS = []
+
+# The others of `frozen_refold`, which may still change.
+_NOT_FROZEN_FUNCTIONS = []
+
+changed_code(
+    name = "function_code",
+    functions = _FROZEN_FUNCTIONS,
+    not_frozen = _NOT_FROZEN_FUNCTIONS,
+    now = ":functions",
 )
 
 cc_test(
@@ -1580,8 +1596,10 @@ cc_test(
     srcs = ["frozen_sources_test.cc"],
     data = [
         "frozen_sources.txt",
+        ":function_code",
         ":function_sources",
     ],
+    local_defines = ["FROZEN_FUNCTIONS=%du" % len(_FROZEN_FUNCTIONS)],
     deps = [
         "//tools:source_hashes_lib",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -1595,6 +1613,8 @@ cc_library(
     name = "functions",
     srcs = ["functions.cc"],
     hdrs = ["functions.h"],
+    # Once this is frozen, later versions compare theirs with it.
+    visibility = ["//visibility:public"],
     deps = _FUNCTION_LIBRARIES + [
         ":isolated",
         ":store",

@@ -3,6 +3,7 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bedrock//third_party/debian:debian_packages.bzl", "debian_files")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load(":changed_code.bzl", "changed_code")
 load(":host_programs_test.bzl", "for_the_build", "found_test", "runs", "writes_script")
 load(":source_hashes.bzl", "source_hashes")
 load(":type_names.bzl", "type_lists")
@@ -174,6 +175,102 @@ cc_test(
     ],
 )
 
+# The comparison of changed_code.bzl.
+cc_library(
+    name = "changed_code_lib",
+    testonly = False,
+    srcs = ["changed_code.cc"],
+    hdrs = ["changed_code.h"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_binary(
+    name = "changed_code",
+    testonly = False,
+    srcs = ["changed_code_main.cc"],
+    deps = [
+        ":changed_code_lib",
+        ":output_file",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+# What its test compares.
+cc_library(
+    name = "functions_before",
+    srcs = ["changed_functions.cc"],
+    hdrs = ["changed_functions.h"],
+)
+
+cc_library(
+    name = "functions_same",
+    srcs = ["changed_functions.cc"],
+    hdrs = ["changed_functions.h"],
+    defines = ["OTHER"],
+)
+
+cc_library(
+    name = "functions_changed",
+    srcs = ["changed_functions.cc"],
+    hdrs = ["changed_functions.h"],
+    local_defines = ["CHANGED"],
+)
+
+changed_code(
+    name = "code_itself",
+    now = ":functions_before",
+)
+
+changed_code(
+    name = "code_same",
+    before = ":functions_before",
+    functions = ["MixFunction"],
+    now = ":functions_same",
+)
+
+changed_code(
+    name = "code_changed",
+    before = ":functions_before",
+    functions = ["MixFunction"],
+    now = ":functions_changed",
+)
+
+cc_test(
+    name = "changed_code_test",
+    size = "small",
+    srcs = ["changed_code_test.cc"],
+    data = [
+        ":code_changed",
+        ":code_itself",
+        ":code_same",
+    ],
+    deps = [
+        ":changed_code_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The hashes of source_hashes.bzl.
 cc_library(
     name = "source_hashes_lib",
@@ -233,6 +330,23 @@ source_hashes(
     libraries = [":hashed"],
 )
 
+source_hashes(
+    name = "hashed_borrowed",
+    libraries = [":hashed"],
+    only_borrowed = True,
+)
+
+cc_library(
+    name = "hashed_above_borrowed",
+    deps = ["@zlib"],
+)
+
+source_hashes(
+    name = "hashed_with_borrowed",
+    libraries = [":hashed_above_borrowed"],
+    only_borrowed = True,
+)
+
 filegroup(
     name = "hashed_libraries_lines",
     srcs = [":hashed_libraries"],
@@ -244,8 +358,10 @@ cc_test(
     size = "small",
     srcs = ["source_hashes_test.cc"],
     data = [
+        ":hashed_borrowed",
         ":hashed_libraries",
         ":hashed_libraries_lines",
+        ":hashed_with_borrowed",
     ],
     deps = [
         ":source_hashes_lib",

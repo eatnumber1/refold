@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// A file with H.265 video, made again from the rest of the file and a record of
+// its slices in less than they take (refold/h265_model.h). What the file is
+// does not matter here: whoever reads its format says where the units are.
+#ifndef REFOLD_H265_PACK_H_
+#define REFOLD_H265_PACK_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "absl/container/btree_map.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "bedrock/syscalls.h"
+#include "refold/core/pieces.h"
+#include "refold/h265_headers.h"
+#include "refold/h265_picture.h"
+#include "refold/h265_slice.h"
+#include "refold/slice_chunks.h"
+
+namespace refold {
+
+// A read makes a whole chunk, and each chunk begins to learn anew. So a chunk
+// ends before the first picture that begins after so much. These are no part of
+// how chunks are stored.
+struct H265PackOptions {
+  // In bytes of the file. After four times as many it ends before any slice
+  // that does not depend on the one before it.
+  size_t usual_chunk = 500'000;
+  // In cells (refold/h265_picture.h) of its slices: one that says nothing new
+  // takes a few bytes, and time. After twice as many it ends before any slice
+  // that does not depend on the one before it.
+  uint64_t usual_cells = 40'000'000;
+};
+
+// The parameter sets that a stream has shown, and where it is. A file may have
+// several streams.
+class H265Stream {
+ public:
+  // Takes a set to be in effect from here on, if `unit` is one. False if it is
+  // none, or longer than any should be.
+  bool Show(std::span<const uint8_t> unit);
+  // Whether `unit` is a set that is in effect.
+  bool Has(std::span<const uint8_t> unit) const;
+  // Whether both have the same sets.
+  bool IsLike(const H265Stream &other) const {
+    return payloads_ == other.payloads_;
+  }
+
+ private:
+  friend class H265PackWriter;
+
+  // By the type of the unit and the id.
+  absl::btree_map<std::pair<uint32_t, uint32_t>, std::vector<uint8_t>>
+      payloads_;
+  H265ParameterSets sets_;
+  // The last slice that was taken.
+  H265ParameterSets::Before before_;
+  std::optional<int32_t> last_order_;
+};
+
+class H265ChunkCoder;
+
+// Takes a file from the first byte to the last, and writes the rest and the
+// record.
+class H265PackWriter {
+ public:
+  using Written = WrittenSlices;
+
+  // The most that a chunk has, of the file and also of the rest. What reads a
+  // chunk refuses a larger one, so that no read takes long.
+  static constexpr size_t kMostChunk = size_t{4} << 20;
+  // The same in cells. It may only grow: a store may have chunks of so many.
+  static constexpr uint64_t kMostCells = 80'000'000;
+  static_assert(2 * H265PackOptions().usual_cells <= kMostCells);
+
+  // `rest` and `record` are empty files, and must outlive the writer.
+  H265PackWriter(const H265PackOptions &options,
+                 const bedrock::FileDescriptor &rest,
+                 const bedrock::FileDescriptor &record);
+  ~H265PackWriter();
+
+  // What comes next in the file and is no slice.
+  absl::Status Rest(std::span<const uint8_t> bytes);
+  // Whether a longer unit that begins like this may be a slice for Slice.
+  // `begin` are at least its first kMostHeader bytes. With `only_next`, no if
+  // it is not of a picture near the last one of `stream` that was taken.
+  static constexpr size_t kMostHeader = 1024;
+  H265SliceBeginning Look(const H265Stream &stream,
+                          std::span<const uint8_t> begin, bool only_next);
+  // Takes `unit` of `stream`, which comes next in the file behind
+  // `length_bytes` bytes, 4 at most, that say how long it is, the highest
+  // first. False if it is no slice that a record can have: then nothing was
+  // taken.
+  absl::StatusOr<bool> Slice(H265Stream &stream, std::span<const uint8_t> unit,
+                             size_t length_bytes);
+  absl::StatusOr<Written> Finish();
+
+ private:
+  const H265PackOptions options_;
+  SliceChunks<H265ChunkCoder> chunks_;
+  H265SliceChecker checker_;
+  // Look() works in this.
+  H265Picture picture_;
+};
+
+// "h265-pack": the file, from the rest and the record. It has no parameters.
+std::shared_ptr<const Function> H265PackFunction();
+
+}  // namespace refold
+
+#endif  // REFOLD_H265_PACK_H_

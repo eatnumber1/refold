@@ -777,6 +777,48 @@ cc_library(
 )
 
 cc_library(
+    name = "h265_model",
+    srcs = ["h265_model.cc"],
+    hdrs = ["h265_model.h"],
+    deps = [
+        ":h264_measures",
+        ":h265_headers",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+        ":mixing_coder",
+    ],
+)
+
+cc_library(
+    name = "h265_pack",
+    srcs = ["h265_pack.cc"],
+    hdrs = ["h265_pack.h"],
+    deps = [
+        ":chunk_table",
+        ":h264_nal",
+        ":h264_syntax",
+        ":h265_headers",
+        ":h265_model",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+        ":mixing_coder",
+        ":shared_blocks",
+        ":slice_chunks",
+        ":slice_items",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "h265_picture",
     srcs = ["h265_picture.cc"],
     hdrs = ["h265_picture.h"],
@@ -1715,6 +1757,7 @@ _FUNCTION_LIBRARIES = [
     ":gcz",
     ":general_pack",
     ":h264_pack",
+    ":h265_pack",
     ":join_function",
     ":lossless_tiles",
     ":rar3_pack",
@@ -4423,6 +4466,67 @@ cc_test(
 )
 
 cc_test(
+    name = "h265_pack_test",
+    size = "medium",
+    srcs = ["h265_pack_test.cc"],
+    shard_count = 4,
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":h264_nal",
+        ":h264_syntax",
+        ":h265_headers",
+        ":h265_pack",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+        ":hash",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:h265_payloads",
+        "//refold/testonly:h265_random_elements",
+        "//refold/testonly:test_videos",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "h265_model_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["h265_model_test.cc"],
+    deps = [
+        ":h264_syntax",
+        ":h265_headers",
+        ":h265_model",
+        ":h265_picture",
+        ":h265_slice",
+        ":h265_syntax",
+        ":mixing_coder",
+        "//refold/testonly:h265_random_elements",
+        "//refold/testonly:h265_random_slices",
+        "//refold/testonly:h265_test_slices",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "slice_chunks_test",
     size = "small",
     srcs = ["slice_chunks_test.cc"],
@@ -6167,6 +6271,7 @@ counted_test(
         ":gamecube_disc",
         ":gcz",
         ":h264_pack",
+        ":h265_pack",
         ":lossless_jpeg",
         ":lossless_tiles",
         ":program_stream_pack",

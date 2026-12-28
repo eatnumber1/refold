@@ -404,14 +404,19 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   bool is_zip = facts.zips.archives != 0;
   bool is_cd = facts.cds.images + facts.cds.unplanned != 0;
   bool is_disc = facts.gamecube.discs + facts.gamecube.unplanned != 0;
-  Json line = {{facts.is_iso              ? "iso_image"
+  bool is_video = facts.videos.files + facts.transports.files +
+                      facts.program_streams.files !=
+                  0;
+  Json line = {{facts.is_of_parts         ? "file"
+                : facts.is_iso            ? "iso_image"
                 : is_zip                  ? "zip"
                 : is_cd                   ? "cd_image"
                 : is_disc                 ? "gamecube"
                 : facts.photos.files != 0 ? "raw_photo"
                 : facts.jpegs.files != 0 && facts.videos.files == 0 ? "jpeg"
+                : is_video                                          ? "video"
                 : stored->is_of_no_kind                             ? "other"
-                                                                    : "video",
+                                                                    : "file",
                 bedrock::EscapeBytes(path)},
                {"ok", true},
                {"object", stored->id.Hex()},

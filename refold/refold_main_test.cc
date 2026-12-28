@@ -31,6 +31,7 @@
 #include "refold/planner.h"
 #include "refold/store.h"
 #include "refold/testonly/real_iso.h"
+#include "refold/testonly/real_tar.h"
 #include "refold/testonly/real_zip.h"
 
 namespace refold {
@@ -411,6 +412,25 @@ TEST_F(RefoldTest, SaysWhatAProgramStreamHas) {
                     HasSubstr("\"program_headers_size\":"),
                     HasSubstr("\"program_records_size\":"),
                     HasSubstr("\"videos\":1,\"video_slices\":30,")));
+}
+
+// It has none of the kinds that have a name here.
+TEST_F(RefoldTest, RecompressesAFileWithDeflateInIt) {
+  ASSERT_OK_AND_ASSIGN(Result result,
+                       Refold({"recompress", "refold/testonly/picture.png"}));
+  EXPECT_EQ(result.status, 0);
+  EXPECT_THAT(result.output, HasSubstr("\"file\":"));
+  EXPECT_THAT(result.output, Not(HasSubstr("\"video")));
+  // Nor does it get that of a file inside.
+  const std::string kFile = File(
+      Compressed(Zip(std::array{ZippedFile{
+                         .name = "a", .contents = std::string(100'000, 'a')}},
+                     ZipProgram::kInfoZip, {"-X"}) +
+                     std::string(100'000, 'b'),
+                 "gzip"));
+  ASSERT_OK_AND_ASSIGN(result, Refold({"recompress", kFile}));
+  EXPECT_THAT(result.output,
+              AllOf(HasSubstr("\"file\":"), HasSubstr("\"archives\":1")));
 }
 
 TEST_F(RefoldTest, TriesAVideoForTheDeepArchive) {

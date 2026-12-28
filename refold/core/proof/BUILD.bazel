@@ -161,6 +161,12 @@ core_proof(
         ":any_cd_codes",
         ":bcmp",
     ],
+    deps = [
+        "//refold:cd_codes",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+    ],
 )
 
 core_proof(
@@ -339,6 +345,14 @@ core_proof(
         ),
     ],
     source = "coverage_proof.cc",
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:gate",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
 )
 
 core_proof(
@@ -366,6 +380,12 @@ core_proof(
         ),
     ],
     source = "find_part_proof.cc",
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
 )
 
 core_proof(
@@ -403,6 +423,7 @@ core_proof(
         ),
     ],
     source = "cd_runs_proof.cc",
+    deps = ["//refold/core:encoding"],
 )
 
 core_proof(
@@ -424,6 +445,7 @@ core_proof(
         ),
     ],
     source = "gamecube_map_proof.cc",
+    deps = ["//refold/core:encoding"],
 )
 
 core_proof(
@@ -451,6 +473,7 @@ core_proof(
         ),
     ],
     source = "gap_run_proof.cc",
+    deps = ["//refold/core:encoding"],
 )
 
 core_proof(
@@ -496,6 +519,11 @@ core_proof(
         ),
     ],
     source = "gate_proof.cc",
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+    ],
 )
 
 core_proof(
@@ -589,6 +617,12 @@ core_proof(
         ),
     ],
     source = "join_proof.cc",
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
 )
 
 core_proof(
@@ -631,6 +665,12 @@ core_proof(
         ),
     ],
     source = "range_proof.cc",
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
 )
 
 core_proof(
@@ -779,6 +819,10 @@ core_proof(
     ],
     source = "subchannel_sector_proof.cc",
     stand_ins = [":any_subchannel_predictor"],
+    deps = [
+        "//refold:subchannel_predictor",
+        "@absl//absl/algorithm:container",
+    ],
 )
 
 cc_library(
@@ -803,6 +847,7 @@ core_proof(
         ),
     ],
     source = "cabac_ahead_proof.cc",
+    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(
@@ -824,6 +869,7 @@ core_proof(
         ),
     ],
     source = "cabac_byte_proof.cc",
+    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(
@@ -857,6 +903,7 @@ core_proof(
         ),
     ],
     source = "cabac_step_proof.cc",
+    deps = ["//refold:h264_cabac"],
 )
 
 core_proof(
@@ -944,6 +991,7 @@ core_proof(
         ),
     ],
     source = "sound_split_proof.cc",
+    deps = ["//refold:sound_step"],
 )
 
 core_proof(

@@ -2291,6 +2291,29 @@ cc_library(
 )
 
 cc_library(
+    name = "transport_pack",
+    srcs = ["transport_pack.cc"],
+    hdrs = ["transport_pack.h"],
+    deps = [
+        ":choice_coder",
+        ":chunk_table",
+        ":file_bytes",
+        ":shared_blocks",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "choice_coder",
     srcs = ["choice_coder.cc"],
     hdrs = ["choice_coder.h"],
@@ -2871,6 +2894,30 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "transport_pack_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["transport_pack_test.cc"],
+    deps = [
+        ":file_bytes",
+        ":transport_pack",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:fake_zip",
+        "//refold/testonly:test_videos",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
 )

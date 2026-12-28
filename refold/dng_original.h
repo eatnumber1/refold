@@ -6,7 +6,6 @@
 #define REFOLD_DNG_ORIGINAL_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <vector>
 
@@ -36,8 +35,7 @@ absl::StatusOr<std::optional<uint64_t>> SizeOfDngOriginal(const Bytes &value);
 // into `record`. Both are empty files. nullopt if not all of it can be
 // unpacked.
 absl::StatusOr<std::optional<DngOriginal>> UnpackDngOriginal(
-    const std::shared_ptr<const Bytes> &value,
-    const bedrock::FileDescriptor &contents,
+    const Bytes &value, const bedrock::FileDescriptor &contents,
     const bedrock::FileDescriptor &record);
 
 }  // namespace refold

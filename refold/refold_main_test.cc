@@ -74,7 +74,8 @@ class RefoldTest : public testing::Test {
                          Store::Open(root_ + "/store", AllFunctions(root_)));
     Planner planner(*store);
     const std::vector<PlannedPiece> kPieces(2, {.size = 3, .making = {}});
-    ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(InMemory("abcdef"), kPieces));
+    std::unique_ptr<const Bytes> file = InMemory("abcdef");
+    ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(*file, kPieces));
     ASSERT_THAT(planner.Commit(), IsOk());
     whole_ = id.Hex();
     ASSERT_OK_AND_ASSIGN(ObjectId part, IdOf(*InMemory("abc")));

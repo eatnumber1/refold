@@ -30,6 +30,7 @@
 #include "refold/disc_functions.h"
 #include "refold/functions.h"
 #include "refold/join_function.h"
+#include "refold/opened_objects.h"
 #include "refold/store.h"
 #include "refold/testonly/file_bytes.h"
 
@@ -81,12 +82,19 @@ class PlannerTest : public testing::Test {
   // The piece that the CHD has at `offset` of its image.
   PlannedPiece InChd(uint64_t offset, uint64_t size) const {
     return {.size = size,
-            .making = Making{.function = ChdImageFunction(),
+            .making = Making{.function = chd_image_.get(),
                              .parameters = ChdImageParameters(offset, size),
                              .inputs = {chd_}}};
   }
 
+  // A file that is there until the test ends.
+  const Bytes &File(std::string_view text) {
+    return files_.Add(InMemory(text));
+  }
+
   std::string image_;
+  const std::unique_ptr<const Function> chd_image_ = ChdImageFunction();
+  OpenedObjects files_;
   ObjectId chd_;
   std::unique_ptr<Store> store_;
 };
@@ -101,8 +109,8 @@ TEST_F(PlannerTest, FilesOfPiecesOfTwoKindsShareOneObject) {
       {.size = 4, .making = std::nullopt}};
   const std::vector<PlannedPiece> kSecond = {
       InChd(5000, image_.size() - 5000), {.size = 3, .making = std::nullopt}};
-  ASSERT_OK_AND_ASSIGN(ObjectId a, planner.Add(InMemory(first), kFirst));
-  ASSERT_OK_AND_ASSIGN(ObjectId b, planner.Add(InMemory(second), kSecond));
+  ASSERT_OK_AND_ASSIGN(ObjectId a, planner.Add(File(first), kFirst));
+  ASSERT_OK_AND_ASSIGN(ObjectId b, planner.Add(File(second), kSecond));
   EXPECT_THAT(store_->FindRecipe(a), IsOkAndHolds(std::nullopt));
   ASSERT_THAT(planner.Commit(), IsOk());
 
@@ -121,11 +129,11 @@ TEST_F(PlannerTest, AFileOfOnePieceIsThatPiece) {
   Planner planner(*store_);
   ASSERT_OK_AND_ASSIGN(
       ObjectId image,
-      planner.Add(InMemory(image_), std::vector{InChd(0, image_.size())}));
+      planner.Add(File(image_), std::vector{InChd(0, image_.size())}));
   ASSERT_OK_AND_ASSIGN(
       ObjectId raw,
-      planner.Add(InMemory("abc"), std::vector<PlannedPiece>{
-                                       {.size = 3, .making = std::nullopt}}));
+      planner.Add(File("abc"), std::vector<PlannedPiece>{
+                                   {.size = 3, .making = std::nullopt}}));
   ASSERT_THAT(planner.Commit(), IsOk());
   EXPECT_THAT(
       store_->FindRecipe(image),
@@ -136,7 +144,7 @@ TEST_F(PlannerTest, AFileOfOnePieceIsThatPiece) {
 
 TEST_F(PlannerTest, AnEmptyFileIsAJoinOfNothing) {
   Planner planner(*store_);
-  ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(InMemory(""), {}));
+  ASSERT_OK_AND_ASSIGN(ObjectId id, planner.Add(File(""), {}));
   ASSERT_THAT(planner.Commit(), IsOk());
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> bytes, store_->Get(id));
   EXPECT_THAT(ReadAll(*bytes), IsOkAndHolds(""));
@@ -145,7 +153,7 @@ TEST_F(PlannerTest, AnEmptyFileIsAJoinOfNothing) {
 TEST_F(PlannerTest, TheSameFileTwiceIsPlannedOnce) {
   Planner planner(*store_);
   for (int i = 0; i < 2; ++i) {
-    ASSERT_THAT(planner.Add(InMemory(image_),
+    ASSERT_THAT(planner.Add(File(image_),
                             std::vector{InChd(0, 1000),
                                         InChd(1000, image_.size() - 1000)}),
                 IsOk());
@@ -158,7 +166,7 @@ TEST_F(PlannerTest, TheSameFileTwiceIsPlannedOnce) {
 TEST_F(PlannerTest, RefusesPiecesThatDoNotCoverTheFile) {
   Planner planner(*store_);
   for (uint64_t size : std::vector<uint64_t>{0, 2, 4}) {
-    EXPECT_THAT(planner.Add(InMemory("abc"),
+    EXPECT_THAT(planner.Add(File("abc"),
                             std::vector<PlannedPiece>{
                                 {.size = size, .making = std::nullopt}}),
                 StatusIs(absl::StatusCode::kInvalidArgument));
@@ -168,7 +176,7 @@ TEST_F(PlannerTest, RefusesPiecesThatDoNotCoverTheFile) {
 TEST_F(PlannerTest, AFileThatCannotBeReadLeavesThePlanAsItWas) {
   std::string file = image_.substr(0, 1000);
   Planner planner(*store_);
-  EXPECT_THAT(planner.Add(std::make_shared<MemoryBytes>(file, /*bad=*/900),
+  EXPECT_THAT(planner.Add(MemoryBytes(file, /*bad=*/900),
                           std::vector{InChd(0, 500), InChd(500, 500)}),
               StatusIs(absl::StatusCode::kUnavailable));
   ASSERT_THAT(planner.Commit(), IsOk());
@@ -177,34 +185,35 @@ TEST_F(PlannerTest, AFileThatCannotBeReadLeavesThePlanAsItWas) {
 
 TEST(TryPiecesTest, ComparesWhatIsMade) {
   ObjectId id = {.hash = {1}};
-  Making making = {
-      .function = JoinFunction(), .parameters = "", .inputs = {id}};
+  std::unique_ptr<const Function> join = JoinFunction();
+  Making making = {.function = join.get(), .parameters = "", .inputs = {id}};
   const std::vector<PlannedPiece> kPieces = {{.size = 3, .making = {}},
                                              {.size = 4, .making = making}};
-  std::shared_ptr<const Bytes> file = InMemory("rawmade");
-  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("made")}}),
-              IsOkAndHolds(4));
-  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("mode")}}),
+  std::unique_ptr<const Bytes> file = InMemory("rawmade");
+  std::unique_ptr<const Bytes> made = InMemory("made");
+  std::unique_ptr<const Bytes> wrong = InMemory("mode");
+  std::unique_ptr<const Bytes> longer = InMemory("made!");
+  EXPECT_THAT(TryPieces(*file, kPieces, {{id, made.get()}}), IsOkAndHolds(4));
+  EXPECT_THAT(TryPieces(*file, kPieces, {{id, wrong.get()}}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(TryPieces(file, kPieces, {{id, InMemory("made!")}}),
+  EXPECT_THAT(TryPieces(*file, kPieces, {{id, longer.get()}}),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(TryPieces(file, kPieces, {}),
+  EXPECT_THAT(TryPieces(*file, kPieces, {}),
               StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(
-      TryPieces(InMemory("rawmade+"), kPieces, {{id, InMemory("made")}}),
-      StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(TryPieces(*InMemory("rawmade+"), kPieces, {{id, made.get()}}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
   // The file itself cannot be read.
-  EXPECT_THAT(TryPieces(std::make_shared<MemoryBytes>("rawmade", /*bad=*/5),
-                        kPieces, {{id, InMemory("made")}}),
-              StatusIs(absl::StatusCode::kUnavailable));
+  EXPECT_THAT(
+      TryPieces(MemoryBytes("rawmade", /*bad=*/5), kPieces, {{id, made.get()}}),
+      StatusIs(absl::StatusCode::kUnavailable));
 }
 
 TEST_F(PlannerTest, TakesNoneOfAPlanWithAWrongPiece) {
   Planner planner(*store_);
-  ASSERT_THAT(planner.Add(InMemory(image_.substr(0, 1000)),
-                          std::vector{InChd(0, 1000)}),
-              IsOk());
-  ASSERT_THAT(planner.Add(InMemory(image_.substr(0, 1000) + "x"),
+  ASSERT_THAT(
+      planner.Add(File(image_.substr(0, 1000)), std::vector{InChd(0, 1000)}),
+      IsOk());
+  ASSERT_THAT(planner.Add(File(image_.substr(0, 1000) + "x"),
                           std::vector{InChd(0, 1001)}),
               IsOk());
   EXPECT_THAT(planner.Commit(), StatusIs(absl::StatusCode::kDataLoss));

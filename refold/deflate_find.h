@@ -6,7 +6,6 @@
 #define REFOLD_DEFLATE_FIND_H_
 
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -33,7 +32,7 @@ struct FoundDeflate {
 // search has done far too much for nothing, as only a file made for that has it
 // do, no more are looked for.
 absl::StatusOr<std::vector<FoundDeflate>> FindDeflate(
-    const std::shared_ptr<const Bytes> &bytes, uint64_t most_unpacked);
+    const Bytes &bytes, uint64_t most_unpacked);
 
 }  // namespace refold
 

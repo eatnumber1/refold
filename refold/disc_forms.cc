@@ -27,6 +27,7 @@
 #include "refold/disc_functions.h"
 #include "refold/disc_set.h"
 #include "refold/planner.h"
+#include "refold/scratch.h"
 #include "refold/subchannel_codec.h"
 
 namespace refold {
@@ -41,7 +42,7 @@ class Files {
   explicit Files(absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open)
       : open_(open) {}
 
-  absl::StatusOr<const DiscFile * absl_nonnull> Open(size_t name) {
+  absl::StatusOr<const DiscFile *absl_nonnull> Open(size_t name) {
     auto file = files_.find(name);
     if (file == files_.end()) {
       ASSIGN_OR_RETURN(DiscFile opened, open_(name));
@@ -61,7 +62,7 @@ class Files {
 absl::StatusOr<DiscForms> MakeDiscForms(
     size_t sheet, std::span<const std::string> names,
     absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open,
-    FileMaker make_file) {
+    Scratch &scratch) {
   Files files(open);
   ASSIGN_OR_RETURN(const DiscFile *absl_nonnull text_file, files.Open(sheet));
   if (text_file->bytes->size() > kMaxSheetBytes) {
@@ -75,7 +76,7 @@ absl::StatusOr<DiscForms> MakeDiscForms(
 
   DiscForms forms;
   auto find = [&](std::optional<size_t> place, const std::string &wanted)
-      -> absl::StatusOr<const DiscFile * absl_nullable> {
+      -> absl::StatusOr<const DiscFile *absl_nullable> {
     if (place.has_value()) return files.Open(*place);
     if (!absl::c_linear_search(forms.missing, wanted)) {
       forms.missing.push_back(wanted);
@@ -86,8 +87,8 @@ absl::StatusOr<DiscForms> MakeDiscForms(
                    FindDiscFiles(disc.sheet, names));
   std::vector<std::optional<size_t>> others =
       FindOtherForms(disc.sheet, places, names);
-  std::vector<const DiscFile * absl_nullable> found;
-  std::vector<std::shared_ptr<const Bytes>> image_files;
+  std::vector<const DiscFile *absl_nullable> found;
+  std::vector<const Bytes *absl_nullable> image_files;
   for (size_t i = 0; i < places.size(); ++i) {
     const std::string &wanted = disc.sheet.files[i].name;
     if (others[i].has_value()) {
@@ -107,8 +108,8 @@ absl::StatusOr<DiscForms> MakeDiscForms(
   }
 
   ASSIGN_OR_RETURN(DiscPlan plan, PlanDisc(disc.sheet, image_files));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> chd,
-                   make_file([&](const bedrock::FileDescriptor &out) {
+  ASSIGN_OR_RETURN(const Bytes *chd,
+                   scratch.MakeFile([&](const bedrock::FileDescriptor &out) {
                      return WriteDisc(plan, image_files, out).status();
                    }));
   // What the CHD is in place of: the same bytes would be stored only once.
@@ -121,7 +122,7 @@ absl::StatusOr<DiscForms> MakeDiscForms(
     }
   }
   if (chd->size() < replaced_bytes) {
-    forms.chd = std::move(chd);
+    forms.chd = chd;
     forms.is_all_sound =
         absl::c_all_of(disc.sheet.tracks, [](const auto &track) {
           return track.type == CdSheet::TrackType::kAudio;
@@ -141,15 +142,15 @@ absl::StatusOr<DiscForms> MakeDiscForms(
 
   if (subchannel != nullptr && !forms.files.contains(*subchannel_place) &&
       subchannel_place != sheet) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                     make_file([&](const bedrock::FileDescriptor &out) {
+    ASSIGN_OR_RETURN(const Bytes *packed,
+                     scratch.MakeFile([&](const bedrock::FileDescriptor &out) {
                        BytesSource source(*subchannel->bytes);
                        return WriteSubchannel(source, subchannel->bytes->size(),
                                               out)
                            .status();
                      }));
     if (packed->size() < subchannel->bytes->size()) {
-      forms.subchannel = std::move(packed);
+      forms.subchannel = packed;
       forms.files[*subchannel_place] = {
           {.size = subchannel->bytes->size(),
            .source = FormPiece::Source::kSubchannel}};
@@ -159,20 +160,20 @@ absl::StatusOr<DiscForms> MakeDiscForms(
 }
 
 std::optional<Making> MakingOf(const FormPiece &piece,
-                               const DiscObjects &objects) {
+                               const DiscObjects &objects, Scratch &scratch) {
   switch (piece.source) {
     case FormPiece::Source::kFile:
       return std::nullopt;
     case FormPiece::Source::kChd:
-      return Making{.function = ChdImageFunction(),
+      return Making{.function = scratch.Keep(ChdImageFunction()),
                     .parameters = ChdImageParameters(piece.offset, piece.size),
                     .inputs = {objects.chd.value()}};
     case FormPiece::Source::kSubchannel:
-      return Making{.function = SubchannelFunction(),
+      return Making{.function = scratch.Keep(SubchannelFunction()),
                     .parameters = "",
                     .inputs = {objects.subchannel.value()}};
     case FormPiece::Source::kImage:
-      return Making{.function = SliceFunction(),
+      return Making{.function = scratch.Keep(SliceFunction()),
                     .parameters = SliceParameters(piece.offset, piece.size),
                     .inputs = {objects.image.value()}};
   }

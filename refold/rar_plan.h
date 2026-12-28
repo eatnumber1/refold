@@ -6,10 +6,10 @@
 #define REFOLD_RAR_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "refold/contents.h"
 #include "refold/core/bytes.h"
@@ -49,9 +49,8 @@ struct RarFacts {
 // missing between two others. `plan_inner` plans the containers among the
 // contents. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanRar(
-    std::span<const std::shared_ptr<const Bytes>> volumes,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    RarFacts &facts);
+    std::span<const Bytes *absl_nonnull const> volumes, Scratch &scratch,
+    ContainerPlanner plan_inner, RarFacts &facts);
 
 }  // namespace refold
 

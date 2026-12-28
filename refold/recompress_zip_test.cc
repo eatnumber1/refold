@@ -33,6 +33,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/object_plan.h"
+#include "refold/opened_objects.h"
 #include "refold/recompress.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
@@ -288,12 +289,12 @@ TEST_F(RecompressZipTest, WhateverIsDamagedItComesBack) {
   size_t plans = 0;
   auto comes_back = [&](const std::string &bytes) {
     ContainerFacts facts;
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, 1 << 20));
-    std::shared_ptr<const Bytes> whole = InMemory(bytes);
+    std::unique_ptr<const Bytes> whole = InMemory(bytes);
     ASSERT_OK_AND_ASSIGN(std::optional<ObjectPlan> plan,
-                         PlanContainer({.name = "a.zip", .bytes = whole},
-                                       Mode::kNormal, scratch, facts));
+                         PlanContainer({.name = "a.zip", .bytes = whole.get()},
+                                       Mode::kNormal, *scratch, facts));
     if (!plan.has_value()) return;
     ++plans;
     ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*whole));
@@ -319,17 +320,18 @@ TEST_F(RecompressZipTest, WhatTheStoreMakesInAnotherWayIsPacked) {
   std::string half;
   for (int i = 0; i < 20'000; ++i) absl::StrAppend(&half, i, " ");
   {
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<Scratch> scratch,
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> scratch,
                          Scratch::Make(root_, 0));
-    ObjectPlan plan(scratch);
-    ASSERT_OK_AND_ASSIGN(ObjectId id, plan.Keep(InMemory(half)));
+    ObjectPlan plan(*scratch);
+    OpenedObjects &objects = scratch->objects();
+    ASSERT_OK_AND_ASSIGN(ObjectId id, plan.Keep(objects.Add(InMemory(half))));
     const std::array kParts = {
         GatheredPart{.input = 0, .offset = 0, .size = half.size()},
         GatheredPart{.input = 0, .offset = 0, .size = half.size()}};
-    ASSERT_THAT(plan.Make({.function = ShortGatherFunction(),
+    ASSERT_THAT(plan.Make({.function = scratch->Keep(ShortGatherFunction()),
                            .parameters = ShortGatherParameters(kParts),
                            .inputs = {id}},
-                          InMemory(half + half)),
+                          objects.Add(InMemory(half + half))),
                 IsOk());
     ASSERT_THAT(plan.Commit(*store_), IsOk());
   }

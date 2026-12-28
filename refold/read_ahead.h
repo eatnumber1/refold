@@ -41,6 +41,8 @@ class PartThreads {
  private:
   friend class ReadAheadBytes;
 
+  // It belongs to its owner, which keeps it while it waits or runs and while a
+  // read takes its bytes.
   struct Part {
     const ReadAheadBytes *owner = nullptr;
     uint64_t begin = 0;
@@ -56,8 +58,7 @@ class PartThreads {
   };
 
   // It no longer waits, if it did.
-  void Forget(const std::shared_ptr<Part> &part)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  void Forget(const Part &part) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   void Run();
 
   const size_t count_;
@@ -67,7 +68,7 @@ class PartThreads {
   absl::Mutex mutex_;
   bool ends_ ABSL_GUARDED_BY(mutex_) = false;
   // The first is made next.
-  std::deque<std::shared_ptr<Part>> waiting_ ABSL_GUARDED_BY(mutex_);
+  std::deque<Part *> waiting_ ABSL_GUARDED_BY(mutex_);
   // Something waits, or all is over.
   absl::CondVar has_work_;
   // A part is done.

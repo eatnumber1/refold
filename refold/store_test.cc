@@ -193,9 +193,10 @@ class StoreTest : public testing::Test {
     return absl::OkStatus();
   }
   Functions OurFunctions() {
-    return {std::make_shared<Keeping>(opened_),
-            std::make_shared<Append>(broken_, reads_),
-            std::make_shared<MakeUnread>(), std::make_shared<DeepAppend>()};
+    return Functions(std::make_unique<Keeping>(opened_),
+                     std::make_unique<Append>(broken_, reads_),
+                     std::make_unique<MakeUnread>(),
+                     std::make_unique<DeepAppend>());
   }
 
   std::string FileOf(std::string_view kind, std::string_view object) {
@@ -225,9 +226,9 @@ class StoreTest : public testing::Test {
     return ReadAll(*bytes);
   }
   absl::Status CommitOne(Recipe recipe,
-                         std::shared_ptr<const Bytes> original = nullptr) {
+                         std::unique_ptr<const Bytes> original = nullptr) {
     std::vector<Conversion> plan = {
-        {.recipe = std::move(recipe), .original = std::move(original)}};
+        {.recipe = std::move(recipe), .original = original.get()}};
     return store_->Commit(plan);
   }
 
@@ -815,14 +816,15 @@ TEST_F(StoreTest, RefusesARecipeWithoutItsInputsOrItsFunction) {
 
 TEST_F(StoreTest, TakesAPlanAsAWholeOrNotAtAll) {
   ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
+  std::unique_ptr<const Bytes> right = InMemory("abc");
+  std::unique_ptr<const Bytes> wrong = InMemory("abd");
   std::vector<Conversion> plan = {
       {.recipe = Appended("ab", {IdOf("a")}, "b"), .original = nullptr},
-      {.recipe = Appended("abc", {IdOf("ab")}, "c"),
-       .original = InMemory("abd")}};
+      {.recipe = Appended("abc", {IdOf("ab")}, "c"), .original = wrong.get()}};
   EXPECT_THAT(store_->Commit(plan), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_THAT(store_->FindRecipe(IdOf("ab")), IsOkAndHolds(std::nullopt));
 
-  plan[1].original = InMemory("abc");
+  plan[1].original = right.get();
   ASSERT_THAT(store_->Commit(plan), IsOk());
   EXPECT_THAT(Read("abc"), IsOkAndHolds("abc"));
 }

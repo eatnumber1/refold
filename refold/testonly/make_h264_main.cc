@@ -12,9 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <iterator>
 #include <map>
-#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -413,9 +413,9 @@ class Maker {
     place.frame_number = number_;
     place.order = slice_.header.order;
 
-    auto frame = std::make_shared<H264Frame>();
-    frame->number = ++frames_;
-    references_.Begin(slice_, *frame);
+    H264Frame &frame = pictures_.emplace_back();
+    frame.number = ++frames_;
+    references_.Begin(slice_, frame);
     std::set<uint64_t> refers;
     uint32_t slices = 1 + Below(3);
     std::vector<uint32_t> starts = {0};
@@ -476,7 +476,7 @@ class Maker {
     references_.End(slice_, frame);
     kept_ = std::move(after);
     // Decoders remember the lists of one slice, as encoders use no others.
-    if (is_kept && slices == 1) refers_[frame->number] = std::move(refers);
+    if (is_kept && slices == 1) refers_[frame.number] = std::move(refers);
     if (resets) {
       orders_ = {0};
       first_order_ = 0;
@@ -488,6 +488,8 @@ class Maker {
   H264ParameterSets::Slice slice_;
   std::mt19937 random_{20261227};
   std::vector<uint8_t> stream_;
+  // All of them, in places that stay, and without samples.
+  std::deque<H264Frame> pictures_;
   H264References references_;
   // In the order in which they came.
   std::vector<Kept> kept_;

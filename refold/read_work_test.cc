@@ -22,6 +22,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/cost_forms.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/read_cost.h"
 
 namespace refold {
@@ -37,14 +38,14 @@ constexpr std::array kPlaces = {0.1, 0.3, 0.5, 0.7, 0.9};
 absl::StatusOr<uint64_t> MostSteps(
     const Function &function, const Made &made,
     absl::FunctionRef<
-        absl::StatusOr<std::vector<std::shared_ptr<const Bytes>>>()>
+        absl::StatusOr<std::vector<std::unique_ptr<const Bytes>>>()>
         inputs) {
   uint64_t steps = 0;
   for (double place : kPlaces) {
-    ASSIGN_OR_RETURN(std::vector<std::shared_ptr<const Bytes>> opened,
+    ASSIGN_OR_RETURN(std::vector<std::unique_ptr<const Bytes>> opened,
                      inputs());
     ASSIGN_OR_RETURN(ReadCost cost, MeasureRead(function, made.parameters,
-                                                Borrowed(opened), place));
+                                                Borrow(opened), place));
     steps = std::max(steps, cost.read.steps);
   }
   return steps;
@@ -65,7 +66,7 @@ TEST_P(ReadWorkTest, IsLittleEnough) {
         << "It needs a limit.";
     GTEST_SKIP() << "Its reads grow.";
   }
-  std::shared_ptr<const Function> function = FindFunction(form.function);
+  const Function *function = FindFunction(form.function);
   ASSERT_NE(function, nullptr);
   ASSERT_OK_AND_ASSIGN(
       Made made, form.make_whole == nullptr ? form.make(1) : form.make_whole());
@@ -87,14 +88,14 @@ TEST_P(ReadWorkTest, TheLargestIndexIsOpenedSoonEnough) {
     GTEST_SKIP() << "It does not grow.";
   }
   ASSERT_NE(form.index.most, 0) << "It needs a largest size.";
-  std::shared_ptr<const Function> function = FindFunction(form.function);
+  const Function *function = FindFunction(form.function);
   ASSERT_NE(function, nullptr);
   std::vector<uint64_t> steps;
   for (size_t times : {size_t{1}, size_t{8}}) {
     ASSERT_OK_AND_ASSIGN(Made made, form.make(times));
     ASSERT_OK_AND_ASSIGN(ReadCost cost,
                          MeasureReads(*function, made.parameters,
-                                      Borrowed(InputsOf(made)), times));
+                                      Borrow(InputsOf(made)), times));
     steps.push_back(cost.open.steps);
   }
   // Were it more than in proportion, no two would tell of a third.
@@ -114,15 +115,15 @@ class ReadFormOnFormTest : public testing::TestWithParam<FormOnForm> {};
 // less.
 TEST_P(ReadFormOnFormTest, IsNoMoreThanItWas) {
   const FormOnForm &form = GetParam();
-  std::shared_ptr<const Function> below = FindFunction(form.below);
-  std::shared_ptr<const Function> function = FindFunction(form.function);
+  const Function *below = FindFunction(form.below);
+  const Function *function = FindFunction(form.function);
   ASSERT_NE(below, nullptr);
   ASSERT_NE(function, nullptr);
   ASSERT_OK_AND_ASSIGN(Made made_below, form.make_below());
   auto open_below = [&] {
-    return OpenKeeping(below, made_below.parameters, InputsOf(made_below));
+    return OpenOwning(*below, made_below.parameters, InputsOf(made_below));
   };
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> contents, open_below());
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> contents, open_below());
   ASSERT_OK_AND_ASSIGN(std::string bytes, ReadAll(*contents));
   ASSERT_OK_AND_ASSIGN(Made made, form.make(bytes));
   ASSERT_TRUE(made.inputs[0] == bytes);
@@ -130,8 +131,8 @@ TEST_P(ReadFormOnFormTest, IsNoMoreThanItWas) {
       uint64_t steps,
       MostSteps(
           *function, made,
-          [&]() -> absl::StatusOr<std::vector<std::shared_ptr<const Bytes>>> {
-            std::vector<std::shared_ptr<const Bytes>> inputs = InputsOf(made);
+          [&]() -> absl::StatusOr<std::vector<std::unique_ptr<const Bytes>>> {
+            std::vector<std::unique_ptr<const Bytes>> inputs = InputsOf(made);
             ASSIGN_OR_RETURN(inputs[0], open_below());
             return inputs;
           }));

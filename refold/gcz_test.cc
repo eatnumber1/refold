@@ -2,6 +2,7 @@
 #include "refold/gcz.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -29,6 +31,7 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/opened_objects.h"
 #include "zlib.h"
 
 namespace refold {
@@ -64,23 +67,27 @@ std::string ReadDisc(std::string_view name) {
       absl::StrCat("refold/testonly/gamecube/", name)));
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(
-    std::shared_ptr<const Bytes> image, std::string_view record,
-    std::shared_ptr<const Bytes> rest) {
-  std::vector<std::shared_ptr<const Bytes>> inputs = {std::move(image),
-                                                      InMemory(record)};
-  if (rest != nullptr) inputs.push_back(std::move(rest));
-  return OpenKeeping(GczFunction(), "", std::move(inputs));
+// It reads the image and `rest`, which may be null.
+absl::StatusOr<std::unique_ptr<const Bytes>> Rebuild(
+    const Bytes &image, std::string_view record,
+    const Bytes *absl_nullable rest) {
+  OpenedObjects own;
+  std::vector<const Bytes *absl_nonnull> inputs = {&image,
+                                                   &own.Add(InMemory(record))};
+  if (rest != nullptr) inputs.push_back(rest);
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> file,
+                   GczFunction()->Open("", inputs));
+  return OpenedObjects::Join(std::move(file), std::move(own));
 }
 
 // Fails unless the file comes back from what is made of it.
 void ExpectComesBack(const std::string &gcz, uint64_t rest_blocks) {
-  std::shared_ptr<const Bytes> file = InMemory(gcz);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
-  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(file, *image));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, *image));
   EXPECT_EQ(split.rest_blocks, rest_blocks);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
-                       Rebuild(image, split.record, split.rest));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                       Rebuild(*image, split.record, split.rest.get()));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
   EXPECT_TRUE(read == gcz);
 }
@@ -99,9 +106,9 @@ INSTANTIATE_TEST_SUITE_P(Discs, GczTest,
                          testing::Values("moved", "padded", "wiped"));
 
 TEST_P(GczTest, HasTheImage) {
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> image,
-      OpenGczImage(InMemory(ReadDisc(absl::StrCat(GetParam(), ".gcz")))));
+  std::unique_ptr<const Bytes> file =
+      InMemory(ReadDisc(absl::StrCat(GetParam(), ".gcz")));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*image));
   EXPECT_TRUE(read == ReadDisc(absl::StrCat(GetParam(), ".iso")));
 }
@@ -112,14 +119,14 @@ TEST_P(GczTest, ComesBackWithoutAnyPackedByte) {
 
 TEST(GczFunctionTest, ReadsTheSameFromAnyPlace) {
   std::string gcz = ReadDisc("wiped.gcz");
-  std::shared_ptr<const Bytes> file = InMemory(gcz);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
-  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(file, *image));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, *image));
   EXPECT_EQ(split.rest, nullptr);
   // 8 bytes for each block.
   EXPECT_LT(split.record.size(), 8 * split.blocks + 100);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
-                       Rebuild(image, split.record, nullptr));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                       Rebuild(*image, split.record, nullptr));
   std::mt19937 random(3);
   for (int i = 0; i < 200; ++i) {
     size_t at = random() % gcz.size();
@@ -189,9 +196,10 @@ TEST(GczFunctionTest, Version1MeansTheSameForever) {
   AppendHash(record);
   std::string gcz;
   ASSERT_TRUE(absl::HexStringToBytes(kOldGcz, &gcz));
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> rebuilt,
-      Rebuild(InMemory(image), record, InMemory("kept and after")));
+  std::unique_ptr<const Bytes> unpacked = InMemory(image);
+  std::unique_ptr<const Bytes> rest = InMemory("kept and after");
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                       Rebuild(*unpacked, record, rest.get()));
   EXPECT_THAT(ReadAll(*rebuilt), IsOkAndHolds(gcz));
 }
 
@@ -200,8 +208,8 @@ TEST(GczDamageTest, ABlockThatDoesNotUnpackIsZerosInTheImage) {
   size_t data_at = 32 + 12 * static_cast<size_t>(NumberAt(gcz, 28, 4));
   // Near the end of the second block, so that much of it does unpack.
   gcz[data_at + NumberAt(gcz, 32 + 16, 8) - 3] ^= 1;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> image,
-                       OpenGczImage(InMemory(gcz)));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*image));
   std::string expected = ReadDisc("moved.iso");
   expected.replace(kBlock, kBlock, std::string(kBlock, '\0'));
@@ -219,7 +227,7 @@ TEST(GczDamageTest, RefusesAnImageThatTheFileIsTooShortFor) {
   PutNumber(gcz, 24, 4, 4 << 20);
   PutNumber(gcz, 28, 4, 1);
   gcz += std::string(100, 'x');
-  EXPECT_THAT(OpenGczImage(InMemory(gcz)),
+  EXPECT_THAT(OpenGczImage(*InMemory(gcz)),
               StatusIs(absl::StatusCode::kInvalidArgument));
   // Zeros are what zlib makes the least of.
   ExpectComesBack(PackGcz(std::string(8 << 20, '\0'), 4 << 20, 9), 0);
@@ -250,12 +258,12 @@ TEST(GczDamageTest, RefusesATableThatNoProgramWrites) {
                            {48, 8, second - 1}}) {
     std::string damaged = gcz;
     PutNumber(damaged, change.at, change.size, change.number);
-    EXPECT_THAT(OpenGczImage(InMemory(damaged)),
+    EXPECT_THAT(OpenGczImage(*InMemory(damaged)),
                 StatusIs(absl::StatusCode::kInvalidArgument))
         << change.at << " " << change.number;
   }
   // The image of another file.
-  EXPECT_THAT(SplitGcz(InMemory(gcz), *InMemory("short")),
+  EXPECT_THAT(SplitGcz(*InMemory(gcz), *InMemory("short").get()),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
@@ -277,27 +285,27 @@ TEST(GczDamageTest, RefusesAWrongRecordWithARightHash) {
   std::string gcz = PackGcz(ReadDisc("moved.iso"), kBlock, 9);
   // The first block is kept.
   gcz[32 + 12 * static_cast<size_t>(NumberAt(gcz, 28, 4)) + 100] ^= 1;
-  std::shared_ptr<const Bytes> file = InMemory(gcz);
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
-  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(file, *image));
+  std::unique_ptr<const Bytes> file = InMemory(gcz);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, *image));
   ASSERT_EQ(split.rest_blocks, 1U);
   std::string_view whole = split.record;
   ASSERT_TRUE(TakeHash(whole));
   const std::string record(whole);
-  auto open = [&](std::string changed, std::shared_ptr<const Bytes> rest) {
+  auto open = [&](std::string changed, const Bytes *absl_nullable rest) {
     AppendHash(changed);
-    return Rebuild(image, changed, std::move(rest)).status();
+    return Rebuild(*image, changed, rest).status();
   };
-  ASSERT_THAT(open(record, split.rest), IsOk());
+  ASSERT_THAT(open(record, split.rest.get()), IsOk());
   EXPECT_THAT(open(record, nullptr), StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(open(record, InMemory("short")),
+  EXPECT_THAT(open(record, InMemory("short").get()),
               StatusIs(absl::StatusCode::kDataLoss));
   // A file that 64 bits cannot count.
-  EXPECT_THAT(open(record, std::make_shared<HugeBytes>()),
+  EXPECT_THAT(open(record, std::make_unique<HugeBytes>().get()),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(open(record + "x", split.rest),
+  EXPECT_THAT(open(record + "x", split.rest.get()),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(open(record.substr(0, 20), split.rest),
+  EXPECT_THAT(open(record.substr(0, 20), split.rest.get()),
               StatusIs(absl::StatusCode::kDataLoss));
 
   struct Change {
@@ -316,7 +324,7 @@ TEST(GczDamageTest, RefusesAWrongRecordWithARightHash) {
                                            {33, 4, first + 4}}) {
     std::string damaged = record;
     PutNumber(damaged, change.at, change.size, change.number);
-    EXPECT_THAT(open(damaged, split.rest),
+    EXPECT_THAT(open(damaged, split.rest.get()),
                 StatusIs(absl::StatusCode::kDataLoss))
         << change.at << " " << change.number;
   }
@@ -327,11 +335,12 @@ TEST(GczDamageTest, RefusesAWrongRecordWithARightHash) {
     std::string damaged = record;
     PutNumber(damaged, 33, 4, size * 4 + 2);
     PutNumber(damaged, 8, 8, packed - first / 4 + size);
-    EXPECT_THAT(open(damaged, InMemory(std::string(9 << 20, 'x'))),
+    EXPECT_THAT(open(damaged, InMemory(std::string(9 << 20, 'x')).get()),
                 StatusIs(absl::StatusCode::kDataLoss))
         << size;
   }
-  EXPECT_THAT(OpenKeeping(GczFunction(), "x", {image, InMemory(split.record)}),
+  EXPECT_THAT(GczFunction()->Open(
+                  "x", std::array{image.get(), InMemory(split.record).get()}),
               StatusIs(absl::StatusCode::kDataLoss));
 }
 
@@ -357,15 +366,15 @@ TEST(GczDamageTest, AnyDamageComesBackOrIsRefused) {
     std::string damaged = gcz;
     size_t at = random() % (i % 2 == 0 ? front : gcz.size());
     damaged[at] = static_cast<char>(random() & 0xFF);
-    std::shared_ptr<const Bytes> file = InMemory(damaged);
-    absl::StatusOr<std::shared_ptr<const Bytes>> image = OpenGczImage(file);
+    std::unique_ptr<const Bytes> file = InMemory(damaged);
+    absl::StatusOr<std::unique_ptr<const Bytes>> image = OpenGczImage(*file);
     if (!image.ok()) {
       EXPECT_THAT(image, StatusIs(absl::StatusCode::kInvalidArgument));
       continue;
     }
-    ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(file, **image));
-    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
-                         Rebuild(*image, split.record, split.rest));
+    ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, **image));
+    ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                         Rebuild(**image, split.record, split.rest.get()));
     ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
     EXPECT_TRUE(read == damaged) << at;
     ++came_back;
@@ -378,30 +387,31 @@ TEST(GczDamageTest, RefusesWhatIsNoGcz) {
   for (const std::string &file :
        {std::string(), gcz.substr(0, 31), gcz.substr(0, 1000),
         gcz.substr(0, gcz.size() - 1), std::string(1000, 'x')}) {
-    EXPECT_THAT(OpenGczImage(InMemory(file)),
+    EXPECT_THAT(OpenGczImage(*InMemory(file)),
                 StatusIs(absl::StatusCode::kInvalidArgument));
   }
 }
 
 TEST(GczDamageTest, FindsDamageInTheInputs) {
-  std::shared_ptr<const Bytes> file = InMemory(ReadDisc("moved.gcz"));
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> image, OpenGczImage(file));
-  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(file, *image));
+  std::unique_ptr<const Bytes> file = InMemory(ReadDisc("moved.gcz"));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> image, OpenGczImage(*file));
+  ASSERT_OK_AND_ASSIGN(SplitGczFile split, SplitGcz(*file, *image));
   for (size_t i = 0; i < split.record.size(); i += 7) {
     std::string damaged = split.record;
     damaged[i] ^= 4;
-    EXPECT_THAT(Rebuild(image, damaged, nullptr),
+    EXPECT_THAT(Rebuild(*image, damaged, nullptr),
                 StatusIs(absl::StatusCode::kDataLoss));
   }
-  EXPECT_THAT(Rebuild(InMemory("short"), split.record, nullptr),
+  EXPECT_THAT(Rebuild(*InMemory("short"), split.record, nullptr),
               StatusIs(absl::StatusCode::kDataLoss));
-  EXPECT_THAT(OpenKeeping(GczFunction(), "", {image}),
+  EXPECT_THAT(GczFunction()->Open("", std::array{std::as_const(image).get()}),
               StatusIs(absl::StatusCode::kDataLoss));
   // Another image: a block that is made of it does not have its checksum.
   std::string other = ReadDisc("moved.iso");
   other[kBlock * 2 + 5] ^= 1;
-  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
-                       Rebuild(InMemory(other), split.record, nullptr));
+  std::unique_ptr<const Bytes> of_other = InMemory(other);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> rebuilt,
+                       Rebuild(*of_other, split.record, nullptr));
   EXPECT_THAT(ReadAll(*rebuilt), StatusIs(absl::StatusCode::kDataLoss));
 }
 

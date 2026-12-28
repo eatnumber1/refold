@@ -33,29 +33,28 @@ bool IsGcz(std::span<const uint8_t> front);
 
 // The image in `file`. A block that does not unpack is zeros, so that the image
 // of a damaged file is one too. kInvalidArgument for what is no GCZ, or has a
-// table that no program writes, and for one that is cut short.
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenGczImage(
-    std::shared_ptr<const Bytes> file);
+// table that no program writes, and for one that is cut short. `file` must
+// outlive the image.
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenGczImage(const Bytes &file);
 
 struct SplitGczFile {
   // The header, the level of zlib that makes the blocks, and for each block how
   // long it is and its checksum.
   std::string record;
   // The packed bytes of the blocks that zlib does not make again, and what is
-  // after the last block. Null if there are none.
-  std::shared_ptr<const Bytes> absl_nullable rest;
+  // after the last block. Null if there are none. It reads the file.
+  std::unique_ptr<const Bytes> absl_nullable rest;
   uint64_t blocks = 0;
   uint64_t rest_blocks = 0;
 };
 
 // Reads `file` twice and packs each block of `image`, what OpenGczImage gave
 // for it, once. The errors are those of OpenGczImage.
-absl::StatusOr<SplitGczFile> SplitGcz(const std::shared_ptr<const Bytes> &file,
-                                      const Bytes &image);
+absl::StatusOr<SplitGczFile> SplitGcz(const Bytes &file, const Bytes &image);
 
 // "gcz": the file. The inputs are the image, the record and, if there is one,
 // the rest; it has no parameters. A read packs the blocks that it touches.
-std::shared_ptr<const Function> GczFunction();
+std::unique_ptr<const Function> GczFunction();
 // More than a Blu-ray disc in blocks of 16 KiB. The table is read as a whole,
 // and is 48 MiB.
 inline constexpr uint32_t kMostGczBlocks = uint32_t{1} << 22;

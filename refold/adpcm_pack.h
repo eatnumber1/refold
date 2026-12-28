@@ -32,9 +32,9 @@ absl::Status WriteAdx(const AdpcmPackOptions &options, const AdxFormat &format,
                       const Bytes &frames, const bedrock::FileDescriptor &out);
 
 // "adpcm": the frames, from the record. It has no parameters.
-std::shared_ptr<const Function> AdpcmFunction();
+std::unique_ptr<const Function> AdpcmFunction();
 // "adx": the same for ADX.
-std::shared_ptr<const Function> AdxFunction();
+std::unique_ptr<const Function> AdxFunction();
 
 }  // namespace refold
 

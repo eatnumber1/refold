@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -17,8 +16,8 @@
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "refold/core/bytes.h"
-#include "refold/core/join.h"
 #include "refold/gcz.h"
+#include "refold/opened_objects.h"
 #include "zlib.h"
 
 namespace refold {
@@ -55,7 +54,7 @@ bool IsZlibHeader(uint8_t first, uint8_t second) {
 
 class Finder {
  public:
-  Finder(const std::shared_ptr<const Bytes> &bytes, uint64_t most_unpacked)
+  Finder(const Bytes &bytes, uint64_t most_unpacked)
       : bytes_(bytes), most_unpacked_(most_unpacked) {}
   Finder(const Finder &) = delete;
   Finder &operator=(const Finder &) = delete;
@@ -78,7 +77,7 @@ class Finder {
       uint64_t offset, std::span<const uint8_t> first);
   absl::StatusOr<std::optional<uint64_t>> TakePng(uint64_t offset);
 
-  const std::shared_ptr<const Bytes> &bytes_;
+  const Bytes &bytes_;
   const uint64_t most_unpacked_;
   // Bytes that were read or unpacked for nothing.
   uint64_t wasted_ = 0;
@@ -161,29 +160,29 @@ absl::StatusOr<std::optional<uint64_t>> Finder::EndOfGzipHeader(
   constexpr size_t kMostNameBytes = size_t{1} << 12;
 
   std::array<uint8_t, kFixedBytes> fixed;
-  if (bytes_->size() - offset < fixed.size()) return std::nullopt;
-  RETURN_IF_ERROR(bytes_->ReadAt(offset, fixed));
+  if (bytes_.size() - offset < fixed.size()) return std::nullopt;
+  RETURN_IF_ERROR(bytes_.ReadAt(offset, fixed));
   unsigned flags = fixed[3];
   if ((flags & kNotInUse) != 0) return std::nullopt;
   uint64_t end = offset + fixed.size();
   if ((flags & kHasMore) != 0) {
     std::array<uint8_t, 2> size;
-    if (bytes_->size() - end < size.size()) return std::nullopt;
-    RETURN_IF_ERROR(bytes_->ReadAt(end, size));
+    if (bytes_.size() - end < size.size()) return std::nullopt;
+    RETURN_IF_ERROR(bytes_.ReadAt(end, size));
     end += size.size() + size[0] + size[1] * 256U;
   }
   for (unsigned flag : {kHasName, kHasComment}) {
     if ((flags & flag) == 0) continue;
-    if (end >= bytes_->size()) return std::nullopt;
+    if (end >= bytes_.size()) return std::nullopt;
     std::vector<uint8_t> name(
-        std::min<uint64_t>(kMostNameBytes, bytes_->size() - end));
-    RETURN_IF_ERROR(bytes_->ReadAt(end, name));
+        std::min<uint64_t>(kMostNameBytes, bytes_.size() - end));
+    RETURN_IF_ERROR(bytes_.ReadAt(end, name));
     auto zero = std::ranges::find(name, 0);
     if (zero == name.end()) return std::nullopt;
     end += static_cast<uint64_t>(zero - name.begin()) + 1;
   }
   if ((flags & kHasCheck) != 0) end += 2;
-  if (end >= bytes_->size()) return std::nullopt;
+  if (end >= bytes_.size()) return std::nullopt;
   return end;
 }
 
@@ -191,7 +190,7 @@ absl::StatusOr<std::optional<uint64_t>> Finder::TakeGzip(uint64_t offset) {
   ASSIGN_OR_RETURN(std::optional<uint64_t> begin, EndOfGzipHeader(offset));
   if (!begin.has_value()) return std::nullopt;
   ASSIGN_OR_RETURN(std::optional<uint64_t> size,
-                   SizeOfStream(*bytes_, *begin, Checksum::kCrc32, {}));
+                   SizeOfStream(bytes_, *begin, Checksum::kCrc32, {}));
   if (!size.has_value()) return std::nullopt;
   found_.push_back(
       {.stretches = {{.offset = *begin, .size = *size}}, .is_gzip = true});
@@ -202,7 +201,7 @@ absl::StatusOr<std::optional<uint64_t>> Finder::TakeZlib(
     uint64_t offset, std::span<const uint8_t> first) {
   ASSIGN_OR_RETURN(
       std::optional<uint64_t> size,
-      SizeOfStream(*bytes_, offset + kHeaderBytes, Checksum::kAdler32, first));
+      SizeOfStream(bytes_, offset + kHeaderBytes, Checksum::kAdler32, first));
   if (!size.has_value()) return std::nullopt;
   found_.push_back(
       {.stretches = {{.offset = offset + kHeaderBytes, .size = *size}}});
@@ -215,20 +214,22 @@ absl::StatusOr<std::optional<uint64_t>> Finder::TakePng(uint64_t offset) {
   constexpr std::string_view kPicture = "IDAT";
 
   std::vector<DeflateStretch> stretches;
-  std::vector<std::shared_ptr<const Bytes>> slices;
+  OpenedObjects objects;
+  std::vector<const Bytes *> slices;
   uint64_t work = kChunkWork;
   uint64_t at = offset + kSignatureBytes;
   std::array<uint8_t, 8> head;
-  while (at < bytes_->size() && bytes_->size() - at >= head.size()) {
-    RETURN_IF_ERROR(bytes_->ReadAt(at, head));
+  while (at < bytes_.size() && bytes_.size() - at >= head.size()) {
+    RETURN_IF_ERROR(bytes_.ReadAt(at, head));
     uint64_t size = BigEndian(std::span(head).first<4>());
     at += head.size();
     if (std::ranges::equal(std::span(head).last<4>(),
                            bedrock::BlobOf(kPicture))) {
-      size = std::min(size, bytes_->size() - at);
+      size = std::min(size, bytes_.size() - at);
       if (size != 0) {
         stretches.push_back({.offset = at, .size = size});
-        ASSIGN_OR_RETURN(slices.emplace_back(), Slice(bytes_, at, size));
+        ASSIGN_OR_RETURN(slices.emplace_back(),
+                         objects.AddSlice(bytes_, at, size));
       }
     } else if (!stretches.empty() || head[4] < 'A') {
       break;
@@ -239,8 +240,7 @@ absl::StatusOr<std::optional<uint64_t>> Finder::TakePng(uint64_t offset) {
   // It is taken off again if this is a picture.
   wasted_ += work;
   if (stretches.empty()) return std::nullopt;
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
-                   Join(std::move(slices)));
+  ASSIGN_OR_RETURN(const Bytes *joined, objects.AddJoined(slices));
   std::array<uint8_t, kHeaderBytes> header;
   if (joined->size() < header.size()) return std::nullopt;
   RETURN_IF_ERROR(joined->ReadAt(0, header));
@@ -275,14 +275,14 @@ absl::StatusOr<std::vector<FoundDeflate>> Finder::Run() {
   if (inflateInit2(&stream_, -MAX_WBITS) != Z_OK) {
     return absl::ResourceExhaustedError("No memory for zlib");
   }
-  const uint64_t kMost = kMostWasted + kMostWastedPerByte * bytes_->size();
+  const uint64_t kMost = kMostWasted + kMostWastedPerByte * bytes_.size();
   std::vector<uint8_t> block;
   uint64_t begin = 0;
-  while (begin < bytes_->size()) {
+  while (begin < bytes_.size()) {
     // With what the last headers have of the next block.
     block.resize(
-        std::min<uint64_t>(kReadBytes + kProbeBytes, bytes_->size() - begin));
-    RETURN_IF_ERROR(bytes_->ReadAt(begin, block));
+        std::min<uint64_t>(kReadBytes + kProbeBytes, bytes_.size() - begin));
+    RETURN_IF_ERROR(bytes_.ReadAt(begin, block));
     std::span<const uint8_t> all = block;
     size_t last = std::min(all.size(), kReadBytes);
     uint64_t next = begin + last;
@@ -317,13 +317,13 @@ absl::StatusOr<std::vector<FoundDeflate>> Finder::Run() {
 
 }  // namespace
 
-absl::StatusOr<std::vector<FoundDeflate>> FindDeflate(
-    const std::shared_ptr<const Bytes> &bytes, uint64_t most_unpacked) {
+absl::StatusOr<std::vector<FoundDeflate>> FindDeflate(const Bytes &bytes,
+                                                      uint64_t most_unpacked) {
   // One that has a plan never comes here. In any other, the first block would
   // be taken for a small disc.
   std::array<uint8_t, kGczHeaderBytes> front;
-  if (bytes->size() >= front.size()) {
-    RETURN_IF_ERROR(bytes->ReadAt(0, front));
+  if (bytes.size() >= front.size()) {
+    RETURN_IF_ERROR(bytes.ReadAt(0, front));
     if (IsGcz(front)) return std::vector<FoundDeflate>();
   }
   return Finder(bytes, most_unpacked).Run();

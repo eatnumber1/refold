@@ -250,11 +250,11 @@ class PlanRawPhotoTest : public testing::Test {
  protected:
   absl::StatusOr<RawPhotoFacts> Plan(std::string_view photo,
                                      uint64_t most_unpacked) {
-    ASSIGN_OR_RETURN(std::shared_ptr<Scratch> scratch,
+    ASSIGN_OR_RETURN(std::unique_ptr<Scratch> scratch,
                      Scratch::Make(testing::TempDir(), most_unpacked));
     RawPhotoFacts facts;
     RETURN_IF_ERROR(PlanRawPhoto(
-                        InMemory(photo), scratch,
+                        *InMemory(photo), *scratch,
                         [](std::span<const Content>) { return std::nullopt; },
                         facts)
                         .status());

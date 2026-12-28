@@ -29,8 +29,8 @@ class Joiner : public Function {
 
 }  // namespace
 
-std::shared_ptr<const Function> JoinFunction() {
-  return std::make_shared<Joiner>();
+std::unique_ptr<const Function> JoinFunction() {
+  return std::make_unique<Joiner>();
 }
 
 }  // namespace refold

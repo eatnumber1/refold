@@ -11,10 +11,13 @@
 #include <string_view>
 #include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
+#include "refold/scratch_file.h"
 
 namespace refold {
 
@@ -25,26 +28,27 @@ class PackedObjects {
  public:
   // The one input that a store makes the object from by the function of this
   // name, or nullptr. An error if not all of it can be read.
-  using FindStored = std::function<absl::StatusOr<std::shared_ptr<const Bytes>>(
+  using FindStored = std::function<absl::StatusOr<std::unique_ptr<const Bytes>>(
       std::string_view function, const ObjectId &id)>;
 
-  // Makes a copy that keeps nothing of an earlier file, and no file open.
-  using Copy = std::function<absl::StatusOr<std::shared_ptr<const Bytes>>(
-      const Bytes &bytes)>;
-
   // Before each file to be planned. What the file before it was packed to is
-  // still known, and nothing older: it takes room on the disk.
-  void BeginFile(FindStored find_stored, Copy copy);
+  // still known, and nothing older: it takes room on the disk, in `directory`.
+  absl::Status BeginFile(std::string directory, FindStored find_stored);
+
+  // Where what is made for this file lies, until the next BeginFile. After the
+  // first one.
+  ScratchFile &file() { return *file_; }
 
   // What the object was packed to for the function of this name, or nullptr. It
-  // is a copy, if it is of the file before or of the store. An error is taken
-  // for nothing found: the object can be packed again.
-  std::shared_ptr<const Bytes> Find(std::string_view function,
-                                    const ObjectId &id);
+  // is in file(). An error is taken for nothing found: the object can be packed
+  // again.
+  const Bytes *absl_nullable Find(std::string_view function,
+                                  const ObjectId &id);
 
-  // Takes what an object of `size` bytes was just packed to.
+  // Takes what an object of `size` bytes was just packed to, which is in
+  // file().
   void Note(std::string_view function, const ObjectId &id, uint64_t size,
-            std::shared_ptr<const Bytes> packed);
+            const Bytes &packed);
 
   // How many bytes were packed for this file, and not found. Those that were
   // packed for two functions count twice.
@@ -53,11 +57,14 @@ class PackedObjects {
  private:
   // By the name of the function and the object.
   using Objects = absl::flat_hash_map<std::pair<std::string, ObjectId>,
-                                      std::shared_ptr<const Bytes>>;
+                                      const Bytes *absl_nonnull>;
 
   FindStored find_stored_;
-  Copy copy_;
+  std::unique_ptr<ScratchFile> file_before_;
+  std::unique_ptr<ScratchFile> file_;
+  // In file_before_.
   Objects before_;
+  // In file_.
   Objects now_;
   uint64_t packed_bytes_ = 0;
 };

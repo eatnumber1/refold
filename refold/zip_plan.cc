@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
@@ -24,6 +25,7 @@
 #include "refold/deflate_undo.h"
 #include "refold/file_bytes.h"
 #include "refold/object_plan.h"
+#include "refold/opened_objects.h"
 #include "refold/planner.h"
 #include "refold/scratch.h"
 #include "refold/zip_members.h"
@@ -51,9 +53,8 @@ struct Unpacked {
 
 class ZipPlanner {
  public:
-  ZipPlanner(const std::shared_ptr<const Bytes> &zip,
-             const std::shared_ptr<Scratch> &scratch,
-             ContainerPlanner plan_inner, ZipFacts &facts)
+  ZipPlanner(const Bytes &zip, Scratch &scratch, ContainerPlanner plan_inner,
+             ZipFacts &facts)
       : zip_(zip), plan_inner_(plan_inner), facts_(facts), plan_(scratch) {}
 
   absl::StatusOr<std::optional<ObjectPlan>> Run();
@@ -71,7 +72,7 @@ class ZipPlanner {
   absl::StatusOr<std::optional<ObjectPlan>> PlanInner(
       std::span<const Content> inner);
 
-  const std::shared_ptr<const Bytes> &zip_;
+  const Bytes &zip_;
   ContainerPlanner plan_inner_;
   ZipFacts &facts_;
   ObjectPlan plan_;
@@ -83,7 +84,7 @@ class ZipPlanner {
   std::vector<Unpacked> unpacked_;
   uint64_t unpacked_end_ = 0;
   // All that is of no member, as one of the contents.
-  std::shared_ptr<const Bytes> headers_;
+  const Bytes *headers_ = nullptr;
 };
 
 void ZipPlanner::AddPart(Part::Source source, uint64_t offset, uint64_t size) {
@@ -95,9 +96,9 @@ absl::StatusOr<uint64_t> ZipPlanner::UnpackMember(
     const FoundZipMember &member, const bedrock::FileDescriptor &contents,
     DeflatePackWriter &writer) {
   using Outcome = UndoneDeflate::Outcome;
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> packed,
                    Slice(zip_, member.offset, member.size));
-  ASSIGN_OR_RETURN(UndoneDeflate undone, UndoDeflate(*packed, *plan_.scratch(),
+  ASSIGN_OR_RETURN(UndoneDeflate undone, UndoDeflate(*packed, plan_.scratch(),
                                                      contents, unpacked_end_));
   switch (undone.outcome) {
     case Outcome::kEmpty:
@@ -155,7 +156,7 @@ absl::Status ZipPlanner::Unpack(const bedrock::FileDescriptor &contents,
     AddPart(source, member.offset, taken);
     end = member.offset + taken;
   }
-  AddPart(Part::Source::kHeaders, end, zip_->size() - end);
+  AddPart(Part::Source::kHeaders, end, zip_.size() - end);
   // What an unpredictable member left there.
   RETURN_IF_ERROR(bedrock::syscalls::ftruncate(
       contents, static_cast<off_t>(unpacked_end_)));
@@ -170,63 +171,63 @@ absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::PlanInner(
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
-  absl::StatusOr<FoundZipMembers> found = FindZipMembers(*zip_);
+  absl::StatusOr<FoundZipMembers> found = FindZipMembers(zip_);
   if (absl::IsInvalidArgument(found.status())) return std::nullopt;
   RETURN_IF_ERROR(found.status());
   found_ = *std::move(found);
   ++facts_.archives;
   if (!found_.has_directory) ++facts_.without_directory;
 
-  std::shared_ptr<const Bytes> record;
+  const Bytes *record = nullptr;
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> unpacked,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &contents) {
-        absl::StatusOr<std::shared_ptr<const Bytes>> made =
-            plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+      const Bytes *unpacked,
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &contents) {
+        absl::StatusOr<const Bytes *> made =
+            plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
               return Unpack(contents, out);
             });
-        if (made.ok()) record = *std::move(made);
+        if (made.ok()) record = *made;
         return made.status();
       }));
   if (unpacked_.empty() && stored_names_.empty()) return std::nullopt;
 
   // The contents are what the members unpack to, in their order, then the
   // stored members, and then all that is of no member.
+  OpenedObjects &objects = plan_.scratch().objects();
   std::vector<Content> contents;
-  auto add = [&](std::string name, std::shared_ptr<const Bytes> bytes,
-                 bool is_packed) {
+  auto add = [&](std::string name, const Bytes *bytes, bool is_packed) {
     contents.push_back({.name = std::move(name),
-                        .bytes = std::move(bytes),
+                        .bytes = bytes,
                         .is_packed_above = is_packed});
   };
   for (Unpacked &one : unpacked_) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     Slice(unpacked, one.offset, one.size));
-    add(std::move(one.name), std::move(bytes), /*is_packed=*/true);
+    ASSIGN_OR_RETURN(const Bytes *bytes,
+                     objects.AddSlice(*unpacked, one.offset, one.size));
+    add(std::move(one.name), bytes, /*is_packed=*/true);
   }
   uint64_t stored_end = unpacked_end_;
-  std::vector<std::shared_ptr<const Bytes>> headers;
-  std::vector<std::shared_ptr<const Bytes>> packed_parts;
+  std::vector<const Bytes *absl_nonnull> headers;
+  std::vector<const Bytes *absl_nonnull> packed_parts;
   auto name = stored_names_.begin();
   for (const Part &part : parts_) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                     Slice(zip_, part.offset, part.size));
+    ASSIGN_OR_RETURN(const Bytes *bytes,
+                     objects.AddSlice(zip_, part.offset, part.size));
     switch (part.source) {
       case Part::Source::kPacked:
-        packed_parts.push_back(std::move(bytes));
+        packed_parts.push_back(bytes);
         break;
       case Part::Source::kStored:
         stored_end += part.size;
-        add(std::move(*name), std::move(bytes), /*is_packed=*/false);
+        add(std::move(*name), bytes, /*is_packed=*/false);
         ++name;
         break;
       case Part::Source::kHeaders:
-        headers.push_back(std::move(bytes));
+        headers.push_back(bytes);
         break;
     }
   }
   if (!headers.empty()) {
-    ASSIGN_OR_RETURN(headers_, Join(std::move(headers)));
+    ASSIGN_OR_RETURN(headers_, objects.AddJoined(headers));
     // Their place in the archive is everywhere.
     contents.push_back(
         {.name = "", .bytes = headers_, .is_read_throughout = true});
@@ -239,14 +240,14 @@ absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
 
   std::vector<ObjectId> inputs = {contents_id};
   if (!packed_parts.empty()) {
-    ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
-                     Join(std::move(packed_parts)));
-    ASSIGN_OR_RETURN(ObjectId packed_id,
-                     plan_.Make({.function = DeflatePackFunction(),
-                                 .parameters = "",
-                                 .inputs = {contents_id, record_id}},
-                                std::move(packed)));
+    ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(*record));
+    ASSIGN_OR_RETURN(const Bytes *packed, objects.AddJoined(packed_parts));
+    ASSIGN_OR_RETURN(
+        ObjectId packed_id,
+        plan_.Make({.function = plan_.scratch().Keep(DeflatePackFunction()),
+                    .parameters = "",
+                    .inputs = {contents_id, record_id}},
+                   *packed));
     inputs.push_back(packed_id);
   }
 
@@ -270,10 +271,10 @@ absl::StatusOr<std::optional<ObjectPlan>> ZipPlanner::Run() {
 
 }  // namespace
 
-absl::StatusOr<std::optional<ObjectPlan>> PlanZip(
-    const std::shared_ptr<const Bytes> &zip,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    ZipFacts &facts) {
+absl::StatusOr<std::optional<ObjectPlan>> PlanZip(const Bytes &zip,
+                                                  Scratch &scratch,
+                                                  ContainerPlanner plan_inner,
+                                                  ZipFacts &facts) {
   return ZipPlanner(zip, scratch, plan_inner, facts).Run();
 }
 

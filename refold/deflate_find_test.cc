@@ -66,7 +66,7 @@ std::string ZlibStream(std::string_view contents, int level = 6,
 // The bytes of each stream that is found, all its stretches together.
 absl::StatusOr<std::vector<std::string>> Find(std::string_view file) {
   ASSIGN_OR_RETURN(std::vector<FoundDeflate> found,
-                   FindDeflate(InMemory(file), kMostUnpacked));
+                   FindDeflate(*InMemory(file), kMostUnpacked));
   std::vector<std::string> streams;
   for (const FoundDeflate &one : found) {
     std::string &stream = streams.emplace_back();
@@ -147,7 +147,7 @@ TEST(DeflateFindTest, APictureIsOneStreamInPieces) {
                                             "refold/testonly/picture.png"));
   std::string file = absl::StrCat("icon", png, png);
   ASSERT_OK_AND_ASSIGN(std::vector<FoundDeflate> found,
-                       FindDeflate(InMemory(file), kMostUnpacked));
+                       FindDeflate(*InMemory(file), kMostUnpacked));
   ASSERT_EQ(found.size(), 2);
   EXPECT_GT(found[0].stretches.size(), 2);
   EXPECT_EQ(found[0].stretches.size(), found[1].stretches.size());
@@ -204,7 +204,7 @@ TEST(DeflateFindTest, OneThatUnpacksToMoreThanAllowedIsNone) {
   std::string zlib = ZlibStream(text);
   for (uint64_t most : {text.size() - 1, text.size()}) {
     ASSERT_OK_AND_ASSIGN(std::vector<FoundDeflate> found,
-                         FindDeflate(InMemory(zlib), most));
+                         FindDeflate(*InMemory(zlib), most));
     EXPECT_EQ(found.size(), most == text.size() ? 1 : 0);
   }
 }

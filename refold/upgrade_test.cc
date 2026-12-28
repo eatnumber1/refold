@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/upgrade.h"
 
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -58,19 +59,23 @@ std::string Twice(std::string_view name) {
   return absl::StrCat(Half(name), Half(name));
 }
 
+// An object that is there as long as the plan.
+const Bytes &Text(Scratch &scratch, std::string_view text) {
+  return scratch.objects().Add(InMemory(text));
+}
+
 // Makes an object that has the same bytes twice of one half. If it is wrong, it
 // takes that once.
 Candidate Halves(uint32_t number, bool is_wrong = false) {
-  auto plan = [is_wrong](const std::shared_ptr<const Bytes> &bytes,
-                         const std::shared_ptr<Scratch> &scratch)
+  auto plan = [is_wrong](const Bytes &bytes, Scratch &scratch)
       -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     std::string half = text.substr(0, text.size() / 2);
     if (absl::StrCat(half, half) != text) return std::nullopt;
     ObjectPlan made(scratch);
-    ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
+    ASSIGN_OR_RETURN(ObjectId id, made.Keep(Text(scratch, half)));
     RETURN_IF_ERROR(
-        made.Make({.function = JoinFunction(),
+        made.Make({.function = scratch.Keep(JoinFunction()),
                    .parameters = "",
                    .inputs = is_wrong ? std::vector{id} : std::vector{id, id}},
                   bytes)
@@ -83,18 +88,17 @@ Candidate Halves(uint32_t number, bool is_wrong = false) {
 // Makes an object from so many pieces of it.
 Candidate Pieces(std::string_view name, size_t count,
                  bool is_sharable = false) {
-  auto plan = [count, is_sharable](const std::shared_ptr<const Bytes> &bytes,
-                                   const std::shared_ptr<Scratch> &scratch)
+  auto plan = [count, is_sharable](const Bytes &bytes, Scratch &scratch)
       -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     ObjectPlan made(scratch);
     std::vector<ObjectId> inputs;
     size_t size = text.size() / count + 1;
     for (size_t at = 0; at < text.size(); at += size) {
       ASSIGN_OR_RETURN(inputs.emplace_back(),
-                       made.Keep(InMemory(text.substr(at, size))));
+                       made.Keep(Text(scratch, text.substr(at, size))));
     }
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = inputs},
                               bytes)
@@ -119,19 +123,20 @@ class DeepTwice : public Function {
 };
 
 Candidate DeepHalves() {
-  auto plan = [](const std::shared_ptr<const Bytes> &bytes,
-                 const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  auto plan =
+      [](const Bytes &bytes,
+         Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     std::string half = text.substr(0, text.size() / 2);
     if (half + half != text) return std::nullopt;
     ObjectPlan made(scratch);
-    ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
-    RETURN_IF_ERROR(made.Make({.function = std::make_shared<DeepTwice>(),
-                               .parameters = "",
-                               .inputs = {id}},
-                              bytes)
-                        .status());
+    ASSIGN_OR_RETURN(ObjectId id, made.Keep(Text(scratch, half)));
+    RETURN_IF_ERROR(
+        made.Make({.function = scratch.Keep(std::make_unique<DeepTwice>()),
+                   .parameters = "",
+                   .inputs = {id}},
+                  bytes)
+            .status());
     return made;
   };
   return {
@@ -140,14 +145,14 @@ Candidate DeepHalves() {
 
 // Makes an object that has the same bytes four times of those.
 Candidate Quarters() {
-  auto plan = [](const std::shared_ptr<const Bytes> &bytes,
-                 const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  auto plan =
+      [](const Bytes &bytes,
+         Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     ObjectPlan made(scratch);
     ASSIGN_OR_RETURN(ObjectId id,
-                     made.Keep(InMemory(text.substr(0, text.size() / 4))));
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                     made.Keep(Text(scratch, text.substr(0, text.size() / 4))));
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = {id, id, id, id}},
                               bytes)
@@ -159,11 +164,11 @@ Candidate Quarters() {
 
 // The same candidate, for one object alone.
 Candidate OnlyOf(const std::string &wanted, Candidate candidate) {
-  candidate.plan = [wanted, plan = candidate.plan](
-                       const std::shared_ptr<const Bytes> &bytes,
-                       const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  candidate.plan =
+      [wanted, plan = candidate.plan](
+          const Bytes &bytes,
+          Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     if (text != wanted) return std::nullopt;
     return plan(bytes, scratch);
   };
@@ -186,7 +191,7 @@ class UpgradeTest : public testing::Test {
   void Open() {
     store_.reset();
     Functions functions = AllFunctions(root_);
-    functions.push_back(std::make_shared<DeepTwice>());
+    functions.Add(std::make_unique<DeepTwice>());
     ASSERT_OK_AND_ASSIGN(store_,
                          Store::Open(root_ + "/store", std::move(functions)));
   }
@@ -451,24 +456,24 @@ TEST_F(UpgradeTest, TriesAPartOfAFormThatWasNotTaken) {
   Candidate candidate = {
       .name = "one",
       .number = 1,
-      .plan = [&](const std::shared_ptr<const Bytes> &bytes,
-                  const std::shared_ptr<Scratch> &scratch)
+      .plan = [&](const Bytes &bytes, Scratch &scratch)
           -> absl::StatusOr<std::optional<ObjectPlan>> {
-        ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+        ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
         if (text != part + rest) return Halves(1).plan(bytes, scratch);
         ObjectPlan made(scratch);
         std::string half = part.substr(0, part.size() / 2);
-        ASSIGN_OR_RETURN(ObjectId id, made.Keep(InMemory(half)));
-        ASSIGN_OR_RETURN(ObjectId both, made.Make({.function = JoinFunction(),
-                                                   .parameters = "",
-                                                   .inputs = {id, id}},
-                                                  InMemory(part)));
+        ASSIGN_OR_RETURN(ObjectId id, made.Keep(Text(scratch, half)));
+        ASSIGN_OR_RETURN(ObjectId both,
+                         made.Make({.function = scratch.Keep(JoinFunction()),
+                                    .parameters = "",
+                                    .inputs = {id, id}},
+                                   Text(scratch, part)));
         // In two pieces, though the store needs the rest as a whole.
         ASSIGN_OR_RETURN(ObjectId first,
-                         made.Keep(InMemory(rest.substr(0, 1000))));
+                         made.Keep(Text(scratch, rest.substr(0, 1000))));
         ASSIGN_OR_RETURN(ObjectId second,
-                         made.Keep(InMemory(rest.substr(1000))));
-        RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                         made.Keep(Text(scratch, rest.substr(1000))));
+        RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                    .parameters = "",
                                    .inputs = {both, first, second}},
                                   bytes)
@@ -670,8 +675,7 @@ TEST_F(UpgradeTest, LeavesTheDeepArchiveByAPlanThatOnlyKeepsIt) {
   ObjectId id = Ask(Twice("a"));
   Candidate keep = {.name = "keep",
                     .number = 1,
-                    .plan = [](const std::shared_ptr<const Bytes> &bytes,
-                               const std::shared_ptr<Scratch> &scratch)
+                    .plan = [](const Bytes &bytes, Scratch &scratch)
                         -> absl::StatusOr<std::optional<ObjectPlan>> {
                       ObjectPlan made(scratch);
                       RETURN_IF_ERROR(made.Keep(bytes).status());
@@ -726,17 +730,17 @@ TEST_F(UpgradeTest, NormalRootsShareTheBytesOfADeepPart) {
   RunAll({DeepHalves()}, {.apply = true});
   Free();
   Candidate from_part = Halves(1);
-  from_part.plan = [](const std::shared_ptr<const Bytes> &bytes,
-                      const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  from_part.plan =
+      [](const Bytes &bytes,
+         Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     const std::string kPart = Twice("a");
     if (!text.starts_with(kPart + kPart)) return std::nullopt;
     ObjectPlan made(scratch);
-    ASSIGN_OR_RETURN(ObjectId first, made.Keep(InMemory(kPart)));
+    ASSIGN_OR_RETURN(ObjectId first, made.Keep(Text(scratch, kPart)));
     ASSIGN_OR_RETURN(ObjectId rest,
-                     made.Keep(InMemory(text.substr(2 * kPart.size()))));
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                     made.Keep(Text(scratch, text.substr(2 * kPart.size()))));
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = {first, first, rest}},
                               bytes)
@@ -779,16 +783,14 @@ TEST_F(UpgradeTest, ASmallNormalPartDoesNotExpandALargeDeepObject) {
     }
     std::vector<Candidate> candidates = {DeepHalves()};
     if (has_plan) {
-      candidates.push_back(
-          {.name = "keep",
-           .number = 1,
-           .plan = [](const std::shared_ptr<const Bytes> &bytes,
-                      const std::shared_ptr<Scratch> &scratch)
-               -> absl::StatusOr<std::optional<ObjectPlan>> {
-             ObjectPlan made(scratch);
-             RETURN_IF_ERROR(made.Keep(bytes).status());
-             return made;
-           }});
+      candidates.push_back({.name = "keep",
+                            .number = 1,
+                            .plan = [](const Bytes &bytes, Scratch &scratch)
+                                -> absl::StatusOr<std::optional<ObjectPlan>> {
+                              ObjectPlan made(scratch);
+                              RETURN_IF_ERROR(made.Keep(bytes).status());
+                              return made;
+                            }});
     }
     RunAll(candidates, {.apply = true});
     Free();
@@ -867,17 +869,17 @@ TEST_F(UpgradeTest, ANormalPartWithASmallFormDoesNotExpandADeepObject) {
     ASSERT_THAT(store_->SetMode(id, Mode::kDeep), IsOk());
   }
   Candidate small = Halves(1);
-  small.plan = [kPart](const std::shared_ptr<const Bytes> &bytes,
-                       const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  small.plan =
+      [kPart](const Bytes &bytes,
+              Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     if (text != kPart) return std::nullopt;
     ObjectPlan made(scratch);
     const std::string kHalf = Half("a");
-    ASSIGN_OR_RETURN(ObjectId half, made.Keep(InMemory(kHalf)));
+    ASSIGN_OR_RETURN(ObjectId half, made.Keep(Text(scratch, kHalf)));
     ASSIGN_OR_RETURN(ObjectId rest,
-                     made.Keep(InMemory(text.substr(kHalf.size()))));
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+                     made.Keep(Text(scratch, text.substr(kHalf.size()))));
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = {half, rest}},
                               bytes)
@@ -911,16 +913,17 @@ TEST_F(UpgradeTest, APartThatLeavesTheDeepArchiveMayComeBack) {
   const std::string kWhole = Twice("a") + Twice("a");
   ObjectId whole = Ask(kWhole);
   Candidate nested = Halves(1);
-  nested.plan = [](const std::shared_ptr<const Bytes> &bytes,
-                   const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
+  nested.plan =
+      [](const Bytes &bytes,
+         Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
     ObjectPlan made(scratch);
-    ASSIGN_OR_RETURN(ObjectId half, made.Keep(InMemory(Half("a"))));
-    ASSIGN_OR_RETURN(ObjectId twice, made.Make({.function = JoinFunction(),
-                                                .parameters = "",
-                                                .inputs = {half, half}},
-                                               InMemory(Twice("a"))));
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+    ASSIGN_OR_RETURN(ObjectId half, made.Keep(Text(scratch, Half("a"))));
+    ASSIGN_OR_RETURN(ObjectId twice,
+                     made.Make({.function = scratch.Keep(JoinFunction()),
+                                .parameters = "",
+                                .inputs = {half, half}},
+                               Text(scratch, Twice("a"))));
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = {twice, twice}},
                               bytes)
@@ -1015,19 +1018,20 @@ TEST_F(UpgradeTest, CountsWhatADeepFormMayNotReplace) {
   ObjectId whole = Ask(Twice("a") + Twice("a"));
   Candidate nested = DeepHalves();
   nested.name = "nested";
-  nested.plan = [](const std::shared_ptr<const Bytes> &bytes,
-                   const std::shared_ptr<Scratch> &scratch)
-      -> absl::StatusOr<std::optional<ObjectPlan>> {
-    ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+  nested.plan =
+      [](const Bytes &bytes,
+         Scratch &scratch) -> absl::StatusOr<std::optional<ObjectPlan>> {
+    ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
     if (text != Twice("a") + Twice("a")) return std::nullopt;
     ObjectPlan made(scratch);
-    ASSIGN_OR_RETURN(ObjectId half, made.Keep(InMemory(Half("a"))));
-    ASSIGN_OR_RETURN(ObjectId twice,
-                     made.Make({.function = std::make_shared<DeepTwice>(),
-                                .parameters = "",
-                                .inputs = {half}},
-                               InMemory(Twice("a"))));
-    RETURN_IF_ERROR(made.Make({.function = JoinFunction(),
+    ASSIGN_OR_RETURN(ObjectId half, made.Keep(Text(scratch, Half("a"))));
+    ASSIGN_OR_RETURN(
+        ObjectId twice,
+        made.Make({.function = scratch.Keep(std::make_unique<DeepTwice>()),
+                   .parameters = "",
+                   .inputs = {half}},
+                  Text(scratch, Twice("a"))));
+    RETURN_IF_ERROR(made.Make({.function = scratch.Keep(JoinFunction()),
                                .parameters = "",
                                .inputs = {twice, twice}},
                               bytes)
@@ -1088,15 +1092,14 @@ TEST_F(UpgradeTest, TakesTheSmallestOfSeveralForms) {
   Candidate longer = {
       .name = "longer",
       .number = 1,
-      .plan = [](const std::shared_ptr<const Bytes> &bytes,
-                 const std::shared_ptr<Scratch> &scratch)
+      .plan = [](const Bytes &bytes, Scratch &scratch)
           -> absl::StatusOr<std::optional<ObjectPlan>> {
-        ASSIGN_OR_RETURN(std::string text, ReadAll(*bytes));
+        ASSIGN_OR_RETURN(std::string text, ReadAll(bytes));
         ObjectPlan made(scratch);
         ASSIGN_OR_RETURN(ObjectId id,
-                         made.Keep(InMemory(absl::StrCat(text, text))));
+                         made.Keep(Text(scratch, absl::StrCat(text, text))));
         RETURN_IF_ERROR(
-            made.Make({.function = SliceFunction(),
+            made.Make({.function = scratch.Keep(SliceFunction()),
                        .parameters = SliceParameters(0, text.size()),
                        .inputs = {id}},
                       bytes)
@@ -1172,9 +1175,8 @@ TEST_F(UpgradeTest, AShortFileMayUnpackToAWholeDisc) {
   Ask(Twice("a"));
   bool may_unpack = false;
   Candidate disc = {.name = "disc", .number = 1, .plan = nullptr};
-  disc.plan = [&](const std::shared_ptr<const Bytes> &,
-                  const std::shared_ptr<Scratch> &scratch) {
-    may_unpack = scratch->TakeUnpacked(1'459'978'240);
+  disc.plan = [&](const Bytes &, Scratch &scratch) {
+    may_unpack = scratch.TakeUnpacked(1'459'978'240);
     return std::nullopt;
   };
   Run(disc);

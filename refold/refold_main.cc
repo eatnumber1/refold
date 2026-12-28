@@ -389,7 +389,7 @@ absl::StatusOr<RecompressOptions> OptionsForFile() {
   return RecompressOptions{.scratch = absl::GetFlag(FLAGS_store),
                            .dry_run = dry_run,
                            .mode = mode,
-                           .packed = dry_run ? *packed : nullptr};
+                           .packed = dry_run ? packed->get() : nullptr};
 }
 
 absl::Status RecompressFile(Store &store, std::string_view path) {

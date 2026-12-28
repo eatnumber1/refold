@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/gamecube_disc.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -17,6 +19,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -41,24 +44,39 @@ using ::testing::Lt;
 using Gaps = FakeGameCube::Gaps;
 
 absl::StatusOr<std::shared_ptr<const Bytes>> Rebuild(
-    std::string_view map, std::vector<std::shared_ptr<const Bytes>> data) {
-  data.insert(data.begin(), InMemory(map));
-  return OpenKeeping(GameCubeDiscFunction(), "", std::move(data));
+    std::string_view map, std::span<const std::string> data) {
+  std::vector<std::shared_ptr<const Bytes>> inputs = {InMemory(map)};
+  for (const std::string &part : data) inputs.push_back(InMemory(part));
+  return OpenKeeping(GameCubeDiscFunction(), "", std::move(inputs));
+}
+
+// A SplitDisc with the bytes of its parts.
+struct Split {
+  std::string map;
+  std::vector<std::string> data;
+  uint64_t padding_bytes = 0;
+  uint64_t filled_bytes = 0;
+};
+
+absl::StatusOr<Split> SplitOf(std::string_view image) {
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitDisc disc, SplitGameCubeDisc(*file));
+  Split split = {.map = disc.map,
+                 .data = {},
+                 .padding_bytes = disc.padding_bytes,
+                 .filled_bytes = disc.filled_bytes};
+  for (const std::unique_ptr<const Bytes> &part : disc.data) {
+    ASSIGN_OR_RETURN(split.data.emplace_back(), ReadAll(*part));
+  }
+  return split;
 }
 
 // The data, one part after another.
-absl::StatusOr<std::string> DataOf(const SplitDisc &split) {
-  std::string all;
-  for (const std::shared_ptr<const Bytes> &part : split.data) {
-    ASSIGN_OR_RETURN(std::string bytes, ReadAll(*part));
-    all += bytes;
-  }
-  return all;
-}
+std::string DataOf(const Split &split) { return absl::StrJoin(split.data, ""); }
 
 // Fails unless the image comes back, whatever it is.
-void ExpectComesBack(const std::string &image, SplitDisc *out = nullptr) {
-  ASSERT_OK_AND_ASSIGN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+void ExpectComesBack(const std::string &image, Split *out = nullptr) {
+  ASSERT_OK_AND_ASSIGN(Split split, SplitOf(image));
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> rebuilt,
                        Rebuild(split.map, split.data));
   ASSERT_OK_AND_ASSIGN(std::string read, ReadAll(*rebuilt));
@@ -69,9 +87,9 @@ void ExpectComesBack(const std::string &image, SplitDisc *out = nullptr) {
 TEST(GameCubeDiscTest, StoresOnlyWhatIsUsed) {
   FakeGameCube disc = {.files = MakeGameFiles(5, 300'000)};
   std::string image = MakeGameCube(disc);
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
-  ASSERT_OK_AND_ASSIGN(std::string data, DataOf(split));
+  std::string data = DataOf(split);
   EXPECT_EQ(data.size() + split.padding_bytes + split.filled_bytes,
             image.size());
   // Five files, the program and the headers, and no gap.
@@ -81,26 +99,20 @@ TEST(GameCubeDiscTest, StoresOnlyWhatIsUsed) {
 
 TEST(GameCubeDiscTest, ImagesOfOneDiscHaveTheSameData) {
   FakeGameCube disc = {.files = MakeGameFiles(5, 300'000)};
-  SplitDisc whole;
+  Split whole;
   ExpectComesBack(MakeGameCube(disc), &whole);
   disc.gaps = Gaps::kWiped;
-  SplitDisc wiped;
+  Split wiped;
   ExpectComesBack(MakeGameCube(disc), &wiped);
   EXPECT_GT(wiped.filled_bytes, 1'000'000U);
   EXPECT_EQ(DataOf(whole), DataOf(wiped));
 }
 
 // The bytes of the parts of one that the other has not.
-absl::StatusOr<uint64_t> NewBytes(const SplitDisc &split,
-                                  const SplitDisc &before) {
-  std::vector<std::string> old;
-  for (const std::shared_ptr<const Bytes> &part : before.data) {
-    ASSIGN_OR_RETURN(old.emplace_back(), ReadAll(*part));
-  }
+uint64_t NewBytes(const Split &split, const Split &before) {
   uint64_t bytes = 0;
-  for (const std::shared_ptr<const Bytes> &part : split.data) {
-    ASSIGN_OR_RETURN(std::string content, ReadAll(*part));
-    if (!absl::c_linear_search(old, content)) bytes += content.size();
+  for (const std::string &part : split.data) {
+    if (!absl::c_linear_search(before.data, part)) bytes += part.size();
   }
   return bytes;
 }
@@ -113,63 +125,63 @@ std::string ReadDisc(std::string_view name) {
 }
 
 TEST(GameCubeDiscTest, FilesThatNKitMovedAddOnlyTheHeaderAndTheTable) {
-  SplitDisc whole;
+  Split whole;
   ExpectComesBack(ReadDisc("padded.iso"), &whole);
   std::string image = ReadDisc("moved.iso");
   EXPECT_EQ(image.substr(0x200, 8), "NKIT v01");
-  SplitDisc moved;
+  Split moved;
   ExpectComesBack(image, &moved);
   // The header has 0x2440 bytes. The loader and the program have 51,000.
-  EXPECT_THAT(NewBytes(moved, whole), IsOkAndHolds(Lt(0x2440U + 300U)));
+  EXPECT_THAT(NewBytes(moved, whole), Lt(0x2440U + 300U));
   // The header and the table, and not the zeros after each file.
-  EXPECT_THAT(NewBytes(whole, moved), IsOkAndHolds(0x2440U + 137U));
+  EXPECT_THAT(NewBytes(whole, moved), 0x2440U + 137U);
 }
 
 TEST(GameCubeDiscTest, FilesInTheOppositeOrderAddOnlyTheTable) {
   FakeGameCube disc = {.files = MakeGameFiles(5, 300'000)};
-  SplitDisc whole;
+  Split whole;
   ExpectComesBack(MakeGameCube(disc), &whole);
   disc.gap = 8;
   disc.is_backwards = true;
-  SplitDisc moved;
+  Split moved;
   ExpectComesBack(MakeGameCube(disc), &moved);
-  EXPECT_THAT(NewBytes(moved, whole), IsOkAndHolds(Lt(0x2440U + 300U)));
+  EXPECT_THAT(NewBytes(moved, whole), Lt(0x2440U + 300U));
 }
 
 TEST(GameCubeDiscTest, AFileOfPaddingIsNotStored) {
   FakeGameCube disc = {.files = MakeGameFiles(5, 300'000)};
-  SplitDisc with;
+  Split with;
   ExpectComesBack(MakeGameCube(disc), &with);
   disc.padding_file = 2;
-  SplitDisc without;
+  Split without;
   ExpectComesBack(MakeGameCube(disc), &without);
   EXPECT_GE(without.padding_bytes, with.padding_bytes + 300'000);
 }
 
 TEST(GameCubeDiscTest, KeepsWhatIsInAGapAndIsNoPadding) {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 100'000)});
-  SplitDisc before;
+  Split before;
   ExpectComesBack(image, &before);
   constexpr size_t kAt = 7 << 20;
   image.replace(kAt, 20, "something in the gap");
   image.replace(kAt + 5000, 3000, std::string(3000, '\xFF'));
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
   EXPECT_EQ(split.filled_bytes, before.filled_bytes + 3000);
-  ASSERT_OK_AND_ASSIGN(std::string data, DataOf(split));
+  std::string data = DataOf(split);
   EXPECT_NE(data.find("something in the gap"), std::string::npos);
 }
 
 // A run is found whole though the generator begins anew within it.
 TEST(GameCubeDiscTest, ARunMayCrossTheEndOfAStretch) {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 100'000)});
-  SplitDisc before;
+  Split before;
   ExpectComesBack(image, &before);
   // 10 bytes of it are in the second stretch, too few to be a run.
   constexpr size_t kAt = (7 << 20) + 32768 - 2990;
   image.replace(kAt, 3000, std::string(3000, '\xFF'));
   image.replace(kAt + 3000, 1, "x");
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
   EXPECT_EQ(split.filled_bytes, before.filled_bytes + 3000);
 }
@@ -178,21 +190,21 @@ TEST(GameCubeDiscTest, ARunMayCrossTheEndOfAStretch) {
 // and images of the disc could stop sharing it.
 TEST(GameCubeDiscTest, TheProgramIsOnePart) {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 100'000)});
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
   std::vector<uint64_t> sizes;
-  for (const auto &part : split.data) sizes.push_back(part->size());
+  for (const auto &part : split.data) sizes.push_back(part.size());
   EXPECT_THAT(sizes, Contains(0x100 + 0x9000 + 0x1000));
 }
 
 TEST(GameCubeDiscTest, FilesAreCutIntoParts) {
   std::string image = MakeGameCube(
       {.files = {std::string(70 << 20, 'a')}, .size = size_t{72} << 20});
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
   ASSERT_GE(split.data.size(), 2U);
-  EXPECT_EQ(split.data[split.data.size() - 2]->size(), kDataPart);
-  EXPECT_EQ(split.data.back()->size(), (uint64_t{70} << 20) - kDataPart);
+  EXPECT_EQ(split.data[split.data.size() - 2].size(), kDataPart);
+  EXPECT_EQ(split.data.back().size(), (uint64_t{70} << 20) - kDataPart);
 }
 
 // It would take minutes if each file cost as much as all before it.
@@ -213,7 +225,7 @@ TEST(GameCubeDiscTest, RefusesAnImageOfTooManyPieces) {
   for (size_t at = 1 << 20; at < image.size(); ++at) {
     image[at] = static_cast<char>(at / 32 % 251);
   }
-  EXPECT_THAT(SplitGameCubeDisc(InMemory(image)),
+  EXPECT_THAT(SplitGameCubeDisc(*InMemory(image)),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
@@ -223,9 +235,9 @@ TEST(GameCubeDiscTest, FilesThatOverlapAreStoredOnce) {
   // The third file's entry is that of the second one, but for the name.
   constexpr size_t kTableAt = 0x14000;
   image.replace(kTableAt + 12 * 4 + 4, 8, image, kTableAt + 12 * 3 + 4, 8);
-  SplitDisc split;
+  Split split;
   ExpectComesBack(image, &split);
-  ASSERT_OK_AND_ASSIGN(std::string data, DataOf(split));
+  std::string data = DataOf(split);
   EXPECT_EQ(data.size() + split.padding_bytes + split.filled_bytes,
             image.size());
 }
@@ -262,16 +274,15 @@ TEST(GameCubeDiscTest, AnImageThatIsCutShortComesBack) {
 }
 
 TEST(GameCubeDiscTest, RefusesWhatIsNoDisc) {
-  EXPECT_THAT(SplitGameCubeDisc(InMemory("")),
+  EXPECT_THAT(SplitGameCubeDisc(*InMemory("")),
               StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(SplitGameCubeDisc(InMemory(std::string(100'000, '\0'))),
+  EXPECT_THAT(SplitGameCubeDisc(*InMemory(std::string(100'000, '\0'))),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(GameCubeDiscTest, FindsDamageInTheMap) {
-  ASSERT_OK_AND_ASSIGN(SplitDisc split,
-                       SplitGameCubeDisc(InMemory(MakeGameCube(
-                           {.files = MakeGameFiles(3, 100'000)}))));
+  ASSERT_OK_AND_ASSIGN(
+      Split split, SplitOf(MakeGameCube({.files = MakeGameFiles(3, 100'000)})));
   for (size_t i = 0; i < split.map.size(); ++i) {
     std::string damaged = split.map;
     damaged[i] ^= 1;
@@ -294,7 +305,7 @@ TEST(GameCubeDiscTest, RefusesAWrongMapWithARightHash) {
     AppendNumber(map, count);
     map += pieces;
     AppendHash(map);
-    return Rebuild(map, {InMemory("0123456789")}).status();
+    return Rebuild(map, std::array<std::string, 1>{"0123456789"}).status();
   };
   constexpr std::string_view kSeed("\1\0\0\0\0\0\0\0", 8);
   // 3 bytes of data from 2.
@@ -328,9 +339,8 @@ TEST(GameCubeDiscTest, RefusesAWrongMapWithARightHash) {
 
 // Data that is too short is an error, and is never read past its end.
 TEST(GameCubeDiscTest, RefusesDataThatIsTooShort) {
-  ASSERT_OK_AND_ASSIGN(SplitDisc split,
-                       SplitGameCubeDisc(InMemory(MakeGameCube(
-                           {.files = MakeGameFiles(3, 100'000)}))));
+  ASSERT_OK_AND_ASSIGN(
+      Split split, SplitOf(MakeGameCube({.files = MakeGameFiles(3, 100'000)})));
   split.data.pop_back();
   EXPECT_THAT(Rebuild(split.map, split.data),
               StatusIs(absl::StatusCode::kOutOfRange));
@@ -353,7 +363,7 @@ TEST(GameCubeDiscTest, Version1MeansTheSameForever) {
       24);
   AppendHash(map);
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> disc,
-                       Rebuild(map, {InMemory("0123456789")}));
+                       Rebuild(map, std::array<std::string, 1>{"0123456789"}));
   EXPECT_THAT(ReadAll(*disc), IsOkAndHolds(std::string("234\x58\xFC\x2A\xA5"
                                                        "\0\0\0"
                                                        "01"

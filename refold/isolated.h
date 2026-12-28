@@ -6,10 +6,8 @@
 #define REFOLD_ISOLATED_H_
 
 #include <cstddef>
-#include <memory>
-#include <vector>
 
-#include "refold/core/pieces.h"
+#include "refold/function_set.h"
 
 namespace refold {
 
@@ -31,9 +29,7 @@ namespace refold {
 // Each new process starts as a copy of this one as it is during this call, not
 // later (refold/starter.h). So this is called before there is another thread.
 // Afterwards any thread may open and read.
-std::vector<std::shared_ptr<const Function>> Isolated(
-    std::vector<std::shared_ptr<const Function>> functions, size_t most_waiting,
-    size_t threads);
+Functions Isolated(Functions functions, size_t most_waiting, size_t threads);
 
 }  // namespace refold
 

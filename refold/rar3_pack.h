@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -25,7 +26,7 @@
 namespace refold {
 
 struct Rar3PackedFile {
-  std::shared_ptr<const Bytes> packed;
+  const Bytes *absl_nonnull packed;
   // Of its contents.
   uint64_t size = 0;
   // Whether it needs those before it.
@@ -91,7 +92,7 @@ class Rar3PackWriter {
 
 // "rar4-pack": the packed files, from their contents and the record. It has no
 // parameters.
-std::shared_ptr<const Function> Rar4PackFunction();
+std::unique_ptr<const Function> Rar4PackFunction();
 
 // Makes each chunk whose packer went on with a model of PPMd without any chunk
 // before it, as a read of its middle does, and compares it with `packed`.

@@ -22,6 +22,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/join.h"
 #include "refold/gamecube_padding.h"
+#include "refold/opened_objects.h"
 
 namespace refold {
 namespace {
@@ -123,36 +124,40 @@ bool Claim(std::map<uint64_t, uint64_t> &ends, const Extent &extent) {
   return true;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> SampleOf(
-    std::shared_ptr<const Bytes> all, uint64_t size) {
+absl::StatusOr<std::unique_ptr<const Bytes>> SampleOf(
+    std::unique_ptr<const Bytes> all, uint64_t size) {
   if (all->size() <= size) return all;
   uint64_t length = size / kStretches / kAlignment * kAlignment;
   uint64_t step =
       (all->size() - length) / (kStretches - 1) / kAlignment * kAlignment;
-  std::vector<std::shared_ptr<const Bytes>> stretches;
+  std::vector<std::unique_ptr<const Bytes>> stretches;
   for (uint64_t i = 0; i < kStretches; ++i) {
-    ASSIGN_OR_RETURN(stretches.emplace_back(), Slice(all, step * i, length));
+    ASSIGN_OR_RETURN(stretches.emplace_back(), Slice(*all, step * i, length));
   }
-  return Join(std::move(stretches));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> sample,
+                   Join(std::move(stretches)));
+  OpenedObjects read;
+  read.Add(std::move(all));
+  return OpenedObjects::Join(std::move(sample), std::move(read));
 }
 
 }  // namespace
 
 absl::StatusOr<std::vector<FilesOfAKind>> SortGameCubeFiles(
-    const std::shared_ptr<const Bytes> &image, uint64_t sample_size) {
+    const Bytes &image, uint64_t sample_size) {
   std::array<uint8_t, kHeaderBytes> header{};
-  if (image->size() < kLoaderAt + kLoaderHeaderBytes) {
+  if (image.size() < kLoaderAt + kLoaderHeaderBytes) {
     return absl::InvalidArgumentError("it is too short for a disc");
   }
-  RETURN_IF_ERROR(image->ReadAt(0, header));
+  RETURN_IF_ERROR(image.ReadAt(0, header));
   uint64_t table_at = NumberAt(header, kTableAt);
   uint64_t table_size = NumberAt(header, kTableSizeAt);
   if (table_size < kEntryBytes || table_size > kMaxTableBytes ||
-      table_at > image->size() || table_size > image->size() - table_at) {
+      table_at > image.size() || table_size > image.size() - table_at) {
     return absl::InvalidArgumentError("the disc has no table of files");
   }
   std::vector<uint8_t> room(table_size);
-  RETURN_IF_ERROR(image->ReadAt(table_at, room));
+  RETURN_IF_ERROR(image.ReadAt(table_at, room));
   std::span<const uint8_t> table = room;
   // The first entry is the root, and its size is the number of all entries. The
   // names follow the last one.
@@ -166,10 +171,10 @@ absl::StatusOr<std::vector<FilesOfAKind>> SortGameCubeFiles(
 
   DiscPadding padding(
       PaddingSeed(std::span(header).first<kPaddingSeedBytes>()));
-  using Contents = std::vector<std::shared_ptr<const Bytes>>;
+  using Contents = std::vector<std::unique_ptr<const Bytes>>;
   std::map<std::string, Contents> kinds;
   std::map<uint64_t, uint64_t> claimed;
-  ASSIGN_OR_RETURN(std::vector<Extent> programs, FindPrograms(*image, header));
+  ASSIGN_OR_RETURN(std::vector<Extent> programs, FindPrograms(image, header));
   for (const Extent &program : programs) {
     if (program.size == 0 || !Claim(claimed, program)) continue;
     ASSIGN_OR_RETURN(kinds["program"].emplace_back(),
@@ -182,13 +187,13 @@ absl::StatusOr<std::vector<FilesOfAKind>> SortGameCubeFiles(
     uint32_t name_at = NumberAt(entry, 0);
     uint64_t begin = NumberAt(entry, 4);
     uint64_t size = NumberAt(entry, 8);
-    if (name_at > names.size() || begin > image->size() ||
-        size > image->size() - begin) {
+    if (name_at > names.size() || begin > image.size() ||
+        size > image.size() - begin) {
       return absl::InvalidArgumentError("a file is not on the disc");
     }
     Extent extent = {.begin = begin, .size = size};
     if (size == 0 || !Claim(claimed, extent)) continue;
-    ASSIGN_OR_RETURN(bool is_padding, IsPadding(*image, padding, extent));
+    ASSIGN_OR_RETURN(bool is_padding, IsPadding(image, padding, extent));
     if (is_padding) continue;
     std::string_view name = names.substr(name_at);
     ASSIGN_OR_RETURN(
@@ -198,10 +203,10 @@ absl::StatusOr<std::vector<FilesOfAKind>> SortGameCubeFiles(
 
   std::vector<FilesOfAKind> sorted;
   for (auto &[name, contents] : kinds) {
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> all,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> all,
                      Join(std::move(contents)));
     uint64_t size = all->size();
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> sample,
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> sample,
                      SampleOf(std::move(all), sample_size));
     sorted.push_back({.kind = name, .size = size, .sample = std::move(sample)});
   }

@@ -70,6 +70,7 @@
 #include "refold/testonly/fake_disc.h"
 #include "refold/testonly/fake_gamecube.h"
 #include "refold/testonly/file_bytes.h"
+#include "refold/testonly/own.h"
 #include "refold/testonly/rar3_files.h"
 #include "refold/testonly/rar5_files.h"
 #include "refold/testonly/test_archives.h"
@@ -398,9 +399,10 @@ absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
   std::string image = MakeGameCube({.files = MakeGameFiles(3, 10'000),
                                     .gap = 5'000,
                                     .size = size_t{1} << 20});
-  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitDisc split, SplitGameCubeDisc(*file));
   Use use = {.parameters = "", .inputs = {std::move(split.map)}};
-  for (const std::shared_ptr<const Bytes> &part : split.data) {
+  for (const std::unique_ptr<const Bytes> &part : split.data) {
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*part));
   }
   return std::vector<Use>{std::move(use)};
@@ -408,9 +410,10 @@ absl::StatusOr<std::vector<Use>> UsesOfGameCubeDisc() {
 
 absl::StatusOr<std::vector<Use>> UsesOfCdImage() {
   std::string image = MakeCdImage() + "end";
-  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(InMemory(image)));
+  std::unique_ptr<const Bytes> file = InMemory(image);
+  ASSIGN_OR_RETURN(SplitCd split, SplitCdImage(*file));
   Use use = {.parameters = "", .inputs = {std::move(split.record)}};
-  for (const std::shared_ptr<const Bytes> &stream : split.streams) {
+  for (const std::unique_ptr<const Bytes> &stream : split.streams) {
     if (stream == nullptr) return absl::InternalError("not every stream");
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*stream));
   }
@@ -423,9 +426,9 @@ absl::StatusOr<std::vector<Use>> UsesOfGcz() {
                                         "refold/testonly/gamecube/moved.gcz"));
   std::vector<Use> uses;
   for (const std::string &file : {gcz, gcz + "more"}) {
-    std::shared_ptr<const Bytes> bytes = InMemory(file);
-    ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> image, OpenGczImage(bytes));
-    ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(bytes, *image));
+    std::unique_ptr<const Bytes> bytes = InMemory(file);
+    ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> image, OpenGczImage(*bytes));
+    ASSIGN_OR_RETURN(SplitGczFile split, SplitGcz(*bytes, *image));
     Use &use = uses.emplace_back();
     ASSIGN_OR_RETURN(use.inputs.emplace_back(), ReadAll(*image));
     use.inputs.push_back(std::move(split.record));
@@ -1525,14 +1528,14 @@ TEST(FunctionOutputsTest, NeverChange) {
     Blake3 outputs;
     for (const Use &use : uses[name]) {
       Add(inputs, use.parameters);
-      std::vector<std::shared_ptr<const Bytes>> opened;
+      std::vector<std::unique_ptr<const Bytes>> opened;
       for (const std::string &input : use.inputs) {
         Add(inputs, input);
         opened.push_back(InMemory(input));
       }
       ASSERT_OK_AND_ASSIGN(
-          std::shared_ptr<const Bytes> bytes,
-          OpenKeeping(function, use.parameters, std::move(opened)));
+          std::unique_ptr<const Bytes> bytes,
+          OpenOwning(*function, use.parameters, std::move(opened)));
       // Those that only put bytes in another order need no process.
       bool has_process = !ChildrenOf(starter[0]).empty();
       EXPECT_EQ(has_process, !kInThisProcess.contains(function->name()));

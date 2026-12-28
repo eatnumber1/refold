@@ -4,7 +4,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -22,6 +21,7 @@
 #include "refold/core/join.h"
 #include "refold/core/recipe.h"
 #include "refold/object_plan.h"
+#include "refold/opened_objects.h"
 #include "refold/planner.h"
 #include "refold/rar3_pack.h"
 #include "refold/rar_archive.h"
@@ -30,15 +30,14 @@
 namespace refold {
 namespace {
 
-using BytesPointer = std::shared_ptr<const Bytes>;
+using BytesPointer = const Bytes *absl_nonnull;
 
 // Where the bytes of a stretch of a volume come from.
 enum class Source : uint8_t { kPacked, kStored, kHeaders };
 
 class RarPlanner {
  public:
-  RarPlanner(std::span<const BytesPointer> volumes,
-             const std::shared_ptr<Scratch> &scratch,
+  RarPlanner(std::span<const BytesPointer> volumes, Scratch &scratch,
              ContainerPlanner plan_inner, RarFacts &facts)
       : volumes_(volumes),
         plan_inner_(plan_inner),
@@ -52,7 +51,7 @@ class RarPlanner {
   enum class Kind : uint8_t { kEmpty, kStored, kPacked, kOther };
   Kind KindOf(const RarMember &member) const;
 
-  absl::StatusOr<BytesPointer> PartsOf(const RarMember &member) const;
+  absl::StatusOr<BytesPointer> PartsOf(const RarMember &member);
   // Unpacks the members into `contents`, and writes what it takes to pack them
   // again into `record`.
   absl::Status Unpack(const bedrock::FileDescriptor &contents,
@@ -73,7 +72,7 @@ class RarPlanner {
   std::vector<const RarMember *absl_nonnull> rebuilt_;
   std::vector<const RarMember *absl_nonnull> stored_;
   // All that is of no member of these, as one of the contents.
-  BytesPointer headers_;
+  const Bytes *headers_ = nullptr;
 };
 
 RarPlanner::Kind RarPlanner::KindOf(const RarMember &member) const {
@@ -90,14 +89,15 @@ RarPlanner::Kind RarPlanner::KindOf(const RarMember &member) const {
   return is_packed ? Kind::kPacked : Kind::kOther;
 }
 
-absl::StatusOr<BytesPointer> RarPlanner::PartsOf(
-    const RarMember &member) const {
+absl::StatusOr<BytesPointer> RarPlanner::PartsOf(const RarMember &member) {
+  OpenedObjects &objects = plan_.scratch().objects();
   std::vector<BytesPointer> parts;
   for (const RarMember::Part &part : member.parts) {
-    ASSIGN_OR_RETURN(parts.emplace_back(),
-                     Slice(volumes_[part.volume], part.offset, part.size));
+    ASSIGN_OR_RETURN(
+        parts.emplace_back(),
+        objects.AddSlice(*volumes_[part.volume], part.offset, part.size));
   }
-  return Join(std::move(parts));
+  return objects.AddJoined(parts);
 }
 
 void RarPlanner::CountRefused(const absl::Status &why, uint64_t members) {
@@ -114,13 +114,13 @@ absl::Status RarPlanner::UnpackRun(
   std::vector<Rar3PackedFile> files;
   for (const RarMember *member : run) {
     ASSIGN_OR_RETURN(BytesPointer packed, PartsOf(*member));
-    files.push_back({.packed = std::move(packed),
+    files.push_back({.packed = packed,
                      .size = member->unpacked_size,
                      .solid = member->solid});
   }
   ASSIGN_OR_RETURN(Rar3PackWriter::Added added,
                    writer.Add(files, [this](uint64_t bytes) {
-                     return plan_.scratch()->TakeUnpacked(bytes);
+                     return plan_.scratch().TakeUnpacked(bytes);
                    }));
   for (const RarMember *member : run.first(added.files)) {
     rebuilt_.push_back(member);
@@ -172,9 +172,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::PlanInner(
 }
 
 absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
-  std::vector<const Bytes *absl_nonnull> volumes;
-  for (const BytesPointer &volume : volumes_) volumes.push_back(volume.get());
-  absl::StatusOr<RarArchive> archive = ReadRarArchive(volumes);
+  absl::StatusOr<RarArchive> archive = ReadRarArchive(volumes_);
   if (absl::IsInvalidArgument(archive.status())) return std::nullopt;
   ++facts_.archives;
   if (IsOfUnreadableRar(archive.status())) {
@@ -184,29 +182,31 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
   RETURN_IF_ERROR(archive.status());
   archive_ = *std::move(archive);
 
-  BytesPointer record;
+  const Bytes *record = nullptr;
   ASSIGN_OR_RETURN(
       BytesPointer unpacked,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &contents) {
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &contents) {
         absl::StatusOr<BytesPointer> made =
-            plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+            plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
               return Unpack(contents, out);
             });
-        if (made.ok()) record = *std::move(made);
+        if (made.ok()) record = *made;
         return made.status();
       }));
   if (rebuilt_.empty() && stored_.empty()) return std::nullopt;
 
   // The contents are what the members unpack to, in their order, then the
   // stored members, and then all that is of neither.
+  OpenedObjects &objects = plan_.scratch().objects();
   std::vector<Content> contents;
   std::vector<BytesPointer> packed_members;
   uint64_t unpacked_end = 0;
   for (const RarMember *member : rebuilt_) {
-    ASSIGN_OR_RETURN(BytesPointer bytes,
-                     Slice(unpacked, unpacked_end, member->unpacked_size));
+    ASSIGN_OR_RETURN(
+        BytesPointer bytes,
+        objects.AddSlice(*unpacked, unpacked_end, member->unpacked_size));
     contents.push_back({.name = member->name,
-                        .bytes = std::move(bytes),
+                        .bytes = bytes,
                         .is_packed_above = true});
     unpacked_end += member->unpacked_size;
     ASSIGN_OR_RETURN(packed_members.emplace_back(), PartsOf(*member));
@@ -215,7 +215,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
   for (const RarMember *member : stored_) {
     ASSIGN_OR_RETURN(BytesPointer bytes, PartsOf(*member));
     stored_end += bytes->size();
-    contents.push_back({.name = member->name, .bytes = std::move(bytes)});
+    contents.push_back({.name = member->name, .bytes = bytes});
   }
 
   // Each volume is gathered from the contents, the packed members and the
@@ -258,12 +258,13 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
     add_headers(i, volumes_[i]->size());
     for (const Stretch &stretch : stretches[i]) {
       if (stretch.source != Source::kHeaders) continue;
-      ASSIGN_OR_RETURN(headers.emplace_back(),
-                       Slice(volumes_[i], stretch.offset, stretch.size));
+      ASSIGN_OR_RETURN(
+          headers.emplace_back(),
+          objects.AddSlice(*volumes_[i], stretch.offset, stretch.size));
     }
   }
   // There are some, as each volume begins with one.
-  ASSIGN_OR_RETURN(headers_, Join(std::move(headers)));
+  ASSIGN_OR_RETURN(headers_, objects.AddJoined(headers));
   contents.push_back(
       {.name = "", .bytes = headers_, .is_read_throughout = true});
 
@@ -274,15 +275,16 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
       }));
   std::vector<ObjectId> inputs = {contents_id};
   if (!rebuilt_.empty()) {
-    ASSIGN_OR_RETURN(BytesPointer packed, Join(std::move(packed_members)));
+    ASSIGN_OR_RETURN(BytesPointer packed, objects.AddJoined(packed_members));
     // The rest of what there is to look at is for ObjectPlan.
     RETURN_IF_ERROR(CheckRar3Pack(*unpacked, *record, *packed));
-    ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(std::move(record)));
-    ASSIGN_OR_RETURN(ObjectId packed_id,
-                     plan_.Make({.function = Rar4PackFunction(),
-                                 .parameters = "",
-                                 .inputs = {contents_id, record_id}},
-                                std::move(packed)));
+    ASSIGN_OR_RETURN(ObjectId record_id, plan_.Keep(*record));
+    ASSIGN_OR_RETURN(
+        ObjectId packed_id,
+        plan_.Make({.function = plan_.scratch().Keep(Rar4PackFunction()),
+                    .parameters = "",
+                    .inputs = {contents_id, record_id}},
+                   *packed));
     inputs.push_back(packed_id);
   }
 
@@ -298,7 +300,7 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
                        .size = stretch.size});
       place += stretch.size;
     }
-    RETURN_IF_ERROR(plan_.Gather(parts, inputs, volumes_[i]).status());
+    RETURN_IF_ERROR(plan_.Gather(parts, inputs, *volumes_[i]).status());
   }
   return std::move(plan_);
 }
@@ -306,9 +308,8 @@ absl::StatusOr<std::optional<ObjectPlan>> RarPlanner::Run() {
 }  // namespace
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanRar(
-    std::span<const std::shared_ptr<const Bytes>> volumes,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    RarFacts &facts) {
+    std::span<const Bytes *absl_nonnull const> volumes, Scratch &scratch,
+    ContainerPlanner plan_inner, RarFacts &facts) {
   return RarPlanner(volumes, scratch, plan_inner, facts).Run();
 }
 

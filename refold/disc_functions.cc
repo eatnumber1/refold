@@ -109,8 +109,8 @@ class SubchannelOpener : public Function {
 
 }  // namespace
 
-std::shared_ptr<const Function> ChdImageFunction() {
-  return std::make_shared<ChdImageOpener>();
+std::unique_ptr<const Function> ChdImageFunction() {
+  return std::make_unique<ChdImageOpener>();
 }
 
 std::string ChdImageParameters(uint64_t offset, uint64_t size) {
@@ -123,8 +123,8 @@ std::string ChdImageParameters(uint64_t offset, uint64_t size) {
   return parameters;
 }
 
-std::shared_ptr<const Function> SubchannelFunction() {
-  return std::make_shared<SubchannelOpener>();
+std::unique_ptr<const Function> SubchannelFunction() {
+  return std::make_unique<SubchannelOpener>();
 }
 
 }  // namespace refold

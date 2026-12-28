@@ -24,6 +24,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/opened_objects.h"
 #include "refold/rar_archive.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
@@ -43,7 +44,7 @@ class ArchiveIndex {
   struct Archive {
     // As it was given to Add.
     std::string name;
-    std::shared_ptr<const Bytes> bytes;
+    std::unique_ptr<const Bytes> bytes;
     ObjectId id;
     // What in it cannot be read, and why. "member 2" is the third one, in the
     // order in which they lie in the archive or the block.
@@ -57,7 +58,7 @@ class ArchiveIndex {
   // unknown is one of its problems and does not keep the rest from being found.
   // `bytes` is kept. A volume of a rar archive waits for the others, which are
   // known by their names (VolumeSet).
-  absl::Status Add(std::string name, std::shared_ptr<const Bytes> bytes);
+  absl::Status Add(std::string name, std::unique_ptr<const Bytes> bytes);
   // Reads the archives whose volumes wait. To be called after the last Add.
   void ReadVolumes();
 
@@ -78,8 +79,8 @@ class ArchiveIndex {
     // The archives that `wanted` is made from, as indexes into archives().
     std::vector<size_t> archives;
     // What else they are made from, which the store has to have as it is: the
-    // checkpoints, packed.
-    std::vector<std::shared_ptr<const Bytes>> kept;
+    // checkpoints, packed. The index has them.
+    std::vector<const Bytes *absl_nonnull> kept;
     // For Store::Commit.
     std::vector<Conversion> conversions;
   };
@@ -102,15 +103,15 @@ class ArchiveIndex {
   // How to make the checkpoints of a block, and another version of its function
   // that needs them behind the same inputs.
   struct Checkpointer {
-    std::shared_ptr<const Function> function;
+    std::unique_ptr<const Function> function;
     absl::StatusOr<std::vector<uint64_t>> (*absl_nonnull write)(
         std::string_view parameters, Inputs inputs,
         const CheckpointSpacing &spacing, const bedrock::FileDescriptor &out);
   };
   // How an object is made from others.
   struct Way {
-    // Null for an archive itself.
-    std::shared_ptr<const Function> function;
+    // Null for an archive itself. One of those below.
+    const Function *absl_nullable function = nullptr;
     std::string parameters;
     std::vector<ObjectId> inputs;
     // Null for what needs no checkpoints.
@@ -126,7 +127,7 @@ class ArchiveIndex {
     // What to call it in a problem.
     std::string name;
     ObjectId id;
-    std::shared_ptr<const Bytes> bytes;
+    const Bytes *absl_nonnull bytes;
     // Which of archives_ it is or is in.
     size_t archive = 0;
     int depth = 0;
@@ -143,11 +144,15 @@ class ArchiveIndex {
   struct Volumes {
     std::vector<Volume> all;
     // What they lie in.
-    absl::flat_hash_set<const Bytes *> spools;
+    absl::flat_hash_set<const Bytes *absl_nonnull> spools;
+    // It owns that, and their bytes, but for those that are archives_.
+    std::vector<OpenedObjects> opened;
   };
   // Bytes that members lie in, one after another from `begin` on.
   struct Unpacked {
-    std::shared_ptr<const Bytes> bytes;
+    // What was opened to read them, if anything.
+    OpenedObjects opened;
+    const Bytes *absl_nonnull bytes;
     uint64_t begin = 0;
     // How to make the first bytes of them, up to a size; null if they are the
     // archive's own.
@@ -173,13 +178,17 @@ class ArchiveIndex {
     Plan plan;
     // Those that plan.conversions makes. Two blocks may have the same.
     IdSet checkpoints;
-    // What was made to read it, the last one first.
-    std::vector<std::pair<ObjectId, std::shared_ptr<const Bytes>>> opened;
+    // What was made to read it. Each may be an open file, and all that it
+    // unpacks to on the disk. What is in one archive follows each other, so few
+    // are needed again.
+    KeptObjects opened{/*most=*/32};
   };
-  absl::StatusOr<std::shared_ptr<const Bytes>> Open(const ObjectId &id,
-                                                    Planning &planning) const;
-  absl::StatusOr<std::vector<std::shared_ptr<const Bytes>>> OpenInputs(
-      const Way &way, Planning &planning) const;
+  // `lent` gets what must be there while they are read.
+  absl::StatusOr<const Bytes *absl_nonnull> Open(const ObjectId &id,
+                                                 Planning &planning,
+                                                 OpenedObjects &lent) const;
+  absl::StatusOr<std::vector<const Bytes *absl_nonnull>> OpenInputs(
+      const Way &way, Planning &planning, OpenedObjects &lent) const;
   // Adds how the store makes the object, with checkpoints if it needs them.
   absl::Status AddConversions(const ObjectId &id, Planning &planning);
   // `place` is that of the archive, and `where` the part of it.
@@ -209,22 +218,22 @@ class ArchiveIndex {
   absl::Status ReadRarGroup(const std::vector<Place> &volumes,
                             const RarArchive &archive, size_t begin, size_t end,
                             Volumes &waiting);
-  absl::Status ReadMembers(const Place &place, const Unpacked &unpacked,
+  absl::Status ReadMembers(const Place &place, Unpacked unpacked,
                            std::span<const Member> members,
                            const std::string &where, Volumes &waiting);
 
   const std::string directory_;
   const CheckpointSpacing spacing_;
   // For what is kept. Null before the first.
-  std::shared_ptr<Scratch> scratch_;
-  std::shared_ptr<const Function> slice_;
-  std::shared_ptr<const Function> unpack_;
-  Checkpointer unpack_checkpointer_;
-  std::shared_ptr<const Function> gather_;
-  std::shared_ptr<const Function> unrar4_;
-  Checkpointer unrar4_checkpointer_;
-  std::shared_ptr<const Function> unrar5_;
-  Checkpointer unrar5_checkpointer_;
+  std::unique_ptr<Scratch> scratch_;
+  const std::unique_ptr<const Function> slice_;
+  const std::unique_ptr<const Function> unpack_;
+  const Checkpointer unpack_checkpointer_;
+  const std::unique_ptr<const Function> gather_;
+  const std::unique_ptr<const Function> unrar4_;
+  const Checkpointer unrar4_checkpointer_;
+  const std::unique_ptr<const Function> unrar5_;
+  const Checkpointer unrar5_checkpointer_;
   std::vector<Archive> archives_;
   absl::flat_hash_map<ObjectId, Object> objects_;
   // Of archives_ themselves.

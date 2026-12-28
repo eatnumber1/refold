@@ -180,11 +180,11 @@ absl::StatusOr<bool> WriteSensorPicture(const SensorPackOptions &options,
   return true;
 }
 
-std::shared_ptr<const Function> SensorPictureFunction() {
-  return std::make_shared<PictureMaker>(/*has_lenses=*/false);
+std::unique_ptr<const Function> SensorPictureFunction() {
+  return std::make_unique<PictureMaker>(/*has_lenses=*/false);
 }
-std::shared_ptr<const Function> LensPictureFunction() {
-  return std::make_shared<PictureMaker>(/*has_lenses=*/true);
+std::unique_ptr<const Function> LensPictureFunction() {
+  return std::make_unique<PictureMaker>(/*has_lenses=*/true);
 }
 
 }  // namespace refold

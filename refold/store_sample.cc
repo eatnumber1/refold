@@ -160,7 +160,12 @@ Tree MakeTree(const ObjectId &contents, uint64_t size) {
   return tree;
 }
 
-Conversion Made(const std::string &object, std::string function,
+struct MadeObject {
+  Recipe recipe;
+  std::string content;
+};
+
+MadeObject Made(const std::string &object, std::string function,
                 uint32_t version, std::string parameters,
                 std::vector<ObjectId> inputs) {
   return {.recipe = {.object = IdOfText(object),
@@ -169,7 +174,7 @@ Conversion Made(const std::string &object, std::string function,
                      .version = version,
                      .parameters = std::move(parameters),
                      .inputs = std::move(inputs)},
-          .original = InMemory(object)};
+          .content = object};
 }
 
 absl::Status Fill(Store &store, const std::string &outside,
@@ -179,7 +184,9 @@ absl::Status Fill(Store &store, const std::string &outside,
   auto put = [&](const std::string &bytes) {
     return store.Put(*InMemory(bytes));
   };
-  auto commit = [&](const Conversion &one) {
+  auto commit = [&](const MadeObject &made) {
+    std::unique_ptr<const Bytes> original = InMemory(made.content);
+    const Conversion one = {.recipe = made.recipe, .original = original.get()};
     return store.Commit(std::span(&one, 1));
   };
   // Never stored itself, so that the sample is small.

@@ -9,7 +9,7 @@
 namespace refold {
 
 // "join": its inputs, one after another. It has no parameters.
-std::shared_ptr<const Function> JoinFunction();
+std::unique_ptr<const Function> JoinFunction();
 
 }  // namespace refold
 

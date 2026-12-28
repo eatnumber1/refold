@@ -26,12 +26,11 @@
 namespace refold {
 
 absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
-    const std::shared_ptr<const Bytes> &file,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
+    const Bytes &file, Scratch &scratch, ContainerPlanner plan_inner,
     CdImageFacts &facts) {
-  std::vector<uint8_t> front(static_cast<size_t>(
-      std::min<uint64_t>(file->size(), kCdImageFrontBytes)));
-  RETURN_IF_ERROR(file->ReadAt(0, front));
+  std::vector<uint8_t> front(
+      static_cast<size_t>(std::min<uint64_t>(file.size(), kCdImageFrontBytes)));
+  RETURN_IF_ERROR(file.ReadAt(0, front));
   if (!IsRawCdImage(front)) return std::nullopt;
   absl::StatusOr<SplitCd> split =
       IsPlainCdImage(front)
@@ -46,18 +45,21 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
   ObjectPlan plan(scratch);
   std::array groups = {uint64_t{split->record.size()}};
   std::vector<ObjectId> inputs;
-  ASSIGN_OR_RETURN(
-      inputs.emplace_back(),
-      plan.Pack(std::make_shared<TextBytes>(std::move(split->record)), groups));
+  ASSIGN_OR_RETURN(inputs.emplace_back(),
+                   plan.Pack(scratch.objects().Add(std::make_unique<TextBytes>(
+                                 std::move(split->record))),
+                             groups));
+  scratch.objects().Add(std::move(split->all_streams));
   // Each is an object of its own: sectors of two kinds may alternate, and a
   // reader then needs a block of each at once.
   for (size_t i = 0; i < kCdStreams; ++i) {
     if (split->streams[i] == nullptr) continue;
     auto stream = static_cast<CdStream>(i);
-    Content content = {.name = "",
-                       .bytes = std::move(split->streams[i]),
-                       .sound_channels = stream == CdStream::kAudio ? 2U : 0U,
-                       .has_gaps = split->data_has_gaps};
+    Content content = {
+        .name = "",
+        .bytes = &scratch.objects().Add(std::move(split->streams[i])),
+        .sound_channels = stream == CdStream::kAudio ? 2U : 0U,
+        .has_gaps = split->data_has_gaps};
     ASSIGN_OR_RETURN(
         inputs.emplace_back(),
         PlanContents(plan, std::span(&content, 1),
@@ -70,7 +72,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanCdImage(
                        return plan_inner(inner);
                      }));
   }
-  RETURN_IF_ERROR(plan.Make({.function = CdImageFunction(),
+  RETURN_IF_ERROR(plan.Make({.function = scratch.Keep(CdImageFunction()),
                              .parameters = "",
                              .inputs = std::move(inputs)},
                             file)

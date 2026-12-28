@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -236,8 +237,8 @@ class BlockCache {
 
 class GczImage : public Bytes {
  public:
-  GczImage(std::shared_ptr<const Bytes> file, Table table)
-      : file_(std::move(file)), table_(std::move(table)) {}
+  GczImage(const Bytes &file, Table table)
+      : file_(file), table_(std::move(table)) {}
 
   uint64_t size() const override { return table_.header.image_bytes; }
 
@@ -252,7 +253,7 @@ class GczImage : public Bytes {
           cache_.Get(index, [&](std::vector<uint8_t> &bytes) -> absl::Status {
             bytes.resize(table_.header.block_bytes);
             ASSIGN_OR_RETURN(bool is_good,
-                             ReadFileBlock(*file_, table_, index, bytes));
+                             ReadFileBlock(file_, table_, index, bytes));
             if (!is_good) std::ranges::fill(bytes, uint8_t{0});
             return absl::OkStatus();
           }));
@@ -265,7 +266,7 @@ class GczImage : public Bytes {
   }
 
  private:
-  std::shared_ptr<const Bytes> file_;
+  const Bytes &file_;
   Table table_;
   mutable absl::Mutex mutex_;
   mutable BlockCache cache_ ABSL_GUARDED_BY(mutex_);
@@ -499,25 +500,23 @@ bool IsGcz(std::span<const uint8_t> front) {
   return front.size() >= kGczHeaderBytes && NumberAt(front, 0, 4) == kMagic;
 }
 
-absl::StatusOr<std::shared_ptr<const Bytes>> OpenGczImage(
-    std::shared_ptr<const Bytes> file) {
-  ASSIGN_OR_RETURN(Table table, ReadTable(*file));
-  return std::make_shared<GczImage>(std::move(file), std::move(table));
+absl::StatusOr<std::unique_ptr<const Bytes>> OpenGczImage(const Bytes &file) {
+  ASSIGN_OR_RETURN(Table table, ReadTable(file));
+  return std::make_unique<GczImage>(file, std::move(table));
 }
 
-absl::StatusOr<SplitGczFile> SplitGcz(const std::shared_ptr<const Bytes> &file,
-                                      const Bytes &image) {
-  ASSIGN_OR_RETURN(Table table, ReadTable(*file));
+absl::StatusOr<SplitGczFile> SplitGcz(const Bytes &file, const Bytes &image) {
+  ASSIGN_OR_RETURN(Table table, ReadTable(file));
   if (image.size() != table.header.image_bytes) {
     return absl::InvalidArgumentError("not the image of this GCZ");
   }
-  ASSIGN_OR_RETURN(int level, FindLevel(*file, table));
+  ASSIGN_OR_RETURN(int level, FindLevel(file, table));
 
   SplitGczFile split = {.record = "",
                         .rest = nullptr,
                         .blocks = table.blocks.size(),
                         .rest_blocks = 0};
-  std::vector<std::shared_ptr<const Bytes>> rest;
+  std::vector<std::unique_ptr<const Bytes>> rest;
   Packer packer(level);
   std::vector<uint8_t> content(table.header.block_bytes);
   std::vector<uint8_t> made;
@@ -525,7 +524,7 @@ absl::StatusOr<SplitGczFile> SplitGcz(const std::shared_ptr<const Bytes> &file,
     Block &block = table.blocks[i];
     uint64_t begin = table.header.data_at() + block.begin;
     ASSIGN_OR_RETURN(std::vector<uint8_t> packed,
-                     ReadPart(*file, begin, block.size));
+                     ReadPart(file, begin, block.size));
     RETURN_IF_ERROR(ReadImageBlock(image, i, content));
     bool is_stored = HasStoredBit(block.kind);
     if (!is_stored) RETURN_IF_ERROR(packer.Pack(content, made));
@@ -538,20 +537,20 @@ absl::StatusOr<SplitGczFile> SplitGcz(const std::shared_ptr<const Bytes> &file,
     ASSIGN_OR_RETURN(rest.emplace_back(), Slice(file, begin, block.size));
   }
   uint64_t end = table.header.data_at() + table.header.packed_bytes;
-  if (end < file->size()) {
-    ASSIGN_OR_RETURN(rest.emplace_back(), Slice(file, end, file->size() - end));
+  if (end < file.size()) {
+    ASSIGN_OR_RETURN(rest.emplace_back(), Slice(file, end, file.size() - end));
   }
   if (!rest.empty()) {
     ASSIGN_OR_RETURN(split.rest, Join(std::move(rest)));
   }
   ASSIGN_OR_RETURN(std::vector<uint8_t> header,
-                   ReadPart(*file, 0, kGczHeaderBytes));
+                   ReadPart(file, 0, kGczHeaderBytes));
   split.record = EncodeRecord(header, level, table.blocks);
   return split;
 }
 
-std::shared_ptr<const Function> GczFunction() {
-  return std::make_shared<GczOpener>();
+std::unique_ptr<const Function> GczFunction() {
+  return std::make_unique<GczOpener>();
 }
 
 }  // namespace refold

@@ -31,6 +31,7 @@
 #include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/opened_objects.h"
 #include "refold/rar3_chunk_coder.h"
 #include "refold/rar3_chunk_head.h"
 #include "refold/rar3_chunks.h"
@@ -74,6 +75,7 @@ absl::StatusOr<Packed> Pack(std::span<const Rar3File> files,
     return true;
   };
   Packed packed;
+  OpenedObjects read;
   std::vector<Rar3PackedFile> run;
   auto add = [&]() -> absl::Status {
     if (run.empty()) return absl::OkStatus();
@@ -86,7 +88,7 @@ absl::StatusOr<Packed> Pack(std::span<const Rar3File> files,
   };
   for (const Rar3File &file : files) {
     if (!file.solid) RETURN_IF_ERROR(add());
-    run.push_back({.packed = InMemory(file.packed),
+    run.push_back({.packed = &read.Add(InMemory(file.packed)),
                    .size = file.contents.size(),
                    .solid = file.solid});
   }
@@ -385,10 +387,12 @@ TEST(Rar3PackTest, WhatIsMadeOtherwiseIsLeftOutAtOnce) {
   Rar3PackWriter writer(contents, record);
   uint64_t read = 0;
   uint64_t size = 0;
+  OpenedObjects opened;
   std::vector<Rar3PackedFile> run;
   for (const Rar3File &file : files) {
     size += file.packed.size();
-    run.push_back({.packed = std::make_shared<CountedBytes>(file.packed, read),
+    run.push_back({.packed = &opened.Add(
+                       std::make_unique<CountedBytes>(file.packed, read)),
                    .size = file.contents.size(),
                    .solid = file.solid});
   }

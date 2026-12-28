@@ -103,12 +103,12 @@ class SoundMaker : public Function {
 
 }  // namespace
 
-std::shared_ptr<const Function> SoundFunction() {
-  return std::make_shared<SoundMaker>(/*is_deep=*/false);
+std::unique_ptr<const Function> SoundFunction() {
+  return std::make_unique<SoundMaker>(/*is_deep=*/false);
 }
 
-std::shared_ptr<const Function> DeepSoundFunction() {
-  return std::make_shared<SoundMaker>(/*is_deep=*/true);
+std::unique_ptr<const Function> DeepSoundFunction() {
+  return std::make_unique<SoundMaker>(/*is_deep=*/true);
 }
 
 }  // namespace refold

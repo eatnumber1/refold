@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -30,6 +31,7 @@
 #include "refold/chd_track.h"
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/opened_objects.h"
 #include "refold/testonly/file_bytes.h"
 
 namespace refold {
@@ -49,14 +51,16 @@ constexpr std::string_view kDiscs = "refold/testonly/discs/";
 // The files that a sheet names, with the content that each has.
 struct Files {
   std::vector<std::string> contents;
-  std::vector<std::shared_ptr<const Bytes>> of_sheet;
+  OpenedObjects opened;
+  // In `opened`, or null.
+  std::vector<const Bytes *absl_nullable> of_sheet;
 };
 
 Files FilesOf(std::vector<std::string> contents) {
   Files files;
   files.contents = std::move(contents);
   for (const std::string &content : files.contents) {
-    files.of_sheet.push_back(InMemory(content));
+    files.of_sheet.push_back(&files.opened.Add(InMemory(content)));
   }
   return files;
 }
@@ -376,12 +380,10 @@ INDEX 01 00:00:00
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
 
   ASSERT_OK_AND_ASSIGN(disc, ParseDiscSheet("a.ccd", kCcd));
-  EXPECT_THAT(PlanDisc(disc.sheet,
-                       std::vector<std::shared_ptr<const Bytes>>{InMemory("")}),
+  EXPECT_THAT(PlanDisc(disc.sheet, FilesOf({""}).of_sheet),
               StatusIs(absl::StatusCode::kUnimplemented));
-  EXPECT_THAT(
-      PlanDisc(disc.sheet, std::vector<std::shared_ptr<const Bytes>>(1)),
-      StatusIs(absl::StatusCode::kUnimplemented));
+  EXPECT_THAT(PlanDisc(disc.sheet, std::vector<const Bytes *absl_nullable>(1)),
+              StatusIs(absl::StatusCode::kUnimplemented));
 }
 
 TEST(PlanDiscTest, AFileWithSectorsOfTwoSizesIsNotCut) {
@@ -397,11 +399,10 @@ INDEX 01 00:00:05
   ASSERT_OK_AND_ASSIGN(DiscPlan plan, PlanDisc(disc.sheet, files.of_sheet));
   EXPECT_THAT(plan.files[0], SizeIs(1));
   EXPECT_THAT(Restore(plan, files), IsOkAndHolds(files.contents));
-  files = FilesOf({content.substr(0, 3 * 2048)});
-  EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  files = FilesOf({content + "a"});
-  EXPECT_THAT(PlanDisc(disc.sheet, files.of_sheet),
+  EXPECT_THAT(
+      PlanDisc(disc.sheet, FilesOf({content.substr(0, 3 * 2048)}).of_sheet),
+      StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(PlanDisc(disc.sheet, FilesOf({content + "a"}).of_sheet),
               StatusIs(absl::StatusCode::kUnimplemented));
 }
 

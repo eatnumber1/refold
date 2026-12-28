@@ -11,10 +11,13 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/status.h"
 #include "refold/core/bytes.h"
+#include "refold/core/join.h"
 #include "refold/core/recipe.h"
 
 namespace refold {
@@ -47,6 +50,19 @@ OpenedObjects::~OpenedObjects() {
 
 const Bytes &OpenedObjects::Add(std::unique_ptr<const Bytes> object) {
   return *objects_.emplace_back(std::move(object));
+}
+
+absl::StatusOr<const Bytes *absl_nonnull> OpenedObjects::AddSlice(
+    const Bytes &whole, uint64_t offset, uint64_t size) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> slice,
+                   Slice(whole, offset, size));
+  return &Add(std::move(slice));
+}
+
+absl::StatusOr<const Bytes *absl_nonnull> OpenedObjects::AddJoined(
+    std::span<const Bytes *absl_nonnull const> parts) {
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> joined, refold::Join(parts));
+  return &Add(std::move(joined));
 }
 
 std::unique_ptr<const Bytes> OpenedObjects::Join(

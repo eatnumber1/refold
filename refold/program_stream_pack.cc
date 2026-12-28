@@ -537,8 +537,8 @@ absl::StatusOr<bool> WriteProgramStreamParts(
   return true;
 }
 
-std::shared_ptr<const Function> ProgramStreamFunction() {
-  return std::make_shared<ProgramStreamMaker>();
+std::unique_ptr<const Function> ProgramStreamFunction() {
+  return std::make_unique<ProgramStreamMaker>();
 }
 
 }  // namespace refold

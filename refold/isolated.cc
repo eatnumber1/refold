@@ -41,6 +41,7 @@
 #include "bedrock/syscalls_process.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/function_set.h"
 #include "refold/read_ahead.h"
 #include "refold/starter.h"
 
@@ -281,10 +282,8 @@ absl::Status GiveUpTheRest() {
   return absl::OkStatus();
 }
 
-using FunctionList = std::vector<std::shared_ptr<const Function>>;
-
 // Until the first process closes its end.
-absl::Status Serve(const Channel &channel, const FunctionList &functions) {
+absl::Status Serve(const Channel &channel, const Functions &functions) {
   ASSIGN_OR_RETURN(Message open, channel.Receive());
   if (open.kind != Kind::kOpen || open.number >= functions.size()) {
     return absl::InternalError("the first process does not make sense");
@@ -304,7 +303,7 @@ absl::Status Serve(const Channel &channel, const FunctionList &functions) {
   absl::Status isolated = GiveUpTheRest();
   if (!isolated.ok()) return channel.SendError(isolated);
   absl::StatusOr<std::unique_ptr<const Bytes>> opened =
-      functions[open.number]->Open(
+      functions[open.number].Open(
           std::string_view(parameters.data(), parameters.size()), inputs);
   if (!opened.ok()) return channel.SendError(opened.status());
   const Bytes &bytes = **opened;
@@ -619,57 +618,68 @@ class IsolatedBytes : public Bytes {
   mutable std::vector<const Worker *> used_ ABSL_GUARDED_BY(mutex_);
 };
 
+// What the functions of one call of Isolated have together.
+class Together : public Functions::Common {
+ public:
+  // The other processes have the functions as they are now.
+  Together(Functions functions, size_t most_waiting, size_t threads)
+      : functions_(std::move(functions)),
+        waiting_(most_waiting, Starter::Start([&](FileDescriptor socket) {
+                   // An error is that the first process has gone, or wants no
+                   // more. So nobody is there to be told why.
+                   if (!Serve(Channel(std::move(socket)), functions_).ok()) {
+                     bedrock::syscalls::_exit(1);
+                   }
+                 })),
+        threads_(threads) {}
+
+  const Functions &functions() const { return functions_; }
+  Waiting &waiting() { return waiting_; }
+  PartThreads &threads() { return threads_; }
+
+ private:
+  const Functions functions_;
+  Waiting waiting_;
+  PartThreads threads_;
+};
+
 class IsolatedFunction : public Function {
  public:
-  IsolatedFunction(std::shared_ptr<const Function> function, uint32_t number,
-                   std::shared_ptr<Waiting> waiting,
-                   std::shared_ptr<PartThreads> threads)
-      : function_(std::move(function)),
-        number_(number),
-        waiting_(std::move(waiting)),
-        threads_(std::move(threads)) {}
-  std::string_view name() const override { return function_->name(); }
-  uint32_t version() const override { return function_->version(); }
-  bool keeps_work() const override { return function_->keeps_work(); }
-  bool is_deep() const override { return function_->is_deep(); }
+  IsolatedFunction(Together &together, uint32_t number)
+      : together_(together),
+        function_(together.functions()[number]),
+        number_(number) {}
+  std::string_view name() const override { return function_.name(); }
+  uint32_t version() const override { return function_.version(); }
+  bool keeps_work() const override { return function_.keeps_work(); }
+  bool is_deep() const override { return function_.is_deep(); }
 
   absl::StatusOr<std::unique_ptr<const Bytes>> Open(
       std::string_view parameters, Inputs inputs) const override {
-    auto bytes = std::make_unique<IsolatedBytes>(*function_, number_,
-                                                 parameters, inputs, *waiting_);
+    auto bytes = std::make_unique<IsolatedBytes>(function_, number_, parameters,
+                                                 inputs, together_.waiting());
     RETURN_IF_ERROR(bytes->Open());
     const IsolatedBytes *opened = bytes.get();
-    return ReadAhead(std::move(bytes), *threads_, [opened] { opened->Stop(); });
+    return ReadAhead(std::move(bytes), together_.threads(),
+                     [opened] { opened->Stop(); });
   }
 
  private:
-  std::shared_ptr<const Function> function_;
-  uint32_t number_;
-  std::shared_ptr<Waiting> waiting_;
-  std::shared_ptr<PartThreads> threads_;
+  Together &together_;
+  const Function &function_;
+  const uint32_t number_;
 };
 
 }  // namespace
 
-std::vector<std::shared_ptr<const Function>> Isolated(
-    std::vector<std::shared_ptr<const Function>> functions, size_t most_waiting,
-    size_t threads) {
-  // The other processes have the functions as they are now.
-  auto waiting = std::make_shared<Waiting>(
-      most_waiting, Starter::Start([&](FileDescriptor socket) {
-        // An error is that the first process has gone, or wants no more. So
-        // nobody is there to be told why.
-        if (!Serve(Channel(std::move(socket)), functions).ok()) {
-          bedrock::syscalls::_exit(1);
-        }
-      }));
-  auto makers = std::make_shared<PartThreads>(threads);
-  std::vector<std::shared_ptr<const Function>> isolated;
-  for (std::shared_ptr<const Function> &function : functions) {
-    isolated.push_back(std::make_shared<IsolatedFunction>(
-        std::move(function), static_cast<uint32_t>(isolated.size()), waiting,
-        makers));
+Functions Isolated(Functions functions, size_t most_waiting, size_t threads) {
+  auto together =
+      std::make_unique<Together>(std::move(functions), most_waiting, threads);
+  Functions isolated;
+  for (uint32_t i = 0; i < together->functions().size(); ++i) {
+    isolated.Add(std::make_unique<IsolatedFunction>(*together, i));
   }
+  isolated.Keep(std::move(together));
   return isolated;
 }
 

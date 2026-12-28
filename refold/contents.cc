@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -41,8 +42,10 @@
 #include "refold/file_bytes.h"
 #include "refold/member_name.h"
 #include "refold/object_plan.h"
+#include "refold/opened_objects.h"
 #include "refold/planner.h"
 #include "refold/rar_archive.h"
+#include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/wave_file.h"
 #include "refold/xz_blocks.h"
@@ -121,7 +124,7 @@ class ContentsPlanner {
   struct Loose {
     Stretch *stretch;
     std::string_view name;
-    std::shared_ptr<const Bytes> bytes;
+    const Bytes *bytes = nullptr;
   };
   static std::vector<std::vector<size_t>> GroupsOf(
       std::span<const Loose> loose);
@@ -173,12 +176,11 @@ class ContentsPlanner {
   };
   // Sounds that are made from one record.
   struct RecordedSounds {
-    explicit RecordedSounds(std::shared_ptr<Scratch> scratch)
-        : plan(std::move(scratch)) {}
+    explicit RecordedSounds(Scratch &scratch) : plan(scratch) {}
 
     ObjectPlan plan;
     ObjectId id;
-    std::shared_ptr<const Bytes> frames;
+    const Bytes *frames = nullptr;
     // Where in it each of them is.
     std::vector<std::pair<PackedSound *, uint64_t>> places;
   };
@@ -191,7 +193,7 @@ class ContentsPlanner {
   // of them, pack to. What looked like sound may be other data, and a record
   // does not see that another file has nearly the same.
   absl::StatusOr<bool> IsBetterThanPacking(const ObjectPlan &plan,
-                                           std::shared_ptr<const Bytes> frames);
+                                           const Bytes &frames);
   void Take(RecordedSounds recorded);
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
@@ -236,16 +238,15 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
     if (directory[place] == sheet) sheet_place = place;
     names.emplace_back(BaseName(contents_[directory[place]].name));
   }
-  ASSIGN_OR_RETURN(
-      DiscForms forms,
-      MakeDiscForms(
-          sheet_place, names,
-          [&](size_t place) -> absl::StatusOr<DiscFile> {
-            const Content &content = contents_[directory[place]];
-            ASSIGN_OR_RETURN(ObjectId id, IdOf(*content.bytes));
-            return DiscFile{.bytes = content.bytes, .id = id};
-          },
-          [&](auto write) { return plan_.scratch()->MakeFile(write); }));
+  ASSIGN_OR_RETURN(DiscForms forms,
+                   MakeDiscForms(
+                       sheet_place, names,
+                       [&](size_t place) -> absl::StatusOr<DiscFile> {
+                         const Content &content = contents_[directory[place]];
+                         ASSIGN_OR_RETURN(ObjectId id, IdOf(*content.bytes));
+                         return DiscFile{.bytes = content.bytes, .id = id};
+                       },
+                       plan_.scratch()));
 
   // A second sheet of the same disc, such as the .cue beside a .ccd, has no
   // more use for its files.
@@ -258,14 +259,15 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
   if (absl::c_any_of(forms.files, [&](const auto &file) {
         return contents_[directory[file.first]].is_packed_above;
       })) {
-    above.emplace(*plan_.scratch());
+    above.emplace(plan_.scratch());
   }
-  ASSIGN_OR_RETURN(
-      std::optional<DiscImage> image,
-      PlanDiscImage(
-          forms,
-          [&](size_t place) { return contents_[directory[place]].bytes; },
-          plan_.scratch(), plan_container));
+  ASSIGN_OR_RETURN(std::optional<DiscImage> image,
+                   PlanDiscImage(
+                       forms,
+                       [&](size_t place) -> const Bytes & {
+                         return *contents_[directory[place]].bytes;
+                       },
+                       plan_.scratch(), plan_container));
   if (image.has_value()) {
     objects.image = image->id;
     plan_.Add(std::move(image->plan));
@@ -277,10 +279,10 @@ absl::Status ContentsPlanner::PlanDisc(size_t sheet,
     });
   };
   if (forms.chd != nullptr && is_used(FormPiece::Source::kChd)) {
-    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(forms.chd));
+    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(*forms.chd));
   }
   if (forms.subchannel != nullptr && is_used(FormPiece::Source::kSubchannel)) {
-    ASSIGN_OR_RETURN(objects.subchannel, plan_.Keep(forms.subchannel));
+    ASSIGN_OR_RETURN(objects.subchannel, plan_.Keep(*forms.subchannel));
   }
   for (const auto &[place, pieces] : forms.files) {
     RETURN_IF_ERROR(AddPieces(directory[place], pieces, objects));
@@ -294,12 +296,13 @@ absl::Status ContentsPlanner::AddPieces(size_t index,
   uint64_t offset = 0;
   for (const FormPiece &piece : pieces) {
     Stretch stretch = {.offset = offset, .size = piece.size, .object = {}};
-    std::optional<Making> making = MakingOf(piece, objects);
+    std::optional<Making> making = MakingOf(piece, objects, plan_.scratch());
     if (making.has_value()) {
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
-                       Slice(contents_[index].bytes, offset, piece.size));
+      ASSIGN_OR_RETURN(const Bytes *original,
+                       plan_.scratch().objects().AddSlice(
+                           *contents_[index].bytes, offset, piece.size));
       ASSIGN_OR_RETURN(stretch.object,
-                       plan_.Make(*std::move(making), std::move(original)));
+                       plan_.Make(*std::move(making), *original));
     }
     stretches_[index].push_back(stretch);
     offset += piece.size;
@@ -342,8 +345,8 @@ absl::Status ContentsPlanner::PlanVolumeSet(std::vector<size_t> set,
                                             ContainerPlanner plan_container) {
   std::ranges::sort(set, {},
                     [&](size_t i) { return VolumeNameKey(contents_[i].name); });
-  std::vector<const Bytes *> bytes;
-  for (size_t i : set) bytes.push_back(contents_[i].bytes.get());
+  std::vector<const Bytes *absl_nonnull> bytes;
+  for (size_t i : set) bytes.push_back(contents_[i].bytes);
   absl::StatusOr<std::vector<size_t>> order = OrderOfRarVolumes(bytes);
   // With one that cannot be read, each is planned alone.
   if (IsOfUnreadableRar(order.status())) return absl::OkStatus();
@@ -478,9 +481,8 @@ absl::Status ContentsPlanner::PlanDeflated(ContainerPlanner plan_container) {
   for (size_t i = 0; i < contents_.size(); ++i) {
     if (!stretches_[i].empty() || contents_[i].is_read_throughout) continue;
     Deflated one = {.index = i, .streams = {}};
-    ASSIGN_OR_RETURN(
-        one.streams,
-        FindDeflate(contents_[i].bytes, plan_.scratch()->unpacked_left()));
+    ASSIGN_OR_RETURN(one.streams, FindDeflate(*contents_[i].bytes,
+                                              plan_.scratch().unpacked_left()));
     for (const FoundDeflate &stream : one.streams) {
       for (const DeflateStretch &stretch : stream.stretches) {
         one.packed_bytes += stretch.size;
@@ -519,7 +521,7 @@ absl::Status ContentsPlanner::PlanDeflatedGroup(
   };
   std::vector<Unpacked> unpacked;
   uint64_t unpacked_end = 0;
-  std::vector<std::shared_ptr<const Bytes>> packed;
+  std::vector<const Bytes *absl_nonnull> packed;
   uint64_t packed_end = 0;
   std::vector<std::vector<Stretch>> made;
   made.resize(group.size());
@@ -530,20 +532,21 @@ absl::Status ContentsPlanner::PlanDeflatedGroup(
     for (size_t i = 0; i < group.size(); ++i) {
       const Content &content = contents_[group[i].index];
       for (const FoundDeflate &stream : group[i].streams) {
-        std::vector<std::shared_ptr<const Bytes>> slices;
+        OpenedObjects of_stream;
+        std::vector<const Bytes *absl_nonnull> slices;
         for (const DeflateStretch &stretch : stream.stretches) {
-          ASSIGN_OR_RETURN(slices.emplace_back(),
-                           Slice(content.bytes, stretch.offset, stretch.size));
+          ASSIGN_OR_RETURN(
+              slices.emplace_back(),
+              of_stream.AddSlice(*content.bytes, stretch.offset, stretch.size));
         }
-        ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> whole,
-                         Join(std::move(slices)));
+        ASSIGN_OR_RETURN(const Bytes *whole, of_stream.AddJoined(slices));
         ASSIGN_OR_RETURN(
             UndoneDeflate undone,
-            UndoDeflate(*whole, *plan_.scratch(), contents, unpacked_end));
+            UndoDeflate(*whole, plan_.scratch(), contents, unpacked_end));
         if (undone.packed_size == 0) continue;
         // A read of what is packed above needs much of it, and so would make a
         // lot of this again: of some pictures, seconds for each 100 kB.
-        if ((content.is_packed_above || plan_.scratch()->is_packed_above()) &&
+        if ((content.is_packed_above || plan_.scratch().is_packed_above()) &&
             undone.unpacked_size / kMostTimesInside > undone.packed_size) {
           continue;
         }
@@ -561,7 +564,8 @@ absl::Status ContentsPlanner::PlanDeflatedGroup(
           if (size == 0) break;
           left -= size;
           ASSIGN_OR_RETURN(packed.emplace_back(),
-                           Slice(content.bytes, stretch.offset, size));
+                           plan_.scratch().objects().AddSlice(
+                               *content.bytes, stretch.offset, size));
           made[i].push_back({.offset = stretch.offset,
                              .size = size,
                              .object = {},
@@ -575,15 +579,15 @@ absl::Status ContentsPlanner::PlanDeflatedGroup(
         contents, static_cast<off_t>(unpacked_end)));
     return writer.Finish().status();
   };
-  std::shared_ptr<const Bytes> record;
+  const Bytes *record = nullptr;
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> all,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &contents) {
-        absl::StatusOr<std::shared_ptr<const Bytes>> written =
-            plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+      const Bytes *all,
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &contents) {
+        absl::StatusOr<const Bytes *> written =
+            plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
               return undo(contents, out);
             });
-        if (written.ok()) record = *std::move(written);
+        if (written.ok()) record = *written;
         return written.status();
       }));
   if (unpacked.empty()) return absl::OkStatus();
@@ -593,22 +597,23 @@ absl::Status ContentsPlanner::PlanDeflatedGroup(
     Content &content = inner.emplace_back(Content{.name = std::move(one.name),
                                                   .bytes = nullptr,
                                                   .is_packed_above = true});
-    ASSIGN_OR_RETURN(content.bytes, Slice(all, one.offset, one.size));
+    ASSIGN_OR_RETURN(content.bytes, plan_.scratch().objects().AddSlice(
+                                        *all, one.offset, one.size));
   }
   ObjectPlan plan(plan_.scratch());
   ASSIGN_OR_RETURN(
       ObjectId contents_id,
       PlanContentsAt(plan, inner, plan_container, deflated_levels_ - 1));
-  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(std::move(record)));
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined,
-                   Join(std::move(packed)));
-  ASSIGN_OR_RETURN(ObjectId packed_id,
-                   plan.Make({.function = DeflatePackFunction(),
-                              .parameters = "",
-                              .inputs = {contents_id, record_id}},
-                             joined));
-  ASSIGN_OR_RETURN(bool is_better,
-                   IsBetterThanPacking(plan, std::move(joined)));
+  ASSIGN_OR_RETURN(ObjectId record_id, plan.Keep(*record));
+  ASSIGN_OR_RETURN(const Bytes *joined,
+                   plan_.scratch().objects().AddJoined(packed));
+  ASSIGN_OR_RETURN(
+      ObjectId packed_id,
+      plan.Make({.function = plan_.scratch().Keep(DeflatePackFunction()),
+                 .parameters = "",
+                 .inputs = {contents_id, record_id}},
+                *joined));
+  ASSIGN_OR_RETURN(bool is_better, IsBetterThanPacking(plan, *joined));
   if (!is_better) return absl::OkStatus();
   plan_.Add(std::move(plan));
   for (size_t i = 0; i < group.size(); ++i) {
@@ -715,7 +720,7 @@ absl::Status ContentsPlanner::PlanSoundsOf(const std::optional<AdxFormat> &adx,
   for (const std::vector<Sounding> &group : groups_of(small)) {
     ASSIGN_OR_RETURN(RecordedSounds recorded, RecordSounds(adx, group));
     ASSIGN_OR_RETURN(bool is_better,
-                     IsBetterThanPacking(recorded.plan, recorded.frames));
+                     IsBetterThanPacking(recorded.plan, *recorded.frames));
     if (is_better) Take(std::move(recorded));
   }
   // Each of these has a record of its own, so that a store has it once however
@@ -726,20 +731,19 @@ absl::Status ContentsPlanner::PlanSoundsOf(const std::optional<AdxFormat> &adx,
       ASSIGN_OR_RETURN(RecordedSounds recorded,
                        RecordSounds(adx, std::span(&one, 1)));
       ASSIGN_OR_RETURN(bool is_better,
-                       IsBetterThanPacking(recorded.plan, recorded.frames));
+                       IsBetterThanPacking(recorded.plan, *recorded.frames));
       if (is_better) better.push_back(std::move(recorded));
     }
     if (better.size() > 1) {
       ObjectPlan apart(plan_.scratch());
-      std::vector<std::shared_ptr<const Bytes>> frames;
+      std::vector<const Bytes *absl_nonnull> frames;
       for (const RecordedSounds &one : better) {
         apart.Add(one.plan);
         frames.push_back(one.frames);
       }
-      ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> together,
-                       Join(std::move(frames)));
-      ASSIGN_OR_RETURN(bool is_better,
-                       IsBetterThanPacking(apart, std::move(together)));
+      ASSIGN_OR_RETURN(const Bytes *together,
+                       plan_.scratch().objects().AddJoined(frames));
+      ASSIGN_OR_RETURN(bool is_better, IsBetterThanPacking(apart, *together));
       if (!is_better) continue;
     }
     for (RecordedSounds &one : better) Take(std::move(one));
@@ -755,16 +759,17 @@ absl::StatusOr<ContentsPlanner::RecordedSounds> ContentsPlanner::RecordSounds(
   constexpr uint64_t kLeastRepeat = uint64_t{1} << 16;
   RecordedSounds recorded(plan_.scratch());
   absl::flat_hash_map<ObjectId, uint64_t> places;
-  std::vector<std::shared_ptr<const Bytes>> parts;
+  std::vector<const Bytes *absl_nonnull> parts;
   uint64_t end = 0;
   for (const Sounding &sounding : group) {
     std::span<PackedSound *const> sounds = sounding.sounds;
-    std::vector<std::shared_ptr<const Bytes>> slices;
+    std::vector<const Bytes *absl_nonnull> slices;
     std::vector<ObjectId> ids;
     for (const PackedSound *sound : sounds) {
       ASSIGN_OR_RETURN(
           slices.emplace_back(),
-          Slice(contents_[sounding.index].bytes, sound->offset, sound->size));
+          plan_.scratch().objects().AddSlice(*contents_[sounding.index].bytes,
+                                             sound->offset, sound->size));
       ASSIGN_OR_RETURN(ids.emplace_back(), IdOf(*slices.back()));
     }
     for (size_t i = 0; i < sounds.size();) {
@@ -792,34 +797,34 @@ absl::StatusOr<ContentsPlanner::RecordedSounds> ContentsPlanner::RecordSounds(
       places.emplace(ids[i], end);
       recorded.places.emplace_back(sounds[i], end);
       end += sounds[i]->size;
-      parts.push_back(std::move(slices[i]));
+      parts.push_back(slices[i]);
       ++i;
     }
   }
 
-  ASSIGN_OR_RETURN(recorded.frames, Join(std::move(parts)));
+  ASSIGN_OR_RETURN(recorded.frames, plan_.scratch().objects().AddJoined(parts));
   ASSIGN_OR_RETURN(
-      std::shared_ptr<const Bytes> record,
-      plan_.scratch()->MakeFile([&](const bedrock::FileDescriptor &out) {
+      const Bytes *record,
+      plan_.scratch().MakeFile([&](const bedrock::FileDescriptor &out) {
         if (!adx.has_value()) return WriteAdpcm({}, *recorded.frames, out);
         return WriteAdx({}, *adx, *recorded.frames, out);
       }));
-  ASSIGN_OR_RETURN(ObjectId record_id, recorded.plan.Keep(std::move(record)));
-  ASSIGN_OR_RETURN(
-      recorded.id,
-      recorded.plan.Make(
-          {.function = adx.has_value() ? AdxFunction() : AdpcmFunction(),
-           .parameters = "",
-           .inputs = {record_id}},
-          recorded.frames));
+  ASSIGN_OR_RETURN(ObjectId record_id, recorded.plan.Keep(*record));
+  ASSIGN_OR_RETURN(recorded.id,
+                   recorded.plan.Make(
+                       {.function = plan_.scratch().Keep(
+                            adx.has_value() ? AdxFunction() : AdpcmFunction()),
+                        .parameters = "",
+                        .inputs = {record_id}},
+                       *recorded.frames));
   return recorded;
 }
 
 absl::StatusOr<bool> ContentsPlanner::IsBetterThanPacking(
-    const ObjectPlan &plan, std::shared_ptr<const Bytes> frames) {
-  uint64_t size = frames->size();
+    const ObjectPlan &plan, const Bytes &frames) {
+  uint64_t size = frames.size();
   ObjectPlan packed(plan_.scratch());
-  RETURN_IF_ERROR(packed.Pack(std::move(frames), std::span(&size, 1)).status());
+  RETURN_IF_ERROR(packed.Pack(frames, std::span(&size, 1)).status());
   return plan.stored_bytes() <= packed.stored_bytes() / 100 * 98;
 }
 
@@ -841,7 +846,8 @@ absl::Status ContentsPlanner::PackLoose(bool is_read_throughout) {
       Loose loose = {
           .stretch = &stretch, .name = contents_[i].name, .bytes = nullptr};
       ASSIGN_OR_RETURN(loose.bytes,
-                       Slice(contents_[i].bytes, stretch.offset, stretch.size));
+                       plan_.scratch().objects().AddSlice(
+                           *contents_[i].bytes, stretch.offset, stretch.size));
       // What is read throughout is no file.
       bool is_large = !is_read_throughout && stretch.size >= kOwnObjectBytes;
       (is_large ? large : small).push_back(std::move(loose));
@@ -868,7 +874,7 @@ std::vector<std::vector<size_t>> ContentsPlanner::GroupsOf(
 absl::Status ContentsPlanner::PackTogether(ObjectPlan &plan,
                                            std::span<const Loose> loose) {
   if (loose.empty()) return absl::OkStatus();
-  std::vector<std::shared_ptr<const Bytes>> parts;
+  std::vector<const Bytes *absl_nonnull> parts;
   std::vector<uint64_t> sizes;
   uint64_t end = 0;
   for (const std::vector<size_t> &group : GroupsOf(loose)) {
@@ -880,8 +886,9 @@ absl::Status ContentsPlanner::PackTogether(ObjectPlan &plan,
     }
     sizes.push_back(end - begin);
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(parts)));
-  ASSIGN_OR_RETURN(ObjectId id, plan.Pack(std::move(joined), sizes));
+  ASSIGN_OR_RETURN(const Bytes *joined,
+                   plan.scratch().objects().AddJoined(parts));
+  ASSIGN_OR_RETURN(ObjectId id, plan.Pack(*joined, sizes));
   for (const Loose &one : loose) one.stretch->object = id;
   return absl::OkStatus();
 }
@@ -890,8 +897,9 @@ absl::Status ContentsPlanner::PackLarge(std::span<const Loose> files) {
   ObjectPlan apart(plan_.scratch());
   std::vector<ObjectId> ids;
   for (const Loose &file : files) {
-    ASSIGN_OR_RETURN(ids.emplace_back(),
-                     apart.Pack(file.bytes, std::span(&file.stretch->size, 1)));
+    ASSIGN_OR_RETURN(
+        ids.emplace_back(),
+        apart.Pack(*file.bytes, std::span(&file.stretch->size, 1)));
   }
   if (files.size() > 1) {
     ObjectPlan together(plan_.scratch());
@@ -923,7 +931,7 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
   std::vector<ObjectId> inputs;
   absl::flat_hash_map<ObjectId, size_t> input_places;
   std::vector<GatheredPart> gathered;
-  std::vector<std::shared_ptr<const Bytes>> whole;
+  std::vector<const Bytes *absl_nonnull> whole;
   for (size_t i = 0; i < contents_.size(); ++i) {
     whole.push_back(contents_[i].bytes);
     for (const Stretch &stretch : stretches_[i]) {
@@ -935,9 +943,9 @@ absl::StatusOr<ObjectId> ContentsPlanner::Finish() {
                           .size = stretch.size});
     }
   }
-  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> original,
-                   Join(std::move(whole)));
-  return plan_.Gather(gathered, inputs, std::move(original));
+  ASSIGN_OR_RETURN(const Bytes *original,
+                   plan_.scratch().objects().AddJoined(whole));
+  return plan_.Gather(gathered, inputs, *original);
 }
 
 absl::StatusOr<ObjectId> PlanContentsAt(ObjectPlan &plan,
@@ -986,22 +994,22 @@ bool IsSheet(std::string_view name) {
 }
 
 absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
-    DiscForms &forms,
-    absl::FunctionRef<std::shared_ptr<const Bytes>(size_t)> bytes_of,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_container) {
+    DiscForms &forms, absl::FunctionRef<const Bytes &(size_t)> bytes_of,
+    Scratch &scratch, ContainerPlanner plan_container) {
   if (forms.chd == nullptr) return std::nullopt;
   struct Part {
     FormPiece *piece;
-    std::shared_ptr<const Bytes> bytes;
+    const Bytes *absl_nonnull bytes;
   };
   std::vector<Part> parts;
   for (auto &[file, pieces] : forms.files) {
     uint64_t offset = 0;
     for (FormPiece &piece : pieces) {
       if (piece.source == FormPiece::Source::kChd) {
-        ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> bytes,
-                         Slice(bytes_of(file), offset, piece.size));
-        parts.push_back({.piece = &piece, .bytes = std::move(bytes)});
+        ASSIGN_OR_RETURN(
+            const Bytes *bytes,
+            scratch.objects().AddSlice(bytes_of(file), offset, piece.size));
+        parts.push_back({.piece = &piece, .bytes = bytes});
       }
       offset += piece.size;
     }
@@ -1013,13 +1021,13 @@ absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
     return std::pair(a.piece->offset, a.piece->size) <
            std::pair(b.piece->offset, b.piece->size);
   });
-  std::vector<std::shared_ptr<const Bytes>> bytes;
+  std::vector<const Bytes *absl_nonnull> bytes;
   for (const Part &part : parts) bytes.push_back(part.bytes);
   // The image of one that has data too says itself where its sound is.
   Content content = {.name = "",
                      .bytes = nullptr,
                      .sound_channels = forms.is_all_sound ? 2U : 0U};
-  ASSIGN_OR_RETURN(content.bytes, Join(std::move(bytes)));
+  ASSIGN_OR_RETURN(content.bytes, scratch.objects().AddJoined(bytes));
   DiscImage image = {.plan = ObjectPlan(scratch), .id = {}};
   ASSIGN_OR_RETURN(image.id, PlanContents(image.plan, std::span(&content, 1),
                                           plan_container));

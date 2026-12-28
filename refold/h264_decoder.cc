@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "refold/h264_deblocking.h"
 #include "refold/h264_frame.h"
 #include "refold/h264_headers.h"
@@ -34,8 +35,8 @@ constexpr uint32_t RowOf(uint32_t block) {
   return block / 8 * 2 + block / 2 % 2;
 }
 
-std::shared_ptr<H264Frame> MakeFrame(const H264Sequence &sequence) {
-  auto frame = std::make_shared<H264Frame>();
+std::unique_ptr<H264Frame> MakeFrame(const H264Sequence &sequence) {
+  auto frame = std::make_unique<H264Frame>();
   size_t width = size_t{sequence.width} * 16;
   size_t height = size_t{sequence.frame_height()} * 16;
   auto fill = [](H264Plane &plane, size_t columns, size_t rows, uint32_t bits) {
@@ -146,9 +147,11 @@ void H264Decoder::Begin(const H264ParameterSets::Slice &slice) {
       blank_ = MakeFrame(sequence);
     }
     first_ = slice;
-    frame_ = MakeFrame(sequence);
+    pictures_.push_back(MakeFrame(sequence));
+    frame_ = pictures_.back().get();
     frame_->number = ++frames_;
     references_.Begin(slice, *frame_);
+    DropPictures();
     edges_.assign(size_t{sequence.width} * sequence.frame_height(), {});
     modes_.assign(frame_->motion.size(), -1);
     slices_ = 0;
@@ -161,7 +164,7 @@ void H264Decoder::Begin(const H264ParameterSets::Slice &slice) {
   lists_ = references_.Lists(slice, frame_->order);
   for (std::vector<H264Reference> &list : lists_) {
     for (H264Reference &reference : list) {
-      if (reference.frame == nullptr) reference.frame = blank_;
+      if (reference.frame == nullptr) reference.frame = blank_.get();
     }
   }
   implicit_.clear();
@@ -188,7 +191,17 @@ void H264Decoder::End() {
   is_open_ = false;
   DeblockH264(edges_, slice_.sequence.luma_bits, slice_.sequence.chroma_bits,
               *frame_);
-  references_.End(first_, frame_);
+  references_.End(first_, *frame_);
+  // They may name pictures that go now.
+  lists_ = {};
+  DropPictures();
+}
+
+void H264Decoder::DropPictures() {
+  std::vector<const H264Frame *> kept = references_.frames();
+  std::erase_if(pictures_, [&](const std::unique_ptr<H264Frame> &one) {
+    return one.get() != frame_ && !absl::c_linear_search(kept, one.get());
+  });
 }
 
 void H264Decoder::Enter(const H264Place &place) {

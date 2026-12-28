@@ -542,8 +542,8 @@ absl::StatusOr<bool> WriteTransportParts(
   return true;
 }
 
-std::shared_ptr<const Function> TransportStreamFunction() {
-  return std::make_shared<TransportStreamMaker>();
+std::unique_ptr<const Function> TransportStreamFunction() {
+  return std::make_unique<TransportStreamMaker>();
 }
 
 }  // namespace refold

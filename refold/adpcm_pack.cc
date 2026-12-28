@@ -193,12 +193,12 @@ absl::Status WriteAdx(const AdpcmPackOptions &options, const AdxFormat &format,
       out);
 }
 
-std::shared_ptr<const Function> AdpcmFunction() {
-  return std::make_shared<FrameMaker>(/*is_adx=*/false);
+std::unique_ptr<const Function> AdpcmFunction() {
+  return std::make_unique<FrameMaker>(/*is_adx=*/false);
 }
 
-std::shared_ptr<const Function> AdxFunction() {
-  return std::make_shared<FrameMaker>(/*is_adx=*/true);
+std::unique_ptr<const Function> AdxFunction() {
+  return std::make_unique<FrameMaker>(/*is_adx=*/true);
 }
 
 }  // namespace refold

@@ -14,9 +14,9 @@ namespace refold {
 inline constexpr size_t kSoundSampleBytes = 2;
 
 // "sound": the samples, from the record. It has no parameters.
-std::shared_ptr<const Function> SoundFunction();
+std::unique_ptr<const Function> SoundFunction();
 // "sound-deep": the same for the deep archive, from its own record.
-std::shared_ptr<const Function> DeepSoundFunction();
+std::unique_ptr<const Function> DeepSoundFunction();
 
 }  // namespace refold
 

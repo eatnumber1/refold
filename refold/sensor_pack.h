@@ -38,9 +38,9 @@ absl::StatusOr<bool> WriteSensorPicture(const SensorPackOptions &options,
                                         const bedrock::FileDescriptor &out);
 
 // "sensor-picture": the picture, from the record. It has no parameters.
-std::shared_ptr<const Function> SensorPictureFunction();
+std::unique_ptr<const Function> SensorPictureFunction();
 // "lens-picture": the same, from a record that was written with has_lenses.
-std::shared_ptr<const Function> LensPictureFunction();
+std::unique_ptr<const Function> LensPictureFunction();
 
 }  // namespace refold
 

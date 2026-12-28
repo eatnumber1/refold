@@ -6,7 +6,6 @@
 #define REFOLD_ZIP_PLAN_H_
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 
@@ -46,10 +45,10 @@ struct ZipFacts {
 // smaller than `zip` is for the caller to look at. nullopt if it is no zip
 // archive, or one in which nothing can be unpacked. `plan_inner` plans
 // the containers among its contents. `scratch` is as in ObjectPlan.
-absl::StatusOr<std::optional<ObjectPlan>> PlanZip(
-    const std::shared_ptr<const Bytes> &zip,
-    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
-    ZipFacts &facts);
+absl::StatusOr<std::optional<ObjectPlan>> PlanZip(const Bytes &zip,
+                                                  Scratch &scratch,
+                                                  ContainerPlanner plan_inner,
+                                                  ZipFacts &facts);
 
 }  // namespace refold
 

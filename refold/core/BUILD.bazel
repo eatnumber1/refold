@@ -26,6 +26,7 @@ cc_library(
     srcs = ["bytes.cc"],
     hdrs = ["bytes.h"],
     deps = [
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -79,6 +80,7 @@ cc_library(
     hdrs = ["join.h"],
     deps = [
         ":bytes",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -92,8 +94,10 @@ cc_library(
     deps = [
         ":bytes",
         ":gate",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:status",
     ],
 )
@@ -170,6 +174,7 @@ cc_test(
     srcs = ["encoding_test.cc"],
     deps = [
         ":encoding",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -186,6 +191,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -207,6 +213,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -224,6 +231,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -240,6 +248,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -255,6 +264,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -270,6 +280,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -285,6 +296,7 @@ cc_test(
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -301,6 +313,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -319,6 +332,7 @@ cc_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -331,13 +345,13 @@ cc_library(
         ":bytes",
         ":encoding",
         ":recipe",
+        "//refold:blake3",
         "//refold:hash",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
-        "@blake3",
     ],
 )
 
@@ -355,6 +369,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )

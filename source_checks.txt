@@ -36,7 +36,6 @@ refold/core/proof/lean/Refold/Pieces.lean | Lean's own notation is not ASCII | a
 refold/core/proof/lean/Refold/Reach.lean | Lean's own notation is not ASCII | ascii_only | 80
 refold/core/proof/lean/Refold/Store.lean | Lean's own notation is not ASCII | ascii_only | 63
 refold/core/proof/lean/Refold/Sweep.lean | Lean's own notation is not ASCII | ascii_only | 20
-refold/core/proof/proofs.bzl | wrapped before the check came | long_lines | 1
 refold/core/proof/rar3_filter_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/reach_proof.cc | written before the check came | long_comment_blocks | 1
 refold/core/proof/sensor_step_proof.cc | written before the check came | long_comment_blocks | 1

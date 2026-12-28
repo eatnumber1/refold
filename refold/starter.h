@@ -44,6 +44,9 @@ class Starter {
  private:
   Starter(pid_t process, bedrock::FileDescriptor socket);
 
+  // The process that starts others hears the end of the connection, and ends.
+  void Close() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+
   const pid_t process_;
   // A question and its answer are not mixed with others.
   absl::Mutex mutex_;

@@ -302,8 +302,9 @@ class Run {
     for (const bedrock::FileDescriptor &file : files) pointers.push_back(&file);
     if (journal_.IsFinished(version)) return absl::OkStatus();
     auto find_block = [&](size_t block) {
-      // One that cannot be read is measured again.
-      return journal_.FindBlock(version, block).value_or(Json());
+      absl::StatusOr<Json> found = journal_.FindBlock(version, block);
+      bedrock::LogIfFailed(found, "A block is measured again");
+      return found.value_or(Json());
     };
     auto on_block = [&](size_t block, const Json &one) {
       return journal_.AddBlock(version, block, one);
@@ -340,9 +341,13 @@ void AllowManyFiles() {
   constexpr int kOpenFiles = RLIMIT_NOFILE;
   absl::StatusOr<struct rlimit> limit =
       bedrock::syscalls::getrlimit(kOpenFiles);
-  if (!limit.ok()) return;
+  if (!limit.ok()) {
+    bedrock::LogIfFailed(limit, "Some archives may not be measured");
+    return;
+  }
   limit->rlim_cur = limit->rlim_max;
-  bedrock::syscalls::setrlimit(kOpenFiles, *limit).IgnoreError();
+  bedrock::LogIfFailed(bedrock::syscalls::setrlimit(kOpenFiles, *limit),
+                       "Some archives may not be measured");
 }
 
 bool Print(std::string_view text) {

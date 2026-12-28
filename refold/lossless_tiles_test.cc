@@ -205,6 +205,13 @@ TEST(LosslessTilesTest, RecordsThatNobodyWritesAreRefused) {
     EXPECT_THAT(Rebuild(record), StatusIs(absl::StatusCode::kDataLoss))
         << one.what;
   }
+
+  ASSERT_OK_AND_ASSIGN(
+      std::string no_header,
+      RecordWith(kPicture, std::string("\1\2no\0\0\2ne", 9), kFirst, 2));
+  EXPECT_THAT(Rebuild(no_header),
+              StatusIs(absl::StatusCode::kDataLoss,
+                       ::testing::HasSubstr("not a lossless JPEG")));
 }
 
 TEST(LosslessTilesTest, OtherInputsAreRefused) {

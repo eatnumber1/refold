@@ -848,10 +848,14 @@ std::vector<uint8_t> EncodeRar3Chunk(const Rar3Chunk &chunk,
     stored[i] = static_cast<uint8_t>(uint64_t{outline.size()} >> (8 * i));
   }
   stored.insert(stored.end(), outline.begin(), outline.end());
-  if (!status.ok()) return stored;
+  // The caller finds that the packed bytes do not come out as they were.
+  if (!status.ok()) {
+    bedrock::LogIfFailed(status, "A chunk of RAR 3 cannot be written");
+    return stored;
+  }
   ChoiceCoder steps_coder(kStepsTable);
-  // What is wrong comes back otherwise.
-  StepsCoder(steps_coder, raw, copy).Code().IgnoreError();
+  bedrock::LogIfFailed(StepsCoder(steps_coder, raw, copy).Code(),
+                       "The steps of a chunk of RAR 3 cannot be written");
   std::vector<uint8_t> steps = steps_coder.Finish();
   stored.insert(stored.end(), steps.begin(), steps.end());
   return stored;

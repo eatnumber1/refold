@@ -28,6 +28,7 @@
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/rar3_chunk_coder.h"
@@ -489,11 +490,13 @@ TEST(Rar3PackTest, DamageIsAnErrorOrDoesNoHarm) {
     absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
         Open(bad.contents, bad.record);
     if (!bytes.ok()) {
+      EXPECT_THAT(bytes.status(), IsOkOrDamage()) << i;
       ++errors;
       continue;
     }
     absl::StatusOr<std::string> read = ReadAll(**bytes);
     if (!read.ok()) {
+      EXPECT_THAT(read.status(), IsOkOrDamage()) << i;
       ++errors;
     } else {
       EXPECT_TRUE(*read == all) << i;

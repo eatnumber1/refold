@@ -32,6 +32,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/sdk.h"
@@ -45,6 +46,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::EndsWith;
@@ -71,10 +73,7 @@ class IngestTest : public testing::Test {
     return Store::Open(root_ + "/store", AllFunctions(root_));
   }
   static std::string Text(std::string_view name) {
-    absl::StatusOr<std::string> text =
-        bedrock::ReadFileToString(TestFilePath(name));
-    EXPECT_THAT(text, IsOk());
-    return text.value_or("");
+    return ValueOrFailure(bedrock::ReadFileToString(TestFilePath(name)));
   }
   void Write(std::string_view name, std::string_view text) {
     ASSERT_THAT(
@@ -93,11 +92,14 @@ class IngestTest : public testing::Test {
     absl::StatusOr<ObjectId> id = IdOf(*InMemory(text));
     EXPECT_THAT(id, IsOk());
     absl::StatusOr<std::shared_ptr<const Bytes>> bytes = store_->Get(*id);
-    if (!bytes.ok()) return std::nullopt;
+    if (!bytes.ok()) {
+      EXPECT_THAT(bytes, StatusIs(absl::StatusCode::kNotFound));
+      return std::nullopt;
+    }
     absl::StatusOr<std::string> made = ReadAll(**bytes);
     EXPECT_THAT(made, IsOk());
     EXPECT_TRUE(*made == text);
-    return store_->IsStored(*id).value_or(false);
+    return ValueOrFailure(store_->IsStored(*id));
   }
 
   std::string root_;

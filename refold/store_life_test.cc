@@ -328,13 +328,23 @@ class StoreLifeTest : public testing::Test {
   }
 
   std::set<std::string> CanMake(const Store &store) {
+    // The last is for one whose hashes are gone.
+    const auto kCannotMake = ::testing::AnyOf(
+        absl::StatusCode::kNotFound, absl::StatusCode::kDataLoss,
+        absl::StatusCode::kFailedPrecondition);
     std::set<std::string> made;
     for (const std::string &object : objects_) {
       absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
           store.Get(IdOf(object));
-      if (!bytes.ok()) continue;
+      if (!bytes.ok()) {
+        EXPECT_THAT(bytes.status().code(), kCannotMake) << bytes.status();
+        continue;
+      }
       absl::StatusOr<std::string> text = ReadAll(**bytes);
-      if (!text.ok()) continue;
+      if (!text.ok()) {
+        EXPECT_THAT(text.status().code(), kCannotMake) << text.status();
+        continue;
+      }
       EXPECT_EQ(*text, object);
       made.insert(object);
     }
@@ -345,8 +355,10 @@ class StoreLifeTest : public testing::Test {
     if (!is_new) return known->second;
     Write(files);
     absl::StatusOr<std::unique_ptr<Store>> store = Open();
-    EXPECT_THAT(store, IsOk());
-    if (!store.ok()) return known->second;
+    if (!store.ok()) {
+      ADD_FAILURE() << store.status();
+      return known->second;
+    }
     known->second.with_files = CanMake(**store);
     EXPECT_THAT(bedrock::syscalls::renameat2(bedrock::DirFd::kCwd, outside_,
                                              bedrock::DirFd::kCwd,
@@ -536,8 +548,10 @@ class StoreLifeTest : public testing::Test {
                   IsOk());
     }
     absl::StatusOr<std::unique_ptr<Store>> store = Open();
-    EXPECT_THAT(store, IsOk());
-    if (!store.ok()) return before;
+    if (!store.ok()) {
+      ADD_FAILURE() << store.status();
+      return before;
+    }
     {
       DiskRecorder recorder(path_, fail_at, error);
       absl::Status status = call.run(**store);

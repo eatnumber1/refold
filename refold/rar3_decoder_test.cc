@@ -25,6 +25,7 @@
 #include "refold/byte_source.h"
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/rar3_encoder.h"
 #include "refold/testonly/rar3_files.h"
@@ -412,7 +413,7 @@ class RestoredTest : public testing::Test {
     std::span<uint8_t> left = bytes;
     while (!left.empty()) {
       ASSIGN_OR_RETURN(size_t count, decoder.Read(left));
-      if (count == 0) return absl::OutOfRangeError("The end");
+      if (count == 0) return absl::DataLossError("It is too short");
       left = left.subspan(count);
     }
     return std::string(bytes.begin(), bytes.end());
@@ -445,8 +446,7 @@ TEST_F(RestoredTest, SurvivesADamagedState) {
     for (int bits : {1, 0x80, 0xFF}) {
       std::string damaged = state_;
       damaged[i] = static_cast<char>(damaged[i] ^ bits);
-      // Any answer will do.
-      GoOn(damaged, needed_).IgnoreError();
+      EXPECT_THAT(GoOn(damaged, needed_).status(), IsOkOrDamage());
     }
   }
   // One that has unpacked nearly as many bytes as a number can count.
@@ -461,8 +461,8 @@ TEST_F(RestoredTest, SurvivesADamagedState) {
   for (size_t i = 0; i < std::min<size_t>(needed_.size(), 600); ++i) {
     std::string damaged = needed_;
     damaged[i] = static_cast<char>(damaged[i] ^ 0x81);
-    GoOn(state_, damaged).IgnoreError();
-    GoOn(state_, needed_.substr(0, i)).IgnoreError();
+    EXPECT_THAT(GoOn(state_, damaged).status(), IsOkOrDamage());
+    EXPECT_THAT(GoOn(state_, needed_.substr(0, i)).status(), IsOkOrDamage());
   }
   for (size_t size = 0; size < state_.size(); size += step) {
     EXPECT_THAT(GoOn(state_.substr(0, size), needed_), Not(IsOk())) << size;

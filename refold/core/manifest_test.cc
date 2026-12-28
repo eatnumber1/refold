@@ -16,6 +16,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -24,6 +25,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/hash.h"
 
@@ -392,16 +394,23 @@ TEST(ManifestTest, DoesNotWriteATreeThatIsNone) {
   }
 }
 
-// Reads all that there is to read. Any error is right, a crash is not.
+// Reads all that there is to read. Damage is right, a crash is not.
 void ReadEverything(const std::string &bytes) {
   absl::StatusOr<std::unique_ptr<Manifest>> manifest =
       Manifest::Open(InMemory(bytes));
-  if (!manifest.ok()) return;
+  if (!manifest.ok()) {
+    EXPECT_THAT(manifest.status(), IsOkOrDamage());
+    return;
+  }
   for (uint64_t number = 1; number <= (*manifest)->inodes(); ++number) {
     absl::StatusOr<Manifest::Found> found = (*manifest)->Get(number);
-    if (!found.ok()) continue;
+    if (!found.ok()) {
+      EXPECT_THAT(found.status(), IsOkOrDamage());
+      continue;
+    }
     for (uint64_t i = 0; i < found->entries; ++i) {
       absl::StatusOr<Entry> entry = (*manifest)->GetEntry(*found, i);
+      EXPECT_THAT(entry.status(), IsOkOrDamage());
       if (entry.ok()) {
         EXPECT_THAT(entry->name, Not(testing::AnyOf("", ".", "..")));
         EXPECT_THAT(entry->name, Not(testing::HasSubstr("/")));

@@ -17,6 +17,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "bedrock/fd_raw.h"
+#include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gtest/gtest.h"
@@ -27,10 +28,12 @@ namespace {
 // Tells its number, and waits.
 void Body(bedrock::FileDescriptor socket) {
   pid_t number = ::getpid();
-  bedrock::syscalls::sendmsg(socket, std::as_bytes(std::span(&number, 1)), {})
-      .IgnoreError();
+  bedrock::LogIfFailed(bedrock::syscalls::sendmsg(
+                           socket, std::as_bytes(std::span(&number, 1)), {}),
+                       "the number that the test waits for");
   char any = 0;
-  bedrock::syscalls::read(socket, &any, 1).IgnoreError();
+  bedrock::LogIfFailed(bedrock::syscalls::read(socket, &any, 1),
+                       "the wait for the end of the test");
 }
 
 TEST(StarterTest, ASignalMixesNoAnswers) {
@@ -50,8 +53,10 @@ TEST(StarterTest, ASignalMixesNoAnswers) {
   });
   for (int i = 0; i < 100; ++i) {
     absl::StatusOr<Starter::Process> process = starter->StartProcess();
-    EXPECT_TRUE(process.ok()) << process.status();
-    if (!process.ok()) break;
+    if (!process.ok()) {
+      ADD_FAILURE() << process.status();
+      break;
+    }
     pid_t number = 0;
     while (::recv(bedrock::FdAccess::Get(process->socket), &number,
                   sizeof(number), 0) < 0) {

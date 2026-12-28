@@ -30,6 +30,7 @@
 #include "refold/checkpoints.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/rar_archive.h"
@@ -663,9 +664,9 @@ TEST(Unrar4FunctionTest, SurvivesAnyDamagedByteOfItsParameters) {
     damaged[i] ^= 1;
     absl::StatusOr<std::shared_ptr<const Bytes>> other =
         OpenKeeping(unrar, damaged, {InMemory(volume)});
-    // Any answer will do, whatever the size that it says.
+    // Its size may be any.
     if (other.ok() && (*other)->size() >= 1000) {
-      ReadText(**other, 0, 1000).IgnoreError();
+      EXPECT_THAT(ReadText(**other, 0, 1000).status(), IsOkOrDamage());
     }
   }
   EXPECT_THAT(OpenKeeping(unrar, parameters, {}),
@@ -736,9 +737,9 @@ TEST_P(UnpackFunctionTest, SurvivesAnyDamagedByteOfItsParameters) {
     damaged[i] ^= 1;
     absl::StatusOr<std::shared_ptr<const Bytes>> bytes =
         Unpack(archive, damaged);
-    // Any answer will do, whatever the size that it says.
+    // Its size may be any.
     if (bytes.ok() && (*bytes)->size() >= 1000) {
-      ReadText(**bytes, 0, 1000).IgnoreError();
+      EXPECT_THAT(ReadText(**bytes, 0, 1000).status(), IsOkOrDamage());
     }
   }
 }
@@ -798,7 +799,10 @@ TEST(UnpackFunctionTest, MakesMembersOfAnArchiveInAnArchive) {
                          Slice(unpacked, offset, member.size));
     offset += member.size;
     absl::StatusOr<Archive7z> inner_read = ReadArchive7z(*inner);
-    if (!inner_read.ok()) continue;
+    if (!inner_read.ok()) {
+      EXPECT_THAT(inner_read, StatusIs(absl::StatusCode::kInvalidArgument));
+      continue;
+    }
     ++archives;
     for (const absl::StatusOr<Block> &one : inner_read->blocks) {
       ASSERT_THAT(one, IsOk());

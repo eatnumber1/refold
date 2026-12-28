@@ -501,9 +501,39 @@ constant big-oh isn't reasonable. I want to be able to use this as a
 filesystem and access my files still. Slow is fine. Unusably slow is
 not."). [How fast refold has to be](/docs/performance.md) has the
 limits, with their reasons and what breaks them today. A form that
-breaks one is not to be used. That is not enforced yet: `read_work_test`
-holds each format to a limit on the counted steps, and forms on forms
-too. The limits are what the formats take now and some tenths more.
+breaks one is not used. `read_work_test` holds each format to a limit on
+the counted steps, and forms on forms too. The limits are what the formats
+take now and some tenths more.
+
+**A plan is held to the limits before it is stored.** `refold/read_time.h`
+calculates the slowest read of an object through all its layers. It finds
+the parts that each part is made from, as a reader does, and for each
+format it has a rule for the steps of a part: so many for each byte that
+goes in or comes out. It also has the time of a step on the reference
+machine. `read_time_test` makes every form and counts: the calculated steps
+are never fewer than the counted ones. Nothing is timed when a file is
+stored, so the same file always gets the same form.
+
+A read is one part of 256 KiB that the store checks, by a reader that has
+nothing yet. What opening each object reads counts too, and so do the
+records of chunks. The parts that one call of a layer needs are made on four
+cores at the same time, as many as the reference machine has. Calls after
+another, and parts of more than 16 MiB, wait for each other.
+
+If a read would take too long, layers of it are packed in the general way,
+in blocks of 8 MiB, or kept as they are if that was not enough: any that
+alone takes too long, and then as many as it needs of those that take the
+most, the lowest first. A video in a RAR is so no longer stored as a video,
+but the RAR is still made from it.
+
+The times of a step were measured on the reference machine while other
+programs kept both threads of each core busy. Two threads do at most 1.3
+times the work of one, by Intel's account, so the calculation takes 0.7 of
+those times. On such a busy machine reads take longer than the limits say.
+
+Not looked at yet: what the store makes already from an object that is
+upgraded, an object of the plan that the store has already in a slower form,
+and a 7z of PPMD that hardly shrinks (below), which is taken for LZMA.
 
 Such a read of the largest chunks took so long (2026-12-28, one processor,
 made-up data; a slower machine of BuildBuddy took up to 6.7 s for
@@ -548,10 +578,9 @@ KiB at once and that is much of the picture; the steps are those for one
 byte. An archive over sound or video can be over it
 too: one chunk of the zip lies on some chunks of what it holds, and one
 of the RAR needs up to 8 MB of it. Archives in archives multiply this
-once more for each layer, up to 8 deep, and are not measured. All this
-stays so until the chunks that one read needs are made on several
-processors at once, and a plan is refused that takes a read over the
-limit (section 6.5).
+once more for each layer, up to 8 deep. Such a plan is changed as above.
+The chunks that one read needs are made on several processors at once,
+which the times in this table are without.
 
 ### 6.1 Layers
 

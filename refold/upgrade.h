@@ -17,6 +17,7 @@
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 #include "refold/object_plan.h"
+#include "refold/read_time.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -49,6 +50,8 @@ struct UpgradeOptions {
   std::vector<ObjectId> roots = {};
   // What would be done if these roots had another mode than the store says.
   Store::Modes modes = {};
+  // No form is taken that would take longer to read.
+  ReadLimits limits = {};
 };
 
 struct Upgraded {

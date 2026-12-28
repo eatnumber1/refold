@@ -36,6 +36,7 @@
 #include "refold/functions.h"
 #include "refold/join_function.h"
 #include "refold/object_plan.h"
+#include "refold/read_time.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/testonly/disk_recorder.h"
@@ -46,6 +47,8 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::ElementsAre;
+using ::testing::Gt;
 using ::testing::IsEmpty;
 using ::testing::SizeIs;
 
@@ -1201,6 +1204,23 @@ TEST_F(UpgradeTest, PacksWhatIsStoredWhole) {
   Free();
   EXPECT_EQ(Read(id), text);
   EXPECT_LT(Size(), text.size() / 2);
+}
+
+// No proof: it is about which plan is taken.
+TEST_F(UpgradeTest, TakesNoFormThatWouldTakeTooLongToRead) {
+  std::string text;
+  for (int i = 0; i < 20'000; ++i) absl::StrAppend(&text, i * i, "\n");
+  Ask(text);
+  auto saved = [&](const ReadLimits &limits) {
+    std::vector<uint64_t> each;
+    for (const Report &one :
+         RunAll(AllCandidates(), {.apply = false, .limits = limits})) {
+      if (one.result.ok()) each.push_back(one.result->saved);
+    }
+    return each;
+  };
+  EXPECT_THAT(saved({.seconds = 1e-6}), ElementsAre(0));
+  EXPECT_THAT(saved({}), ElementsAre(Gt(0)));
 }
 
 // Stopped at any step, by a kill, a power cut or a full disk, the store still

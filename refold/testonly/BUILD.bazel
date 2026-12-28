@@ -1949,3 +1949,21 @@ cc_library(
         "@zlib",
     ],
 )
+
+cc_binary(
+    name = "form_times",
+    srcs = ["form_times_main.cc"],
+    deps = [
+        ":cost_forms",
+        ":own",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/core/testonly:memory_bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)

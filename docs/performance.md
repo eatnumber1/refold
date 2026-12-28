@@ -8,7 +8,9 @@ needs no question to the owner.
 The owner agreed to this on 2026-12-28. The limits are goals: what breaks them
 today is at the end. They hold for normal mode. [The
 design](/DESIGN.md#60-constant-cost) says besides that a read may not get slower
-with the size of the object.
+with the size of the object, and how refold calculates the slowest read of a
+file before it stores it. A layer that would take longer than the limits for
+starting and jumping is stored in a faster way.
 
 "One core" on this page is a whole core with both of its threads. So half of the
 reference machine is two cores.
@@ -175,7 +177,7 @@ Questions that are open for the design of the file system:
 | .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |
 | Small PNG of flat colours, shrinking | 74 s for each MB (cloud) | 1 s, and 10 s at most | 74 |
 | H.265, a jump | 7.8 s, 9.0 s at worst (reference) | 5 s | 1.6 to 1.8 |
-| WAVE in a RAR 4 | 7 to 13 s (cloud) | 5 s | 1.4 to 2.6 |
+| WAVE in a RAR 4, if stored as sound: it is not since 2026-12-28 | 7 to 13 s (cloud) | 5 s | 1.4 to 2.6 |
 | PPMd in a 7z that hardly shrinks | 12 s (cloud) | 10 s | 1.2 |
 
 Not measured on the reference machine yet: H.264, and raw photos as whole files.

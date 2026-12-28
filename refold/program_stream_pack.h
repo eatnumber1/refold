@@ -28,7 +28,7 @@ struct ProgramStreamPackOptions {
   // A chunk ends with the first packet that ends after so many bytes. This is
   // no part of how chunks are stored. A read makes a whole chunk, and each
   // begins to learn anew.
-  size_t usual_chunk = size_t{1} << 20;
+  size_t usual_chunk = size_t{1} << 18;
 };
 
 // Writes the parts of `file` to three empty files. False if it is no program

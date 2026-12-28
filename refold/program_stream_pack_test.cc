@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -174,6 +175,43 @@ TEST(ProgramStreamPackTest, AnyPartCanBeReadAlone) {
     EXPECT_THAT(ReadText(*opened, offset, size),
                 IsOkAndHolds(file.substr(offset, size)));
   }
+}
+
+class CountedBytes final : public Bytes {
+ public:
+  CountedBytes(std::string bytes, uint64_t &read)
+      : bytes_(InMemory(std::move(bytes))), read_(read) {}
+
+  uint64_t size() const override { return bytes_->size(); }
+  absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
+    read_ += out.size();
+    return bytes_->ReadAt(offset, out);
+  }
+
+ private:
+  std::shared_ptr<const Bytes> bytes_;
+  uint64_t &read_;
+};
+
+// The video may be slow to make, so a read asks for little more of it than
+// one of its chunks has (H264PackOptions).
+TEST(ProgramStreamPackTest, AReadAsksForLittleOfTheVideo) {
+  std::string file;
+  for (uint64_t i = 0; i < 1000; ++i) {
+    file +=
+        Pack(i * kStep) + Packet(kVideo, Header(0) + std::string(2000, 'v'));
+  }
+  ASSERT_OK_AND_ASSIGN(Parts parts,
+                       TakeApart(file, ProgramStreamPackOptions{}.usual_chunk));
+  uint64_t read = 0;
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<const Bytes> opened,
+      ProgramStreamFunction()->Open(
+          "", {std::make_shared<CountedBytes>(parts.video, read),
+               InMemory(parts.rest), InMemory(parts.record)}));
+  EXPECT_THAT(ReadText(*opened, file.size() / 2, 100),
+              IsOkAndHolds(file.substr(file.size() / 2, 100)));
+  EXPECT_THAT(read, Lt(300'000U));
 }
 
 TEST(ProgramStreamPackTest, HeadersAreInNoOtherPart) {

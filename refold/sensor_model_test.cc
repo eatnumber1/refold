@@ -96,6 +96,16 @@ TEST(SensorModelTest, WhatIsUnderOtherLensesSavesSpace) {
               IsOkAndHolds(Eq(samples)));
 }
 
+// Where most samples are easily foreseen, a few must not count for more than
+// all others. They did once, and it took 138,104 bytes.
+TEST(SensorModelTest, SamplesForeseenWithTooSmallAnErrorDoNotSpoilTheModel) {
+  FakeSensor sensor = {
+      .width = 1000, .rows = 256, .noise = 0.5, .has_lenses = true};
+  EXPECT_THAT(
+      Pack(sensor.width, MakeSensorPicture(sensor), /*has_lenses=*/true).size(),
+      Lt(133'000));
+}
+
 TEST(SensorModelTest, SmallPicturesComeBack) {
   std::mt19937 random(1);
   for (size_t width = 2; width < 20; ++width) {

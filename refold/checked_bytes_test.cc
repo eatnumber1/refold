@@ -59,7 +59,7 @@ class Watched : public Bytes {
 
 // `bytes` as those of the object `original`.
 absl::StatusOr<std::unique_ptr<const Bytes>> Check(
-    const std::string &original, std::shared_ptr<const Bytes> bytes,
+    const std::string &original, std::unique_ptr<const Bytes> bytes,
     PartCache &cache) {
   TreeHasher hasher;
   hasher.Update(bedrock::BlobOf(original));
@@ -77,7 +77,7 @@ TEST(CheckedBytesTest, ReadsWholePartsAndEachOnce) {
   PartCache cache(2);
   ASSERT_OK_AND_ASSIGN(
       std::unique_ptr<const Bytes> bytes,
-      Check(content, std::make_shared<Watched>(content, reads), cache));
+      Check(content, std::make_unique<Watched>(content, reads), cache));
   // Many small ones in the first two parts.
   for (size_t offset = 0; offset + 5000 <= 2 * kPartBytes; offset += 5000) {
     ASSERT_THAT(ReadText(*bytes, offset, 5000),

@@ -32,8 +32,7 @@
 #include "refold/h264_headers.h"
 #include "refold/h264_nal.h"
 #include "refold/h264_references.h"
-#include "refold/h264_slice.h"
-#include "refold/h264_syntax.h"
+#include "refold/h264_slice_data.h"
 #include "refold/testonly/h264_payloads.h"
 #include "refold/testonly/h264_random_elements.h"
 
@@ -53,6 +52,7 @@ struct Kind {
   bool has_scaling = false;
   // Whether some pictures begin anew without being IDR pictures (operation 5).
   bool resets = false;
+  bool has_cabac = true;
 };
 
 std::optional<Kind> KindOf(std::string_view name) {
@@ -99,6 +99,15 @@ std::optional<Kind> KindOf(std::string_view name) {
     sequence.chroma_bits = 10;
     // The parameters' own lists fall back on these.
     kind.has_scaling = true;
+    return kind;
+  }
+  kind.has_cabac = false;
+  if (name == "random_cavlc") return kind;
+  if (name == "random_cavlc_deep") {
+    sequence.chroma = 2;
+    sequence.luma_bits = 10;
+    sequence.chroma_bits = 10;
+    sequence.direct_8x8 = true;
     return kind;
   }
   return std::nullopt;
@@ -165,7 +174,7 @@ class Maker {
   void ChooseParameters() {
     H264Parameters &parameters = slice_.parameters;
     parameters = {};
-    parameters.has_cabac = true;
+    parameters.has_cabac = kind_.has_cabac;
     parameters.has_deblocking = true;
     parameters.has_8x8 = Below(2) == 0;
     parameters.weighs_p = Below(2) == 0;
@@ -462,14 +471,11 @@ class Maker {
           refers.insert(one.frame->number);
         }
       }
-      std::vector<uint8_t> payload = SliceHeader(slice_, place).Aligned();
-      slice_.header.data_bit = payload.size() * 8;
+      std::vector<uint8_t> payload = BeginSlice(slice_, place);
       uint32_t end = i + 1 < slices ? starts[i + 1] : kWidth * kHeight;
       H264RandomElements in(slice_, end - starts[i], /*are_wild=*/false,
                             random_);
-      H264BitsOut bits(payload);
-      H264Syntax out(bits, slice_.header);
-      H264Walk(slice_, in, out).Run();
+      WriteH264Slice(slice_, in, payload);
       Append(static_cast<uint8_t>(place.reference << 5 | place.unit_type),
              payload);
     }

@@ -212,4 +212,14 @@ H264PayloadBits SliceHeader(const H264ParameterSets::Slice &slice,
   return out;
 }
 
+std::vector<uint8_t> BeginSlice(H264ParameterSets::Slice &slice,
+                                const H264SlicePlace &place) {
+  H264PayloadBits bits = SliceHeader(slice, place);
+  slice.header.data_bit = bits.size();
+  if (!slice.parameters.has_cabac) return bits.bytes();
+  std::vector<uint8_t> bytes = bits.Aligned();
+  slice.header.data_bit = bytes.size() * 8;
+  return bytes;
+}
+
 }  // namespace refold

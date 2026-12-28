@@ -226,6 +226,9 @@ class H264Syntax {
     return Decision(399 + near, value);
   }
   uint8_t Type(const H264Place &, uint32_t near, uint8_t value);
+  // Whether the quarters of a macroblock of type 3 of P all refer to the first
+  // picture, and none says so. Only CAVLC has that.
+  static bool OnlyFirst(const H264Place &, bool) { return false; }
   // Of a quarter of a macroblock (tables 7-17 and 7-18).
   uint8_t QuarterType(const H264Place &, uint8_t value);
   uint32_t Reference(const H264Place &, uint32_t near, uint32_t value);

@@ -142,10 +142,6 @@ TEST(H264HeadersTest, RefusesWhatTheWalkDoesNotKnow) {
   EXPECT_TRUE(CanWalk(PlainSlice()));
 
   H264ParameterSets::Slice slice = PlainSlice();
-  slice.parameters.has_cabac = false;
-  EXPECT_FALSE(CanWalk(slice));
-
-  slice = PlainSlice();
   slice.sequence.chroma = 3;
   EXPECT_FALSE(CanWalk(slice));
   slice.sequence.separate_planes = true;

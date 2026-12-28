@@ -367,7 +367,10 @@ class Packer {
     RETURN_IF_ERROR(RestUpTo(offset - length_bytes));
     ASSIGN_OR_RETURN(std::span<const uint8_t> unit, window_.At(offset, size));
     ASSIGN_OR_RETURN(bool is_taken, writer_.Slice(stream, unit, length_bytes));
-    if (!is_taken) wasted_ += size;
+    if (!is_taken) {
+      // Even a short one may have taken long.
+      wasted_ += std::max(size, writer_.Look(stream, unit, false).read);
+    }
     return is_taken;
   }
 

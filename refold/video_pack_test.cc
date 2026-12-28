@@ -45,6 +45,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::AllOf;
+using ::testing::Eq;
 using ::testing::Ge;
 using ::testing::Gt;
 using ::testing::Lt;
@@ -425,6 +426,43 @@ TEST(VideoPackTest, ReadsOnlySoManyHeaders) {
   ASSERT_OK_AND_ASSIGN(Found little,
                        Find(file, {.most_waste = 0, .free_waste = 10'000}));
   EXPECT_THAT(little.wasted, Lt(10'100U));
+}
+
+// A few bits of CAVLC skip a whole picture, and it takes time to see that no
+// slice ends there.
+TEST(VideoPackTest, ReadsOnlySoManyLargePictures) {
+  H264ParameterSets::Slice slice;
+  slice.sequence.width = 256;
+  slice.sequence.height = 144;
+  slice.header.type = H264SliceType::kP;
+  slice.header.references = {1, 0};
+  auto unit = [](uint8_t first, std::span<const uint8_t> payload) {
+    std::vector<uint8_t> bytes = EscapeNal(payload);
+    bytes.insert(bytes.begin(), first);
+    return bytes;
+  };
+  std::vector<uint8_t> stream;
+  for (const std::vector<uint8_t> &set :
+       {unit(0x67, SequencePayload(slice.sequence)),
+        unit(0x68, ParametersPayload(slice.parameters))}) {
+    stream.insert(stream.end(), {0, 0, 0, 1});
+    stream.insert(stream.end(), set.begin(), set.end());
+  }
+  std::string file = ConfigurationOf(stream);
+  std::vector<uint8_t> payload =
+      SliceHeader(slice, {}).Unsigned(256 * 144).Bits(5, 3).Payload();
+  // The first way to look at one is for those that seem to be long.
+  std::string is_short = UnitWithLength(unit(0x21, payload), 4);
+  std::string is_long = is_short + std::string(1'000, '\7');
+  is_long.replace(0, 4, std::string_view("\0\0\4\0", 4));
+  for (const std::string &one : {is_short, is_long}) {
+    std::string all = file;
+    for (int i = 0; i < 100; ++i) all += one;
+    ASSERT_OK_AND_ASSIGN(Found found,
+                         Find(all, {.most_waste = 0, .free_waste = 50'000}));
+    EXPECT_THAT(found.slices, Eq(0U));
+    EXPECT_THAT(found.wasted, AllOf(Ge(50'000U), Lt(75'000U)));
+  }
 }
 
 TEST(VideoPackTest, OtherFilesHaveNone) {

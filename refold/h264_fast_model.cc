@@ -50,7 +50,8 @@ enum Kind : uint32_t {
   // Of each H264Block.
   kHasAny,
   kLast = kHasAny + 6,
-  kEndOfKinds = kLast + 6,
+  kOnlyFirst = kLast + 6,
+  kEndOfKinds,
 };
 
 constexpr uint32_t kBlocks = 6;
@@ -172,6 +173,7 @@ void H264FastModel<Coder>::Begin(const H264ParameterSets::Slice &slice) {
     std::swap(picture_, before_);
   }
   slice_type_ = static_cast<uint32_t>(slice.header.type);
+  has_cabac_ = slice.parameters.has_cabac;
   quantizer_ = slice.header.quantizer;
   least_quantizer_ = -6 * static_cast<int32_t>(sequence.luma_bits - 8);
   entered_ = SIZE_MAX;
@@ -265,6 +267,13 @@ uint8_t H264FastModel<Coder>::Type(const H264Place &place, uint32_t near,
     number += rare_.Tree(value - first - number, 6, kRareType, 0, contexts);
   }
   return static_cast<uint8_t>(first + number);
+}
+
+template <class Coder>
+bool H264FastModel<Coder>::OnlyFirst(const H264Place &, bool value) {
+  return rare_.Bit(
+      value, kOnlyFirst, 0,
+      {All(TypeOf(left_), TypeOf(above_)), All(TypeOf(earlier_)), 0});
 }
 
 template <class Coder>
@@ -552,7 +561,7 @@ void H264FastModel<Coder>::Levels(const H264Place &place, H264Block kind,
   Around around = AroundOf(place, kind, rows);
   bool is_8x8 = kind == H264Block::kLuma8x8;
   bool is_chroma_dc = kind == H264Block::kChromaDc;
-  if (!is_8x8 && !HasAny(around, levels.count > 0)) return;
+  if ((!is_8x8 || !has_cabac_) && !HasAny(around, levels.count > 0)) return;
   uint32_t last = Last(around, kReads ? 0 : levels.spots[0]);
 
   std::array<uint8_t, 16> beside;

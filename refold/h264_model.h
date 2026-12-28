@@ -53,6 +53,7 @@ class H264Model {
   void Samples(std::span<uint8_t> samples);
   bool Transform8x8(const H264Place &place, uint32_t near, bool value);
   uint8_t Type(const H264Place &place, uint32_t near, uint8_t value);
+  bool OnlyFirst(const H264Place &place, bool value);
   uint8_t QuarterType(const H264Place &place, uint8_t value);
   uint32_t Reference(const H264Place &place, uint32_t near, uint32_t value);
   int32_t Motion(const H264Place &place, uint32_t coordinate, uint32_t near,
@@ -92,6 +93,8 @@ class H264Model {
   MixingCoder &coder_;
   // Which of the types the slice has: every context has it.
   uint32_t slice_type_ = 0;
+  // Only without it does a block of 8x8 say whether it has coefficients.
+  bool has_cabac_ = true;
   int32_t slice_quantizer_ = 0;
   int32_t quantizer_ = 0;
   int32_t least_quantizer_ = 0;

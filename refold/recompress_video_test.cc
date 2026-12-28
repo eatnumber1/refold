@@ -282,7 +282,7 @@ TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {
 }
 
 TEST_F(RecompressVideoTest, OthersAreRefused) {
-  ASSERT_OK_AND_ASSIGN(std::string video, Video("cavlc"));
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("field_pairs"));
   for (std::string_view bytes :
        {std::string_view("no video"), std::string_view(video)}) {
     EXPECT_THAT(Recompress(bytes, /*dry_run=*/false),

@@ -19,14 +19,6 @@
 
 namespace refold {
 
-// The place of each 4x4 block in the order of coding, and the other way.
-inline constexpr std::array<uint8_t, 16> kH264Columns = {
-    0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3};
-inline constexpr std::array<uint8_t, 16> kH264Rows = {0, 0, 1, 1, 0, 0, 1, 1,
-                                                      2, 2, 3, 3, 2, 2, 3, 3};
-inline constexpr std::array<uint8_t, 16> kH264Blocks = {
-    0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15};
-
 // What later macroblocks, and the next picture, need to know of one. The
 // coefficients are without their signs, and none is more than 255.
 struct H264Seen {

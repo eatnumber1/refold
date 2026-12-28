@@ -865,6 +865,7 @@ cc_library(
         ":h264_model",
         ":h264_nal",
         ":h264_slice",
+        ":h264_slice_data",
         ":h264_syntax",
         ":mixing_coder",
         ":shared_blocks",
@@ -1814,13 +1815,42 @@ cc_library(
 
 cc_library(
     name = "h264_slice",
-    srcs = ["h264_slice.cc"],
     hdrs = ["h264_slice.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
         ":h264_headers",
         ":h264_syntax",
     ],
+)
+
+cc_library(
+    name = "h264_slice_data",
+    srcs = ["h264_slice_data.cc"],
+    hdrs = ["h264_slice_data.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":h264_cavlc",
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+    ],
+)
+
+cc_library(
+    name = "h264_cavlc",
+    hdrs = ["h264_cavlc.h"],
+    deps = [
+        ":h264_cavlc_step",
+        ":h264_headers",
+        ":h264_slice",
+        ":h264_syntax",
+    ],
+)
+
+cc_library(
+    name = "h264_cavlc_step",
+    hdrs = ["h264_cavlc_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
 )
 
 cc_library(
@@ -3485,6 +3515,7 @@ exports_files(
         "fast_step.h",
         "general_step.h",
         "h264_cabac_step.h",
+        "h264_cavlc_step.h",
         "h264_transform_step.h",
         "level_size.h",
         "mixing_step.h",
@@ -5477,8 +5508,7 @@ cc_test(
         ":h264_fast_model",
         ":h264_headers",
         ":h264_model",
-        ":h264_slice",
-        ":h264_syntax",
+        ":h264_slice_data",
         ":hash",
         ":mixing_coder",
         "//refold/testonly:h264_random_elements",
@@ -5724,6 +5754,7 @@ cc_test(
         ":h264_headers",
         ":h264_nal",
         ":h264_slice",
+        ":h264_slice_data",
         ":h264_syntax",
         "//refold/testonly:h264_payloads",
         "//refold/testonly:h264_random_elements",
@@ -5744,6 +5775,7 @@ cc_test(
         ":h264_headers",
         ":h264_nal",
         ":h264_slice",
+        ":h264_slice_data",
         ":h264_syntax",
         "//refold/testonly:h264_random_elements",
         "//refold/testonly:h264_random_headers",
@@ -5937,9 +5969,11 @@ cc_test(
     timeout = "short",
     srcs = ["h264_slice_test.cc"],
     deps = [
+        ":h264_cavlc",
         ":h264_headers",
         ":h264_nal",
         ":h264_slice",
+        ":h264_slice_data",
         ":h264_syntax",
         "//refold/testonly:h264_payloads",
         "//refold/testonly:test_videos",

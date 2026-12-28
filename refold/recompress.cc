@@ -230,16 +230,24 @@ absl::StatusOr<StoredDisc> DiscRecompressor::RunOn(std::string_view path) {
                              .size = file.bytes->size(),
                              .named_as = std::move(forms.named_as[place])});
   }
-  for (const ObjectPlan::Part &part : plan_->Parts()) {
-    if (!part.is_made) stored_.stored_bytes += part.size;
-  }
   if (options_.dry_run) {
     RETURN_IF_ERROR(plan_->Try());
   } else {
-    RETURN_IF_ERROR(plan_->Commit(store_));
+    ObjectPlan as_they_are(scratch_->scratch());
+    for (const NamedFile &file : files_) {
+      RETURN_IF_ERROR(as_they_are.Keep(*file.bytes).status());
+    }
+    RETURN_IF_ERROR(plan_->CommitOr(as_they_are, store_, stored_.fault));
+    if (!stored_.fault.ok()) {
+      plan_ = std::move(as_they_are);
+      stored_.rebuilt_bytes = 0;
+    }
     for (const StoredFile &file : stored_.files) {
       RETURN_IF_ERROR(store_.AddRoot(file.id));
     }
+  }
+  for (const ObjectPlan::Part &part : plan_->Parts()) {
+    if (!part.is_made) stored_.stored_bytes += part.size;
   }
   return std::move(stored_);
 }
@@ -263,6 +271,7 @@ struct Archive {
 
 struct StoredObjects {
   uint64_t bytes = 0;
+  absl::Status fault;
   std::vector<std::pair<ObjectId, uint64_t>> kept;
 };
 
@@ -278,22 +287,24 @@ absl::StatusOr<StoredObjects> StoreByPlan(Store &store,
     RETURN_IF_ERROR(as_they_are.Keep(*file.bytes).status());
   }
   if (!plan.has_value() || !plan->IsBetterThan(as_they_are.stored_bytes())) {
-    plan = std::move(as_they_are);
+    plan = as_they_are;
   }
   for (const Archive &file : files) {
     if (!plan->Has(file.id)) {
       return absl::AbortedError("the file changed as it was read");
     }
   }
+  StoredObjects stored;
   if (options.dry_run) {
     RETURN_IF_ERROR(plan->Try());
   } else {
-    RETURN_IF_ERROR(plan->Commit(store));
+    RETURN_IF_ERROR(plan->CommitOr(as_they_are, store, stored.fault));
+    if (!stored.fault.ok()) plan = std::move(as_they_are);
     for (const Archive &file : files) {
       RETURN_IF_ERROR(store.AddRoot(file.id));
     }
   }
-  StoredObjects stored = {.bytes = plan->stored_bytes(), .kept = {}};
+  stored.bytes = plan->stored_bytes();
   for (const ObjectPlan::Part &part : plan->Parts()) {
     if (!part.is_made) stored.kept.emplace_back(part.id, part.size);
   }
@@ -335,12 +346,9 @@ std::unique_ptr<PackedObjects> NewPackedObjects() {
 absl::StatusOr<StoredContainer> RecompressContainer(
     Store &store, const std::string &path, const RecompressOptions &options) {
   ASSIGN_OR_RETURN(Archive file, OpenArchive(path));
-  StoredContainer stored = {.id = file.id,
-                            .size = file.bytes->size(),
-                            .kept = {},
-                            .packed_bytes = 0,
-                            .is_of_no_kind = false,
-                            .facts = {}};
+  StoredContainer stored;
+  stored.id = file.id;
+  stored.size = file.bytes->size();
   ASSIGN_OR_RETURN(std::unique_ptr<FileScratch> of_file,
                    FileScratch::Make(store, options, stored.size));
   Scratch &scratch = of_file->scratch();
@@ -370,6 +378,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
                    StoreByPlan(store, std::span(&file, 1), std::move(plan),
                                scratch, options));
   stored.stored_bytes = objects.bytes;
+  stored.fault = std::move(objects.fault);
   stored.kept = std::move(objects.kept);
   stored.packed_bytes = of_file->packed().packed_bytes();
   return stored;
@@ -441,6 +450,7 @@ absl::StatusOr<StoredRar> RecompressRar(Store &store, const std::string &path,
       StoredObjects objects,
       StoreByPlan(store, volumes, std::move(plan), scratch, options));
   stored.stored_bytes = objects.bytes;
+  stored.fault = std::move(objects.fault);
   stored.kept = std::move(objects.kept);
   stored.packed_bytes = of_file->packed().packed_bytes();
   return stored;

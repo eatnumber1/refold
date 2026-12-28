@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "refold/container_plan.h"
 #include "refold/core/mode.h"
@@ -46,6 +47,9 @@ struct StoredDisc {
   // How many bytes of the files were made again from those objects and found to
   // be the same. The others are stored as they are.
   uint64_t rebuilt_bytes = 0;
+  // Not OK if the plan was wrong and the files are stored as they are
+  // (ObjectPlan::CommitOr).
+  absl::Status fault;
 };
 
 struct RecompressOptions {
@@ -95,6 +99,8 @@ struct StoredContainer {
   // recipes. It is `size` if that would be no less: the file is stored as it is
   // then.
   uint64_t stored_bytes = 0;
+  // As in StoredDisc.
+  absl::Status fault;
   // Those that no recipe makes, and their sizes: files may share some.
   std::vector<std::pair<ObjectId, uint64_t>> kept;
   // How many bytes had to be packed: not what the store has packed already.
@@ -135,6 +141,7 @@ struct StoredRar {
   // Of all of them, and otherwise as in StoredContainer.
   uint64_t size = 0;
   uint64_t stored_bytes = 0;
+  absl::Status fault;
   std::vector<std::pair<ObjectId, uint64_t>> kept;
   uint64_t packed_bytes = 0;
   ContainerFacts facts;

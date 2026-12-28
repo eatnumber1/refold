@@ -81,6 +81,12 @@ class H265ChunkCoder;
 
 // Takes a file from the first byte to the last, and writes the rest and the
 // record.
+//
+// To read a slice, to make sure that it comes back, and to store it are one
+// walk. If that shows that it is none, or should not be in this chunk, the
+// chunk's slices are written anew without it. Then it, and the rest of the
+// chunk's, are looked at before they are stored, so that takes no more than
+// twice as long.
 class H265PackWriter {
  public:
   using Written = WrittenSlices;
@@ -115,9 +121,38 @@ class H265PackWriter {
   absl::StatusOr<Written> Finish();
 
  private:
+  // A slice of the chunk, to write it again.
+  struct Kept;
+  // A slice that may come next.
+  struct Next {
+    const H265UnitHeader &header;
+    const H265ParameterSets::Slice &slice;
+    std::span<const uint8_t> unit;
+    std::span<const uint8_t> payload;
+    size_t length_bytes = 0;
+  };
+
+  std::unique_ptr<H265ChunkCoder> NewCoder() const;
+  // Whether it was stored without a look at it before. If not, nothing was
+  // changed.
+  absl::StatusOr<bool> SliceAtOnce(H265Stream &stream, const Next &next);
+  // What follows once the chunk's coder has the slice.
+  void Take(H265Stream &stream, const Next &next, Kept kept);
+  // Drops what the chunk's coder has of a slice that was not taken.
+  absl::Status Undo();
+  // Begins anew what is said of the chunk's slices, if it is another chunk.
+  void SeeChunk();
+
   const H265PackOptions options_;
   SliceChunks<H265ChunkCoder> chunks_;
+  // Those of the chunk with this number, unless it has too many.
+  std::vector<Kept> kept_;
+  uint64_t kept_of_ = 0;
+  // Whether the next slice is looked at before it is stored.
+  bool looks_first_ = false;
   H265SliceChecker checker_;
+  // Whether slices were stored that this did not see.
+  bool is_behind_ = false;
   // Look() works in this.
   H265Picture picture_;
 };

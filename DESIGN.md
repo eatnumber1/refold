@@ -1224,9 +1224,18 @@ public clips, encoded by x265 where no other encoder is named:
 New files get the fast level. The small one takes 6.6 s of one core of the
 machine that [docs/performance.md](docs/performance.md) has in mind for each MB,
 to store or to read, where the limits are 1 s and 0.8 s at 40 Mbit/s. The fast
-one takes 0.9 s of a core of the cloud machine to store a MB, with the check
-that it comes back, and 0.3 s to read it. So storing is about at its limit, and
-films of up to some 50 Mbit/s can be played. For 80 Mbit/s it would take 0.2 s.
+one takes 0.6 to 0.8 s of a core of the cloud machine to store a MB, with the
+check that it comes back, and 0.3 to 0.4 s to read it. So films of up to some 50
+Mbit/s can be played. For 80 Mbit/s it would take 0.2 s.
+
+To read a slice and to store it are one walk. That CABAC would write the same
+bits again is not tried, but proven, and the reader notes what the proof needs:
+that the first offset is in the range, and that the last bit is a stop bit. If a
+slice turns out to be none, the slices of its chunk are written again without
+it, and later ones of the chunk are first written with CABAC and compared, and
+then stored. Either way the store makes the whole file again and compares it.
+Should a fault in refold show there, the file is stored as it is, and the
+command says so and fails.
 
 Most of a film of a high bitrate are coefficients. The fast level takes each bit
 of them from one context and one counter, without mixing: whether one is 0 from
@@ -1944,9 +1953,11 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    H.265's arithmetic decoder and its bytes are H.264's, so those proofs hold
    for it. Its model (`h265_model.cc`) and record (`h265_pack.cc`) are built as
    H.264's are: the same lines walk a slice for whoever reads and whoever
-   writes, and a slice is taken only if the walk gives its bytes again. Tests
-   have slices of random elements that no encoder makes, and FFmpeg finds the
-   same samples in them.
+   writes, and a slice is taken only if the walk gives its bytes again, which
+   follows from the proofs of the decoder if each element is read in only one
+   way. That is not proven: a test compares it with writing the slice, for
+   random and damaged ones. Tests have slices of random elements that no encoder
+   makes, and FFmpeg finds the same samples in them.
    The model for data of any kind (`general_model.cc`) is as that one is: one class
    writes and reads, all in integers. That its arithmetic is defined for all values,
    and that no number leaves its range, is proven (`general_seen_proof.cc`,

@@ -122,7 +122,11 @@ class H264BitsIn {
     return reader_.Decision(context);
   }
   bool Bypass(bool) { return reader_.Bypass(); }
-  bool Terminate(bool) { return reader_.Terminate(); }
+  bool Terminate(bool) {
+    bool has_ended = reader_.Terminate();
+    if (has_ended && !reader_.ends_right()) is_exact_ = false;
+    return has_ended;
+  }
   // The bits after the end of a codeword, up to the next byte.
   uint8_t Padding(uint8_t) {
     size_t bits = position();
@@ -143,11 +147,15 @@ class H264BitsIn {
   size_t position() const { return start_ * 8 + reader_.position(); }
   // Whether all that was read was there.
   bool ok() const { return position() <= data_.size() * 8; }
+  // Whether H264BitsOut makes the same bytes again of what was read, up to the
+  // last codeword's end and its padding.
+  bool is_exact() const { return is_exact_; }
 
  private:
   std::span<const uint8_t> data_;
   // Where the reader began, in bytes.
   size_t start_ = 0;
+  bool is_exact_ = true;
   CabacReader reader_;
 };
 

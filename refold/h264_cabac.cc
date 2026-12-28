@@ -16,7 +16,10 @@ void CabacReader::ReadAhead() {
     state_.ahead += 8;
   }
   // The offset begins with the first 9 bits.
-  if (!started_) state_.ahead -= 9;
+  if (!started_) {
+    state_.ahead -= 9;
+    starts_right_ = state_.value >> state_.ahead < state_.range;
+  }
   started_ = true;
 }
 

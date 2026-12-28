@@ -20,10 +20,12 @@ using ::testing::Eq;
 // Reads `data` with steps of kinds that `seed` chooses, up to the end of the
 // codeword, and writes the decisions again. The bits after the codeword are
 // taken from `data`, which has to be read to within them. Empty if the codeword
-// does not end in `data` with a stop bit.
+// does not end in `data`.
 struct Again {
   std::vector<uint8_t> read;
   std::vector<uint8_t> written;
+  // What the reader says of both.
+  bool ends_right = true;
 };
 Again ReadAndWrite(const std::vector<uint8_t> &data, unsigned seed) {
   std::mt19937 kinds(seed);
@@ -45,7 +47,7 @@ Again ReadAndWrite(const std::vector<uint8_t> &data, unsigned seed) {
       if (bits > data.size() * 8) break;
       size_t bytes = (bits + 7) / 8;
       unsigned padding = static_cast<unsigned>(bytes * 8 - bits);
-      if ((data[bytes - 1] >> padding & 1) == 0) break;
+      again.ends_right = reader.ends_right();
       again.read.assign(data.begin(),
                         data.begin() + static_cast<ptrdiff_t>(bytes));
       again.read.back() =
@@ -63,20 +65,27 @@ Again ReadAndWrite(const std::vector<uint8_t> &data, unsigned seed) {
   return {};
 }
 
+// Unless the reader says that it does not. That it does when it says so is
+// proven, but by hand where the steps are put together
+// (core/proof/cabac_step_proof.cc).
 TEST(H264CabacTest, WritesWhatItRead) {
   std::mt19937 random(1);
   size_t ended = 0;
+  size_t others = 0;
   size_t longest = 0;
-  for (unsigned seed = 0; seed < 20000; ++seed) {
+  for (unsigned seed = 0; seed < 30000; ++seed) {
     std::vector<uint8_t> data(600);
     std::ranges::generate(data, [&] { return static_cast<uint8_t>(random()); });
-    data[0] &= 0x7F;
+    // Some begin with what no stream does.
+    if (seed % 8 == 0) data[0] = 0xFF;
     Again again = ReadAndWrite(data, seed);
-    ASSERT_THAT(again.written, Eq(again.read)) << seed;
+    ASSERT_THAT(again.written == again.read, Eq(again.ends_right)) << seed;
     if (!again.read.empty()) ++ended;
+    if (!again.ends_right) ++others;
     longest = std::max(longest, again.read.size());
   }
-  EXPECT_GT(ended, 5000U);
+  EXPECT_GT(ended - others, 5000U);
+  EXPECT_GT(others, 1000U);
   EXPECT_GT(longest, 200U);
 }
 
@@ -91,9 +100,8 @@ TEST(H264CabacTest, WritesLongRunsOfOnesAndZeros) {
         data[i] = static_cast<uint8_t>(random());
         data[data.size() - 1 - i * 8] = static_cast<uint8_t>(random());
       }
-      data[0] &= 0x7F;
       Again again = ReadAndWrite(data, seed);
-      ASSERT_THAT(again.written, Eq(again.read)) << seed;
+      ASSERT_THAT(again.written == again.read, Eq(again.ends_right)) << seed;
       if (!again.read.empty()) ++ended;
     }
   }

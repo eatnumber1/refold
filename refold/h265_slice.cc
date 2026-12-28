@@ -61,6 +61,17 @@ void ClearPartSizes(const H265SliceHeader &header, std::span<uint8_t> payload) {
   }
 }
 
+bool HasRightPartSizes(const H265SliceHeader &header,
+                       std::span<const uint8_t> payload,
+                       std::vector<size_t> parts) {
+  if (header.part_sizes == 0) return true;
+  std::vector<uint8_t> filled(payload.begin(), payload.end());
+  ClearPartSizes(header, filled);
+  for (size_t &part : parts) part += header.data;
+  FillPartSizes(header, parts, filled);
+  return std::ranges::equal(filled, payload);
+}
+
 std::optional<H265SliceChecker::Found> H265SliceChecker::Check(
     const H265ParameterSets::Slice &slice, std::span<const uint8_t> payload) {
   size_t start = slice.header.data;
@@ -84,18 +95,10 @@ std::optional<H265SliceChecker::Found> H265SliceChecker::Check(
     picture_.Break();
     return std::nullopt;
   }
-  Found found = {.end = start + bytes,
-                 .has_right_sizes = true,
-                 .work = picture_.TakeWork()};
-  if (slice.header.part_sizes > 0) {
-    std::vector<uint8_t> filled(payload.begin(), payload.end());
-    ClearPartSizes(slice.header, filled);
-    std::vector<size_t> parts = out.parts();
-    for (size_t &part : parts) part += start;
-    FillPartSizes(slice.header, parts, filled);
-    found.has_right_sizes = std::ranges::equal(filled, payload);
-  }
-  return found;
+  return Found{
+      .end = start + bytes,
+      .has_right_sizes = HasRightPartSizes(slice.header, payload, out.parts()),
+      .work = picture_.TakeWork()};
 }
 
 H265SliceBeginning LookAtH265Slice(const H265ParameterSets::Slice &slice,

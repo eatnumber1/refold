@@ -801,9 +801,12 @@ the stretches that are alike. What they say is weighed, and each of them has a s
 how likely every choice is that the sample is written as. A chunk is three minutes of
 a CD, which is all of most songs, since a chunk that begins anew has all to learn.
 On four public recordings of 30 seconds the records took 1.3% (piano) to 4.8%
-(drums) less than the normal ones. To read them takes about 8 times as long as they
-play, and to pack them as long again (2026-12-28). To pack a whole chunk may take
-longer for its length, since every stretch is looked for in all before it.
+(drums) less than the normal ones, and on three minutes, a whole chunk, 1.5% (piano)
+and 10.9% (drums) less. To make or read the samples takes 3 to 8 times as long as they
+play, by the machine. To look for the stretches takes the longest, as each is looked
+for in all before it: 25 minutes for a whole chunk, and 54 for the longest that there
+is, the last of a recording, which may have half as many samples more. All of them
+came back exactly (2026-12-28).
 How a sample is split into choices is proven
 (`refold/core/proof/sound_split_proof.cc`), and integers compute the same bytes.
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The segments of a JPEG file that say how its scans are coded (ITU-T T.81,
-// annex B). refold/jpeg_scan.h and refold/jpeg_picture.h say which scans they
-// know.
+// annex B). refold/jpeg_scan.h says which scans it knows.
 #ifndef REFOLD_JPEG_HEADERS_H_
 #define REFOLD_JPEG_HEADERS_H_
 

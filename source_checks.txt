@@ -134,6 +134,5 @@ tools/make_archive.sh | it runs Bazel, and is run by hand for a release | shell_
 tools/make_archive.sh | wrapped before the check came | long_lines | 8
 tools/make_archive.sh | written before the check came | long_comment_blocks | 1
 tools/source_hashes.bzl | wrapped before the check came | long_lines | 5
-tools/type_names.bzl | wrapped before the check came | long_lines | 1
 tools/verdict.bzl | wrapped before the check came | long_lines | 1
 tools/workspace_status.sh | Bazel runs it before it has built anything | shell_in_the_tree | 1

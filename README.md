@@ -780,7 +780,7 @@ line in the table `kForms` (`refold/testonly/cost_forms.cc`), and code that make
 such objects.
 `//refold:read_work_test` holds a read of each to the limit in that table.
 
-`//refold:shared_names_test` (`tools/type_names.bzl`) fails if two C++ types of
+`//refold:shared_names_test` (`@bedrock//tools/type_names`) fails if two C++ types of
 what is linked together have one name. The linker takes the code of one for the
 other and says nothing, and the program corrupts its memory. The test compiles
 everything once more with debug information, borrowed libraries too, and compares the

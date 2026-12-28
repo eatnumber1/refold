@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//tools:exported_headers.bzl", "exported_headers")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@bedrock//tools/type_names:type_names.bzl", "shared_names_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
 load("//tools:built_test.bzl", "built_test")
@@ -8,7 +9,6 @@ load("//tools:changed_code.bzl", "changed_code")
 load("//tools:commit_header.bzl", "commit_header")
 load("//tools:counted.bzl", "counted_test")
 load("//tools:source_hashes.bzl", "source_hashes")
-load("//tools:type_names.bzl", "shared_names_test")
 load(":thin.bzl", "thin_test")
 
 package(default_visibility = ["//visibility:private"])

@@ -15,8 +15,6 @@ unmeasured refold/sound_model.cc
 unmeasured refold/core/proof/
 # It writes the sample of a store that a person adds to the tests by hand.
 unmeasured refold/store_sample_main.cc
-# Its main is empty: a test reads what it is linked with and never starts it.
-unmeasured refold/thick_main.cc
 # Threads share the counters of its loops, and atomic counters would make some
 # tests too slow. So a count may be a little wrong.
 racy refold/

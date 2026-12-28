@@ -7,8 +7,8 @@
 //
 // Before a form of the store is released, it gets the next one:
 //
-//   mkdir -p refold/testonly/stores
-//   bazel run //refold:make_store_sample > refold/testonly/stores/N.txt
+//   cd refold/testonly && mkdir -p stores
+//   bazel run //refold:make_store_sample > stores/N.txt
 //
 // and a line in kSamples.
 //

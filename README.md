@@ -314,7 +314,7 @@ members unpack to, each in the best form for what it is, and a small record of
 what the zip's packer chose, from which the same archive is made again. A rar
 archive is stored in the same way, in one file or in volumes, if RAR 3 or 4 packed
 it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264
-slices are stored in about 5% less, those of H.265 in 4% to 20% less, and all
+slices are stored in about 5% less, those of H.265 in 2% to 14% less, and all
 else as it is: `refold/video_pack.h` finds them, and `refold/h264_pack.h` and
 `refold/h265_pack.h` store them. A transport stream (`.ts`, or `.m2ts` as on a
 Blu-ray disc) is taken apart first by `refold/transport_pack.h`, so that its video lies in one

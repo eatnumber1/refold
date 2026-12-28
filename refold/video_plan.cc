@@ -108,9 +108,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanVideo(const Bytes &file,
   }
   ASSIGN_OR_RETURN(bool has_h265, HasH265(file));
   if (has_h265) {
+    H265PackOptions options;
     ASSIGN_OR_RETURN(PackedVideo packed,
-                     Pack<H265PackWriter>(file, scratch, H265PackFunction(),
-                                          H265PackOptions{}));
+                     Pack<H265PackWriter>(file, scratch,
+                                          H265PackAt(options.level), options));
     take(std::move(packed));
   }
   if (!best.has_value()) return std::nullopt;

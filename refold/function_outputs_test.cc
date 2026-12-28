@@ -526,6 +526,34 @@ absl::StatusOr<std::vector<Use>> UsesOfH265Pack() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// The same slices at the faster level.
+absl::StatusOr<std::vector<Use>> UsesOfH265FastPack() {
+  std::string rest;
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "0000001a420101040800000300900000030000030078a0c845c5ead269200000"
+          "00084401c17338804240736f756e6473736f756e6473736f756e6473",
+          &rest) ||
+      !absl::HexStringToBytes(
+          "4989b380a69d736c633d650632726452441b41184ccb2a4283ceda6d9f756f9f"
+          "c0fd52d5f1d4fef39b1483a58f432c947a7d7454fa4fc4f9c7db588c8fae476f"
+          "ecae32db5364728268a31feeb5592aedd1b32419f6fc12e2e58a38a185ef0b64"
+          "c89827e7aab24a7f15d21cc1a90c717a01804a7c771f16449a93511e54a08880"
+          "7d0c25af65be8506173f8b2a41314b6220af7378ac4b64165857276badc9bbe7"
+          "155855369ff111304f0d6cc96e86ffd4989e6db855046f224f08973069f0d482"
+          "df098897baf29ae57050ed3c671f44fa690be12639dd35fc1f9388f73a46bbe5"
+          "a21ac7a4cbb57be26168f1a03f129a7700d48a831a666dc218025d7f80dedd18"
+          "7e8605037793c62c29c12ecd9f88c5000f0000003cce02910297e0c9ad01dc41"
+          "15422d0000000000000021150000000000000001040800000090000000000078"
+          "a0c845c5ead26920220600000000000000c1733880424001ce0291023a000000"
+          "000000003d8ea4667e863449ab35e3b6889b2bd2153a8a9fde93f8f760b346ac"
+          "ad9a6a29",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
+}
+
 // What refold wrote on 2026-12-28 with JpegLevel::kQuick for a picture of 160
 // by 160 samples, of quality 60, with a marker after every 9 MCUs. It is two
 // chunks.
@@ -1489,6 +1517,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["h264-pack 3"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 2"], UsesOfH264DeepPack());
+  ASSIGN_OR_RETURN(uses["h265-fast-pack 1"], UsesOfH265FastPack());
   ASSIGN_OR_RETURN(uses["h265-pack 2"], UsesOfH265Pack());
   ASSIGN_OR_RETURN(uses["jpeg-pack 2"], UsesOfJpegPack());
   ASSIGN_OR_RETURN(uses["jpeg-pack 3"], UsesOfQuickJpegPack());
@@ -1569,6 +1598,9 @@ constexpr Pin kPins[] = {
     {"h264-pack 3",
      "c0323957fb0e4582202431715cd696feec6051ee6d8066032aea7c8dfc4ad2f2",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
+    {"h265-fast-pack 1",
+     "abde7062664005ad040e9e1daee6913dbe97a2ba61347af4016368bb0166f841",
+     "931528bab353c04abab3c6f4211ae609b02494e0fc5341d291b7f5946c671728"},
     {"h265-pack 2",
      "35a8d5b3f8592ac1ea06e7bcb17544e889e6bc1c0a661c0b964a52a8d14eb5f2",
      "931528bab353c04abab3c6f4211ae609b02494e0fc5341d291b7f5946c671728"},

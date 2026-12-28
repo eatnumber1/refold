@@ -524,6 +524,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
 | `h264-pack`, which nothing chooses yet | 0.5 | 220 |
 | `h264-fast-pack` | 0.2 | 50 |
+| `h265-fast-pack`; real films took 0.2 to 0.5 (section 6.5) | 0.1 to 0.2 | 52 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
 | `jpeg-pack`, quick level | 0.6 | 115 |
@@ -1197,27 +1198,45 @@ What is overlooked costs space and no data. Not found so far are the slices of
 AVI, and of files with lengths of two bytes or whose sets are only
 among the units.
 
-**H.265 video** is stored in the same way, by `h265-pack` and a model of its own
-(`refold/h265_model.h`). What its slices were left with, in percent of their
-bytes, in seven public clips (2026-12-28):
+**H.265 video** is stored in the same way, but with models of its own, at one
+of two levels. Each is a function: `h265-fast-pack` (`refold/h265_fast_model.h`)
+and `h265-pack` (`refold/h265_model.h`), which saves more and takes about ten
+times as long. What both left of the slices, in percent of their bytes, and how
+much of them one core of a cloud machine read in a second (2026-12-28), in
+public clips, encoded by x265 where no other encoder is named:
 
-| Clip | Encoder | Left |
-|---|---|---|
-| Tears of Steel, 1080p | x265 | 80.0 |
-| Cosmos Laundromat | x265 | 87.8 |
-| Sparks | x265 | 91.6 |
-| A street | SVT-HEVC | 92.6 |
-| Sol Levante | x265 | 94.1 |
-| A dinner | HM | 95.6 |
-| Meridian | x265 | 95.7 |
+| Clip | Fast | kB/s | Small | kB/s |
+|---|---|---|---|---|
+| Tears of Steel, 1080p, some seconds | 86.2 | 950 | 81.2 | 270 |
+| Cosmos Laundromat | 92.3 | 1,710 | 88.0 | 280 |
+| A race, by Kvazaar | 94.5 | 1,700 | 91.5 | 340 |
+| Sparks, 45 Mbit/s | 94.4 | 3,100 | 90.8 | 320 |
+| A street, 60 Mbit/s | 95.2 | 3,120 | 91.9 | 320 |
+| A street, by SVT-HEVC | 95.2 | 2,660 | 92.6 | 350 |
+| Sol Levante, 50 Mbit/s | 96.3 | 3,350 | 93.9 | 330 |
+| A street, 45 Mbit/s | 96.4 | 3,210 | 94.6 | 390 |
+| A dinner, by HM | 98.5 | 1,230 | 95.7 | 280 |
 
-One core reads about 370 kB a second, between 220 and 475. So a film in 1080p at
-5 Mbit/s needs about two cores to play, and one in 4K at 20 Mbit/s about seven.
-A read at a new place took 1.2 to 1.8 s, and up to 2.5 s where the picture
-hardly changes. For that a chunk ends not only by its bytes, as one of H.264
-does, but also after 40 million cells of 4 by 4 samples, some 270 pictures of
-1080p. A chunk has at most 4 MiB of the file, a record of 8 MiB and 80 million
-cells, and its reader refuses more.
+New files get the fast level. The small one takes 6.6 s of one core of the
+machine that [docs/performance.md](docs/performance.md) has in mind for each MB,
+to store or to read, where the limits are 1 s and 0.8 s at 40 Mbit/s. The fast
+one takes 0.9 s of a core of the cloud machine to store a MB, with the check
+that it comes back, and 0.3 s to read it. So storing is about at its limit, and
+films of up to some 50 Mbit/s can be played. For 80 Mbit/s it would take 0.2 s.
+
+Most of a film of a high bitrate are coefficients. The fast level takes each bit
+of them from one context and one counter, without mixing: whether one is 0 from
+CABAC's own context, from the sizes around it and from those in the same place
+of the blocks to the left and above. Signs and the lower bits of large ones it
+stores as they are. A second context, mixed, saved 0.4 points more and took 20%
+longer. The other elements have three mixed contexts each.
+
+A read at a new place takes 0.2 to 0.5 s at the fast level. At the small one it
+took 1.2 to 1.8 s, and up to 2.5 s where the picture hardly changes. For that a
+chunk ends not only by its bytes, as one of H.264 does, but also after 40
+million cells of 4 by 4 samples, some 270 pictures of 1080p. A chunk has at most
+4 MiB of the file, a record of 8 MiB and 80 million cells, and its reader
+refuses more.
 
 It knows version 1 of the standard, and of the range extensions the other
 formats of colour (4:0:0, 4:2:2 and 4:4:4), up to 16 bits, quantizers of chroma

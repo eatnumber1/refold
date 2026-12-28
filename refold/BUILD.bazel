@@ -904,12 +904,19 @@ cc_library(
     srcs = ["lossless_jpeg.cc"],
     hdrs = ["lossless_jpeg.h"],
     deps = [
+        ":jpeg_huffman",
         ":lossless_jpeg_step",
         "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
     ],
+)
+
+cc_library(
+    name = "jpeg_huffman",
+    srcs = ["jpeg_huffman.cc"],
+    hdrs = ["jpeg_huffman.h"],
 )
 
 cc_library(

@@ -108,6 +108,27 @@ TEST(LosslessJpegTest, TheStreamIsAsTheStandardHasIt) {
       testing::ElementsAre(0b00001100, 0b01010000, 0b10010000, 0b01111111));
 }
 
+// Which T.81 leaves out, but some programs do not.
+TEST(LosslessJpegTest, ACodeOfOnlyOnesIsKnown) {
+  Shape shape = {.bits = 8, .rows = 2, .columns = 2, .components = 1};
+  // 00, 01, 10 and 11 for numbers of 0 to 3 bits.
+  std::vector<uint8_t> header = {0xFF, 0xD8, 0xFF, 0xC4, 0, 23, 0, 0, 4};
+  header.insert(header.end(), 14, 0);
+  header.insert(header.end(), {0, 1, 2, 3});
+  std::vector<uint8_t> usual = HeaderOf(shape);
+  constexpr size_t kUsualTable = 2 + 2 + 36;
+  header.insert(header.end(), usual.begin() + kUsualTable, usual.end());
+  std::vector<uint16_t> samples = {135, 128, 135, 135};
+  ASSERT_OK_AND_ASSIGN(
+      std::vector<uint8_t> stream,
+      WriteLosslessJpeg(header, samples, /*fills_with_ones=*/true));
+  // 7 is 11 111, -7 is 11 000, and 0 is 00.
+  EXPECT_THAT(std::span(stream).subspan(header.size()),
+              testing::ElementsAre(0b11111110, 0b00000011));
+  ASSERT_OK_AND_ASSIGN(LosslessJpeg read, ReadLosslessJpeg(stream, kMost));
+  EXPECT_THAT(read.samples, ElementsAreArray(samples));
+}
+
 TEST(LosslessJpegTest, OthersAreRefused) {
   Shape shape = {.bits = 12, .rows = 3, .columns = 4, .components = 2};
   std::vector<uint8_t> header = HeaderOf(shape);

@@ -21,6 +21,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
 #include "refold/planner.h"
+#include "refold/read_time.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -88,6 +89,12 @@ class ObjectPlan {
   // others, each after what it is made from.
   std::vector<Part> Parts() const;
 
+  // The plan of `roots`, which this has, and of what they need. What would make
+  // a read of them take longer than the limits is packed in short blocks or, if
+  // that is what takes long, kept as it is. Of a deep plan nothing changes.
+  absl::StatusOr<ObjectPlan> WithinLimits(std::span<const ObjectId> roots,
+                                          const ReadLimits &limits) const;
+
   // Makes every object that has a recipe from the objects before it, and
   // compares it byte for byte. kDataLoss, or the error of the function, if one
   // comes out wrong.
@@ -108,15 +115,23 @@ class ObjectPlan {
                         absl::Status &fault) const;
 
  private:
-  // What `write` packs the object to for this function, unless it is known.
+  // As Pack. `way` says which groups they are to scratch_->packed().
+  absl::StatusOr<ObjectId> PackAs(std::string_view way, const Bytes &bytes,
+                                  std::span<const uint64_t> groups);
+  // What `write` packs the object to in this way, unless it is known.
   absl::StatusOr<const Bytes *absl_nonnull> PackFor(
-      const Function &function, const ObjectId &id, const Bytes &bytes,
+      std::string_view way, const ObjectId &id, const Bytes &bytes,
       absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write);
 
   struct Made {
     Making making;
     Conversion conversion;
   };
+
+  // Those of its objects that `roots` need, but the ones in `packed` packed.
+  absl::StatusOr<ObjectPlan> Without(
+      std::span<const ObjectId> roots,
+      const absl::flat_hash_set<ObjectId> &packed) const;
 
   Scratch *absl_nonnull scratch_;
   absl::flat_hash_map<ObjectId, const Bytes *absl_nonnull> kept_;
@@ -126,6 +141,8 @@ class ObjectPlan {
   absl::flat_hash_set<ObjectId> made_ids_;
   uint64_t stored_bytes_ = 0;
   absl::flat_hash_set<ObjectId> sharable_;
+  // What Without packed.
+  absl::flat_hash_set<ObjectId> short_;
 };
 
 }  // namespace refold

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/object_plan.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,6 +28,7 @@
 #include "refold/functions.h"
 #include "refold/join_function.h"
 #include "refold/packed_objects.h"
+#include "refold/read_time.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 
@@ -35,7 +38,9 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::AllOf;
 using ::testing::ElementsAre;
+using ::testing::Gt;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Lt;
@@ -104,6 +109,66 @@ TEST_F(ObjectPlanTest, MayTakeAThousandthMoreForWhatCanBeShared) {
   EXPECT_FALSE(plan.HasSharableBesides(id));
   ASSERT_OK_AND_ASSIGN(ObjectId other, IdOf(*InMemory("b")));
   EXPECT_TRUE(plan.HasSharableBesides(other));
+}
+
+// What takes too long goes, and what only that needed with it. Only the deep
+// archive may take any time. No proof: a plan needs a file for what it packs.
+TEST_F(ObjectPlanTest, WithinLimitsHasNothingThatTakesTooLongToRead) {
+  auto plan_in = [](Scratch &scratch) -> absl::StatusOr<ObjectPlan> {
+    ObjectPlan plan(scratch);
+    std::string text(100'000, 'a');
+    uint64_t size = text.size();
+    RETURN_IF_ERROR(plan.Pack(Text(plan, text), std::span(&size, 1)).status());
+    RETURN_IF_ERROR(PlanSlice(plan, "abcde", "bcd").status());
+    return plan;
+  };
+  ReadLimits none = {.seconds = 1e-9, .playing_seconds = 1e-9};
+  ASSERT_OK_AND_ASSIGN(ObjectId text,
+                       IdOf(*InMemory(std::string(100'000, 'a'))));
+  ASSERT_OK_AND_ASSIGN(ObjectId bcd, IdOf(*InMemory("bcd")));
+  std::array roots = {text, bcd};
+
+  ASSERT_OK_AND_ASSIGN(ObjectPlan plan, plan_in(*scratch_));
+  ASSERT_OK_AND_ASSIGN(ObjectPlan same, plan.WithinLimits(roots, {}));
+  EXPECT_EQ(same.stored_bytes(), plan.stored_bytes());
+  ASSERT_OK_AND_ASSIGN(ObjectPlan fast, plan.WithinLimits(roots, none));
+  EXPECT_FALSE(fast.Makes(text));
+  EXPECT_TRUE(fast.Has(text));
+  // To pass bytes on takes no time worth counting.
+  EXPECT_TRUE(fast.Makes(bcd));
+  EXPECT_THAT(fast.Parts(), SizeIs(3));
+  // What is worth keeping to share stays so.
+  plan.NoteSharable(text);
+  ASSERT_OK_AND_ASSIGN(ObjectPlan sharable, plan.WithinLimits(roots, none));
+  EXPECT_TRUE(sharable.IsBetterThan(sharable.stored_bytes()));
+  EXPECT_FALSE(fast.IsBetterThan(fast.stored_bytes()));
+  EXPECT_THAT(fast.Try(), IsOk());
+
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<Scratch> deep_scratch,
+                       Scratch::Make(root_, 0, Mode::kDeep));
+  ASSERT_OK_AND_ASSIGN(ObjectPlan deep, plan_in(*deep_scratch));
+  ASSERT_OK_AND_ASSIGN(ObjectPlan still, deep.WithinLimits(roots, none));
+  EXPECT_TRUE(still.Makes(text));
+}
+
+TEST_F(ObjectPlanTest, WithinLimitsPacksInShortBlocksFirst) {
+  constexpr uint64_t kSize = uint64_t{17} << 20;
+  ObjectPlan plan(*scratch_);
+  uint64_t size = kSize;
+  ASSERT_OK_AND_ASSIGN(
+      ObjectId id,
+      plan.Pack(Text(plan, std::string(kSize, 'a')), std::span(&size, 1)));
+  auto stored = [&](double seconds) -> absl::StatusOr<uint64_t> {
+    ASSIGN_OR_RETURN(ObjectPlan fast, plan.WithinLimits(std::span(&id, 1),
+                                                        {.seconds = seconds}));
+    RETURN_IF_ERROR(fast.Try());
+    return fast.stored_bytes();
+  };
+  // One block of it takes 0.4 s, and one of 8 MiB takes 0.2 s.
+  EXPECT_THAT(stored(1), IsOkAndHolds(plan.stored_bytes()));
+  EXPECT_THAT(stored(0.3),
+              IsOkAndHolds(AllOf(Gt(plan.stored_bytes()), Lt(kSize / 100))));
+  EXPECT_THAT(stored(0.1), IsOkAndHolds(kSize));
 }
 
 TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {

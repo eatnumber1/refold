@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,6 +34,7 @@
 #include "refold/opened_objects.h"
 #include "refold/packed_objects.h"
 #include "refold/planner.h"
+#include "refold/read_time.h"
 #include "refold/scratch.h"
 #include "refold/store.h"
 #include "refold/xz_blocks.h"
@@ -101,33 +104,39 @@ absl::StatusOr<ObjectId> ObjectPlan::Gather(std::span<const GatheredPart> parts,
 }
 
 absl::StatusOr<const Bytes *absl_nonnull> ObjectPlan::PackFor(
-    const Function &function, const ObjectId &id, const Bytes &bytes,
+    std::string_view way, const ObjectId &id, const Bytes &bytes,
     absl::FunctionRef<absl::Status(const bedrock::FileDescriptor &)> write) {
   PackedObjects *before = scratch_->packed();
   if (before != nullptr) {
-    const Bytes *known = before->Find(function.name(), id);
+    const Bytes *known = before->Find(way, id);
     if (known != nullptr) return known;
   }
   ASSIGN_OR_RETURN(const Bytes *packed, scratch_->MakeFile(write));
   if (before != nullptr) {
-    before->Note(function.name(), id, bytes.size(), *packed);
+    before->Note(way, id, bytes.size(), *packed);
   }
   return packed;
 }
 
 absl::StatusOr<ObjectId> ObjectPlan::Pack(const Bytes &bytes,
                                           std::span<const uint64_t> groups) {
+  return PackAs(scratch_->unxz()->name(), bytes, groups);
+}
+
+absl::StatusOr<ObjectId> ObjectPlan::PackAs(std::string_view way,
+                                            const Bytes &bytes,
+                                            std::span<const uint64_t> groups) {
   ASSIGN_OR_RETURN(ObjectId id, IdOf(bytes));
   if (Has(id)) return id;
   const Function *function = scratch_->unxz();
   ASSIGN_OR_RETURN(
       const Bytes *packed,
-      PackFor(*function, id, bytes, [&](const bedrock::FileDescriptor &out) {
+      PackFor(way, id, bytes, [&](const bedrock::FileDescriptor &out) {
         return WriteXzBlocks(bytes, groups, out).status();
       }));
   if (scratch_->mode() == Mode::kDeep) {
     ASSIGN_OR_RETURN(const Bytes *general,
-                     PackFor(*scratch_->general(), id, bytes,
+                     PackFor(scratch_->general()->name(), id, bytes,
                              [&](const bedrock::FileDescriptor &out) {
                                return WriteGeneralPack(bytes, {}, out).status();
                              }));
@@ -186,6 +195,102 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
          .inputs = recipe.inputs});
   }
   return parts;
+}
+
+absl::StatusOr<ObjectPlan> ObjectPlan::Without(
+    std::span<const ObjectId> roots,
+    const absl::flat_hash_set<ObjectId> &packed) const {
+  // Each is made after what it is made from.
+  absl::flat_hash_set<ObjectId> needed(roots.begin(), roots.end());
+  for (const Made &made : std::views::reverse(made_)) {
+    const ObjectId &id = made.conversion.recipe.object;
+    if (!needed.contains(id) || packed.contains(id)) continue;
+    needed.insert(made.making.inputs.begin(), made.making.inputs.end());
+  }
+  ObjectPlan plan(*scratch_);
+  // What stays is not hashed again.
+  for (const auto &[id, bytes] : kept_) {
+    if (!needed.contains(id)) continue;
+    plan.kept_.emplace(id, bytes);
+    plan.stored_bytes_ += bytes->size();
+  }
+  std::string_view unxz = scratch_->unxz()->name();
+  for (const Made &made : made_) {
+    const ObjectId &id = made.conversion.recipe.object;
+    const Bytes *original = made.conversion.original;
+    if (original == nullptr) return absl::InternalError("A plan has originals");
+    if (!needed.contains(id)) continue;
+    if (!packed.contains(id)) {
+      if (plan.Has(id)) continue;
+      plan.stored_bytes_ += EncodeRecipe(made.conversion.recipe).size();
+      plan.made_ids_.insert(id);
+      plan.made_.push_back(made);
+      continue;
+    }
+    // Several short blocks are made at the same time, and a read needs less of
+    // each than of a long one.
+    constexpr uint64_t kShort = uint64_t{8} << 20;
+    uint64_t size = original->size();
+    bool is_short = short_.contains(id) ||
+                    (made.making.function->name() == unxz && size <= kShort);
+    if (is_short) {
+      RETURN_IF_ERROR(plan.Keep(*original).status());
+      continue;
+    }
+    std::vector<uint64_t> groups(static_cast<size_t>(size / kShort), kShort);
+    if (size % kShort != 0) groups.push_back(size % kShort);
+    RETURN_IF_ERROR(
+        plan.PackAs("unxz in short blocks", *original, groups).status());
+    plan.short_.insert(id);
+  }
+  for (const ObjectId &id : sharable_) {
+    if (plan.Has(id)) plan.NoteSharable(id);
+  }
+  plan.short_.insert(short_.begin(), short_.end());
+  return plan;
+}
+
+absl::StatusOr<ObjectPlan> ObjectPlan::WithinLimits(
+    std::span<const ObjectId> roots, const ReadLimits &limits) const {
+  if (scratch_->mode() == Mode::kDeep) return *this;
+  ObjectPlan plan = *this;
+  // Each time, something is packed in short blocks, once at most, or kept.
+  while (true) {
+    absl::flat_hash_map<ObjectId, const Made *> made;
+    for (const Made &one : plan.made_) {
+      made.emplace(one.conversion.recipe.object, &one);
+    }
+    auto find = [&](const ObjectId &id) -> absl::StatusOr<HowMade> {
+      auto one = made.find(id);
+      if (one != made.end()) {
+        const Making &making = one->second->making;
+        const Bytes *original = one->second->conversion.original;
+        if (original == nullptr) {
+          return absl::InternalError("A plan has originals");
+        }
+        return HowMade{.function = making.function,
+                       .parameters = making.parameters,
+                       .inputs = making.inputs,
+                       .bytes = original};
+      }
+      auto kept = plan.kept_.find(id);
+      if (kept == plan.kept_.end()) {
+        return absl::InvalidArgumentError("A plan needs an unknown object");
+      }
+      return HowMade{.parameters = {}, .inputs = {}, .bytes = kept->second};
+    };
+    absl::flat_hash_set<ObjectId> too_slow;
+    {
+      ReadTimes times(find, limits);
+      for (const ObjectId &root : roots) {
+        ASSIGN_OR_RETURN(absl::flat_hash_set<ObjectId> of_root,
+                         times.TooSlow(root));
+        too_slow.insert(of_root.begin(), of_root.end());
+      }
+    }
+    if (too_slow.empty()) return plan;
+    ASSIGN_OR_RETURN(plan, plan.Without(roots, too_slow));
+  }
 }
 
 absl::Status ObjectPlan::Try() const {

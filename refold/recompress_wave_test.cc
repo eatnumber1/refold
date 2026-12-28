@@ -277,6 +277,29 @@ TEST_F(RecompressWaveTest, WavesInARarOrAZipAreStoredAsLooseOnesAre) {
   ExpectHas(zipped.id, zip);
 }
 
+// The members are packed, but the zip is still made from them, and a loose one
+// is still made from its record. No proof: it is about how the plan is made.
+TEST_F(RecompressWaveTest, SoundInAnArchiveThatWouldTakeTooLongIsOnlyPacked) {
+  const std::string wave = WaveOf(2, 16, Samples());
+  std::string zip = Zip(
+      std::array{ZippedFile{.name = "a.wav", .contents = wave + wave + wave}},
+      ZipProgram::kInfoZip, {"-X"});
+  ASSERT_OK_AND_ASSIGN(StoredContainer fast, Recompress(zip));
+  std::string root = root_ + "/other";
+  ASSERT_OK_AND_ASSIGN(store_, Store::Open(root, AllFunctions(root_)));
+  ASSERT_OK_AND_ASSIGN(std::string path, Write("file", zip));
+  RecompressOptions options = {.scratch = root_,
+                               .limits = {.playing_seconds = 0.5}};
+  ASSERT_OK_AND_ASSIGN(StoredContainer slow,
+                       RecompressContainer(*store_, path, options));
+  EXPECT_THAT(slow.stored_bytes, AllOf(Gt(fast.stored_bytes), Lt(zip.size())));
+  ExpectHas(slow.id, zip);
+  ASSERT_OK_AND_ASSIGN(path, Write("file", wave));
+  ASSERT_OK_AND_ASSIGN(StoredContainer loose,
+                       RecompressContainer(*store_, path, options));
+  EXPECT_THAT(loose.stored_bytes, Lt(kMostStored));
+}
+
 // Such as takes of one sound, of which each record would have it again.
 TEST_F(RecompressWaveTest, WavesThatAreNearlyTheSameArePackedTogether) {
   std::string samples = SoundBytes(MakeSound({.frames = 5'000}));

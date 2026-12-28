@@ -211,6 +211,14 @@ TEST_F(RecompressCdTest, ADiscWithASheetIsStoredInTheSmallerForm) {
       StoredDisc dry,
       RecompressDisc(*store_, sheet, {.scratch = root_, .dry_run = true}));
   EXPECT_LT(dry.stored_bytes, most);
+  // Nothing may take time here, so all is kept as it is.
+  ASSERT_OK_AND_ASSIGN(
+      StoredDisc fast,
+      RecompressDisc(*store_, sheet,
+                     {.scratch = root_,
+                      .dry_run = true,
+                      .limits = {.seconds = 0, .playing_seconds = 0}}));
+  EXPECT_GT(fast.stored_bytes, most);
   ASSERT_OK_AND_ASSIGN(StoredDisc disc,
                        RecompressDisc(*store_, sheet, {.scratch = root_}));
   EXPECT_EQ(disc.stored_bytes, dry.stored_bytes);

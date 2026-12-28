@@ -451,6 +451,8 @@ class Upgrader {
         return absl::InternalError(
             absl::StrCat(candidate.name, " made a plan of another object"));
       }
+      ASSIGN_OR_RETURN(plan,
+                       plan->WithinLimits(std::span(&id, 1), options_.limits));
       // Whether it is best stored as it is was weighed above.
       if (!too_deep.empty() && !plan->Makes(id)) continue;
       ASSIGN_OR_RETURN(Usage::Before before, usage_.TakeBytes(stored_anyway));

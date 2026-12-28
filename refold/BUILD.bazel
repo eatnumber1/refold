@@ -966,6 +966,7 @@ cc_library(
 cc_library(
     name = "jpeg_blocks",
     hdrs = ["jpeg_blocks.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
 )
 
 cc_library(
@@ -992,14 +993,49 @@ cc_library(
 )
 
 cc_library(
+    name = "jpeg_headers",
+    srcs = ["jpeg_headers.cc"],
+    hdrs = ["jpeg_headers.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        "@absl//absl/algorithm:container",
+    ],
+)
+
+cc_library(
+    name = "jpeg_numbers_out",
+    srcs = ["jpeg_numbers_out.cc"],
+    hdrs = ["jpeg_numbers_out.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":lossless_jpeg_step",
+    ],
+)
+
+cc_library(
     name = "jpeg_scan",
     srcs = ["jpeg_scan.cc"],
     hdrs = ["jpeg_scan.h"],
     deps = [
         ":jpeg_blocks",
+        ":jpeg_headers",
         ":jpeg_huffman",
-        ":lossless_jpeg_step",
-        "@absl//absl/algorithm:container",
+        ":jpeg_numbers_out",
+    ],
+)
+
+cc_library(
+    name = "jpeg_bits_in",
+    srcs = ["jpeg_bits_in.cc"],
+    hdrs = ["jpeg_bits_in.h"],
+    deps = [
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -1008,6 +1044,7 @@ cc_library(
     srcs = ["jpeg_scan_reader.cc"],
     hdrs = ["jpeg_scan_reader.h"],
     deps = [
+        ":jpeg_bits_in",
         ":jpeg_blocks",
         ":jpeg_huffman",
         ":jpeg_scan",
@@ -1016,6 +1053,137 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_part_step",
+    hdrs = ["jpeg_part_step.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+    deps = [":jpeg_blocks"],
+)
+
+cc_library(
+    name = "jpeg_run_ends",
+    hdrs = ["jpeg_run_ends.h"],
+    visibility = ["//refold/core/proof:__pkg__"],
+)
+
+cc_library(
+    name = "jpeg_part_scan",
+    srcs = ["jpeg_part_scan.cc"],
+    hdrs = ["jpeg_part_scan.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":jpeg_numbers_out",
+        ":jpeg_part_step",
+        ":jpeg_run_ends",
+    ],
+)
+
+cc_library(
+    name = "jpeg_part_reader",
+    srcs = ["jpeg_part_reader.cc"],
+    hdrs = ["jpeg_part_reader.h"],
+    deps = [
+        ":jpeg_bits_in",
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":jpeg_part_scan",
+        ":jpeg_part_step",
+        ":lossless_jpeg_step",
+        "//refold/core:bytes",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_plain_scan",
+    srcs = ["jpeg_plain_scan.cc"],
+    hdrs = ["jpeg_plain_scan.h"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_huffman",
+        ":jpeg_scan",
+    ],
+)
+
+cc_library(
+    name = "jpeg_scans",
+    srcs = ["jpeg_scans.cc"],
+    hdrs = ["jpeg_scans.h"],
+    deps = [
+        ":chunk_table",
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_part_scan",
+        ":jpeg_part_step",
+        ":jpeg_plain_scan",
+        ":jpeg_scan",
+        ":jpeg_scan_reader",
+        ":shared_blocks",
+        ":stream_parts",
+        ":text_bytes",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core:pieces",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
+    name = "jpeg_rest",
+    srcs = ["jpeg_rest.cc"],
+    hdrs = ["jpeg_rest.h"],
+    deps = [
+        ":chunk_table",
+        ":jpeg_scan",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
+    name = "jpeg_scans_writer",
+    srcs = ["jpeg_scans_writer.cc"],
+    hdrs = ["jpeg_scans_writer.h"],
+    visibility = ["//refold/testonly:__pkg__"],
+    deps = [
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":jpeg_part_reader",
+        ":jpeg_part_scan",
+        ":jpeg_part_step",
+        ":jpeg_plain_scan",
+        ":jpeg_rest",
+        ":jpeg_scan",
+        ":jpeg_scans",
+        ":jpeg_writer",
+        ":stream_parts",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -1048,11 +1216,11 @@ cc_library(
     hdrs = ["jpeg_writer.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
-        ":chunk_table",
         ":exact_float",
         ":jpeg_blocks",
         ":jpeg_model",
         ":jpeg_pack",
+        ":jpeg_rest",
         ":jpeg_scan",
         ":jpeg_scan_reader",
         ":stream_parts",
@@ -1100,11 +1268,14 @@ cc_library(
     deps = [
         ":contents",
         ":jpeg_pack",
+        ":jpeg_scans",
+        ":jpeg_scans_writer",
         ":jpeg_writer",
         ":object_plan",
         ":scratch",
         "//refold/core:bytes",
         "//refold/core:recipe",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
@@ -1116,7 +1287,7 @@ cc_test(
     name = "recompress_jpeg_test",
     size = "medium",
     srcs = ["recompress_jpeg_test.cc"],
-    shard_count = 6,
+    shard_count = 7,
     deps = [
         ":functions",
         ":recompress",
@@ -1178,6 +1349,44 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "jpeg_scans_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["jpeg_scans_test.cc"],
+    shard_count = 18,
+    deps = [
+        ":chunk_table",
+        ":file_bytes",
+        ":jpeg_blocks",
+        ":jpeg_headers",
+        ":jpeg_huffman",
+        ":jpeg_part_reader",
+        ":jpeg_part_scan",
+        ":jpeg_part_step",
+        ":jpeg_plain_scan",
+        ":jpeg_scan",
+        ":jpeg_scans",
+        ":jpeg_scans_writer",
+        ":jpeg_writer",
+        "//refold/core:bytes",
+        "//refold/core:encoding",
+        "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:all_chunks",
+        "//refold/testonly:fake_jpeg",
+        "//refold/testonly:fake_zip",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -2123,6 +2332,7 @@ _FUNCTION_LIBRARIES = [
     ":h265_pack",
     ":join_function",
     ":jpeg_pack",
+    ":jpeg_scans",
     ":lossless_tiles",
     ":rar3_pack",
     ":sensor_pack",
@@ -2821,6 +3031,8 @@ exports_files(
         "general_step.h",
         "h264_transform_step.h",
         "mixing_step.h",
+        "jpeg_part_step.h",
+        "jpeg_run_ends.h",
         "lossless_jpeg_step.h",
         "nal_padding.h",
         "sensor_step.h",
@@ -6872,7 +7084,7 @@ counted_test(
     size = "medium",
     timeout = "long",
     srcs = ["read_cost_test.cc"],
-    shard_count = 31,
+    shard_count = 32,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -6890,7 +7102,7 @@ counted_test(
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
     srcs = ["read_work_test.cc"],
-    shard_count = 36,
+    shard_count = 38,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",

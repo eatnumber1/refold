@@ -1872,6 +1872,7 @@ cc_library(
         "//refold:gcz_table",
         "//refold:h264_pack",
         "//refold:h265_pack",
+        "//refold:jpeg_scans_writer",
         "//refold:jpeg_writer",
         "//refold:lossless_jpeg",
         "//refold:lossless_tiles",

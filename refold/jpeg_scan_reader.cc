@@ -17,83 +17,21 @@
 #include "refold/lossless_jpeg_step.h"
 
 namespace refold {
-namespace {
-
-constexpr uint64_t kRead = uint64_t{64} << 10;
-
-}  // namespace
-
-absl::StatusOr<std::optional<uint8_t>> JpegScanReader::NextByte() {
-  if (place_ == read_.size()) {
-    place_ = 0;
-    read_.resize(std::min(kRead, file_.size() - next_));
-    if (read_.empty()) return std::nullopt;
-    RETURN_IF_ERROR(file_.ReadAt(next_, read_));
-    next_ += read_.size();
-  }
-  return read_[place_++];
-}
-
-absl::StatusOr<uint32_t> JpegScanReader::Next16() {
-  while (count_ < 16) {
-    std::optional<uint8_t> byte;
-    if (made_up_ == 0) {
-      ASSIGN_OR_RETURN(byte, NextByte());
-      if (byte == 0xFF) {
-        // A zero follows, or it is a marker, of which Restart takes the rest.
-        ASSIGN_OR_RETURN(std::optional<uint8_t> second, NextByte());
-        if (second != 0) {
-          byte = std::nullopt;
-          if (second.has_value()) --place_;
-        }
-      }
-    }
-    if (!byte.has_value()) made_up_ += 8;
-    window_ = window_ << 8 | byte.value_or(0);
-    count_ += 8;
-  }
-  return static_cast<uint32_t>(window_ >> (count_ - 16)) & 0xFFFF;
-}
-
-void JpegScanReader::EndByte() {
-  uint32_t left = (count_ - made_up_) % 8;
-  if (left == 0 || count_ < made_up_) return;
-  uint64_t filled = window_ >> (count_ - left) & ((1U << left) - 1);
-  fills_with_ones_ = filled != 0;
-}
-
-absl::StatusOr<bool> JpegScanReader::Restart() {
-  // Up to the marker, if it was not reached yet.
-  RETURN_IF_ERROR(Next16().status());
-  if (made_up_ == 0 || count_ < made_up_ || count_ - made_up_ >= 8) {
-    return false;
-  }
-  EndByte();
-  // Which marker it is shows when the scan is written again.
-  RETURN_IF_ERROR(NextByte().status());
-  window_ = 0;
-  count_ = 0;
-  made_up_ = 0;
-  firsts_ = {};
-  return true;
-}
 
 absl::StatusOr<bool> JpegScanReader::ReadBlock(size_t component,
                                                JpegBlock &block) {
   JpegDistance distance;
   auto read_value = [&]() -> absl::Status {
-    ASSIGN_OR_RETURN(uint32_t next, Next16());
-    distance.value = next >> (16 - distance.bits);
-    Skip(distance.bits);
+    ASSIGN_OR_RETURN(distance.value, in_.Take(distance.bits));
     return absl::OkStatus();
   };
   auto is_known = [](int16_t value) { return std::abs(value) < kJpegLimit; };
 
   block.fill(0);
-  ASSIGN_OR_RETURN(uint32_t next, Next16());
+  ASSIGN_OR_RETURN(uint32_t next, in_.Next16());
   JpegHuffmanCode::Found found = scan_.first_codes[component].Find(next);
   if (found.bits == 0) return false;
-  Skip(found.bits);
+  in_.Skip(found.bits);
   distance.bits = found.symbol;
   RETURN_IF_ERROR(read_value());
   int16_t &first = firsts_.at(component);
@@ -103,10 +41,10 @@ absl::StatusOr<bool> JpegScanReader::ReadBlock(size_t component,
   block[0] = first;
 
   for (size_t z = 1; z < kJpegBlock; ++z) {
-    ASSIGN_OR_RETURN(next, Next16());
+    ASSIGN_OR_RETURN(next, in_.Next16());
     found = scan_.other_codes[component].Find(next);
     if (found.bits == 0) return false;
-    Skip(found.bits);
+    in_.Skip(found.bits);
     uint32_t zeros = found.symbol >> 4;
     distance.bits = found.symbol & 0xF;
     // Up to 14 zeros and no number mean something else in other scans. Here
@@ -121,7 +59,7 @@ absl::StatusOr<bool> JpegScanReader::ReadBlock(size_t component,
     block.at(kJpegZigzag.at(z)) = value;
   }
   // Not from bits that are made up.
-  return count_ >= made_up_;
+  return !in_.is_made_up();
 }
 
 absl::StatusOr<bool> JpegScanReader::ReadRow(JpegMcuRow &row) {
@@ -129,8 +67,9 @@ absl::StatusOr<bool> JpegScanReader::ReadRow(JpegMcuRow &row) {
   for (uint32_t x = 0; x < layout.mcus_across; ++x, ++mcu_) {
     if (scan_.restart_interval != 0 && mcu_ != 0 &&
         mcu_ % scan_.restart_interval == 0) {
-      ASSIGN_OR_RETURN(bool restarts, Restart());
+      ASSIGN_OR_RETURN(bool restarts, in_.Restart());
       if (!restarts) return false;
+      firsts_ = {};
     }
     for (size_t i = 0; i < layout.components.size(); ++i) {
       const JpegComponent &component = layout.components[i];
@@ -145,7 +84,7 @@ absl::StatusOr<bool> JpegScanReader::ReadRow(JpegMcuRow &row) {
       }
     }
   }
-  if (mcu_ == layout.mcu_rows * layout.mcus_across) EndByte();
+  if (mcu_ == layout.mcu_rows * layout.mcus_across) in_.EndByte();
   return true;
 }
 

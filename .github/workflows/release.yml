@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Makes a draft of a release, with the archive of all that builds refold
+# (README.md, "Releases"). It runs when somebody with write access starts it, on
+# master only. On a pull request that changes how the archive is made, it makes and
+# tests one, and no release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The name of the new release and of its tag
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/make_archive.sh
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    # Only to end a hang.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the archive has the history
+      # It uses no key and no cache of BuildBuddy, so that all is made here.
+      - name: Make the archive, and build refold from it
+        run: JAVA_HOME="$JAVA_HOME_21_X64" tools/make_archive.sh "$RUNNER_TEMP/archive"
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: ${{ runner.temp }}/archive
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # Apart from the job above, so that nothing that the build runs can write to the
+  # repository.
+  draft:
+    needs: archive
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60  # only to end a hang
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive
+          path: archive
+      - name: Make the draft
+        working-directory: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          sha256sum --check SHA256SUMS
+          # --target says nothing of a tag that is there already.
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+              --jq "any(.[]; .ref == \"refs/tags/$TAG\")") != false ]]; then
+            echo "There is a tag $TAG already, or GitHub does not say." >&2
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "refold $TAG" \
+            --notes "The archive builds refold without a network: see \"Releases\" in README.md. Keep a copy next to each store." \
+            refold-archive.tar.part-* CONTENTS.txt SHA256SUMS

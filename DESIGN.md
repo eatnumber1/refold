@@ -1212,9 +1212,9 @@ zlib's fast loop and the making of its tables, and most of preflate, were not
 tried.
 
 `//refold:frozen_sources_test` fails if a released function or its library
-changed ([README.md](/README.md#freezing)). The archive is a release on GitHub,
-and a copy of it lies next to each store (russ, 2026-12-27)
-([README.md](/README.md#the-archive)).
+changed ([README.md](/README.md#freezing)). The archive is part of every release
+on GitHub, and a copy of it lies next to each store (russ, 2026-12-27: "a tarball
+that's part of every release") ([README.md](/README.md#releases)).
 
 **What is free** is everything that looks for a small form: match
 finders, parameters, models of cost, the choice between forms. It may

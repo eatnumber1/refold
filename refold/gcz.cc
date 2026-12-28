@@ -15,6 +15,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
@@ -196,10 +197,17 @@ absl::Status ReadImageBlock(const Bytes &image, uint64_t index,
 
 // Unpacks `packed` into all of `out`; false if it is anything else.
 bool Unpack(std::span<uint8_t> packed, std::span<uint8_t> out) {
-  uLongf size = out.size();
-  uLong taken = packed.size();
-  return uncompress2(out.data(), &size, packed.data(), &taken) == Z_OK &&
-         size == out.size() && taken == packed.size();
+  // Not uncompress2, which zlib writes anew from time to time: these are what
+  // third_party/zlib proves of each new version.
+  z_stream stream{};
+  if (inflateInit(&stream) != Z_OK) return false;
+  absl::Cleanup end = [&stream] { inflateEnd(&stream); };
+  stream.next_in = packed.data();
+  stream.avail_in = static_cast<uInt>(packed.size());
+  stream.next_out = out.data();
+  stream.avail_out = static_cast<uInt>(out.size());
+  return inflate(&stream, Z_FINISH) == Z_STREAM_END && stream.avail_in == 0 &&
+         stream.avail_out == 0;
 }
 
 // Fills `out` with what the file has as that block; false if it does not

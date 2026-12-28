@@ -399,6 +399,34 @@ absl::StatusOr<std::vector<Use>> UsesOfH264Pack() {
   return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
 }
 
+// What refold wrote on 2026-12-28 of a slice of each type, of random blocks.
+absl::StatusOr<std::vector<Use>> UsesOfH265Pack() {
+  std::string rest;
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "0000001a420101040800000300900000030000030078a0c845c5ead269200000"
+          "00084401c17338804240736f756e6473736f756e6473736f756e6473",
+          &rest) ||
+      !absl::HexStringToBytes(
+          "426b4c3914b0e53141053c422216e0d1307873b2f2ef4c1cc5f3ec8656983256"
+          "9b986d3c22a535ed55964a5bdf9db99a9b2d6ef49b95c01feb51c6acde2902e8"
+          "96f4910a864bb8113c5245b794801f51b8fc966b2710d2a0449000a0d5f9fb3d"
+          "8772b6debce4e3fb74bb1ce6a2ee81e879363b896cc81697bae6d01935bab43c"
+          "359f1ecb33fa31c60135cb6b9837c3a3d9ddcb331f52cfd4fe1a55199954bf47"
+          "5f0128b48e5cc6542aa1e164c1387e4639cbaeb76fcc414a780fd59c9a661576"
+          "b91e15002109fb65ea35b6c2e325e7ac11afc06cdcd22758787c9cba3f751cf8"
+          "5c8bc3121155167e0beffa82dec7c5f07d7b8e5bb521689a3f1ef1be13d9902e"
+          "5baf8045e2d8660073e247cc22f5b2228989b5d912b231992931f32d00000000"
+          "00000021150000000000000001040800000090000000000078a0c845c5ead269"
+          "20220600000000000000c17338804240003cce029b0297e0c9ad014000000000"
+          "00000017a340e118f02462ad42e55c6aed24e19584b68334e5a52e7cfcde9ec1"
+          "de5802",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {rest, record}}};
+}
+
 // The same file for the deep archive (2026-12-28).
 absl::StatusOr<std::vector<Use>> UsesOfH264DeepPack() {
   ASSIGN_OR_RETURN(std::vector<Use> uses, UsesOfH264Pack());
@@ -1014,6 +1042,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["h264-pack 2"], UsesOfH264Pack());
   ASSIGN_OR_RETURN(uses["general-deep-pack 1"], UsesOfGeneralDeepPack());
   ASSIGN_OR_RETURN(uses["h264-deep-pack 1"], UsesOfH264DeepPack());
+  ASSIGN_OR_RETURN(uses["h265-pack 1"], UsesOfH265Pack());
   ASSIGN_OR_RETURN(uses["lens-picture 1"], UsesOfLensPicture());
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
@@ -1079,6 +1108,9 @@ constexpr Pin kPins[] = {
     {"h264-pack 2",
      "b1ccf4d5de0d46fe94ac4c1547ac34254fbf695c470a82b97f869625865f3c34",
      "74bb405d8d491422b31bafdcfd7980f4cee58236ef810bc6a8abe37d9d4a1552"},
+    {"h265-pack 1",
+     "319c4dc3e2ddc2f60270f5168eece9643b4af6b2867f1bb243b6450502a4f332",
+     "931528bab353c04abab3c6f4211ae609b02494e0fc5341d291b7f5946c671728"},
     {"join 1",
      "186efc3168ae59f288adff680575ebb2876bf7ad434ac13754726e2796c90859",
      "dedf867d93ccb697c139df729589ee9723634096566d06a97279b600234711cc"},

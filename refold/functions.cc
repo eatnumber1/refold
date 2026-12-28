@@ -15,6 +15,7 @@
 #include "refold/gcz.h"
 #include "refold/general_pack.h"
 #include "refold/h264_pack.h"
+#include "refold/h265_pack.h"
 #include "refold/isolated.h"
 #include "refold/join_function.h"
 #include "refold/lossless_tiles.h"
@@ -52,6 +53,7 @@ Functions DecodingFunctions(const std::string &scratch) {
           CdImageFunction(),
           H264PackFunction(),
           H264DeepPackFunction(),
+          H265PackFunction(),
           SensorPictureFunction(),
           LosslessTilesFunction(),
           LensPictureFunction(),

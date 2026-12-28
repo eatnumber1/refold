@@ -77,6 +77,15 @@ TEST_F(RecompressJpegTest, APhotoIsStoredInLess) {
   EXPECT_THAT(stored.facts.jpegs.files, Eq(1U));
 }
 
+// They have many scans, of which each makes the picture finer.
+// No proof: it is about files of the real library in a store on disk. What is
+// proved of them is in jpeg_scans_test.cc.
+TEST_F(RecompressJpegTest, SoIsAProgressiveOne) {
+  StoredContainer stored;
+  StoreAndRead(MakeJpeg({.width = 640, .height = 480, .is_progressive = true}),
+               1, stored);
+}
+
 TEST_F(RecompressJpegTest, SoAreThoseInAZip) {
   std::string zip = Zip(
       std::array{

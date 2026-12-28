@@ -326,7 +326,8 @@ DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's 
 file inside takes little more than that file, which is stored once, also if it lies
 beside the DNG. Of a JPEG picture, by itself or in any other file such as a PDF,
 `refold/jpeg_plan.h` stores the scan in about a quarter less
-(`refold/jpeg_pack.h`). Of a WAVE file with samples of 16 bits,
+(`refold/jpeg_pack.h`), also if it is progressive (`refold/jpeg_scans.h`). Of a
+WAVE file with samples of 16 bits,
 `refold/wave_plan.h` stores
 the sound as a record (`refold/sound_pack.h`), as is done with the sound of
 discs, and for the deep archive as a smaller one (`refold/sound_deep_model.h`).

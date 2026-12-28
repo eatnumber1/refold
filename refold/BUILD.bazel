@@ -1966,14 +1966,47 @@ cc_library(
 )
 
 cc_library(
+    name = "starter",
+    srcs = ["starter.cc"],
+    hdrs = ["starter.h"],
+    deps = [
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_test(
+    name = "starter_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["starter_test.cc"],
+    deps = [
+        ":starter",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "isolated",
     srcs = ["isolated.cc"],
     hdrs = ["isolated.h"],
     deps = [
+        ":starter",
         "//refold/core:bytes",
         "//refold/core:pieces",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -2001,6 +2034,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/synchronization",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",

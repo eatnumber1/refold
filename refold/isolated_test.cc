@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/synchronization/mutex.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -419,12 +421,31 @@ TEST(IsolatedTest, OneThatDiedWhileItWaitedIsStartedAgain) {
 // Else the number of a process that died may be another's when it is stopped.
 TEST(IsolatedTest, KeepsTheNumbersOfTheDead) {
   ASSERT_NE(std::signal(SIGCHLD, SIG_IGN), SIG_ERR);
-  ASSERT_OK_AND_ASSIGN(
-      std::shared_ptr<const Bytes> bytes,
-      OpenIsolated([](std::string_view, Inputs) -> Opened {
-        return InMemory(absl::StrCat(::getpid() + 1'000'000'000));
-      }));
-  EXPECT_EQ(std::signal(SIGCHLD, SIG_DFL), SIG_DFL);
+  Opened opened = OpenIsolated(
+      [](std::string_view, Inputs) -> Opened { __builtin_trap(); });
+  EXPECT_EQ(std::signal(SIGCHLD, SIG_DFL), SIG_IGN);
+  // One whose number is gone has ended in no way that is known.
+  EXPECT_THAT(opened, StatusIs(absl::StatusCode::kInternal,
+                               HasSubstr("crashed with signal")));
+}
+
+// It would be held for good in a process that is a copy of this one.
+TEST(IsolatedTest, ALockOfAnotherThreadIsNotHeldThere) {
+  absl::Mutex lock;
+  auto function =
+      Isolated({std::make_shared<Does>([&](std::string_view, Inputs) -> Opened {
+                 if (!lock.try_lock()) return InMemory("held");
+                 lock.unlock();
+                 return InMemory("free");
+               })},
+               1)[0];
+  absl::MutexLock held(lock);
+  absl::StatusOr<std::string> found;
+  std::jthread([&] {
+    Opened opened = function->Open("", {});
+    found = opened.ok() ? ReadAll(**opened) : opened.status();
+  }).join();
+  EXPECT_THAT(found, IsOkAndHolds("free"));
 }
 
 TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
@@ -452,13 +473,18 @@ TEST(IsolatedTest, EndsWithTheProcessThatStartedIt) {
   }
   char ready = 0;
   ASSERT_EQ(::read(pipe[0], &ready, 1), 1);
-  // It has the process that `starts` started for a child, once that is gone.
+  // It has those that `starts` started for children, once that is gone: the one
+  // of the function, and the one that started it.
   ASSERT_EQ(::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
   ASSERT_EQ(::kill(starts, SIGKILL), 0);
   ASSERT_EQ(::waitpid(starts, nullptr, 0), starts);
-  int status = 0;
-  EXPECT_GT(::waitpid(-1, &status, 0), 0);
-  EXPECT_TRUE(WIFSIGNALED(status));
+  int stopped = 0;
+  for (int i = 0; i < 2; ++i) {
+    int status = 0;
+    EXPECT_GT(::waitpid(-1, &status, 0), 0);
+    if (WIFSIGNALED(status)) ++stopped;
+  }
+  EXPECT_EQ(stopped, 1);
   EXPECT_EQ(::close(pipe[0]), 0);
   EXPECT_EQ(::close(pipe[1]), 0);
 }

@@ -17,6 +17,7 @@
 #include "refold/object_plan.h"
 #include "refold/scratch.h"
 #include "refold/sound_pack.h"
+#include "refold/sound_writer.h"
 
 namespace refold {
 

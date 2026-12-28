@@ -20,6 +20,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
+#include "refold/sound_writer.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
 

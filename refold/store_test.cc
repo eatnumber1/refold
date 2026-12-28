@@ -395,6 +395,32 @@ TEST_F(StoreTest, SharesWhatAFunctionKeepsItsWorkIn) {
   EXPECT_THAT(Read("abab1"), IsOkAndHolds("abab1"));
 }
 
+// However many of the others it is made from.
+TEST_F(StoreTest, KeepsWorkThatStandsOnOtherWork) {
+  std::vector<Conversion> plan;
+  std::string whole;
+  auto add = [&](const std::string &content, std::vector<ObjectId> inputs) {
+    Recipe recipe = Appended(content, std::move(inputs), "");
+    recipe.function = "keeping";
+    plan.push_back({.recipe = recipe, .original = nullptr});
+  };
+  std::vector<ObjectId> inputs;
+  for (std::string_view one : {"a", "b", "c", "d", "e", "f"}) {
+    ASSERT_OK_AND_ASSIGN(ObjectId stored, store_->Put(*InMemory(one)));
+    std::string twice = absl::StrCat(one, one);
+    add(twice, {stored, stored});
+    inputs.push_back(IdOf(twice));
+    whole += twice;
+  }
+  add(whole, inputs);
+  ASSERT_THAT(store_->Commit(plan), IsOk());
+  opened_ = 0;
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_THAT(Read(whole), IsOkAndHolds(whole));
+  }
+  EXPECT_EQ(opened_, 7);
+}
+
 TEST_F(StoreTest, VerifiesWhatManyShareOnce) {
   ASSERT_OK_AND_ASSIGN(ObjectId packed, store_->Put(*InMemory("ab")));
   Recipe block = {.object = IdOf("abab"),
@@ -740,23 +766,38 @@ TEST_F(StoreTest, ANewRecipeTakesThePlaceOfTheOld) {
 }
 
 TEST_F(StoreTest, ACircleThatWasPutThereIsAnError) {
-  WriteRecipe("a", Appended("a", {IdOf("b")}, ""));
-  WriteRecipe("b", Appended("b", {IdOf("a")}, ""));
-  EXPECT_THAT(Read("a"),
-              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
-  std::vector<ObjectId> both = {IdOf("a"), IdOf("b")};
-  size_t failed = 0;
-  ASSERT_THAT(store_->VerifyEach(both,
-                                 [&](const ObjectId &, const absl::Status &s) {
-                                   if (!s.ok()) ++failed;
-                                   return absl::OkStatus();
-                                 }),
-              IsOk());
-  EXPECT_EQ(failed, 2);
-  ASSERT_THAT(store_->Put(*InMemory("a")), IsOk());
-  EXPECT_THAT(store_->RemoveStored(IdOf("a")),
-              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
-  EXPECT_THAT(Read("a"), IsOkAndHolds("a"));
+  struct Case {
+    std::string function;
+    std::string first;
+    std::string second;
+  };
+  // What keeps its work has what it is made from for itself.
+  for (const auto &[function, first, second] :
+       {Case{"append", "a", "b"}, {"keeping", "c", "d"}}) {
+    SCOPED_TRACE(function);
+    Recipe recipe = Appended(first, {IdOf(second)}, "");
+    recipe.function = function;
+    WriteRecipe(first, recipe);
+    recipe = Appended(second, {IdOf(first)}, "");
+    recipe.function = function;
+    WriteRecipe(second, recipe);
+    EXPECT_THAT(Read(first),
+                StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
+    std::vector<ObjectId> both = {IdOf(first), IdOf(second)};
+    size_t failed = 0;
+    ASSERT_THAT(
+        store_->VerifyEach(both,
+                           [&](const ObjectId &, const absl::Status &s) {
+                             if (!s.ok()) ++failed;
+                             return absl::OkStatus();
+                           }),
+        IsOk());
+    EXPECT_EQ(failed, 2);
+    ASSERT_THAT(store_->Put(*InMemory(first)), IsOk());
+    EXPECT_THAT(store_->RemoveStored(IdOf(first)),
+                StatusIs(absl::StatusCode::kDataLoss, HasSubstr("needs that")));
+    EXPECT_THAT(Read(first), IsOkAndHolds(first));
+  }
 }
 
 TEST_F(StoreTest, RefusesARecipeWithoutItsInputsOrItsFunction) {

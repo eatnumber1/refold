@@ -71,7 +71,7 @@ class PartChecker {
  public:
   // kDataLoss if the tree is not one of an object with this id and size.
   static absl::StatusOr<PartChecker> Create(const ObjectId &id, uint64_t size,
-                                            std::shared_ptr<const Bytes> tree);
+                                            std::unique_ptr<const Bytes> tree);
 
   // OK only if `data` is all of part `part` of the object.
   // kDataLoss for other bytes, and kFailedPrecondition if the tree is damaged,
@@ -80,7 +80,7 @@ class PartChecker {
 
  private:
   PartChecker(const ObjectId &id, uint64_t size,
-              std::shared_ptr<const Bytes> tree)
+              std::unique_ptr<const Bytes> tree)
       : id_(id), size_(size), tree_(std::move(tree)) {}
 
   // By way of the nodes between it and the id, each proven by the one above.
@@ -88,7 +88,7 @@ class PartChecker {
 
   ObjectId id_;
   uint64_t size_;
-  std::shared_ptr<const Bytes> tree_;
+  std::unique_ptr<const Bytes> tree_;
 };
 
 }  // namespace refold

@@ -50,7 +50,7 @@ class PartCache {
 // each part that it needs was checked by `checker`: kDataLoss, with `source`,
 // which says where the bytes come from, if a part is wrong. It reads whole
 // parts, so at most two more than were asked for. `cache` must outlive it.
-std::unique_ptr<const Bytes> CheckEachRead(std::shared_ptr<const Bytes> bytes,
+std::unique_ptr<const Bytes> CheckEachRead(std::unique_ptr<const Bytes> bytes,
                                            const ObjectId &id,
                                            PartChecker checker,
                                            PartCache &cache,

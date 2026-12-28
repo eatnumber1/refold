@@ -3,9 +3,11 @@
 #ifndef REFOLD_CORE_BYTES_H_
 #define REFOLD_CORE_BYTES_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -27,6 +29,14 @@ class Bytes {
   // they are not all there. After a failure `out` holds anything.
   virtual absl::Status ReadAt(uint64_t offset,
                               std::span<uint8_t> out) const = 0;
+
+  // A hint for whoever wants to read more at once. Some bytes are made in
+  // parts: to read one byte takes as long as to read all of its part, and to
+  // read two parts takes twice as long. This is where parts begin, first the
+  // one that has the byte at `offset`, and where the last of them ends. They
+  // are `most` at most, and follow one another. Empty if there are no parts.
+  virtual absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                          size_t most) const;
 };
 
 // Whether `count` bytes from `offset` lie within `size`.

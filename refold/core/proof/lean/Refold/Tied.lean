@@ -76,7 +76,7 @@ def mark (file : String) : UInt64 :=
 /-- info: 10761707180730643656 -/
 #guard_msgs in #eval mark (include_str "../../find_part_proof.cc")
 /-! `slice` -/
-/-- info: 18160757828276128592 -/
+/-- info: 1792651741375469771 -/
 #guard_msgs in #eval mark (include_str "../../../bytes.cc")
 /-! `GateCode.compare` -/
 /-- info: 7436316613714818397 -/

@@ -1875,7 +1875,7 @@ are removed, `verify` has to pass in a run of its own.
 What this rests on: the kernel's separation of processes and its seccomp
 filter, and the short code that answers the other process, which takes
 nothing that it says for granted. `isolated_test` tries what a library
-gone wrong could try, and sends 504 answers that make no sense.
+gone wrong could try, and sends 648 answers that make no sense.
 
 **Lean 4 puts the steps together** (russ, 2026-12-26), in
 `refold/core/proof/lean`. A theorem there takes what crux-llvm shows of a
@@ -1985,6 +1985,17 @@ Interactions, each **to verify** by test before relying on it:
   work for repeated reads and the daemon is not asked twice.
 - Multi-threaded: metadata never waits behind a decode. One decode per
   block at a time; other readers of the block wait on it.
+- Several blocks at once: `refold/read_ahead.h` makes all the parts that one
+  read needs at the same time, those of the inputs too, and the next parts where
+  somebody reads on and on. There are as many threads as cores, but 16 at most,
+  each with a process of its own at every layer. At most 32 MiB of an object are
+  read ahead, once somebody has read a MiB on end, and 128 MiB of parts are kept
+  for all objects. A part of more than 16 MiB, as a block of an .xz may be, is
+  made by itself, and stays with the process that made it. Measured on 4 cores
+  (2026-12-28), with one core before: 24 seconds of 1080p at 4 Mbit/s took 15
+  seconds instead of 54, and at 11 Mbit/s 27 instead of 99. A read at a new
+  place of a RAR 4 with sound took 9 seconds instead of 16: most of the rest is
+  packing the one chunk of the archive.
 - Memory: metadata from the manifest by lookup, not loaded; decoder
   dictionaries are the unavoidable cost (up to the archive's dictionary
   size per active decode: 305 MiB for one archive here). Limit

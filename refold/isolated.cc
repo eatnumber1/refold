@@ -29,6 +29,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/fixed_array.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -40,6 +41,7 @@
 #include "bedrock/syscalls_process.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/read_ahead.h"
 #include "refold/starter.h"
 
 namespace refold {
@@ -47,7 +49,11 @@ namespace {
 
 using bedrock::FileDescriptor;
 
-constexpr size_t kMostBytes = size_t{1} << 20;
+// Both sides have this much memory for each read. What a function asks for in
+// one read can be made in several parts at the same time (refold/read_ahead.h).
+constexpr size_t kMostBytes = size_t{16} << 20;
+// Parts of an object that are asked for at a time.
+constexpr size_t kMostParts = 4096;
 constexpr size_t kMostText = 4096;
 
 enum class Kind : uint32_t {
@@ -56,7 +62,8 @@ enum class Kind : uint32_t {
   // From it: the same of the input `number`.
   kReadInput,
   // The answers. After kBytes come `size` bytes; what was opened has `size`
-  // bytes; after kError, whose code is `number`, comes a text of `size` bytes.
+  // bytes, and parts if `number` is not 0; after kError, whose code is
+  // `number`, comes a text of `size` bytes.
   kBytes,
   kOpened,
   kError,
@@ -64,6 +71,10 @@ enum class Kind : uint32_t {
   // and `offset` inputs. The parameters follow, and then the size of each
   // input.
   kOpen,
+  // To it: Bytes::PartsFrom of what was opened, from `offset`, and at most
+  // `size` parts. The answer is kParts, and then `size` numbers.
+  kFindParts,
+  kParts,
 };
 
 struct Message {
@@ -94,6 +105,10 @@ class Channel {
     RETURN_IF_ERROR(SendAll(std::as_bytes(std::span(parameters))));
     return SendAll(std::as_bytes(sizes));
   }
+  absl::Status SendParts(std::span<const uint64_t> parts) const {
+    RETURN_IF_ERROR(Send({.kind = Kind::kParts, .size = parts.size()}));
+    return SendAll(std::as_bytes(parts));
+  }
   absl::Status SendError(const absl::Status &error) const {
     std::string_view text = error.message().substr(0, kMostText);
     RETURN_IF_ERROR(Send({.kind = Kind::kError,
@@ -106,6 +121,10 @@ class Channel {
     Message message;
     RETURN_IF_ERROR(ReceiveAll(std::as_writable_bytes(std::span(&message, 1))));
     return message;
+  }
+  // Whoever sends or receives here fails, in this process and in the other one.
+  void Close() const {
+    bedrock::syscalls::shutdown(socket_, SHUT_RDWR).IgnoreError();
   }
   absl::Status ReceiveAll(std::span<std::byte> out) const {
     while (!out.empty()) {
@@ -282,13 +301,27 @@ absl::Status Serve(const Channel &channel, const FunctionList &functions) {
           std::string_view(parameters.data(), parameters.size()),
           std::move(inputs));
   if (!opened.ok()) return channel.SendError(opened.status());
-  RETURN_IF_ERROR(
-      channel.Send({.kind = Kind::kOpened, .size = (*opened)->size()}));
+  const Bytes &bytes = **opened;
+  bool has_parts = false;
+  if (bytes.size() > 0) {
+    ASSIGN_OR_RETURN(std::vector<uint64_t> parts, bytes.PartsFrom(0, 1));
+    has_parts = !parts.empty();
+  }
+  RETURN_IF_ERROR(channel.Send({.kind = Kind::kOpened,
+                                .number = has_parts ? 1U : 0U,
+                                .size = bytes.size()}));
   std::vector<uint8_t> buffer;
   while (true) {
     ASSIGN_OR_RETURN(Message message, channel.Receive());
+    if (message.kind == Kind::kFindParts) {
+      absl::StatusOr<std::vector<uint64_t>> parts =
+          bytes.PartsFrom(message.offset, static_cast<size_t>(message.size));
+      RETURN_IF_ERROR(parts.ok() ? channel.SendParts(*parts)
+                                 : channel.SendError(parts.status()));
+      continue;
+    }
     buffer.resize(static_cast<size_t>(message.size));
-    absl::Status status = (*opened)->ReadAt(message.offset, buffer);
+    absl::Status status = bytes.ReadAt(message.offset, buffer);
     RETURN_IF_ERROR(status.ok() ? channel.SendBytes(buffer)
                                 : channel.SendError(status));
   }
@@ -387,50 +420,103 @@ class IsolatedBytes : public Bytes {
         parameters_(parameters),
         inputs_(std::move(inputs)),
         waiting_(std::move(waiting)) {}
-  ~IsolatedBytes() override { waiting_->Take(this); }
+  ~IsolatedBytes() override {
+    while (waiting_->Take(this) != nullptr) {
+    }
+  }
 
   uint64_t size() const override { return size_; }
 
   // Before all else.
   absl::Status Open() {
-    ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size_));
+    ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size_, has_parts_));
     waiting_->Add(this, std::move(worker));
     return absl::OkStatus();
   }
 
+  // Each thread that reads has a process of its own.
   absl::Status ReadAt(uint64_t offset, std::span<uint8_t> out) const override {
     RETURN_IF_ERROR(CheckRange(size_, offset, out.size()));
+    return Use([&](Worker &worker) { return Read(worker, offset, out); });
+  }
+
+  absl::StatusOr<std::vector<uint64_t>> PartsFrom(uint64_t offset,
+                                                  size_t most) const override {
+    std::vector<uint64_t> parts;
+    if (!has_parts_) return parts;
+    RETURN_IF_ERROR(CheckRange(size_, offset, 1));
+    RETURN_IF_ERROR(Use([&](Worker &worker) {
+      return FindParts(worker, offset, std::min(most, kMostParts), parts);
+    }));
+    return parts;
+  }
+
+  // Reads that others began fail soon, and so do later ones.
+  void Stop() const {
     absl::MutexLock lock(mutex_);
+    is_stopped_ = true;
+    for (const Worker *worker : used_) worker->channel().Close();
+  }
+
+ private:
+  // Does `work` in a process that has opened this.
+  absl::Status Use(absl::FunctionRef<absl::Status(Worker &)> work) const {
     if (std::unique_ptr<Worker> worker = waiting_->Take(this)) {
-      absl::Status status = Read(*worker, offset, out);
-      if (!worker->has_ended()) {
-        waiting_->Add(this, std::move(worker));
-        return status;
-      }
+      absl::Status status = Use(worker, work);
+      if (worker == nullptr) return status;
       // It may have ended while it waited, as when memory is short.
     }
     uint64_t size = 0;
-    ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size));
+    bool has_parts = false;
+    ASSIGN_OR_RETURN(std::unique_ptr<Worker> worker, Start(size, has_parts));
     if (size != size_) {
       return absl::InternalError(absl::StrCat(
           function_->name(), " gave ", size_, " bytes, and then ", size));
     }
-    absl::Status status = Read(*worker, offset, out);
-    // One that does not answer is of no more use.
-    if (worker->has_ended()) return status;
-    waiting_->Add(this, std::move(worker));
+    return Use(worker, work);
+  }
+  // Takes `worker`, unless it has ended.
+  absl::Status Use(std::unique_ptr<Worker> &worker,
+                   absl::FunctionRef<absl::Status(Worker &)> work) const {
+    absl::Status status = WhileUsed(*worker, work);
+    if (!worker->has_ended()) waiting_->Add(this, std::move(worker));
     return status;
   }
 
- private:
-  absl::StatusOr<std::unique_ptr<Worker>> Start(uint64_t &size) const {
+  // Stop reaches it during `work`.
+  absl::Status WhileUsed(Worker &worker,
+                         absl::FunctionRef<absl::Status(Worker &)> work) const {
+    {
+      absl::MutexLock lock(mutex_);
+      if (is_stopped_) return Stopped();
+      used_.push_back(&worker);
+    }
+    absl::Status status = work(worker);
+    absl::MutexLock lock(mutex_);
+    std::erase(used_, &worker);
+    return status;
+  }
+  static absl::Status Stopped() {
+    return absl::CancelledError("Nobody reads this any more");
+  }
+
+  absl::StatusOr<std::unique_ptr<Worker>> Start(uint64_t &size,
+                                                bool &has_parts) const {
     RETURN_IF_ERROR(waiting_->starter().status());
+    {
+      absl::MutexLock lock(mutex_);
+      if (is_stopped_) return Stopped();
+    }
     ASSIGN_OR_RETURN(
         std::unique_ptr<Worker> worker,
         Worker::Start(*waiting_->starter(), number_, parameters_, inputs_));
-    ASSIGN_OR_RETURN(Message answer, Answer(*worker));
-    if (answer.kind != Kind::kOpened) return Failure(*worker, answer);
-    size = answer.size;
+    RETURN_IF_ERROR(WhileUsed(*worker, [&](Worker &opens) -> absl::Status {
+      ASSIGN_OR_RETURN(Message answer, Answer(opens));
+      if (answer.kind != Kind::kOpened) return Failure(opens, answer);
+      size = answer.size;
+      has_parts = answer.number != 0;
+      return absl::OkStatus();
+    }));
     return worker;
   }
 
@@ -452,6 +538,26 @@ class IsolatedBytes : public Bytes {
       }
       offset += part.size();
       out = out.subspan(part.size());
+    }
+    return absl::OkStatus();
+  }
+
+  absl::Status FindParts(Worker &worker, uint64_t offset, size_t most,
+                         std::vector<uint64_t> &parts) const {
+    if (!worker.channel()
+             .Send({.kind = Kind::kFindParts, .offset = offset, .size = most})
+             .ok()) {
+      return Broken(worker);
+    }
+    ASSIGN_OR_RETURN(Message answer, Answer(worker));
+    if (answer.kind != Kind::kParts) return Failure(worker, answer);
+    // Where the last one ends, too.
+    if (answer.size < 2 || answer.size - 1 > most) return Broken(worker);
+    parts.resize(static_cast<size_t>(answer.size));
+    if (!worker.channel()
+             .ReceiveAll(std::as_writable_bytes(std::span(parts)))
+             .ok()) {
+      return Broken(worker);
     }
     return absl::OkStatus();
   }
@@ -498,17 +604,22 @@ class IsolatedBytes : public Bytes {
   const std::vector<std::shared_ptr<const Bytes>> inputs_;
   const std::shared_ptr<Waiting> waiting_;
   uint64_t size_ = 0;
-  // One read at a time.
+  bool has_parts_ = false;
   mutable absl::Mutex mutex_;
+  mutable bool is_stopped_ ABSL_GUARDED_BY(mutex_) = false;
+  // Those that somebody waits for.
+  mutable std::vector<const Worker *> used_ ABSL_GUARDED_BY(mutex_);
 };
 
 class IsolatedFunction : public Function {
  public:
   IsolatedFunction(std::shared_ptr<const Function> function, uint32_t number,
-                   std::shared_ptr<Waiting> waiting)
+                   std::shared_ptr<Waiting> waiting,
+                   std::shared_ptr<PartThreads> threads)
       : function_(std::move(function)),
         number_(number),
-        waiting_(std::move(waiting)) {}
+        waiting_(std::move(waiting)),
+        threads_(std::move(threads)) {}
   std::string_view name() const override { return function_->name(); }
   uint32_t version() const override { return function_->version(); }
   bool keeps_work() const override { return function_->keeps_work(); }
@@ -520,30 +631,34 @@ class IsolatedFunction : public Function {
     auto bytes = std::make_shared<IsolatedBytes>(function_, number_, parameters,
                                                  std::move(inputs), waiting_);
     RETURN_IF_ERROR(bytes->Open());
-    return bytes;
+    const IsolatedBytes *opened = bytes.get();
+    return ReadAhead(std::move(bytes), threads_, [opened] { opened->Stop(); });
   }
 
  private:
   std::shared_ptr<const Function> function_;
   uint32_t number_;
   std::shared_ptr<Waiting> waiting_;
+  std::shared_ptr<PartThreads> threads_;
 };
 
 }  // namespace
 
 std::vector<std::shared_ptr<const Function>> Isolated(
-    std::vector<std::shared_ptr<const Function>> functions,
-    size_t most_waiting) {
+    std::vector<std::shared_ptr<const Function>> functions, size_t most_waiting,
+    size_t threads) {
   // The other processes have the functions as they are now.
   auto waiting = std::make_shared<Waiting>(
       most_waiting, Starter::Start([&](FileDescriptor socket) {
         // An error is that the first process has gone, or wants no more.
         Serve(Channel(std::move(socket)), functions).IgnoreError();
       }));
+  auto makers = std::make_shared<PartThreads>(threads);
   std::vector<std::shared_ptr<const Function>> isolated;
   for (std::shared_ptr<const Function> &function : functions) {
     isolated.push_back(std::make_shared<IsolatedFunction>(
-        std::move(function), static_cast<uint32_t>(isolated.size()), waiting));
+        std::move(function), static_cast<uint32_t>(isolated.size()), waiting,
+        makers));
   }
   return isolated;
 }

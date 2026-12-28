@@ -1173,6 +1173,11 @@ Reading what CABAC stored and writing it again takes 0.22 to 0.23 s of either.
 With one context for the coefficients instead of three, the fast one saved
 1.3 to 1.6 points less.
 
+To store a MB at the fast level takes 0.9 to 1.2 s, all together: to find the
+slices, to store them and to compare the file that comes back. A slice is read
+and stored in one walk, as one of H.265 is (below), without writing it with
+CABAC to compare it. That took 1.2 to 1.4 s.
+
 `h264-pack` begins with version 2, whose coder keeps what it knows of one number
 in one line of the processor's cache. Version 1 took 0.04% of the video less and
 1.7 times as long. No store has it, so it was taken out (russ, 2026-12-27,
@@ -1228,14 +1233,14 @@ one takes 0.6 to 0.8 s of a core of the cloud machine to store a MB, with the
 check that it comes back, and 0.3 to 0.4 s to read it. So films of up to some 50
 Mbit/s can be played. For 80 Mbit/s it would take 0.2 s.
 
-To read a slice and to store it are one walk. That CABAC would write the same
-bits again is not tried, but proven, and the reader notes what the proof needs:
-that the first offset is in the range, and that the last bit is a stop bit. If a
-slice turns out to be none, the slices of its chunk are written again without
-it, and later ones of the chunk are first written with CABAC and compared, and
-then stored. Either way the store makes the whole file again and compares it.
-Should a fault in refold show there, the file is stored as it is, and the
-command says so and fails.
+To read a slice and to store it are one walk, as for H.264. That CABAC would
+write the same bits again is not tried, but proven, and the reader notes what
+the proof needs: that the first offset is in the range, and that the last bit is
+a stop bit. If a slice turns out to be none, the slices of its chunk are written
+again without it, and later ones of the chunk are first written with CABAC and
+compared, and then stored. Either way the store makes the whole file again and
+compares it. Should a fault in refold show there, the file is stored as it is,
+and the command says so and fails.
 
 Most of a film of a high bitrate are coefficients. The fast level takes each bit
 of them from one context and one counter, without mixing: whether one is 0 from
@@ -1955,9 +1960,9 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    H.264's are: the same lines walk a slice for whoever reads and whoever
    writes, and a slice is taken only if the walk gives its bytes again, which
    follows from the proofs of the decoder if each element is read in only one
-   way. That is not proven: a test compares it with writing the slice, for
-   random and damaged ones. Tests have slices of random elements that no encoder
-   makes, and FFmpeg finds the same samples in them.
+   way. That is not proven, for neither format: a test of each compares it with
+   writing the slice, for random and damaged ones. Tests have slices of random
+   elements that no encoder makes, and FFmpeg finds the same samples in them.
    The model for data of any kind (`general_model.cc`) is as that one is: one class
    writes and reads, all in integers. That its arithmetic is defined for all values,
    and that no number leaves its range, is proven (`general_seen_proof.cc`,

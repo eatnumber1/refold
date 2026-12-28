@@ -567,6 +567,90 @@ std::vector<uint8_t> SmallSlice(const H264ParameterSets::Slice &slice,
   return Unit(0x21, header);
 }
 
+// The length of a unit, in 4 bytes, and the unit.
+std::string WithLength(std::span<const uint8_t> unit) {
+  std::string all;
+  for (size_t i = 4; i > 0; --i) {
+    all += static_cast<char>(unit.size() >> (8 * (i - 1)));
+  }
+  all.append(unit.begin(), unit.end());
+  return all;
+}
+
+// A slice that turns out to be none leaves no trace in the chunk, wherever that
+// shows: the record is as if it had been known before. (A chunk may end before
+// a slice that is then refused, so here all are in one.) A test, as whether two
+// records of a whole stream are the same is far more than the solver takes.
+TEST(H264PackTest, ARefusedSliceLeavesNoTrace) {
+  std::mt19937 random(1);
+  size_t refused = 0;
+  for (int round = 0; round < 12; ++round) {
+    SCOPED_TRACE(round);
+    H264Level level = round % 4 == 3 ? H264Level::kSmall : H264Level::kFast;
+    ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream,
+                         ReadTestVideo(round % 2 == 0 ? "slices" : "main"));
+    TestPacker packer({.level = level}, 4);
+    TestPacker knows({.level = level}, 4);
+    for (std::span<const uint8_t> unit : UnitsOf(stream)) {
+      uint32_t type = unit[0] & 31U;
+      if ((type == 1 || type == 5) && random() % 4 == 0) {
+        std::vector<uint8_t> payload =
+            UnescapeNal(unit.subspan(1)).value_or(std::vector<uint8_t>());
+        // Its last bits, its data anywhere, or what follows it.
+        size_t at = payload.size() - 1;
+        if (round % 3 == 0) at -= random() % (payload.size() / 2);
+        payload[at] ^= static_cast<uint8_t>(1U << random() % 8);
+        if (round % 3 == 2) payload.push_back(1);
+        std::vector<uint8_t> other = Unit(unit[0], payload);
+        if (packer.Unit(other)) {
+          EXPECT_TRUE(knows.Unit(other));
+        } else {
+          ++refused;
+          knows.Rest(WithLength(other));
+        }
+      }
+      EXPECT_EQ(packer.Unit(unit), knows.Unit(unit));
+    }
+    ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
+    ASSERT_OK_AND_ASSIGN(Packed same, knows.Finish());
+    EXPECT_TRUE(all.record == same.record);
+    EXPECT_TRUE(all.rest == same.rest);
+    ASSERT_OK_AND_ASSIGN(std::string rebuilt,
+                         Rebuild(all.rest, all.record, level));
+    EXPECT_TRUE(rebuilt == all.file);
+  }
+  EXPECT_THAT(refused, Gt(12U));
+}
+
+// The same after many slices: only so many are kept to be written again.
+TEST(H264PackTest, ARefusedSliceAfterManyLeavesNoTrace) {
+  std::mt19937 random(1);
+  H264ParameterSets::Slice slice;
+  slice.parameters.has_cabac = true;
+  std::vector<uint8_t> unit =
+      SmallSlice(slice, SliceHeader(slice, {}).Aligned(), random);
+  std::vector<uint8_t> other = unit;
+  other.push_back(1);
+  for (uint64_t count : {300U, 1'100U}) {
+    TestPacker packer({}, 4);
+    TestPacker knows({}, 4);
+    for (TestPacker *one : {&packer, &knows}) {
+      one->Unit(Unit(0x67, SequencePayload(slice.sequence)));
+      one->Unit(Unit(0x68, ParametersPayload(slice.parameters)));
+      for (uint64_t i = 0; i < count; ++i) EXPECT_TRUE(one->Unit(unit));
+    }
+    EXPECT_FALSE(packer.Unit(other));
+    knows.Rest(WithLength(other));
+    EXPECT_TRUE(packer.Unit(unit));
+    EXPECT_TRUE(knows.Unit(unit));
+    ASSERT_OK_AND_ASSIGN(Packed all, packer.Finish());
+    ASSERT_OK_AND_ASSIGN(Packed same, knows.Finish());
+    EXPECT_TRUE(all.record == same.record);
+    EXPECT_THAT(all.written.slices, Eq(count + 1));
+    EXPECT_THAT(Rebuild(all.rest, all.record), IsOkAndHolds(all.file));
+  }
+}
+
 // Who reads a record needs the whole header at once, so a longer one stays in
 // the rest.
 TEST(H264PackTest, AHeaderMayBeTooLong) {

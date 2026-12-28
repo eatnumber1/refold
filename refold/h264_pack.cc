@@ -370,7 +370,32 @@ std::optional<ParameterSet> ReadSet(std::span<const uint8_t> unit) {
   return set;
 }
 
+// Whether nothing but zeros comes after a slice, and not too many.
+bool IsSliceEnd(std::span<const uint8_t> after) {
+  return after.size() <= kMostSliceZeros &&
+         std::ranges::all_of(after, [](uint8_t byte) { return byte == 0; });
+}
+
+// The most slices of a chunk that are kept to be written again.
+constexpr size_t kMostKeptSlices = 1000;
+
+absl::Status ReadInTwoWays() {
+  return absl::InternalError("A slice was read in two ways");
+}
+
 }  // namespace
+
+// A slice of the chunk, to write it again.
+struct H264PackWriter::Kept {
+  H264ParameterSets::Slice slice;
+  std::optional<uint32_t> sequence;
+  std::optional<uint32_t> picture;
+  uint32_t length_bytes = 0;
+  // Where it is in the chunk, with the bytes that say how long it is.
+  size_t begin = 0;
+  size_t end = 0;
+  uint32_t gap = 0;
+};
 
 bool H264Stream::Show(std::span<const uint8_t> unit) {
   std::optional<ParameterSet> set = ReadSet(unit);
@@ -391,7 +416,8 @@ H264PackWriter::H264PackWriter(const H264PackOptions &options,
                                const bedrock::FileDescriptor &rest,
                                const bedrock::FileDescriptor &record)
     : options_(options),
-      chunks_(4 * options.usual_chunk, SIZE_MAX, rest, record) {}
+      chunks_(4 * options.usual_chunk, SIZE_MAX, rest, record),
+      looks_first_(options.level == H264Level::kDeep) {}
 
 H264PackWriter::~H264PackWriter() = default;
 
@@ -441,21 +467,6 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
   // What reads a chunk has no more than the header.
   size_t size = HeaderSize(slice->header);
   if (size >= kMostHeader) return false;
-  std::optional<size_t> end = CheckH264Slice(*slice, *payload);
-  if (!end.has_value() || payload->size() - *end > kMostSliceZeros)
-    return false;
-  // If more than zeros follows, this was not all of it, or no slice.
-  if (std::ranges::any_of(std::span(*payload).subspan(*end),
-                          [](uint8_t byte) { return byte != 0; })) {
-    return false;
-  }
-
-  uint32_t sequence_id = slice->parameters.sequence;
-  std::optional<uint32_t> sequence = chunks_.files().NumberOf(
-      kSequenceSet, stream.payloads_[{kSequenceSet, sequence_id}]);
-  std::optional<uint32_t> picture = chunks_.files().NumberOf(
-      kPictureSet, stream.payloads_[{kPictureSet, slice->header.picture_set}]);
-  if (!sequence.has_value() || !picture.has_value()) return false;
 
   uint64_t most_macroblocks = options_.most_macroblocks.value_or(
       H264PackOptions::MostMacroblocks(options_.level));
@@ -466,24 +477,95 @@ absl::StatusOr<bool> H264PackWriter::Slice(H264Stream &stream,
        chunks_.size() >= options_.usual_chunk)) {
     RETURN_IF_ERROR(chunks_.End());
   }
+  SeeChunk();
+
+  const std::vector<uint8_t> &sequence =
+      stream.payloads_[{kSequenceSet, slice->parameters.sequence}];
+  const std::vector<uint8_t> &picture =
+      stream.payloads_[{kPictureSet, slice->header.picture_set}];
+  Kept kept = {.slice = *slice,
+               .sequence = chunks_.files().Find(kSequenceSet, sequence),
+               .picture = chunks_.files().Find(kPictureSet, picture),
+               .length_bytes = static_cast<uint32_t>(length_bytes)};
+  // A set that no slice needs is not to have a number.
+  bool looks_first = looks_first_ || !kept.sequence.has_value() ||
+                     !kept.picture.has_value();
+  if (looks_first) {
+    std::optional<size_t> end = CheckH264Slice(*slice, *payload);
+    if (!end.has_value() || !IsSliceEnd(std::span(*payload).subspan(*end))) {
+      return false;
+    }
+    kept.sequence = chunks_.files().NumberOf(kSequenceSet, sequence);
+    kept.picture = chunks_.files().NumberOf(kPictureSet, picture);
+    if (!kept.sequence.has_value() || !kept.picture.has_value()) return false;
+  }
+
   H264ChunkCoder &chunk =
       chunks_.BeginSlice([&] { return ChunkWriter(options_); });
-  stream.last_frame_ = slice->header.frame_number;
-  chunk.SequenceNumber(*sequence);
-  chunk.PictureNumber(*picture);
-  chunk.LengthBytes(static_cast<uint32_t>(length_bytes));
-  std::vector<uint8_t> header = {unit[0]};
-  header.insert(header.end(), payload->begin(),
-                payload->begin() + static_cast<ptrdiff_t>(size));
-  chunk.Header(header, kMostHeader);
-  H264BitsIn bits(std::span(*payload).subspan(size));
-  H264Syntax in(bits, slice->header);
-  if (!chunk.Write(*slice, in)) {
-    return absl::InternalError("A slice was read in two ways");
+  if (!Write(kept, unit[0], *payload, chunk)) {
+    if (looks_first) return ReadInTwoWays();
+    RETURN_IF_ERROR(Undo());
+    return false;
   }
-  chunk.Zeros(static_cast<uint32_t>(payload->size() - *end));
+  stream.last_frame_ = slice->header.frame_number;
+  kept.begin = chunks_.size();
+  kept.gap = chunks_.gap();
   chunks_.EndSlice(unit.first(1), *payload, length_bytes);
+  kept.end = chunks_.size();
+  if (kept_.size() == kMostKeptSlices) looks_first_ = true;
+  if (!looks_first_) kept_.push_back(std::move(kept));
   return true;
+}
+
+void H264PackWriter::SeeChunk() {
+  if (kept_of_ == chunks_.number()) return;
+  kept_of_ = chunks_.number();
+  kept_.clear();
+  looks_first_ = options_.level == H264Level::kDeep;
+}
+
+bool H264PackWriter::Write(const Kept &kept, uint8_t type,
+                           std::span<const uint8_t> payload,
+                           H264ChunkCoder &chunk) {
+  chunk.SequenceNumber(kept.sequence.value_or(0));
+  chunk.PictureNumber(kept.picture.value_or(0));
+  chunk.LengthBytes(kept.length_bytes);
+  size_t size = HeaderSize(kept.slice.header);
+  if (size > payload.size()) return false;
+  std::vector<uint8_t> header = {type};
+  header.insert(header.end(), payload.begin(),
+                payload.begin() + static_cast<ptrdiff_t>(size));
+  chunk.Header(header, kMostHeader);
+  std::span<const uint8_t> data = payload.subspan(size);
+  H264BitsIn bits(data);
+  H264Syntax in(bits, kept.slice.header);
+  if (!chunk.Write(kept.slice, in) || !bits.is_exact() || !bits.ok()) {
+    return false;
+  }
+  std::span<const uint8_t> after = data.subspan((bits.position() + 7) / 8);
+  if (!IsSliceEnd(after)) return false;
+  chunk.Zeros(static_cast<uint32_t>(after.size()));
+  return true;
+}
+
+absl::Status H264PackWriter::Undo() {
+  std::unique_ptr<H264ChunkCoder> chunk;
+  if (!kept_.empty()) chunk = ChunkWriter(options_);
+  for (const Kept &kept : kept_) {
+    std::span<const uint8_t> unit =
+        chunks_.packed()
+            .first(kept.end)
+            .subspan(kept.begin + kept.length_bytes);
+    std::optional<std::vector<uint8_t>> payload = UnescapeNal(unit.subspan(1));
+    if (!payload.has_value()) return ReadInTwoWays();
+    chunk->IsSlice(true);
+    chunk->Gap(kept.gap);
+    if (!Write(kept, unit[0], *payload, *chunk)) return ReadInTwoWays();
+  }
+  chunks_.Undo(std::move(chunk));
+  kept_.clear();
+  looks_first_ = true;
+  return absl::OkStatus();
 }
 
 absl::StatusOr<H264PackWriter::Written> H264PackWriter::Finish() {

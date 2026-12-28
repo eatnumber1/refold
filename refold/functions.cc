@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "refold/functions.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "refold/adpcm_pack.h"
 #include "refold/archive_functions.h"
@@ -33,7 +35,12 @@ namespace refold {
 Functions AllFunctions(const std::string &scratch) {
   // Each takes a file number, and memory of its own.
   constexpr size_t kMostWaiting = 31;
-  Functions functions = Isolated(DecodingFunctions(scratch), kMostWaiting);
+  // One that makes a video takes some 70 MB for each.
+  constexpr size_t kMostThreads = 16;
+  size_t cores = std::thread::hardware_concurrency();
+  Functions functions =
+      Isolated(DecodingFunctions(scratch), kMostWaiting,
+               cores <= 1 ? 0 : std::min(cores, kMostThreads));
   for (const auto &function : OrderingFunctions()) {
     functions.push_back(function);
   }

@@ -510,7 +510,7 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `rar4-pack` with PPMd | 0.9 to 4.6 | 800 |
 | `rar4-pack` without | 2.9 to 4.1 | 650 |
 | `unrar4` with checkpoints: PPMd that does not shrink | 4.1 to 5.5 | 2,190 |
-| `sound` | 3.8 | 1,810 |
+| `sound` | 1.3 to 2.5 | 910 |
 | `unxz`, a block of 64 MiB | 1.0 to 1.2 | 390 |
 | `deflate-pack` | 0.3 to 0.4 | 120 |
 | `lossless-tiles` | 0.7 | 380 |
@@ -522,9 +522,9 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
 | `jpeg-scans` over `jpeg-pack`: a photo of 18 megapixels | 5 to 13 | 520 |
-| `deflate-pack` over `sound`: a WAVE file in a zip | 3.2 to 3.5 | 1,820 |
+| `deflate-pack` over `sound`: a WAVE file in a zip | 2.4 to 2.5 | 1,210 |
 | `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
-| `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 7.2 to 13.3 | 7,100 |
+| `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 10 to 12.4 | 5,900 |
 | `rar4-pack` over `h264-pack`: a video in one | 12 to 23 | 5,500 |
 
 Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
@@ -937,14 +937,16 @@ how it looks may change. A recording that was made louder leaves values out: tho
 that there are get numbered, and the numbers are what is stored.
 
 This uses floating point by the rules of section 6.8, mostly of 64 bits: with 32 the
-weights of sound without high notes cannot be solved for. A chunk is 12 seconds of a
-CD, and a read in a new place makes a whole one, which takes about 3 seconds. Chunks
-half as long take up to 1% more. To pack a chunk takes about 20 seconds of one
-processor. On 16 public recordings of 30 seconds, of bands, drums and pianos, the
-records took 84.2% of what FLAC takes at its strongest preset (2026-12-28). On the 11
-of them that the others were tried on too, it was 85.4%, Monkey's Audio at its
-"insane" level took 94.8%, and Sac at its normal one 83.7%, which takes 6 times as
-long to read and may compute something else on another machine.
+weights of sound without high notes cannot be solved for. A chunk is 6 seconds
+of a CD, and a read in a new place makes a whole one, which takes about 1.5
+seconds. Chunks twice as long take up to 1% less, but made a read of a WAVE file
+in a zip take over 3 seconds. To pack a chunk takes about 6 seconds of one
+processor. With chunks twice as long, on 16 public recordings of 30 seconds, of
+bands, drums and pianos, the records took 84.2% of what FLAC takes at its
+strongest preset (2026-12-28). On the 11 of them that the others were tried on
+too, it was 85.4%, Monkey's Audio at its "insane" level took 94.8%, and Sac at
+its normal one 83.7%, which takes 6 times as long to read and may compute
+something else on another machine.
 
 For the deep archive (section 6.7) `sound-deep` stores the same samples with another
 model (`refold/sound_deep_model.h`). Four models foresee each sample, which differ in

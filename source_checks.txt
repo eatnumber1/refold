@@ -2,7 +2,7 @@
 # shared rules"): PATH | REASON | CHECK | COUNT
 # shrink-only: bar-count
 DESIGN.md | written before the check came | ascii_only | 2
-DESIGN.md | wrapped before the check came | long_lines | 118
+DESIGN.md | wrapped before the check came | long_lines | 113
 README.md | wrapped before the check came | long_lines | 94
 refold/BUILD.bazel | wrapped before the check came | long_lines | 1
 refold/archive_7z.cc | sized before the check came | fixed_arrays | 2

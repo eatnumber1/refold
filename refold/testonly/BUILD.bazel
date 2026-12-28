@@ -1083,6 +1083,7 @@ cc_library(
         "//refold:rar_archive",
         "//refold/core/testonly:memory_bytes",
         "@absl//absl/log:absl_check",
+        "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",

@@ -2296,17 +2296,41 @@ cc_library(
 )
 
 cc_library(
+    name = "read_order",
+    srcs = ["read_order.cc"],
+    hdrs = ["read_order.h"],
+    deps = [
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/synchronization",
+    ],
+)
+
+cc_test(
+    name = "read_order_test",
+    size = "small",
+    srcs = ["read_order_test.cc"],
+    deps = [
+        ":read_order",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "opened_objects",
     srcs = ["opened_objects.cc"],
     hdrs = ["opened_objects.h"],
     visibility = ["//refold/testonly:__pkg__"],
     deps = [
+        ":read_order",
         "//refold/core:bytes",
         "//refold/core:join",
         "//refold/core:recipe",
-        "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
@@ -2347,6 +2371,7 @@ cc_library(
         ":function_set",
         ":hash",
         ":opened_objects",
+        ":read_order",
         ":text_bytes",
         "//refold/core:bytes",
         "//refold/core:gate",
@@ -2365,6 +2390,7 @@ cc_library(
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/functional:function_ref",
+        "@absl//absl/memory",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

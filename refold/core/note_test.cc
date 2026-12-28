@@ -38,6 +38,7 @@ Former AFormer() {
                            .version = 2,
                            .parameters = std::string("\0p", 2),
                            .inputs = {AnId(2), AnId(3)},
+                           .input_sizes = {4, 5},
                            .proved_by = "me"}};
 }
 Tried ATried() {
@@ -66,7 +67,7 @@ TEST(NoteTest, ItsFormStaysAsItIs) {
   EXPECT_EQ(HashOf(EncodeRoot(ADeepRoot())),
             "9cbf8a1a4d1f0edbb89edd3ede9c8c1da99f70b2a46a5d978d980c9b000482fb");
   EXPECT_EQ(HashOf(EncodeFormer(AFormer())),
-            "31a45afede73547db002525ea75700187515625d056322fdb5dc05690877e709");
+            "de21af251e34f880905f03f19cf0b4f909880ea298a14135949a6c85a3f3e176");
   EXPECT_EQ(HashOf(EncodeTried(ATried())),
             "a5e4bde463b986ba94a1e0b622eb22812412c521d62f8870b5ca332414b8de5f");
 }

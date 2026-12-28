@@ -23,7 +23,9 @@ namespace refold {
 namespace {
 
 // The number is the version of this form.
-constexpr std::string_view kMagic = "refold recipe 2\n";
+constexpr std::string_view kMagic = "refold recipe 3\n";
+// As it is now, but without the sizes of the inputs.
+constexpr std::string_view kMagic2 = "refold recipe 2\n";
 
 std::string TextOf(std::span<const uint8_t> bytes) {
   return {bytes.begin(), bytes.end()};
@@ -86,7 +88,11 @@ std::string EncodeRecipe(const Recipe &recipe) {
   AppendText(out, recipe.parameters);
   AppendText(out, recipe.proved_by);
   AppendNumber(out, recipe.inputs.size());
-  for (const ObjectId &input : recipe.inputs) AppendId(out, input);
+  for (size_t i = 0; i < recipe.inputs.size(); ++i) {
+    AppendId(out, recipe.inputs[i]);
+    AppendNumber(out,
+                 i < recipe.input_sizes.size() ? recipe.input_sizes[i] : 0);
+  }
   AppendHash(out);
   return out;
 }
@@ -102,7 +108,10 @@ absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes) {
   }
 
   Decoder decoder = {.left = bytes};
-  bool known = decoder.Bytes(kMagic.size()) == kMagic;
+  std::string_view magic = decoder.Bytes(kMagic.size());
+  bool has_sizes = magic == kMagic;
+  bool known = has_sizes || magic == kMagic2;
+  size_t input_bytes = hash_size + (has_sizes ? sizeof(uint64_t) : 0);
   recipe.object = TakeId(decoder);
   recipe.size = decoder.Number();
   recipe.function = decoder.Text();
@@ -110,11 +119,14 @@ absl::StatusOr<Recipe> DecodeRecipe(std::string_view bytes) {
   recipe.parameters = decoder.Text();
   recipe.proved_by = decoder.Text();
   uint64_t inputs = decoder.Number();
-  if (!known || !decoder.ok || decoder.left.size() % hash_size != 0 ||
-      decoder.left.size() / hash_size != inputs) {
+  if (!known || !decoder.ok || decoder.left.size() % input_bytes != 0 ||
+      decoder.left.size() / input_bytes != inputs) {
     return absl::DataLossError("A recipe is of a form that is not known");
   }
-  while (!decoder.left.empty()) recipe.inputs.push_back(TakeId(decoder));
+  while (!decoder.left.empty()) {
+    recipe.inputs.push_back(TakeId(decoder));
+    recipe.input_sizes.push_back(has_sizes ? decoder.Number() : 0);
+  }
   return recipe;
 }
 

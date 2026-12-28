@@ -984,7 +984,7 @@ constexpr Form kForms[] = {
      .function = "join 1",
      .make = MakeJoin,
      .known = Known::kOpenGrows,
-     .index = {.entries = 50, .most = kMostRecipeBytes / 32},
+     .index = {.entries = 50, .most = kMostRecipeBytes / 40},
      .most_million_steps = 1},
     {.name = "Slice",
      .function = "slice 1",

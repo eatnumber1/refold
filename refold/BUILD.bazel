@@ -720,6 +720,7 @@ cc_library(
         ":h264_slice",
         ":h264_syntax",
         ":h264_transform",
+        "@absl//absl/algorithm:container",
     ],
 )
 

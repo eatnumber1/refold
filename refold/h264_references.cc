@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -282,8 +281,8 @@ void H264References::Mark(const H264ParameterSets::Slice &slice,
   }
 }
 
-std::vector<std::shared_ptr<const H264Frame>> H264References::frames() const {
-  std::vector<std::shared_ptr<const H264Frame>> frames;
+std::vector<const H264Frame *> H264References::frames() const {
+  std::vector<const H264Frame *> frames;
   for (const Kept &kept : kept_) {
     if (kept.frame != nullptr) frames.push_back(kept.frame);
   }
@@ -291,17 +290,17 @@ std::vector<std::shared_ptr<const H264Frame>> H264References::frames() const {
 }
 
 void H264References::End(const H264ParameterSets::Slice &slice,
-                         const std::shared_ptr<H264Frame> &frame) {
+                         H264Frame &frame) {
   const H264SliceHeader &header = slice.header;
   has_reset_ = false;
   before_number_ = header.frame_number;
   if (!header.is_reference) return;
-  Kept picture = {.frame = frame, .number = header.frame_number};
+  Kept picture = {.frame = &frame, .number = header.frame_number};
   if (header.idr.has_value()) {
     picture.is_long_term = header.is_long_term;
     if (header.is_long_term) picture.number = 0;
   } else if (header.markings.has_value()) {
-    Mark(slice, *frame, picture);
+    Mark(slice, frame, picture);
   }
   if (has_reset_) {
     last_high_ = 0;

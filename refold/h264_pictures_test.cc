@@ -8,7 +8,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <random>
 #include <span>
@@ -32,7 +31,7 @@
 namespace refold {
 namespace {
 
-using Frames = std::vector<std::shared_ptr<const H264Frame>>;
+using Frames = std::vector<H264Frame>;
 
 // In the order of the stream.
 template <class Decoder>
@@ -41,7 +40,7 @@ Frames Decode(std::span<const uint8_t> stream, Decoder &decoder) {
   Frames frames;
   auto end = [&] {
     decoder.End();
-    if (decoder.frame() != nullptr) frames.push_back(decoder.frame());
+    if (decoder.frame() != nullptr) frames.push_back(*decoder.frame());
   };
   for (std::span<const uint8_t> unit : UnitsOf(stream)) {
     uint32_t type = unit[0] & 31;
@@ -274,7 +273,7 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   Frames frames = Decode(stream, decoder);
   ASSERT_FALSE(frames.empty());
   std::ranges::stable_sort(frames, {}, [](const auto &frame) {
-    return std::pair(frame->period, frame->order);
+    return std::pair(frame.period, frame.order);
   });
   // Samples of more than 8 bits take two bytes, the lower one first.
   std::string name = GetParam();
@@ -282,7 +281,7 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   size_t at = 0;
   for (size_t i = 0; i < frames.size(); ++i) {
     for (size_t plane = 0; plane < 3; ++plane) {
-      const H264Plane &made = frames[i]->planes[plane];
+      const H264Plane &made = frames[i].planes[plane];
       size_t wrong = 0;
       size_t first = 0;
       // Of 8 rows of macroblocks, as there may be fields, 7 are shown.
@@ -314,13 +313,13 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
   H264Decoder plain;
   Frames again = Decode(stream, plain);
   std::ranges::stable_sort(again, {}, [](const auto &frame) {
-    return std::pair(frame->period, frame->order);
+    return std::pair(frame.period, frame.order);
   });
   ASSERT_EQ(again.size(), frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
     for (size_t plane = 0; plane < 3; ++plane) {
-      ASSERT_TRUE(again[i]->planes[plane].samples ==
-                  frames[i]->planes[plane].samples)
+      ASSERT_TRUE(again[i].planes[plane].samples ==
+                  frames[i].planes[plane].samples)
           << "picture " << i << ", plane " << plane;
     }
   }
@@ -354,6 +353,11 @@ class Wild {
       // Then the picture is twice as high.
       slice.sequence.has_fields = Below(4) == 0;
       EXPECT_TRUE(H264Decoder::Knows(slice));
+      if (!frames.empty() && decoder.BeginsPicture(slice)) {
+        // Begin() does it too. Here the finished one is taken.
+        decoder.End();
+        frames.back() = *decoder.frame();
+      }
       decoder.Begin(slice);
       uint32_t size = slice.sequence.width * slice.sequence.frame_height();
       if (may_stop_ && Below(3) == 0) {
@@ -369,9 +373,10 @@ class Wild {
         EXPECT_TRUE(H264Walk(slice, in, decoder).Run());
       }
       if (Below(2) == 0) decoder.End();
-      frames.push_back(decoder.frame());
+      frames.push_back(*decoder.frame());
     }
     decoder.End();
+    frames.back() = *decoder.frame();
     return frames;
   }
 
@@ -387,10 +392,10 @@ class Wild {
 void ExpectSame(const Frames &frames, const Frames &others, uint32_t seed) {
   ASSERT_EQ(frames.size(), others.size());
   for (size_t i = 0; i < frames.size(); ++i) {
-    EXPECT_EQ(frames[i]->order, others[i]->order);
+    EXPECT_EQ(frames[i].order, others[i].order);
     for (size_t plane = 0; plane < 3; ++plane) {
-      EXPECT_TRUE(frames[i]->planes[plane].samples ==
-                  others[i]->planes[plane].samples)
+      EXPECT_TRUE(frames[i].planes[plane].samples ==
+                  others[i].planes[plane].samples)
           << "seed " << seed << ", slice " << i << ", plane " << plane;
     }
   }

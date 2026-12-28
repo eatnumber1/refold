@@ -4,7 +4,7 @@
 #include "refold/h264_references.h"
 
 #include <cstdint>
-#include <memory>
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -32,12 +32,11 @@ class H264ReferencesTest : public ::testing::Test {
     slice_.header.frame_number = number;
     slice_.header.idr.reset();
     if (frames_ == 0) slice_.header.idr = 0;
-    auto frame = std::make_shared<H264Frame>();
-    frame->number = ++frames_;
-    references_.Begin(slice_, *frame);
-    int32_t order = frame->order;
-    references_.End(slice_, frame);
-    last_ = frame;
+    last_ = &pictures_.emplace_back();
+    last_->number = ++frames_;
+    references_.Begin(slice_, *last_);
+    int32_t order = last_->order;
+    references_.End(slice_, *last_);
     return order;
   }
 
@@ -60,7 +59,9 @@ class H264ReferencesTest : public ::testing::Test {
   H264ParameterSets::Slice slice_;
   H264References references_;
   uint64_t frames_ = 0;
-  std::shared_ptr<H264Frame> last_;
+  // All of them, in places that stay.
+  std::deque<H264Frame> pictures_;
+  H264Frame *last_ = nullptr;
 };
 
 // 8.2.5.2: they are in the lists of P, and push out the oldest.

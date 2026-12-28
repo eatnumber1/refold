@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
-#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -1086,7 +1085,7 @@ void H264Foresight<Float>::ViewLuma(const H264Place &place) {
     if (slice_.header.type != H264SliceType::kI) {
       // The same place in the reference, moved like what is beside it.
       const std::vector<H264Reference> &references = decoder_.references(0);
-      const H264Frame *from = references[0].frame.get();
+      const H264Frame *from = references[0].frame;
       H264Vector vector;
       auto take = [&](const H264Place &, const H264Seen *seen, size_t at_x,
                       size_t at_y) {
@@ -1094,8 +1093,7 @@ void H264Foresight<Float>::ViewLuma(const H264Place &place) {
         const H264Motion &motion = MotionAt(here, at_x, at_y);
         if (motion.references[0] < 0) return false;
         vector = motion.vectors[0];
-        from =
-            references[static_cast<size_t>(motion.references[0])].frame.get();
+        from = references[static_cast<size_t>(motion.references[0])].frame;
         return true;
       };
       if (!take(place, history_.left(), column_ * 4 - 1, row_ * 4)) {
@@ -1154,16 +1152,15 @@ void H264Foresight<Float>::ViewLuma(const H264Place &place) {
   size_t list = motion.references[0] >= 0 ? 0 : 1;
   int64_t apart = int64_t{motion.orders[list]} - here.order;
   if (apart != 0) {
-    std::vector<std::shared_ptr<const H264Frame>> frames = decoder_.kept();
-    std::erase_if(frames, [&](const std::shared_ptr<const H264Frame> &one) {
+    std::vector<const H264Frame *> frames = decoder_.Kept();
+    std::erase_if(frames, [&](const H264Frame *one) {
       return (motion.references[0] >= 0 && one->number == motion.pictures[0]) ||
              (motion.references[1] >= 0 && one->number == motion.pictures[1]) ||
              one->planes[0].samples.size() != here.planes[0].samples.size();
     });
-    std::ranges::stable_sort(
-        frames, {}, [&](const std::shared_ptr<const H264Frame> &one) {
-          return std::abs(int64_t{one->order} - here.order);
-        });
+    std::ranges::stable_sort(frames, {}, [&](const H264Frame *one) {
+      return std::abs(int64_t{one->order} - here.order);
+    });
     for (size_t i = 0; i < std::min<size_t>(frames.size(), 2); ++i) {
       int64_t distance = int64_t{frames[i]->order} - here.order;
       auto carried = [&](int16_t value) {

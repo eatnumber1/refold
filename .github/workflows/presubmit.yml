@@ -60,12 +60,25 @@ jobs:
           fi
       - name: Build everything and run every test
         run: bazel test --noshow_progress --keep_going //...
-      # It reads the commits as the queue will submit them. It runs after a failed
-      # test too, so that one run tells everything there is to mend.
+      - name: Check every file against the shared rules
+        if: ${{ !cancelled() }}
+        run: bazel run --noshow_progress @bedrock//checks:tree_checks
+      # The commits as the queue will submit them. These run after a failed test too,
+      # so that one run tells everything there is to mend.
+      - name: Check the message of each commit
+        if: ${{ !cancelled() && steps.rebase.outcome == 'success' }}
+        env:
+          HEAD_SHA: ${{ steps.rebase.outputs.head }}
+        run: bazel run --noshow_progress @bedrock//commits:commit_subjects -- "origin/master..$HEAD_SHA"
       - name: Check that each weakened test has a reason
         if: ${{ !cancelled() && steps.rebase.outcome == 'success' }}
         env:
           HEAD_SHA: ${{ steps.rebase.outputs.head }}
         run: >-
-          bazel run --noshow_progress @groundrules//weakens:weakens_tool --
+          bazel run --noshow_progress @bedrock//weakens:weakens_tool --
           --base=origin/master --last="$HEAD_SHA" --config=weakens.conf
+      - name: Check that each longer list of exceptions has a reason
+        if: ${{ !cancelled() && steps.rebase.outcome == 'success' }}
+        env:
+          HEAD_SHA: ${{ steps.rebase.outputs.head }}
+        run: bazel run --noshow_progress @bedrock//grows:grows_tool -- --first="$(git rev-list --reverse "origin/master..$HEAD_SHA" | head -1)" --last="$HEAD_SHA"

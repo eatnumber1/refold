@@ -190,7 +190,7 @@ path depend on" without parsing anything.
 
 The parts:
 
-```
+```text
             loose tree + archives
                     |
               [ ingest ]  --->  manifest + content store (durable)
@@ -1231,8 +1231,8 @@ Then:
   with the new program, and the old one is kept until then.
 - **Every released form of the store can be read** by each later refold. A test
   (`refold/store_sample_test.cc`) has a small store of each, which is never made
-  again, with what it has: every object, note, former form and manifest. `bazel
-  run //refold:make_store_sample` writes the next one just before the freeze.
+  again, with what it has: every object, note, former form and manifest.
+  `bazel run //refold:make_store_sample` writes the next one just before the freeze.
 
 A proof of "the same" is easier than one of "right". Both codes begin in the
 same state, which may be any, take one small step, and have to end in the same

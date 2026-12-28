@@ -34,23 +34,14 @@ single_version_override(
     patches = ["//third_party/xz:copy_without_shell.patch"],
 )
 
-# bedrock: system calls, Status helpers and escaping, and the compiler
-# (README.md, "The bedrock pin").
+# bedrock: system calls, Status helpers and escaping, the compiler, and the rules
+# in AGENTS.md with their checks (README.md, "The bedrock pin").
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "d84aa9980bf199374c94535ac4467318d069528b0ac7ca7106e1c3a33d1a8951",
-    strip_prefix = "bedrock-3f5d3fb24d90533fd0064ebddcaec1ee6c949c16",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/3f5d3fb24d90533fd0064ebddcaec1ee6c949c16.tar.gz"],
-)
-
-# The rules in AGENTS.md (docs/rules/README.md).
-bazel_dep(name = "groundrules", version = "0.1.0")
-archive_override(
-    module_name = "groundrules",
-    sha256 = "af94870024a2e29c36e49734209315c18e6977db87b45c17983ba9c3c3edbd50",
-    strip_prefix = "groundrules-fd37e6952e8f0a872f19f0b6e1f995a9b1c45c6c",
-    urls = ["https://github.com/eatnumber1/groundrules/archive/fd37e6952e8f0a872f19f0b6e1f995a9b1c45c6c.tar.gz"],
+    sha256 = "743c8bdbabe8c5bbefffec50a1a6d48ddf4f46b2c57c45d7e3db8d5114e1ec9b",
+    strip_prefix = "bedrock-e650a97945fd652b321424cbf179bc40562f8d52",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/e650a97945fd652b321424cbf179bc40562f8d52.tar.gz"],
 )
 
 # The pinned clang and libc++ that bedrock is built with.

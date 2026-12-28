@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs of the core by crux-llvm (DESIGN.md, "What is proven"). Each source
 # says what it proves and what it leaves to Lean (lean/).
-load("@groundrules//checks:defs.bzl", "source_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load(":proofs.bzl", "core_proof")
 
@@ -1067,16 +1066,4 @@ core_proof(
         ),
     ],
     source = "nal_proof.cc",
-)
-
-# groundrules's checks of a source file: a new one comes with the pin.
-source_checks_test(
-    name = "source_checks_test",
-    srcs = glob(
-        [
-            "*.cc",
-            "*.h",
-        ],
-        exclude = ["*_test.cc"],
-    ),
 )

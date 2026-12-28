@@ -38,8 +38,8 @@ nice -n 19 ionice -c3 bazel-bin/refold/measure_7z \
     --json="$HOME/7z-survey.json" --paths_from=paths > 7z-summary.md
 ```
 
-`paths` has archives and directories, each ended by a NUL byte, as `find
--print0` writes them. They can also be arguments. A directory is searched for
+`paths` has archives and directories, each ended by a NUL byte, as
+`find -print0` writes them. They can also be arguments. A directory is searched for
 names that end in `.7z`, `.zip`, `.rar`, `.tar`, or in what a compressed tar
 archive is called, such as `.tar.gz` or `.txz`. The volumes of a rar archive
 have to be given together, with `--sets_from`: one that is given alone is not
@@ -425,7 +425,7 @@ cost the machine little. The key is not in the repository. A machine that builds
 has these lines in the `~/.bazelrc` of its user, with the key from BuildBuddy's
 settings, and the file is readable by nobody else (`chmod 600 ~/.bazelrc`):
 
-```
+```text
 common:remote --remote_header=x-buildbuddy-api-key=KEY
 common:remote --bes_header=x-buildbuddy-api-key=KEY
 common --config=remote
@@ -507,6 +507,24 @@ the secret `BUILDBUDDY_API_KEY` and otherwise on GitHub's runner. A pull request
 runs its own version of it, so whoever reviews one reads what it changes under
 `.github`.
 
+### The checks of the shared rules
+
+[Programs](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-checks-of-the-files)
+check some of the rules in `AGENTS.md`. Each build runs them on its C and C++,
+and the presubmit runs them on every file. To do that here:
+
+```bash
+bazel run @bedrock//checks:tree_checks
+```
+
+`source_checks.txt` lists what was there before a check came. It only shrinks:
+who mends such a place lowers the count of its row, or deletes the row. A new
+check arrives with bedrock's pin.
+
+The presubmit also reads the commits of a pull request. It refuses a message
+that breaks [the rules for one](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-other-checks-of-a-range),
+and one that adds to a list that only shrinks without a line `Grows: PATH REASON`.
+
 ### The Weakens check
 
 A commit that takes something from a test needs a line `Weakens: REASON` among the
@@ -517,7 +535,7 @@ nothing answers for one. A line in another commit of the pull request answers to
 if it names the file or the test. Make the check before you push:
 
 ```bash
-bazel run @groundrules//weakens:weakens_tool -- \
+bazel run @bedrock//weakens:weakens_tool -- \
   --base=origin/master --last=HEAD --config=weakens.conf
 ```
 
@@ -672,8 +690,8 @@ license, add it to this repository, as `third_party/rules_kotlin/LICENSE`.
 ## The bedrock pin
 
 [bedrock](https://github.com/eatnumber1/bedrock) is in no registry, so
-`MODULE.bazel` pins a commit of it. The compiler comes from the same pin. To
-move it, change the commit in the `archive_override` (its `urls` and
+`MODULE.bazel` pins a commit of it. The compiler comes from the same pin, and so
+do the shared rules in `AGENTS.md` and their checks. To move it, change the commit in the `archive_override` (its `urls` and
 `strip_prefix`) and the `sha256`, then run
 `bazel mod deps --lockfile_mode=update`.
 

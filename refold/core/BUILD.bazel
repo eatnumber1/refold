@@ -2,7 +2,6 @@
 # The pure core of librefold (DESIGN.md, "The core library, librefold"): it
 # opens no file, starts no thread and reads no clock. New code here comes with
 # its proof in proof/, or with the reason why it has none.
-load("@groundrules//checks:defs.bzl", "source_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_visibility = ["//refold:__subpackages__"])
@@ -358,16 +357,4 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest_main",
     ],
-)
-
-# groundrules's checks of a source file: a new one comes with the pin.
-source_checks_test(
-    name = "source_checks_test",
-    srcs = glob(
-        [
-            "*.cc",
-            "*.h",
-        ],
-        exclude = ["*_test.cc"],
-    ),
 )

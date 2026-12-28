@@ -19,7 +19,7 @@ A commit must not add a binary file without the approval of russ.
 
 russ, 2026-12-26: "Do not check in binary blobs into the repository without my
 direct approval." The rule that an agent may [merge without
-approval](https://github.com/eatnumber1/groundrules/blob/main/docs/rules/process/merge-without-approval.md)
+approval](https://github.com/eatnumber1/bedrock/blob/main/docs/rules/process/merge-without-approval.md)
 does not give it. A commit that adds an approved one quotes russ and the date.
 
 A tool or a source archive comes in as a pinned Bazel external, and [test

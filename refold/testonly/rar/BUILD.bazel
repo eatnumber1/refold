@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@groundrules//checks:defs.bzl", "source_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load(":rar.bzl", "rar_archive")
 
@@ -268,16 +267,4 @@ rar_archive(
         "-v150k",
         "-vn",
     ],
-)
-
-# groundrules's checks of a source file: a new one comes with the pin.
-source_checks_test(
-    name = "source_checks_test",
-    srcs = glob(
-        [
-            "*.cc",
-            "*.h",
-        ],
-        exclude = ["*_test.cc"],
-    ),
 )

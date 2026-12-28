@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Makes the root a package: a module extension that `bazel mod deps` runs
 # (rules_rust's) looks for //:MODULE.bazel.
-load("@groundrules//groundrules:defs.bzl", "agents_page")
+load("@bedrock//groundrules:defs.bzl", "agents_page")
 
 # AGENTS.md, and the tests that keep it right (docs/rules/README.md).
 agents_page(
@@ -11,3 +11,6 @@ agents_page(
     template = "docs/rules/_agents.md",
     words = ["docs/rules/words.txt"],
 )
+
+# What the checks of the shared rules let pass (.bazelrc).
+exports_files(["source_checks.txt"])

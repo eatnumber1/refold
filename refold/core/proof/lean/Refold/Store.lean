@@ -17,7 +17,7 @@ checks before it writes, and takes for granted that
 - the disk keeps what was synced, and a file is written whole or not at all: so there is no damage here, no repair of it by Put, Restore or Verify, and no
   hashes to find it with (HashTree.lean);
 - two contents of one id are the same, where only ids are compared;
-- an object that Get gives again (Store::Kept) has the bytes that it would make
+- an object that Get gives again (KeptObjects) has the bytes that it would make
   now: each call that changes the store forgets them all first, and again at its
   end;
 - a file outside the store that was located (Store::Locate) stays as it is and

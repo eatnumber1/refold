@@ -151,6 +151,34 @@ TEST_P(SoundFormTest, IntegersAloneWriteAndReadTheSame) {
   }
 }
 
+// The sounds above are over before the deep form copies its first stretch.
+TEST(SoundModelTest, IntegersAloneCopyLikeStretchesTheSame) {
+  constexpr size_t kLast = 400;
+  constexpr size_t kFrames = kSoundBlock + kLast;
+  // Noise, so that only a copy foresees what comes again.
+  std::vector<int16_t> samples =
+      MakeSound({.frames = kFrames, .loudness = 0, .noise = 3'000});
+  // One stretch comes again as it was, and one nearly, so that what each says
+  // is weighed. The third is not like it.
+  constexpr SoundMatches kBacks = {2'000, 1'000, 500, 0};
+  for (size_t i = 2 * kSoundBlock; i < 2 * kFrames; ++i) {
+    int16_t sample = samples[i - 2 * kBacks[0]];
+    samples[i - 2 * kBacks[1]] =
+        static_cast<int16_t>(sample * 3 / 4 + samples[i - 2 * kBacks[1]] / 8);
+    samples[i] = sample;
+  }
+  SoundSettings settings;
+  for (std::vector<SoundMatches> &matches : settings.matches) {
+    matches = {SoundMatches{}, kBacks};
+  }
+  ASSERT_OK_AND_ASSIGN(std::string chunk,
+                       WriteDeepSoundChunk(settings, 2, samples));
+  EXPECT_THAT(WriteDeepSoundChunk(settings, 2, samples, SoundNumbers::kSoft),
+              IsOkAndHolds(chunk));
+  EXPECT_THAT(ReadDeepSoundChunk(chunk, 2, kFrames, SoundNumbers::kSoft),
+              IsOkAndHolds(samples));
+}
+
 // Two tones and noise, by integers alone, so that it is the same everywhere.
 std::vector<int16_t> PinnedSound(size_t channels, size_t frames) {
   std::mt19937 random(7);

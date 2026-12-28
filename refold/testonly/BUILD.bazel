@@ -6,7 +6,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:run_in_directory.bzl", "run_in_directory")
 load(":archives.bzl", "made_by_7zip", "run_7zip", "seven_zip_of", "zip_of")
 load(":programs.bzl", "program_directory")
-load(":video.bzl", "h264_of", "pictures_of", "transport_stream_of")
+load(":video.bzl", "h264_of", "pictures_of", "stream_of")
 
 package(
     default_testonly = True,
@@ -976,17 +976,22 @@ H264_RANDOM_STREAMS = [
 ]
 
 [
-    transport_stream_of(
+    stream_of(
         name = "h264_in_" + extension,
         out = "high." + extension,
+        format = format,
         switches = switches,
         video = "high.mkv",
     )
-    for extension, switches in {
+    for extension, format, switches in [
         # As on a Blu-ray disc.
-        "m2ts": ["-mpegts_m2ts_mode", "1"],
-        "ts": ["-mpegts_m2ts_mode", "0"],
-    }.items()
+        ("m2ts", "mpegts", ["-mpegts_m2ts_mode", "1"]),
+        ("ts", "mpegts", ["-mpegts_m2ts_mode", "0"]),
+        # The older standard, and the newer one as on a DVD. For these FFmpeg
+        # leaves out the parameters and start codes if it is not told.
+        ("mpg", "mpeg", ["-bsf:v", "h264_mp4toannexb"]),
+        ("vob", "vob", ["-bsf:v", "h264_mp4toannexb"]),
+    ]
 ]
 
 cc_library(
@@ -1039,7 +1044,9 @@ cc_library(
         "high.flv",
         "high.m2ts",
         "high.mkv",
+        "high.mpg",
         "high.ts",
+        "high.vob",
     ],
     deps = [
         "@absl//absl/status:statusor",

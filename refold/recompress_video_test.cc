@@ -128,6 +128,53 @@ TEST_F(RecompressVideoTest, ATransportStreamIsStoredInLess) {
   }
 }
 
+TEST_F(RecompressVideoTest, SoIsAProgramStream) {
+  for (std::string_view name : {"high.vob", "high.mpg"}) {
+    ASSERT_OK_AND_ASSIGN(std::string video, Video(name));
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(video));
+    ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                         Recompress(video, /*dry_run=*/true));
+    const TransportFacts &facts = stored.facts.program_streams;
+    EXPECT_THAT(facts.files, Eq(1U));
+    EXPECT_THAT(facts.record_bytes, Lt(facts.header_bytes));
+    EXPECT_THAT(stored.stored_bytes, Lt(video.size() - facts.header_bytes));
+  }
+}
+
+// As another camera's, or another file's behind it.
+TEST_F(RecompressVideoTest, SoIsAnyOtherVideoInAProgramStream) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.vob"));
+  ASSERT_OK_AND_ASSIGN(std::string other, Video("high.mkv"));
+  video += other;
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  EXPECT_THAT(stored.facts.program_streams.files, Eq(1U));
+  EXPECT_THAT(stored.facts.videos.slices, Eq(60U));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                       store_->Get(stored.id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
+}
+
+// What is not H.264 may have much that is the same, as the video of a DVD that
+// is filled up to an even size.
+TEST_F(RecompressVideoTest, OtherStreamsArePacked) {
+  constexpr std::string_view kHeader("\0\0\1\xE0\7\xEC\x81\0\0", 9);
+  std::string pack("\0\0\1\xBA\x44\0\4\0\4\1\1\x89\xC3\xF8", 14);
+  std::string video;
+  for (size_t i = 0; i < 100; ++i) {
+    video += pack;
+    video += kHeader;
+    video.append(0x7EC - 3, '\0');
+  }
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  EXPECT_THAT(stored.facts.program_streams.files, Eq(1U));
+  EXPECT_THAT(stored.stored_bytes, Lt(1000U));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read,
+                       store_->Get(stored.id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(video));
+}
+
 // Then only its headers take less, as with video of H.265.
 TEST_F(RecompressVideoTest, SoIsATransportStreamWithoutH264) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.m2ts"));

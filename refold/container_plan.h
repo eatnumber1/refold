@@ -33,6 +33,7 @@ struct ContainerFacts {
   GameCubeFacts gamecube;
   RawPhotoFacts photos;
   TransportFacts transports;
+  TransportFacts program_streams;
   VideoFacts videos;
   CdImageFacts cds;
   WaveFacts waves;

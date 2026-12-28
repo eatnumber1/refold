@@ -666,6 +666,42 @@ absl::StatusOr<std::vector<Use>> UsesOfTransportStream() {
   return std::vector<Use>{{.parameters = "", .inputs = {video, rest, record}}};
 }
 
+// The record is what refold wrote on 2026-12-28 of 45 packs of both standards,
+// in three chunks, with other bytes before the first and between two of them.
+// Their packets are of video, sound, a system header and padding. The time goes
+// on evenly, in other steps now and then, and once to another time.
+absl::StatusOr<std::vector<Use>> UsesOfProgramStream() {
+  std::string record;
+  if (!absl::HexStringToBytes(
+          "00cf198361b2dd3d79c7cb03b61f90f701eaa19b3fa614742a73a9222dcd7e147ba8"
+          "2ab8dcbae3587cc3a17e7aa5f74f4a87f4cd1bcace3542ceeb4e35c0655679e2f17e"
+          "fe65bb715ead99df924ab63bebc0f97e9f0fd448fc3273ab13e75f970c2ebb8909b4"
+          "53b5bd35c7583953fce54c6c2fc62973c05a58f92a73400284a7126668c195faad84"
+          "617614aad20ab5a962bc9da479c20e9219820409cf19cf1922eeb2c03498ffbf9d92"
+          "565964c878fb41f309d28008f6bb66b0b4cc8c502fb069962c47742ade63c4e441a5"
+          "5ef50ac67d7c562b765f8b98fa8f2aeaff9ec3cdaad94f9c98c25c5e038e0cd26f5c"
+          "62eb4986fa3dd7507e2e1c90739ec521c5136113325beeab178c1a2f113b3253dde1"
+          "bc02f98d2e1d95b1e91b2425fda7d9a5ebafe65b3408769a4d9d044e5708e3d584aa"
+          "fbc7166aea12be9e33950922b800017e41bf9d8f01400004e3209c79e5ec65c3a539"
+          "c3646c3929351a017dd238de3d9fd27633b8321558ebc9405b3bcdbc8f61a24edaf4"
+          "7f01cb82d5a086298368be584c8ab5824e982423a482c90a5fc0036c2e902d629340"
+          "0b37ed050100000000000000e000df01d9209c01c9dcb6c90900c001b8209d01aebe"
+          "fbff0c003de90b63f99fc0b30d2b0000000000000077e9af3c1269b28e9012c7f52e"
+          "bdf61dc91b7fec90de56e515fa2a44f32c50ae",
+          &record)) {
+    return absl::InternalError("not hexadecimal");
+  }
+  std::string video;
+  for (uint32_t i = 0; i < 7731; ++i) {
+    video.push_back(static_cast<char>(i * 7 + i / 251));
+  }
+  std::string rest;
+  for (uint32_t i = 0; i < 476; ++i) {
+    rest.push_back(static_cast<char>(i * 11 + i / 251));
+  }
+  return std::vector<Use>{{.parameters = "", .inputs = {video, rest, record}}};
+}
+
 // The record is what refold wrote on 2026-12-28 of 2,300 samples of two
 // channels, all of them multiples of 3: notes with a little noise, and near the
 // end 200 samples from the beginning again.
@@ -940,6 +976,7 @@ absl::StatusOr<std::map<std::string, std::vector<Use>>> AllUses() {
   ASSIGN_OR_RETURN(uses["lossless-tiles 1"], UsesOfLosslessTiles());
   ASSIGN_OR_RETURN(uses["sensor-picture 1"], UsesOfSensorPicture());
   ASSIGN_OR_RETURN(uses["transport-stream 1"], UsesOfTransportStream());
+  ASSIGN_OR_RETURN(uses["program-stream 1"], UsesOfProgramStream());
   ASSIGN_OR_RETURN(uses["sound 1"], UsesOfSound());
   ASSIGN_OR_RETURN(uses["sound-deep 1"], UsesOfDeepSound());
   ASSIGN_OR_RETURN(uses["unpack 1"], UsesOfUnpack());
@@ -1005,6 +1042,9 @@ constexpr Pin kPins[] = {
     {"lossless-tiles 1",
      "fc0b816f6442ecae277f167a5e5732da299e1dcff0897ca3b71a954f9c1f5430",
      "d0ea3b500ccc8bd44a26f9c8c81c332a413a290a3b2bb3d0ed50f139381546b1"},
+    {"program-stream 1",
+     "ede86027694cd827dd053987bf3244ecfaf700098e169e7f89346cd98197f3c0",
+     "54aab9a477833fd8f8ce7c02485605e24ecac2fda565c7dad5fbac0000701834"},
     {"rar4-pack 1",
      "381a5783934b586383fcb571289f51efea29b6a6e4575c6e5fe045d4ea55f4e4",
      "005beefe55d311c2b4b9a9dcd98d35fdfbb0c3af3b0f3d3f3c5291888b95a1c5"},

@@ -80,6 +80,10 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       std::optional<ObjectPlan> transport,
       PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
   if (transport.has_value()) return transport;
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> program,
+                   PlanProgramStream(content.bytes, scratch, plan_inner,
+                                     facts.program_streams));
+  if (program.has_value()) return program;
   ASSIGN_OR_RETURN(std::optional<ObjectPlan> wave,
                    PlanWave(content.bytes, scratch, plan_inner, facts.waves));
   if (wave.has_value()) return wave;

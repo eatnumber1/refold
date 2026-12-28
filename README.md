@@ -317,7 +317,8 @@ it: what RAR 5 packed stays packed. Of a video, in whatever container, the H.264
 are stored in about 5% less and all else as it is: `refold/video_pack.h` finds them,
 and `refold/h264_pack.h` stores them. A transport stream (`.ts`, or `.m2ts` as on a Blu-ray
 disc) is taken apart first by `refold/transport_pack.h`, so that its video lies in one
-piece; its headers, about 4% of it, take almost nothing. Of a camera's raw file, `refold/raw_photo_plan.h`
+piece; its headers, about 4% of it, take almost nothing. So is a program stream (`.mpg`,
+`.vob` as on a DVD, or `.pmf` as on a PSP disc), by `refold/program_stream_pack.h`. Of a camera's raw file, `refold/raw_photo_plan.h`
 stores the samples of the sensor in about a third of their size
 (`refold/sensor_pack.h`), if it is an uncompressed TIFF, as Sony's ARW is, or a
 DNG, and in about half in a photo of a Lytro Illum. A DNG that has the camera's own
@@ -370,7 +371,7 @@ discs into a store, gives files and trees back, and explains, verifies and resto
 A disc is named by its `.cue`, `.gdi` or `.ccd` file, and any other file that
 `recompress` gets has to be a zip archive, a rar archive, a raw CD image, an ISO 9660
 image, a GameCube disc,
-a raw photo, a transport stream with video or another video with H.264. For a rar in volumes name one of
+a raw photo, a transport or program stream with video or another video with H.264. For a rar in volumes name one of
 them: the others have to be beside it, and all are stored. If one of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Plans a transport stream as its video, its other streams and a record of its
-// headers (refold/transport_pack.h).
+// Plans a transport stream, or a program stream, as its video, its other
+// streams and a record of its headers (refold/transport_pack.h,
+// refold/program_stream_pack.h).
 #ifndef REFOLD_TRANSPORT_PLAN_H_
 #define REFOLD_TRANSPORT_PLAN_H_
 
@@ -24,11 +25,17 @@ struct TransportFacts {
   uint64_t record_bytes = 0;
 };
 
-// The plan makes the object that has the bytes of `file`. Its video is planned
-// by `plan_inner`, where that makes it smaller. Whether the whole is any
-// smaller is for the caller to look at. nullopt if it is no transport stream
-// with video. `scratch` is as in ObjectPlan.
+// The plan makes the object that has the bytes of `file`. Its video, and
+// the rest, are planned by `plan_inner`, where that makes them smaller. Whether
+// the whole is any smaller is for the caller to look at. nullopt if it is no
+// transport stream with video. `scratch` is as in ObjectPlan.
 absl::StatusOr<std::optional<ObjectPlan>> PlanTransport(
+    const std::shared_ptr<const Bytes> &file,
+    const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
+    TransportFacts &facts);
+
+// The same of a program stream.
+absl::StatusOr<std::optional<ObjectPlan>> PlanProgramStream(
     const std::shared_ptr<const Bytes> &file,
     const std::shared_ptr<Scratch> &scratch, ContainerPlanner plan_inner,
     TransportFacts &facts);

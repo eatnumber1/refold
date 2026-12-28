@@ -28,8 +28,8 @@
 #include "refold/core/bytes.h"
 #include "refold/core/encoding.h"
 #include "refold/core/pieces.h"
-#include "refold/file_bytes.h"
 #include "refold/shared_blocks.h"
+#include "refold/stream_parts.h"
 
 namespace refold {
 namespace {
@@ -198,29 +198,11 @@ class HeaderCoder {
 
   uint8_t CodeByte(uint32_t value, uint32_t kind,
                    std::initializer_list<uint32_t> contexts) {
-    std::array<uint32_t, ChoiceCoder::kMostContexts> all;
-    uint32_t node = 1;
-    for (uint32_t i = 8; i > 0; --i) {
-      size_t count = 0;
-      for (uint32_t context : contexts) all[count++] = context * 256 + node;
-      bool bit = coder_.Bit((value >> (i - 1) & 1) != 0, kind,
-                            std::span(all).first(count));
-      node = node * 2 + (bit ? 1 : 0);
-    }
-    return static_cast<uint8_t>(node);
+    return refold::CodeByte(coder_, value, kind, contexts);
   }
-
-  // Bytes of which most are as they were `before`, which has at least as many.
   void CodeBytes(std::span<uint8_t> bytes, std::span<uint8_t> before,
                  uint32_t kind) {
-    uint32_t last = 0;
-    for (size_t i = 0; i < bytes.size(); ++i) {
-      uint32_t place = static_cast<uint32_t>(i) * 256;
-      bytes[i] =
-          CodeByte(bytes[i], kind, {place + before[i], place + last, place});
-      last = bytes[i];
-      before[i] = bytes[i];
-    }
+    refold::CodeBytes(coder_, bytes, before, kind);
   }
 
   uint32_t Stream(uint32_t value) {
@@ -330,13 +312,6 @@ bool HasPackets(size_t time_bytes, std::span<const uint8_t> bytes) {
   return count != 0;
 }
 
-absl::StatusOr<std::vector<uint8_t>> ReadPart(const Bytes &file,
-                                              uint64_t offset, uint64_t most) {
-  std::vector<uint8_t> bytes(std::min(file.size() - offset, most));
-  RETURN_IF_ERROR(file.ReadAt(offset, bytes));
-  return bytes;
-}
-
 absl::StatusOr<std::optional<size_t>> TimeBytesOf(const Bytes &file) {
   ASSIGN_OR_RETURN(std::vector<uint8_t> begin,
                    ReadPart(file, 0, kFewestPackets * kLongest));
@@ -388,29 +363,6 @@ absl::StatusOr<std::optional<uint32_t>> VideoOf(const Bytes &file,
              })
       ->first;
 }
-
-// One of the parts, as it is written.
-class Part {
- public:
-  explicit Part(const bedrock::FileDescriptor &file) : file_(file) {}
-
-  void Add(std::span<const uint8_t> bytes) {
-    waiting_.insert(waiting_.end(), bytes.begin(), bytes.end());
-  }
-  size_t waiting() const { return waiting_.size(); }
-  uint64_t written() const { return written_; }
-  absl::Status Write() {
-    RETURN_IF_ERROR(WriteBytes(file_, written_, waiting_));
-    written_ += waiting_.size();
-    waiting_.clear();
-    return absl::OkStatus();
-  }
-
- private:
-  const bedrock::FileDescriptor &file_;
-  std::vector<uint8_t> waiting_;
-  uint64_t written_ = 0;
-};
 
 // Takes the first bytes of `left` that are no packet, up to the next one.
 size_t OthersIn(const Shape &shape, std::span<const uint8_t> left) {
@@ -540,8 +492,8 @@ absl::StatusOr<bool> WriteTransportParts(
   if (!video_stream.has_value()) return false;
   const Shape shape = {.time_bytes = *time_bytes,
                        .video_stream = *video_stream};
-  Part video(video_file);
-  Part rest(rest_file);
+  PartWriter video(video_file);
+  PartWriter rest(rest_file);
   ChunkTableWriter table(record_file);
   size_t most = std::clamp<size_t>(options.chunk_packets, 1,
                                    kMostChunk / shape.packet_bytes()) *
@@ -559,7 +511,7 @@ absl::StatusOr<bool> WriteTransportParts(
           coder.IsPacket(true);
           coder.Code(*packet);
           if (!packet->is_filled) {
-            Part &part =
+            PartWriter &part =
                 coder.IsVideo(next.subspan(shape.time_bytes)) ? video : rest;
             part.Add(next.subspan(packet->header_bytes));
           }

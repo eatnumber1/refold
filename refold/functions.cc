@@ -17,6 +17,7 @@
 #include "refold/isolated.h"
 #include "refold/join_function.h"
 #include "refold/lossless_tiles.h"
+#include "refold/program_stream_pack.h"
 #include "refold/rar3_pack.h"
 #include "refold/sensor_pack.h"
 #include "refold/sound_pack.h"
@@ -46,6 +47,7 @@ Functions AllFunctions(const std::string &scratch) {
                                   LosslessTilesFunction(),
                                   LensPictureFunction(),
                                   TransportStreamFunction(),
+                                  ProgramStreamFunction(),
                                   SoundFunction(),
                                   DeepSoundFunction(),
                                   GeneralDeepPackFunction()},

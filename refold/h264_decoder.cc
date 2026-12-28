@@ -37,7 +37,7 @@ constexpr uint32_t RowOf(uint32_t block) {
 std::shared_ptr<H264Frame> MakeFrame(const H264Sequence &sequence) {
   auto frame = std::make_shared<H264Frame>();
   size_t width = size_t{sequence.width} * 16;
-  size_t height = size_t{sequence.height} * 16;
+  size_t height = size_t{sequence.frame_height()} * 16;
   auto fill = [](H264Plane &plane, size_t columns, size_t rows, uint32_t bits) {
     plane.width = columns;
     plane.height = rows;
@@ -81,12 +81,12 @@ int32_t DistanceScale(int32_t now, int32_t first, int32_t second) {
 
 bool H264Decoder::Knows(const H264ParameterSets::Slice &slice) {
   const H264Sequence &sequence = slice.sequence;
-  if (!CanWalkH264Slice(slice) || sequence.has_fields || sequence.chroma > 2 ||
+  if (!CanWalkH264Slice(slice) || sequence.chroma > 2 ||
       sequence.may_skip_transform ||
       sequence.most_references > H264References::kMost) {
     return false;
   }
-  size_t size = size_t{sequence.width} * sequence.height;
+  size_t size = size_t{sequence.width} * sequence.frame_height();
   size_t pictures = std::max<size_t>(sequence.most_references, 1) + 2;
   if (size * pictures > kMostMacroblocks) return false;
   if (std::ranges::any_of(
@@ -124,7 +124,7 @@ bool H264Decoder::BeginsPicture(const H264ParameterSets::Slice &slice) const {
          one.is_reference != other.is_reference || one.idr != other.idr ||
          one.order != other.order || one.order_deltas != other.order_deltas ||
          first_.sequence.width != slice.sequence.width ||
-         first_.sequence.height != slice.sequence.height ||
+         first_.sequence.frame_height() != slice.sequence.frame_height() ||
          first_.sequence.chroma != slice.sequence.chroma ||
          first_.sequence.luma_bits != slice.sequence.luma_bits ||
          first_.sequence.chroma_bits != slice.sequence.chroma_bits;
@@ -138,7 +138,7 @@ void H264Decoder::Begin(const H264ParameterSets::Slice &slice) {
     const H264Sequence &sequence = slice.sequence;
     // Pictures of another kind cannot be predicted from.
     if (blank_ == nullptr || first_.sequence.width != sequence.width ||
-        first_.sequence.height != sequence.height ||
+        first_.sequence.frame_height() != sequence.frame_height() ||
         first_.sequence.chroma != sequence.chroma ||
         first_.sequence.luma_bits != sequence.luma_bits ||
         first_.sequence.chroma_bits != sequence.chroma_bits) {
@@ -149,7 +149,7 @@ void H264Decoder::Begin(const H264ParameterSets::Slice &slice) {
     frame_ = MakeFrame(sequence);
     frame_->number = ++frames_;
     references_.Begin(slice, *frame_);
-    edges_.assign(size_t{sequence.width} * sequence.height, {});
+    edges_.assign(size_t{sequence.width} * sequence.frame_height(), {});
     modes_.assign(frame_->motion.size(), -1);
     slices_ = 0;
     is_open_ = true;
@@ -562,7 +562,7 @@ H264Area H264Decoder::AreaOf(size_t plane, size_t x, size_t y, uint32_t width,
                              uint32_t height) {
   H264Plane &to = frame_->planes[plane];
   size_t columns = to.width / slice_.sequence.width;
-  size_t rows = to.height / slice_.sequence.height;
+  size_t rows = to.height / slice_.sequence.frame_height();
   return {.samples = to.samples,
           .start = (row_ * rows + y) * to.width + column_ * columns + x,
           .stride = to.width,

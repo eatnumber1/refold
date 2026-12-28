@@ -285,8 +285,11 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
       const H264Plane &made = frames[i]->planes[plane];
       size_t wrong = 0;
       size_t first = 0;
-      ASSERT_LE(at + made.samples.size() * bytes, expected.size());
-      for (size_t j = 0; j < made.samples.size(); ++j) {
+      // Of 8 rows of macroblocks, as there may be fields, 7 are shown.
+      size_t shown = made.samples.size();
+      if (name == "fake_interlaced") shown = shown / 8 * 7;
+      ASSERT_LE(at + shown * bytes, expected.size());
+      for (size_t j = 0; j < shown; ++j) {
         uint32_t sample = expected[at];
         if (bytes == 2) sample |= uint32_t{expected[at + 1]} << 8;
         at += bytes;
@@ -325,10 +328,11 @@ TEST_P(H264PicturesTest, AreThoseThatAnotherProgramMade) {
 
 INSTANTIATE_TEST_SUITE_P(
     Streams, H264PicturesTest,
-    ::testing::Values("cautious", "chroma_422", "fine", "high", "intra", "main",
-                      "mono", "open", "random", "random_corners", "random_deep",
-                      "random_forward", "random_gaps", "random_steps", "scaled",
-                      "slices", "temporal", "ten_bits"));
+    ::testing::Values("cautious", "chroma_422", "fake_interlaced", "fine",
+                      "high", "intra", "main", "mono", "open", "random",
+                      "random_corners", "random_deep", "random_forward",
+                      "random_gaps", "random_steps", "scaled", "slices",
+                      "temporal", "ten_bits"));
 
 // The pictures of random headers and elements. References and the pictures
 // before may be missing.
@@ -347,9 +351,11 @@ class Wild {
     Frames frames;
     for (int i = 0; i < 40; ++i) {
       headers.Change(slice);
+      // Then the picture is twice as high.
+      slice.sequence.has_fields = Below(4) == 0;
       EXPECT_TRUE(H264Decoder::Knows(slice));
       decoder.Begin(slice);
-      uint32_t size = slice.sequence.width * slice.sequence.height;
+      uint32_t size = slice.sequence.width * slice.sequence.frame_height();
       if (may_stop_ && Below(3) == 0) {
         // Any bytes, which end or make no sense somewhere within a macroblock.
         std::vector<uint8_t> bytes(Below(400));
@@ -406,6 +412,28 @@ TEST(H264DecoderTest, ToBeAskedChangesNoWholeSlice) {
   }
 }
 
+// A stream may send another sequence between two slices whose headers are the
+// same. What was made for one size must not be used for another.
+TEST(H264DecoderTest, APictureOfAnotherHeightIsAnother) {
+  std::mt19937 random(1);
+  H264ParameterSets::Slice slice;
+  slice.parameters.has_cabac = true;
+  slice.sequence.width = 3;
+  H264Decoder decoder;
+  for (int round = 0; round < 100; ++round) {
+    auto [height, has_fields] =
+        std::array{std::pair(4U, false), std::pair(4U, true),
+                   std::pair(2U, true)}[random() % 3];
+    slice.sequence.height = height;
+    slice.sequence.has_fields = has_fields;
+    decoder.Begin(slice);
+    uint32_t rows = slice.sequence.frame_height();
+    ASSERT_EQ(decoder.frame()->planes[0].height, 16 * rows);
+    H264RandomElements in(slice, size_t{3} * rows, /*are_wild=*/true, random);
+    EXPECT_TRUE(H264Walk(slice, in, decoder).Run());
+  }
+}
+
 // What it does not know, or could not hold the numbers of.
 TEST(H264DecoderTest, KnowsWhatItCanMake) {
   H264ParameterSets::Slice good;
@@ -421,7 +449,26 @@ TEST(H264DecoderTest, KnowsWhatItCanMake) {
   };
   using Slice = H264ParameterSets::Slice;
   EXPECT_FALSE(knows([](Slice &slice) { slice.parameters.has_cabac = false; }));
-  EXPECT_FALSE(knows([](Slice &slice) { slice.sequence.has_fields = true; }));
+  // Then a frame is twice as high.
+  EXPECT_TRUE(knows([](Slice &slice) { slice.sequence.height = 100; }));
+  EXPECT_FALSE(knows([](Slice &slice) {
+    slice.sequence.has_fields = true;
+    slice.sequence.height = 100;
+  }));
+  EXPECT_TRUE(knows([](Slice &slice) {
+    slice.sequence.has_fields = true;
+    slice.sequence.height = 34;
+  }));
+  EXPECT_FALSE(knows([](Slice &slice) {
+    slice.sequence.has_fields = true;
+    slice.sequence.has_field_pairs = true;
+    slice.sequence.height = 34;
+  }));
+  EXPECT_FALSE(knows([](Slice &slice) {
+    slice.sequence.has_fields = true;
+    slice.sequence.height = 34;
+    slice.header.is_field = true;
+  }));
   EXPECT_FALSE(knows([](Slice &slice) { slice.sequence.chroma = 3; }));
   EXPECT_FALSE(
       knows([](Slice &slice) { slice.sequence.may_skip_transform = true; }));

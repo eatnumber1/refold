@@ -197,8 +197,7 @@ template <class In, class Out>
 bool H264Walk<In, Out>::Run() {
   bool is_i = slice_.header.type == H264SliceType::kI;
   size_t first = slice_.header.first_macroblock;
-  size_t end = size_t{width_} * slice_.sequence.height *
-               (slice_.sequence.has_fields ? 2 : 1);
+  size_t end = size_t{width_} * slice_.sequence.frame_height();
   for (size_t at = first; at < end; ++at) {
     now_ = &macroblocks_.emplace_back();
     size_t before = at - first;

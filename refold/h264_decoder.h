@@ -33,8 +33,10 @@ class H264Decoder {
   // that stands for those that are missing. Twice what a stream of level 5.2
   // keeps (table A-1). More would take too much memory.
   static constexpr size_t kMostMacroblocks = 368'640;
-  // Those that are not known have fields, 4:4:4, or blocks that are not
-  // transformed.
+  // Those that are not known are fields, may choose between fields and frames
+  // for each pair of macroblocks, or have 4:4:4 or blocks that are not
+  // transformed. Frames are known also where others may be fields. A field is
+  // then missing, as any other picture that was not seen.
   static bool Knows(const H264ParameterSets::Slice &slice);
 
   // Whether the slice is the first one of another picture than those before

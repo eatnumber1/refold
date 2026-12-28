@@ -205,6 +205,7 @@ bool H264FastModel<Coder>::Skipped(const H264Place &place, uint32_t near,
 
 template <class Coder>
 bool H264FastModel<Coder>::EndOfSlice(const H264Place &place, bool value) {
+  ++macroblocks_;
   const H264Macroblock &now = *place.now;
   size_t at = place.macroblock;
   picture_[at] = {.slice = slice_,

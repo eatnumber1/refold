@@ -44,6 +44,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::EndsWith;
@@ -239,6 +240,20 @@ TEST_F(IngestTest, RepairsWhatIsDamagedInTheStore) {
   bedrock::RemoveAll(root_ + "/tree");
   bedrock::RemoveAll(root_ + "/archives");
   EXPECT_EQ(IsStored(Text("text.txt")), false);
+}
+
+TEST_F(IngestTest, RepairsAFileWhoseRecipeIsDamaged) {
+  Write("tree/noise", Text("noise.bin"));
+  Write("archives/copy.7z", Text("copy.7z"));
+  ASSERT_THAT(Ingest(), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, IdOf(*InMemory(Text("noise.bin"))));
+  std::string hex = id.Hex();
+  Write(absl::StrCat("store/recipes/", hex.substr(0, 2), "/", hex.substr(2)),
+        "damaged");
+  ASSERT_THAT(store_->FindRecipe(id), StatusIs(absl::StatusCode::kDataLoss));
+  for (bool dry_run : {true, false}) ASSERT_THAT(Ingest(dry_run), IsOk());
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds(Text("noise.bin")));
 }
 
 TEST_F(IngestTest, LocatesAnotherArchiveForADamagedOne) {

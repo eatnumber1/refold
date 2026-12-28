@@ -853,6 +853,10 @@ absl::Status Store::WriteRecipe(const Recipe &recipe) {
 }
 
 absl::Status Store::Commit(std::span<const Conversion> plan) {
+  return Commit(plan, /*tries_again=*/true);
+}
+
+absl::Status Store::Commit(std::span<const Conversion> plan, bool tries_again) {
   kept_.Clear();
   absl::Cleanup clear = [&] { kept_.Clear(); };
   Recipes checked;
@@ -878,6 +882,7 @@ absl::Status Store::Commit(std::span<const Conversion> plan) {
     }
     RETURN_IF_ERROR(WriteHashes(id, proofs[i].hashes));
     RETURN_IF_ERROR(NoteFormer(checked[id]));
+    if (tries_again) RETURN_IF_ERROR(ForgetTriedIfLeaving(checked[id]));
     RETURN_IF_ERROR(WriteRecipe(checked[id]));
   }
   return absl::OkStatus();
@@ -1128,7 +1133,7 @@ absl::Status Store::Undo(const ObjectId &id) {
         absl::StrCat("The store has no former form of object ", id.Hex()));
   }
   Conversion conversion = {.recipe = *former->recipe, .original = nullptr};
-  RETURN_IF_ERROR(Commit(std::span(&conversion, 1)));
+  RETURN_IF_ERROR(Commit(std::span(&conversion, 1), /*tries_again=*/false));
   ASSIGN_OR_RETURN(std::optional<Recipe> now, FindRecipe(id));
   conversion.recipe.proved_by = version_;
   if (now == conversion.recipe) return absl::OkStatus();
@@ -1353,6 +1358,17 @@ absl::StatusOr<bool> Store::IsOnlyFastForm(
   ASSIGN_OR_RETURN(std::optional<Recipe> recipe, FindRecipe(id));
   if (!recipe.has_value()) return false;
   return IsDeep(*recipe);
+}
+
+absl::Status Store::ForgetTriedIfLeaving(const Recipe &recipe) {
+  // One that is damaged says nothing of what it was.
+  absl::StatusOr<bool> was_deep = IsMadeDeep(recipe.object);
+  absl::StatusOr<const Function *> function = FunctionOf(recipe);
+  if (!was_deep.ok() || !*was_deep || !function.ok() ||
+      (*function)->is_deep()) {
+    return absl::OkStatus();
+  }
+  return Remove(kTried, recipe.object);
 }
 
 absl::Status Store::NoteFormer(const Recipe &recipe) {

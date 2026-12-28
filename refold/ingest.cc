@@ -166,6 +166,14 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
   absl::flat_hash_set<ObjectId> found;
   absl::flat_hash_set<ObjectId> wanted;
   absl::flat_hash_map<ObjectId, std::string> loose;
+  // What only the deep archive needed so far is no form for another tree.
+  auto is_too_deep = [&](const ObjectId &id) -> absl::StatusOr<bool> {
+    if (options.mode == Mode::kDeep) return false;
+    absl::StatusOr<bool> is_deep = store.IsDeep(id);
+    // With a damaged recipe it is stored or made anew too.
+    if (absl::IsDataLoss(is_deep.status())) return true;
+    return is_deep;
+  };
   auto keep = [&](const Bytes &content) -> absl::StatusOr<ObjectId> {
     ingested.bytes += content.size();
     if (!index.archives().empty()) {
@@ -173,7 +181,8 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
       if (index.Has(id)) {
         found.insert(id);
         ASSIGN_OR_RETURN(bool is_stored, store.IsStored(id));
-        if (!is_stored) {
+        ASSIGN_OR_RETURN(bool has_only_deep, is_too_deep(id));
+        if (!is_stored && !has_only_deep) {
           ingested.from_archives += content.size();
           wanted.insert(id);
           return id;
@@ -189,8 +198,17 @@ absl::StatusOr<IngestedTree> IngestTree(Store &store, const std::string &path,
                                          {.written_by = "refold",
                                           .outside = options.store_path}));
 
-  ASSIGN_OR_RETURN(ArchiveIndex::Plan plan,
-                   index.PlanOf(wanted, [&](const auto &ids) {
+  ASSIGN_OR_RETURN(
+      ArchiveIndex::Plan plan,
+      index.PlanOf(wanted,
+                   [&](absl::flat_hash_set<ObjectId> ids)
+                       -> absl::StatusOr<absl::flat_hash_set<ObjectId>> {
+                     absl::flat_hash_set<ObjectId> deep;
+                     for (const ObjectId &id : ids) {
+                       ASSIGN_OR_RETURN(bool is_deep, is_too_deep(id));
+                       if (is_deep) deep.insert(id);
+                     }
+                     for (const ObjectId &id : deep) ids.erase(id);
                      return store.ProveWhole(ids, options.dry_run);
                    }));
   for (const ArchiveIndex::Archive &archive : index.archives()) {

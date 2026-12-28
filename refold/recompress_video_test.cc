@@ -21,8 +21,10 @@
 #include "refold/core/recipe.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
+#include "refold/ingest.h"
 #include "refold/recompress.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_cd_image.h"
 #include "refold/testonly/real_rar.h"
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
@@ -90,6 +92,15 @@ class RecompressVideoTest : public testing::Test {
     EXPECT_TRUE(all == bytes);
   }
 
+  // Of all that the store was asked for.
+  absl::Status UpgradeAll() {
+    return Upgrade(
+        *store_, AllCandidates(), {.scratch = root_, .apply = true},
+        [](const ObjectId & /*id*/, const absl::StatusOr<Upgraded> &result) {
+          return result.status();
+        });
+  }
+
   std::string root_;
   std::unique_ptr<Store> store_;
 };
@@ -97,6 +108,12 @@ class RecompressVideoTest : public testing::Test {
 absl::StatusOr<std::string> Video(std::string_view name) {
   ASSIGN_OR_RETURN(std::vector<uint8_t> video, ReadTestVideo(name));
   return std::string(video.begin(), video.end());
+}
+
+// Of a single one the deep archive saves less than an upgrade asks for.
+absl::StatusOr<std::string> LongVideo() {
+  ASSIGN_OR_RETURN(std::string one, Video("high.264"));
+  return absl::StrCat(one, one, one);
 }
 
 TEST_F(RecompressVideoTest, AVideoIsStoredInLess) {
@@ -223,9 +240,7 @@ TEST_F(RecompressVideoTest, ARarIsStoredInTheDeepArchive) {
 }
 
 TEST_F(RecompressVideoTest, AnUpgradeMovesAVideoBothWays) {
-  // Of a single one the deep archive saves less than an upgrade asks for.
-  ASSERT_OK_AND_ASSIGN(std::string one, Video("high.264"));
-  std::string video = absl::StrCat(one, one, one);
+  ASSERT_OK_AND_ASSIGN(std::string video, LongVideo());
   ASSERT_OK_AND_ASSIGN(StoredContainer stored,
                        Recompress(video, /*dry_run=*/false));
   // Without a mode asked for it is left normal.
@@ -250,6 +265,163 @@ TEST_F(RecompressVideoTest, AnUpgradeMovesAVideoBothWays) {
     ASSERT_OK_AND_ASSIGN(std::string all, ReadAll(*read));
     EXPECT_TRUE(all == video);
   }
+}
+
+TEST_F(RecompressVideoTest, WhatLeftTheDeepArchiveGetsBackByAnUpgrade) {
+  ASSERT_OK_AND_ASSIGN(std::string video, LongVideo());
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  ASSERT_THAT(UpgradeAll(), IsOk());
+  ASSERT_OK_AND_ASSIGN(stored,
+                       Recompress(video, /*dry_run=*/false, Mode::kNormal));
+  ASSERT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(false));
+  ASSERT_THAT(store_->SetMode(stored.id, Mode::kDeep), IsOk());
+  ASSERT_THAT(UpgradeAll(), IsOk());
+  EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+}
+
+TEST_F(RecompressVideoTest, WhatWasUndoneIsNotTakenAgain) {
+  ASSERT_OK_AND_ASSIGN(std::string video, LongVideo());
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false));
+  ASSERT_THAT(store_->SetMode(stored.id, Mode::kDeep), IsOk());
+  ASSERT_THAT(UpgradeAll(), IsOk());
+  ASSERT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+  ASSERT_THAT(store_->Undo(stored.id), IsOk());
+  ASSERT_THAT(UpgradeAll(), IsOk());
+  EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(false));
+}
+
+TEST_F(RecompressVideoTest, ATreeThatIsNormalDoesNotTakeADeepForm) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer deep,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  ASSERT_THAT(store_->IsDeep(deep.id), IsOkAndHolds(true));
+  std::string tree = root_ + "/tree";
+  ASSERT_THAT(bedrock::syscalls::mkdirat(bedrock::DirFd::kCwd, tree, 0755),
+              IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(tree + "/a.mkv", video), IsOk());
+  std::string zip = root_ + "/a.zip";
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(
+          zip, Zip(std::array{ZippedFile{.name = "a.mkv", .contents = video}},
+                   ZipProgram::kInfoZip, {"-X"})),
+      IsOk());
+  for (std::optional<Mode> mode : {std::optional(Mode::kDeep), {}}) {
+    ASSERT_THAT(
+        IngestTree(
+            *store_, tree,
+            {.store_path = root_ + "/store", .archives = {zip}, .mode = mode}),
+        IsOk());
+    EXPECT_THAT(store_->IsDeep(deep.id), IsOkAndHolds(mode == Mode::kDeep));
+  }
+}
+
+TEST_F(RecompressVideoTest, TheVolumesOfASetArePlannedAlike) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  std::vector<std::string> volumes =
+      RarVolumes(std::array{RarredFile{.name = "a.mkv", .contents = video}},
+                 /*format=*/5, 12'000);
+  ASSERT_THAT(volumes, SizeIs(3));
+  using Modes = std::vector<std::optional<Mode>>;
+  struct Case {
+    // Which volumes are roots before, and which modes they have then.
+    Modes before;
+    std::optional<Mode> mode;
+    Modes after;
+    bool is_deep;
+  };
+  constexpr Mode kNormal = Mode::kNormal;
+  constexpr Mode kDeep = Mode::kDeep;
+  for (const Case &one : std::vector<Case>{
+           {{{}, {}, {}}, {}, {kNormal, kNormal, kNormal}, false},
+           {{{}, {}, {}}, kDeep, {kDeep, kDeep, kDeep}, true},
+           {{{}, {}, kNormal}, kDeep, {kDeep, kDeep, kNormal}, false},
+           {{{}, kDeep, {}}, kDeep, {kDeep, kDeep, kDeep}, true},
+           {{kDeep, {}, {}}, {}, {kDeep, kNormal, kNormal}, false},
+           {{kDeep, kDeep, kDeep}, {}, {kDeep, kDeep, kDeep}, true},
+           {{kDeep, kDeep, kDeep},
+            kNormal,
+            {kNormal, kNormal, kNormal},
+            false}}) {
+    ASSERT_OK_AND_ASSIGN(
+        std::string directory,
+        bedrock::MakeTempDirectory(testing::TempDir(), "volumes"));
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<Store> store,
+        Store::Open(directory + "/store", AllFunctions(directory)));
+    for (size_t i = 0; i < volumes.size(); ++i) {
+      ASSERT_THAT(
+          bedrock::WriteStringToFile(
+              absl::StrCat(directory, "/a.part", i + 1, ".rar"), volumes[i]),
+          IsOk());
+      if (!one.before[i].has_value()) continue;
+      ASSERT_OK_AND_ASSIGN(ObjectId id, store->Put(*InMemory(volumes[i])));
+      ASSERT_THAT(store->AddRoot(id, /*is_manifest=*/false, one.before[i]),
+                  IsOk());
+    }
+    uint64_t planned = 0;
+    for (bool dry_run : {true, false}) {
+      ASSERT_OK_AND_ASSIGN(
+          StoredRar stored,
+          RecompressRar(
+              *store, directory + "/a.part1.rar",
+              {.scratch = directory, .dry_run = dry_run, .mode = one.mode}));
+      ASSERT_THAT(stored.volumes, SizeIs(3));
+      if (dry_run) {
+        planned = stored.stored_bytes;
+        continue;
+      }
+      // A dry run in this mode does not ask what the store has.
+      if (one.mode != kDeep) EXPECT_THAT(stored.stored_bytes, Eq(planned));
+      ASSERT_OK_AND_ASSIGN(std::vector<ObjectId> all, store->List());
+      bool has_deep = false;
+      for (const ObjectId &id : all) {
+        ASSERT_OK_AND_ASSIGN(bool is_made_deep, store->IsMadeDeep(id));
+        has_deep = has_deep || is_made_deep;
+      }
+      EXPECT_THAT(has_deep, Eq(one.is_deep));
+      for (size_t i = 0; i < 3; ++i) {
+        EXPECT_THAT(store->ModeOf(stored.volumes[i].id),
+                    IsOkAndHolds(*one.after[i]));
+      }
+    }
+  }
+}
+
+TEST_F(RecompressVideoTest, ADiscIsStoredInTheDeepArchive) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.264"));
+  video.resize((video.size() + 2047) / 2048 * 2048);
+  ASSERT_THAT(
+      bedrock::WriteStringToFile(root_ + "/a.bin", MakeMode1Image(video)),
+      IsOk());
+  ASSERT_THAT(bedrock::WriteStringToFile(root_ + "/a.cue", R"(
+FILE "a.bin" BINARY
+TRACK 01 MODE1/2352
+INDEX 01 00:00:00
+)"),
+              IsOk());
+  for (Mode mode : {Mode::kDeep, Mode::kNormal}) {
+    ASSERT_OK_AND_ASSIGN(StoredDisc disc,
+                         RecompressDisc(*store_, root_ + "/a.cue",
+                                        {.scratch = root_, .mode = mode}));
+    ASSERT_THAT(disc.files, SizeIs(2));
+    EXPECT_THAT(store_->ModeOf(disc.files[1].id), IsOkAndHolds(mode));
+    EXPECT_THAT(store_->IsDeep(disc.files[1].id),
+                IsOkAndHolds(mode == Mode::kDeep));
+  }
+}
+
+TEST_F(RecompressVideoTest, WhatAStoppedRunLeftGetsANormalForm) {
+  ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
+  ASSERT_OK_AND_ASSIGN(StoredContainer stored,
+                       Recompress(video, /*dry_run=*/false, Mode::kDeep));
+  // It was stopped before it said that the store was asked for this.
+  ASSERT_THAT(store_->RemoveRoot(stored.id), IsOk());
+  ASSERT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(true));
+  ASSERT_THAT(Recompress(video, /*dry_run=*/false), IsOk());
+  EXPECT_THAT(store_->ModeOf(stored.id), IsOkAndHolds(Mode::kNormal));
+  EXPECT_THAT(store_->IsDeep(stored.id), IsOkAndHolds(false));
 }
 
 TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {

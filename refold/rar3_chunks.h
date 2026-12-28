@@ -26,6 +26,10 @@ struct Rar3ChunkLimits {
   // A chunk ends where the next block of LZ, or step of PPMd, begins after so
   // many unpacked bytes, or at the latest after kRar3MostChunk.
   size_t usual_size = size_t{4} << 20;
+  // Sound and video hardly repeat what is far before. Then a chunk ends already
+  // where a block of LZ begins after so many, or at the latest after half as
+  // many again.
+  size_t alone_size = size_t{512} << 10;
   // And after so many packed bytes.
   size_t most_packed = size_t{6} << 20;
   // A chunk that goes on with a model of PPMd needs all symbols that the model
@@ -47,6 +51,9 @@ class Rar3ChunkBuilder final : public Rar3Listener {
     std::vector<Rar3FilterCallBytes> filters;
     // Symbols of PPMd.
     uint64_t symbols = 0;
+    // So few matches reach before the chunk that it is smaller, or hardly
+    // larger, when it is stored without the bytes there.
+    bool is_alone = false;
   };
 
   explicit Rar3ChunkBuilder(const Rar3ChunkLimits &limits = {})
@@ -81,6 +88,12 @@ class Rar3ChunkBuilder final : public Rar3Listener {
   void Close();
   // Ends it, and begins one that goes on where it was.
   void Cut();
+  // Of the chunk since its last piece ended: whether few matches in it reach
+  // before it.
+  bool HardlyMatches();
+  // Ends a piece that has `least` unpacked bytes. If it hardly matches, so does
+  // the chunk.
+  void EndPieceAfter(size_t least);
   // Cuts after `most` unpacked bytes, or if another limit is reached.
   void CutAfter(size_t most);
   // The chunk goes on with the model that was there where it begins.
@@ -95,6 +108,14 @@ class Rar3ChunkBuilder final : public Rar3Listener {
   const Rar3ChunkLimits limits_;
   Rar3Writer writer_;
   Built now_;
+  // The place in the chunk where the piece begins that is looked at, how many
+  // packed bytes were before it, and how many matches reach before it.
+  struct Piece {
+    size_t begin = 0;
+    size_t packed_begin = 0;
+    uint64_t far_matches = 0;
+  };
+  Piece piece_;
   std::vector<Built> built_;
   // Of the start of the next chunk.
   Rar3Chunk::Start history_;

@@ -71,6 +71,7 @@ constexpr std::array kFormWorks = {
              .nanoseconds = 1.5},
     FormWork{.function = "rar4-pack 3",
              .window = uint64_t{1} << 22,
+             .has_window_in_record = true,
              // Where the contents repeat, the search for matches compares long
              // ones, in many quick steps. Usually there are a third as many,
              // but slower ones.

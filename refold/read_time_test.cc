@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/form_works.h"
+#include "refold/rar3_format.h"
 #include "refold/store.h"
 #include "refold/testonly/cost_forms.h"
 #include "refold/testonly/fake_zip.h"
@@ -291,6 +294,38 @@ TEST_F(ReadTimesTest, NamesWhatIsTooSlow) {
   EXPECT_THAT(too_slow(0.999 * whole),
               IsOkAndHolds(UnorderedElementsAre(sound)));
   EXPECT_THAT(too_slow(0), IsOkAndHolds(UnorderedElementsAre(sound, id)));
+}
+
+// The record says how much a chunk needs before its contents.
+TEST_F(ReadTimesTest, OnlyAChunkWithAWindowNeedsWhatIsBeforeIt) {
+  auto slowest = [&](const Made &made, std::optional<uint64_t> window) {
+    ObjectId id = ValueOrFailure(all_.Make("rar4-pack 3", made));
+    ObjectId contents = ValueOrFailure(all_(id)).inputs.front();
+    std::vector<uint64_t> groups;
+    for (uint64_t left = BytesOf(contents).size(); left > 0;) {
+      groups.push_back(std::min(left, uint64_t{1} << 19));
+      left -= groups.back();
+    }
+    Pack(contents, groups);
+    std::vector<FormWork> works(FormWorks().begin(), FormWorks().end());
+    for (FormWork &work : works) {
+      if (window.has_value() && work.has_window_in_record) {
+        work.window = *window;
+        work.has_window_in_record = false;
+      }
+    }
+    return ValueOrFailure(ReadTimes(all_, {.cores = 1}, works).Slowest(id));
+  };
+  auto text = std::ranges::find(CostForms(), "Rar4Pack", &Form::name);
+  ASSERT_OK_AND_ASSIGN(Made with_window, text->make_whole());
+  EXPECT_GT(slowest(with_window, {}), slowest(with_window, 0));
+
+  std::mt19937 random(1);
+  std::string noise(size_t{3} << 20, '\0');
+  for (char &byte : noise) byte = static_cast<char>(random());
+  ASSERT_OK_AND_ASSIGN(Made alone, CostFormsOnForms()[1].make(noise));
+  EXPECT_LT(slowest(alone, {}), slowest(alone, kRar3Window));
+  EXPECT_DOUBLE_EQ(slowest(alone, {}), slowest(alone, 0));
 }
 
 // What is below may stay then.

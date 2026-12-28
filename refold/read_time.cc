@@ -22,6 +22,7 @@
 #include "bedrock/status.h"
 #include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/core/hash_tree.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
@@ -398,7 +399,19 @@ absl::StatusOr<uint64_t> ReadTimes::CollectNeeds(const Opened &opened,
   RETURN_IF_ERROR(CollectChecked(opened.how.inputs.back(), part.record, calls));
   uint64_t bytes = part.contents.end - part.contents.begin;
   if (bytes == 0) return 0;
-  uint64_t window = std::min(part.contents.begin, opened.work->window);
+  uint64_t window = opened.work->window;
+  if (opened.work->has_window_in_record) {
+    std::array<uint8_t, 8> room{};
+    std::span<uint8_t> start = std::span(room).first(static_cast<size_t>(
+        std::min<uint64_t>(room.size(), part.record.end - part.record.begin)));
+    const NotedBytes &record = *opened.noted.back();
+    RETURN_IF_ERROR(record.ReadAt(part.record.begin, start));
+    record.Take();
+    std::string text(start.begin(), start.end());
+    Decoder decoder = {.left = text};
+    window = std::min(window, decoder.ShortNumber());
+  }
+  window = std::min(window, part.contents.begin);
   RETURN_IF_ERROR(CollectChecked(
       opened.how.inputs.front(),
       {.begin = part.contents.begin - window, .end = part.contents.end},

@@ -7846,7 +7846,7 @@ counted_test(
     # It packs a minute of sound, and 64 MiB of text.
     size = "large",
     srcs = ["read_work_test.cc"],
-    shard_count = 44,
+    shard_count = 45,
     deps = [
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -7936,6 +7936,7 @@ cc_library(
         ":form_works",
         ":read_limits",
         "//refold/core:bytes",
+        "//refold/core:encoding",
         "//refold/core:hash_tree",
         "//refold/core:pieces",
         "//refold/core:recipe",
@@ -7955,11 +7956,12 @@ counted_test(
     # As read_work_test.
     size = "large",
     srcs = ["read_time_test.cc"],
-    shard_count = 40,
+    shard_count = 42,
     deps = [
         ":archive_functions",
         ":file_bytes",
         ":form_works",
+        ":rar3_format",
         ":read_time",
         ":store",
         ":xz_blocks",

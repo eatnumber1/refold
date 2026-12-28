@@ -84,6 +84,11 @@ enum Kind : uint32_t {
   kUsualSpelling,
   kSpellings,
   kSpellingsMore,
+  // How long matches are whose bytes are not all there.
+  kUnseen,
+  kUnseenMore,
+  kUnseenOld,
+  kUnseenOldMore,
   kLastKind,
 };
 static_assert(kLastKind <= ChoiceCoder::kKinds);
@@ -115,9 +120,8 @@ class OutlineCoder {
 
   absl::Status Code() {
     CodeStart(chunk_.start);
-    if (chunk_.start.reach > raw_.begin) return Damaged();
     size_t place = raw_.begin;
-    size_t first = place - chunk_.start.reach;
+    size_t first = place - std::min<size_t>(chunk_.start.reach, place);
     uint32_t last = 0;
     uint32_t before = 0;
     for (size_t next = 0; next < kRar3MostEvents;) {
@@ -296,8 +300,9 @@ class StepsCoder {
  public:
   StepsCoder(ChoiceCoder &coder, const Rar3Raw &raw, Rar3Chunk &chunk)
       : coder_(coder), bytes_(raw.bytes), chunk_(chunk), finder_(raw.bytes) {
-    first_ = raw.begin - chunk.start.reach;
+    first_ = raw.begin - std::min<size_t>(chunk.start.reach, raw.begin);
     place_ = raw.begin;
+    unseen_ = chunk.start.reach - (place_ - first_);
   }
 
   absl::Status Code() {
@@ -314,6 +319,7 @@ class StepsCoder {
             RETURN_IF_ERROR(Close());
             Open({}, {}, 0);
             first_ = place_;
+            unseen_ = 0;
           }
           break;
         case EventKind::kLzHeader:
@@ -387,6 +393,13 @@ class StepsCoder {
       place_ += step.length;
     }
     return absl::OkStatus();
+  }
+
+  // Whether a match from so far begins before the bytes that are there. Then
+  // nothing foresees it.
+  bool IsUnseen(uint32_t distance) const {
+    size_t seen = place_ - first_;
+    return distance > seen && distance <= seen + unseen_;
   }
 
   // The matches at a place, and what was found of them.
@@ -483,7 +496,8 @@ class StepsCoder {
   }
 
   bool CodeOld(Rar3ShortStep &step) {
-    bool can_repeat = length_ != 0 && here_.old_lengths[0] >= length_;
+    bool can_repeat = length_ != 0 && (here_.old_lengths[0] >= length_ ||
+                                       IsUnseen(distances_[0]));
     if (can_repeat) {
       bool is_repeat = Bit(step.kind == StepKind::kRepeat, kIsRepeat,
                            {here_.old_lengths[0] == length_ ? 1U : 0U,
@@ -504,8 +518,11 @@ class StepsCoder {
     step.value = static_cast<uint8_t>(old);
     constexpr uint32_t kMost = kRar3OldLength + kRar3LengthValues - 1;
     uint32_t most = std::min(here_.old_lengths[old], kMost);
-    if (!Bit(step.length == most, kIsWholeOld,
-             {most, Few(most) * 32 + Few(next_.length)})) {
+    if (IsUnseen(distances_[old])) {
+      most = kRar3OldLength +
+             coder_.Number(step.length - kRar3OldLength, kUnseenOld, 0);
+    } else if (!Bit(step.length == most, kIsWholeOld,
+                    {most, Few(most) * 32 + Few(next_.length)})) {
       most -= coder_.Number(most - step.length, kOldLess, Log(most));
     }
     if (most > kMost) return false;
@@ -562,6 +579,14 @@ class StepsCoder {
     }
     if (distance == 0) {
       distance = coder_.Bits(step.distance - 1, 22) + 1;
+      if (IsUnseen(distance)) {
+        uint32_t least = kRar3MatchLength + Rar3FarLength(distance);
+        uint32_t length = coder_.Number(step.length - least, kUnseen, 0);
+        if (length >= kRar3LengthValues) return false;
+        step.length = static_cast<uint16_t>(least + length);
+        step.distance = distance;
+        return true;
+      }
       if (distance > place_ - first_) return false;
       most = Rar3MatchLength(bytes_, place_, end, distance);
     }
@@ -782,6 +807,8 @@ class StepsCoder {
   size_t place_ = 0;
   // Where the first file that a match may reach begins.
   size_t first_ = 0;
+  // How many bytes before that a match may reach too, which are not there.
+  size_t unseen_ = 0;
   size_t member_end_ = 0;
   size_t member_end_event_ = 0;
   size_t next_step_ = 0;

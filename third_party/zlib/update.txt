@@ -1,0 +1,103 @@
+# How zlib 1.3.1 and 1.3.2 are compared (README.md). The page of
+# //bedrock/equivalence in bedrock says what each line means. A new version of
+# zlib may need more lines, or fewer.
+# shrink-only: no
+
+# What refold calls. compress2 and uncompress2 are not here: 1.3.2 wrote them
+# anew, and only tests use them.
+entry deflateInit_
+entry deflateInit2_
+entry deflateReset
+entry deflateBound
+entry deflate
+entry deflateEnd
+entry inflateInit_
+entry inflateInit2_
+entry inflateReset
+entry inflate
+entry inflateEnd
+entry adler32
+entry crc32
+
+# The allocator that a program gives, or malloc, and what takes its memory back.
+allocator struct.z_stream_s 8 1 2
+releaser struct.z_stream_s 9
+
+# Members of the state of a stream. 1.3.2 marks codes that no stream may have
+# with other numbers, 199 for 203 and 75 for 77, that have the same bits where
+# they are read.
+field struct.code 0 203:199 77:75
+field struct.code 1
+field struct.code 2
+
+# The state of a stream (7) is a member of its own, so that a write to another
+# one says nothing of it.
+#
+# data_type (11) is what 1.3.2 also sets where a stream begins, and 1.3.1 does
+# not. After inflate it says where in the stream the data ends, and refold cuts
+# runs of blocks there (refold/deflate_run.cc). So it has to be the same after
+# inflate, but for the three errors after which refold does not read it.
+field struct.z_stream_s 7
+field struct.z_stream_s 11
+differs inflateResetKeep struct.z_stream_s 11
+differs inflateReset struct.z_stream_s 11
+differs inflateReset2 struct.z_stream_s 11
+differs inflateInit2_ struct.z_stream_s 11
+differs inflateInit_ struct.z_stream_s 11
+differs inflate struct.z_stream_s 11 same_in 0 unless -2 -4 2
+
+# 1.3.2 also sets distcode (21) before the lengths of codes are read, where
+# 1.3.1 still has the value from before (1 is the mode). Nothing reads it until
+# both have set it.
+field struct.inflate_state 1
+field struct.inflate_state 21 unless 1 16197 16198 16209 16210 16211
+
+# The buffer of pending output (2), its size (3) and use (5), how many symbols
+# there is room for (49) and how many bits wait (57). gzhead (7) is null, as
+# refold does not call deflateSetHeader.
+field struct.internal_state 2 extent 262144
+field struct.internal_state 3 range 0 262144
+field struct.internal_state 5 range 0 1000000
+field struct.internal_state 49 range 0 32768
+field struct.internal_state 57 range 0 1000000
+field struct.internal_state 7 range 0 0
+
+# What 1.3.2 added: bi_used, for deflateUsed, and slid, for deflateCopy.
+new_member struct.internal_state 58
+new_member struct.internal_state 60
+
+# The table of the fixed codes is made by other source files.
+renamed fixedtables inflate_fixed
+renamed fixedtables.lenfix lenfix
+renamed fixedtables.distfix distfix
+
+# Parts that moved into functions of their own, and ways that need to be kept
+# apart until both versions meet again.
+inline deflateBound_z
+inline deflateStateCheck in deflateBound
+apart inflate cleanup
+apart inflate_table for.cond for.cond72 if.end107
+apart _tr_stored_block if.end72
+apart deflateStateCheck if.end31 cleanup
+
+# How functions are called.
+requires inflate_fast decodes
+requires inflate_table separate
+requires deflateBound sized
+holds deflateInit2_ leveled if.end71 if.end75 if.then129
+
+# inflate_table, for the lengths of codes (0), for literals (1) and distances (2).
+case inflate_table 0 0 2 19 each sym
+case inflate_table 0 1
+case inflate_table 0 2
+holds inflate_table counting for.cond1
+holds inflate_table counted for.cond12 for.end20 if.end24 for.cond31 for.end44 if.end48 for.cond49 if.end70 for.cond89 sw.epilog
+holds inflate_table bounded for.cond12 for.end20 if.end24 for.cond31 for.end44 if.end48 for.cond49 if.end70 for.cond89 sw.epilog
+holds inflate_table longest for.end20 if.end24 for.cond31 for.end44 if.end48 for.cond49 if.end70 for.cond89 sw.epilog
+holds inflate_table shortest for.cond31 for.end44 if.end48 for.cond49 if.end70 for.cond89 sw.epilog
+holds inflate_table used for.end44 if.end48 for.cond49 if.end70 for.cond89 sw.epilog
+holds inflate_table sorting for.cond89
+holds inflate_table sorted sw.epilog
+holds inflate_table filling lor.lhs.false119 if.end126 for.cond127 if.end166 if.end167 do.body while.cond if.end187 if.end205 if.end216 while.cond219 while.end235 lor.lhs.false243 if.end250 if.end264
+follows inflate_table placed for.cond89
+follows inflate_table found sw.epilog

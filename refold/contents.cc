@@ -49,6 +49,12 @@ struct Stretch {
   uint64_t place = 0;
 };
 
+// A file from this size on is an object of its own, so that a store has it once
+// however many archives have it. Smaller ones pack better beside each other: on
+// public archives, up to 22% better for files from 1 MiB on. Of what repeats in
+// 12,013 rars of games, 94% was in files of this size.
+constexpr uint64_t kOwnObjectBytes = uint64_t{1} << 22;
+
 // npos + 1 is 0.
 std::string_view BaseName(std::string_view name) {
   return name.substr(name.find_last_of("/\\") + 1);
@@ -87,6 +93,20 @@ class ContentsPlanner {
   // Packs together what has no object yet, of those contents that are read
   // throughout, or of the others.
   absl::Status PackLoose(bool is_read_throughout);
+  // What is still to be packed.
+  struct Loose {
+    Stretch *stretch;
+    std::string_view name;
+    std::shared_ptr<const Bytes> bytes;
+  };
+  static std::vector<std::vector<size_t>> GroupsOf(
+      std::span<const Loose> loose);
+  // Packs them to one object.
+  static absl::Status PackTogether(ObjectPlan &plan,
+                                   std::span<const Loose> loose);
+  // Packs each of a group of large files to an object of its own, or, if that
+  // takes over a hundredth more, all to one: some are nearly the same.
+  absl::Status PackLarge(std::span<const Loose> files);
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
                         ContainerPlanner plan_container);
@@ -277,7 +297,7 @@ absl::Status ContentsPlanner::PlanContainers(ContainerPlanner plan_container) {
     if (!stretches_[i].empty() || size == 0) continue;
     ASSIGN_OR_RETURN(std::optional<ObjectPlan> inner,
                      plan_container(contents_.subspan(i, 1)));
-    if (!inner.has_value() || inner->stored_bytes() >= size) continue;
+    if (!inner.has_value() || !inner->IsBetterThan(size)) continue;
     plan_.Add(*std::move(inner));
     ASSIGN_OR_RETURN(ObjectId id, IdOf(*contents_[i].bytes));
     stretches_[i].push_back({.offset = 0, .size = size, .object = id});
@@ -286,37 +306,81 @@ absl::Status ContentsPlanner::PlanContainers(ContainerPlanner plan_container) {
 }
 
 absl::Status ContentsPlanner::PackLoose(bool is_read_throughout) {
-  std::vector<Stretch *> loose;
-  std::vector<std::shared_ptr<const Bytes>> bytes;
-  std::vector<Packable> things;
+  std::vector<Loose> small;
+  std::vector<Loose> large;
   for (size_t i = 0; i < contents_.size(); ++i) {
     if (contents_[i].is_read_throughout != is_read_throughout) continue;
     for (Stretch &stretch : stretches_[i]) {
       if (stretch.object.has_value()) continue;
-      loose.push_back(&stretch);
-      things.push_back({.name = contents_[i].name, .size = stretch.size});
-      ASSIGN_OR_RETURN(bytes.emplace_back(),
+      Loose loose = {
+          .stretch = &stretch, .name = contents_[i].name, .bytes = nullptr};
+      ASSIGN_OR_RETURN(loose.bytes,
                        Slice(contents_[i].bytes, stretch.offset, stretch.size));
+      // What is read throughout is no file.
+      bool is_large = !is_read_throughout && stretch.size >= kOwnObjectBytes;
+      (is_large ? large : small).push_back(std::move(loose));
     }
   }
-  if (loose.empty()) return absl::OkStatus();
+  RETURN_IF_ERROR(PackTogether(plan_, small));
+  for (const std::vector<size_t> &group : GroupsOf(large)) {
+    std::vector<Loose> files;
+    for (size_t i : group) files.push_back(large[i]);
+    RETURN_IF_ERROR(PackLarge(files));
+  }
+  return absl::OkStatus();
+}
 
+std::vector<std::vector<size_t>> ContentsPlanner::GroupsOf(
+    std::span<const Loose> loose) {
+  std::vector<Packable> things;
+  for (const Loose &one : loose) {
+    things.push_back({.name = one.name, .size = one.stretch->size});
+  }
+  return PackingGroups(things, kXzBlockBytes);
+}
+
+absl::Status ContentsPlanner::PackTogether(ObjectPlan &plan,
+                                           std::span<const Loose> loose) {
+  if (loose.empty()) return absl::OkStatus();
   std::vector<std::shared_ptr<const Bytes>> parts;
   std::vector<uint64_t> sizes;
   uint64_t end = 0;
-  for (const std::vector<size_t> &group :
-       PackingGroups(things, kXzBlockBytes)) {
+  for (const std::vector<size_t> &group : GroupsOf(loose)) {
     uint64_t begin = end;
     for (size_t i : group) {
-      loose[i]->place = end;
-      end += loose[i]->size;
-      parts.push_back(bytes[i]);
+      loose[i].stretch->place = end;
+      end += loose[i].stretch->size;
+      parts.push_back(loose[i].bytes);
     }
     sizes.push_back(end - begin);
   }
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> joined, Join(std::move(parts)));
-  ASSIGN_OR_RETURN(ObjectId id, plan_.Pack(std::move(joined), sizes));
-  for (Stretch *stretch : loose) stretch->object = id;
+  ASSIGN_OR_RETURN(ObjectId id, plan.Pack(std::move(joined), sizes));
+  for (const Loose &one : loose) one.stretch->object = id;
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::PackLarge(std::span<const Loose> files) {
+  ObjectPlan apart(plan_.scratch());
+  std::vector<ObjectId> ids;
+  for (const Loose &file : files) {
+    ASSIGN_OR_RETURN(ids.emplace_back(),
+                     apart.Pack(file.bytes, std::span(&file.stretch->size, 1)));
+  }
+  if (files.size() > 1) {
+    ObjectPlan together(plan_.scratch());
+    RETURN_IF_ERROR(PackTogether(together, files));
+    if (apart.stored_bytes() > together.stored_bytes() / 100 * 101) {
+      plan_.Add(std::move(together));
+      return absl::OkStatus();
+    }
+  }
+  for (size_t i = 0; i < files.size(); ++i) {
+    files[i].stretch->object = ids[i];
+    files[i].stretch->place = 0;
+  }
+  apart.NoteSharable();
+  plan_.Add(std::move(apart));
   return absl::OkStatus();
 }
 

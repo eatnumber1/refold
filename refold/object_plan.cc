@@ -66,11 +66,17 @@ absl::StatusOr<ObjectId> ObjectPlan::Pack(std::shared_ptr<const Bytes> bytes,
   if (packed->size() >= bytes->size()) return Keep(std::move(bytes));
   ASSIGN_OR_RETURN(ObjectId packed_id, Keep(std::move(packed)));
   return Make(
-      {.function = UnxzFunction(), .parameters = "", .inputs = {packed_id}},
+      {.function = scratch_->unxz(), .parameters = "", .inputs = {packed_id}},
       std::move(bytes));
 }
 
+bool ObjectPlan::IsBetterThan(uint64_t bytes) const {
+  if (stored_bytes_ < bytes) return true;
+  return has_sharable_ && stored_bytes_ - bytes <= bytes / 1000;
+}
+
 void ObjectPlan::Add(ObjectPlan other) {
+  has_sharable_ = has_sharable_ || other.has_sharable_;
   for (auto &[id, bytes] : other.kept_) {
     uint64_t size = bytes->size();
     if (!made_ids_.contains(id) && kept_.emplace(id, std::move(bytes)).second) {

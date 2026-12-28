@@ -13,7 +13,9 @@
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
 #include "refold/core/bytes.h"
+#include "refold/core/pieces.h"
 #include "refold/packed_objects.h"
+#include "refold/xz_blocks.h"
 
 namespace refold {
 
@@ -45,6 +47,9 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   // any disk has, and archives inside it are unpacked too.
   bool TakeUnpacked(uint64_t bytes);
 
+  // One for all plans, as each keeps up to 256 MiB of what it unpacked.
+  const std::shared_ptr<const Function> &unxz() const { return unxz_; }
+
   // What was packed before, or nullptr.
   PackedObjects *packed() const { return packed_; }
 
@@ -59,6 +64,7 @@ class Scratch : public std::enable_shared_from_this<Scratch> {
   const std::string directory_;
   uint64_t unpacked_left_;
   PackedObjects *packed_;
+  std::shared_ptr<const Function> unxz_ = UnxzFunction();
   bedrock::FileDescriptor file_;
   uint64_t size_ = 0;
 };

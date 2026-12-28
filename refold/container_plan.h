@@ -15,6 +15,7 @@
 #include "refold/core/mode.h"
 #include "refold/gamecube_plan.h"
 #include "refold/iso_plan.h"
+#include "refold/jpeg_plan.h"
 #include "refold/object_plan.h"
 #include "refold/rar_plan.h"
 #include "refold/raw_photo_plan.h"
@@ -34,6 +35,7 @@ struct ContainerFacts {
   RawPhotoFacts photos;
   TransportFacts transports;
   TransportFacts program_streams;
+  JpegFacts jpegs;
   VideoFacts videos;
   CdImageFacts cds;
   WaveFacts waves;

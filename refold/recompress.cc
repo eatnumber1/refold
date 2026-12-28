@@ -364,6 +364,7 @@ absl::StatusOr<StoredContainer> RecompressContainer(
         "neither a zip archive, nor a CD image, nor an ISO 9660 image, nor a "
         "GameCube disc, nor a raw photo, nor a transport or program "
         "stream with video, "
+        "nor a file with JPEG pictures, "
         "nor another video with "
         "H.264 or H.265, nor a WAVE file that is known, nor one with sound "
         "that is "

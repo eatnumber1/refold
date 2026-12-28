@@ -1132,6 +1132,34 @@ sample per pixel, strips of lossless JPEG, a row of
 tiles of more than 33 million samples and samples of 16 bits are not known yet and
 stay as they are.
 
+**JPEG pictures** are stored in about 27% less, and come back byte for byte.
+Containers are not parsed: refold looks through the whole file for the tables
+that a scan needs, and so finds a photo, its thumbnails and the pictures in a
+PDF, a camera's file or a damaged one. Zips and rars are taken apart first.
+The file is made from the **rest**, with all headers, which is planned as any
+other file, so a film behind a phone's photo is found; and the **record**,
+with the scans (`jpeg-pack`, `refold/jpeg_pack.h`). A scan is taken as far as
+its coefficients, written with its own tables, give the same bytes. Known are
+8 bits and Huffman codes with all components in one scan. Progressive
+pictures, arithmetic codes and components in scans of their own stay in the
+rest.
+
+The model (`refold/jpeg_model.h`) foresees each coefficient of a block from
+those of its neighbours, the other components and what is known of the block,
+by least squares that learn as they go, and codes it bit by bit with nine
+contexts that a small network mixes (`refold/jpeg_coder.h`). It computes with
+the processor's floating point, and with integers where that is not exact. It
+was tuned on other pictures than the 106 public ones it was measured on: those
+of 34 cameras took 71% of their size, of a phone 74%, of the web 78%. JPEG
+XL's transcoder took 81%, 80% and 85% of the same (2026-12-28).
+
+A chunk is whole rows of MCUs, about 750 kB of the scan, and a read makes only
+those that it touches, each from its own record and the scan's headers. That
+takes 2 to 3 s on one core. Chunks of 250 kB would take 0.4% more, and one for
+the whole photo 0.2% less. The reader refuses chunks of more than 4 MiB or
+2^18 blocks. A file of which less than a thousandth would be saved is left, as
+a film with a picture of its cover: each read would go through one layer more.
+
 Ingest reports per archive which path each stream took and what is
 saved. A stream is only ever derived when the saving is worth the risk
 (a threshold, default to be set from measurements).

@@ -130,9 +130,9 @@ TEST(SourceHashesTest, HashesAllThatALibraryIsMadeOf) {
           Eq("dep @@//tools:hashed_below"),
           Eq("dep @@abseil-cpp+//absl/strings:strings"),
           Eq("word \"linkopt -Wl,-O1\""),
-          Eq("word \"srcs tools/shared_name_1.cc\""),
-          Eq("file tools/shared_name_1.cc"),
-          Eq("file tools/shared_name.h"),
+          Eq("word \"srcs tools/hashed.cc\""),
+          Eq("file tools/hashed.cc"),
+          Eq("file tools/hashed.h"),
           Eq("file tools/built_main.cc"),
           Eq("file tools/verdict_main.cc"),
           // Its own options, those of what is below it and those of .bazelrc.

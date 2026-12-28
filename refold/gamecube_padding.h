@@ -4,7 +4,7 @@
 // each 32 KiB of the disc, from the disc's id and the number of that stretch.
 // So they can be made again instead of being stored.
 //
-// Written from Dolphin's description of the RVZ format (docs/WiaAndRvz.md, CC0)
+// Written from Dolphin's description of the RVZ format (WiaAndRvz.md, CC0)
 // and the seed's formula in nod (MIT or Apache 2.0). Stored discs depend on
 // each bit of what is made here: it may never change.
 #ifndef REFOLD_GAMECUBE_PADDING_H_

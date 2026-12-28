@@ -67,6 +67,18 @@ build --@bedrock//checks:licenses=//tools:licenses
 build --@bedrock//checks:not_shipped=//refold:measure_7z
 build --@bedrock//checks:not_shipped=//refold:measure_packing
 build --@bedrock//checks:not_shipped=//tools
+# Programs whose wrappers need not count when they fire: refold with a fault,
+# whose test says what the fault did, and those that measure the work of the C
+# library (refold/testonly/work_meter.h), whichever of it they do.
+build --@bedrock//checks:uncounted_wraps=//refold:refold_with_a_fault
+build --@bedrock//checks:uncounted_wraps=//refold:benchmark
+build --@bedrock//checks:uncounted_wraps=//refold:benchmark_test
+build --@bedrock//checks:uncounted_wraps=//refold:read_cost_meter_test_program
+build --@bedrock//checks:uncounted_wraps=//refold:read_cost_test_program
+build --@bedrock//checks:uncounted_wraps=//refold:read_time_test_program
+build --@bedrock//checks:uncounted_wraps=//refold:read_work_test_program
+build --@bedrock//checks:uncounted_wraps=//refold:shrink_work_test_program
+build --@bedrock//checks:uncounted_wraps=//refold/testonly:time_forms
 # They refuse a step that uses a program of the machine. None uses its C
 # library either, which a program that is linked dynamically loads. The
 # program that people run is linked without this (//refold:refold).

@@ -93,7 +93,7 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAnyAtDepth(
     alone_bytes +=
         alone.has_value() ? std::min(alone->stored_bytes(), size) : size;
   }
-  if ((*plan)->stored_bytes() >= alone_bytes) return std::nullopt;
+  if (!(*plan)->IsBetterThan(alone_bytes)) return std::nullopt;
   facts = with_these;
   return plan;
 }

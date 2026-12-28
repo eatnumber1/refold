@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -37,6 +38,7 @@
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/real_zip.h"
 #include "refold/testonly/test_archives.h"
+#include "refold/upgrade.h"
 
 namespace refold {
 namespace {
@@ -513,6 +515,106 @@ TEST_F(RecompressZipTest, OfTwoSheetsOfOneDiscOnlyOneMakesACHD) {
   // The second sheet's image has nothing left to be.
   ASSERT_OK_AND_ASSIGN(ObjectId empty, IdOf(*InMemory("")));
   EXPECT_THAT(store_->FindRecipe(empty), IsOkAndHolds(std::nullopt));
+}
+
+// 5 MB that xz can halve with 16 values, and not pack with 256.
+std::string Noise(uint32_t values, std::mt19937 &random) {
+  std::string bytes(5'000'000, '\0');
+  for (char &byte : bytes) byte = static_cast<char>(random() % values);
+  return bytes;
+}
+
+std::string ZipWith(const std::string &shared, std::string name,
+                    std::mt19937 &random) {
+  return InfoZip(
+      std::array{ZippedFile{.name = "shared", .contents = shared},
+                 ZippedFile{.name = "small", .contents = name},
+                 ZippedFile{.name = name, .contents = Noise(256, random)}},
+      {"-X", "-0"});
+}
+
+// Without the file that they share, a zip would take less as it is.
+TEST_F(RecompressZipTest, ALargeFileThatTwoArchivesHaveIsStoredOnce) {
+  std::mt19937 random(1);
+  for (uint32_t values : {16U, 256U}) {
+    SCOPED_TRACE(values);
+    std::string shared = Noise(values, random);
+    StoredContainer first;
+    ASSERT_NO_FATAL_FAILURE(StoreAndRead(ZipWith(shared, "a", random), first));
+    EXPECT_LT(first.stored_bytes, first.size + first.size / 1000);
+    // In a zip of its own, too.
+    std::string inner = ZipWith(shared, "b", random);
+    for (const std::string &bytes : {inner, ZipOf("b.zip", inner)}) {
+      StoredContainer second;
+      ASSERT_NO_FATAL_FAILURE(StoreAndRead(bytes, second));
+      absl::flat_hash_set<ObjectId> before;
+      for (const auto &[id, size] : first.kept) before.insert(id);
+      uint64_t added = 0;
+      for (const auto &[id, size] : second.kept) {
+        if (!before.contains(id)) added += size;
+      }
+      EXPECT_LT(added, 5'010'000);
+    }
+  }
+}
+
+TEST_F(RecompressZipTest, LargeFilesThatAreNearlyTheSameArePackedTogether) {
+  std::mt19937 random(1);
+  std::string one = Noise(256, random);
+  std::string other = one;
+  for (size_t i = 0; i < other.size(); i += 100'000) other[i] ^= 1;
+  StoredContainer stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(
+      InfoZip(std::array{ZippedFile{.name = "a", .contents = one},
+                         ZippedFile{.name = "b", .contents = other}},
+              {"-X", "-0"}),
+      stored));
+  EXPECT_LT(stored.stored_bytes, one.size() + 100'000);
+}
+
+// The files of both zips come to one large object, and only the zips have
+// something in common.
+TEST_F(RecompressZipTest, SmallFilesDoNotMakeAnArchiveWorthTakingApart) {
+  std::mt19937 random(1);
+  std::string files = Noise(256, random);
+  std::vector<ZippedFile> parts;
+  for (size_t i = 0; i < 5; ++i) {
+    parts.push_back({.name = absl::StrCat("a", i),
+                     .contents = files.substr(i * 1'000'000, 1'000'000)});
+  }
+  std::string zip = InfoZip(parts, {"-X", "-0"});
+  std::ranges::reverse(parts);
+  std::string other = InfoZip(parts, {"-X", "-0"});
+  StoredContainer stored;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(zip, stored));
+  EXPECT_EQ(stored.stored_bytes, stored.size);
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(
+      InfoZip(std::array{ZippedFile{.name = "a.zip", .contents = zip},
+                         ZippedFile{.name = "b.zip", .contents = other}},
+              {"-X", "-0"}),
+      stored));
+  EXPECT_LT(stored.stored_bytes, zip.size() + 10'000);
+}
+
+TEST_F(RecompressZipTest, AnUpgradeFindsALargeFileThatTheStoreHas) {
+  std::mt19937 random(1);
+  std::string shared = Noise(256, random);
+  StoredContainer first;
+  ASSERT_NO_FATAL_FAILURE(StoreAndRead(ZipWith(shared, "a", random), first));
+  std::string zip = ZipWith(shared, "b", random);
+  ASSERT_OK_AND_ASSIGN(ObjectId id, store_->Put(*InMemory(zip)));
+  ASSERT_THAT(store_->AddRoot(id), IsOk());
+  ASSERT_THAT(store_->NoteTried(id, "contents", 6), IsOk());
+  uint64_t saved = 0;
+  ASSERT_THAT(
+      Upgrade(*store_, AllCandidates(), {.scratch = root_, .apply = true},
+              [&](const ObjectId &, const absl::StatusOr<Upgraded> &result) {
+                if (result.ok()) saved += result->saved;
+                return result.status();
+              }),
+      IsOk());
+  EXPECT_GT(saved, 4'990'000);
+  EXPECT_THAT(store_->Verify(id), IsOk());
 }
 
 TEST_F(RecompressZipTest, WhatIsNoZipIsRefused) {

@@ -75,6 +75,19 @@ TEST_F(ObjectPlanTest, SaysWhatItHas) {
   EXPECT_EQ(bytes, plan.stored_bytes());
 }
 
+TEST_F(ObjectPlanTest, MayTakeAThousandthMoreForWhatCanBeShared) {
+  ObjectPlan plan(scratch_);
+  ASSERT_THAT(plan.Keep(InMemory(std::string(1'001'000, 'a'))), IsOk());
+  EXPECT_TRUE(plan.IsBetterThan(1'001'001));
+  EXPECT_FALSE(plan.IsBetterThan(1'001'000));
+  ObjectPlan sharable(scratch_);
+  sharable.NoteSharable();
+  plan.Add(std::move(sharable));
+  EXPECT_TRUE(plan.IsBetterThan(1'001'000));
+  EXPECT_TRUE(plan.IsBetterThan(1'000'000));
+  EXPECT_FALSE(plan.IsBetterThan(999'999));
+}
+
 TEST_F(ObjectPlanTest, MakesObjectsOfTwoPlansInOne) {
   ObjectPlan plan(scratch_);
   ASSERT_OK_AND_ASSIGN(ObjectId bcd, PlanSlice(plan, "abcde", "bcd"));

@@ -52,9 +52,12 @@ struct RecompressOptions {
   // Whether to only say what would be stored. The files are made again and
   // compared all the same, from what is in `scratch`.
   bool dry_run = false;
-  // A store does not know yet which files are for the deep archive, so that is
-  // only for a dry run.
-  Mode mode = Mode::kNormal;
+  // As in Store::AddRoot, for each file. Only what stays in the deep archive
+  // gets a form of it: a file that is there as normal, or that something normal
+  // is made from, gets a normal one, and so do all files that are stored with
+  // it. A dry run says what the files would take in this mode if they were not
+  // there.
+  std::optional<Mode> mode = {};
   // How many bytes an archive and those inside it may unpack to, for
   // RecompressContainer and RecompressRar. What would be more stays packed.
   // nullopt is MostUnpacked (scratch.h).

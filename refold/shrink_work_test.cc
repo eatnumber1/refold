@@ -22,6 +22,10 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/fast_coder.h"
+#include "refold/fast_contexts.h"
+#include "refold/h264_fast_model.h"
+#include "refold/h264_headers.h"
 #include "refold/sound_matches.h"
 #include "refold/sound_model.h"
 #include "refold/testonly/fake_sound.h"
@@ -64,6 +68,31 @@ TEST(ShrinkWorkTest, ALongBlockIsNotPackedInEachWay) {
   ASSERT_OK_AND_ASSIGN(uint64_t short_steps, StepsToPack(kShort));
   ASSERT_OK_AND_ASSIGN(uint64_t long_steps, StepsToPack(kTimes * kShort));
   EXPECT_THAT(long_steps, Lt(kTimes * short_steps * 6 / 10));
+}
+
+// A chunk has room for hundreds of thousands of small slices, and whoever reads
+// it does the same work before each.
+TEST(ShrinkWorkTest, AVideoMayChangeItsSizeWithEachSlice) {
+  FastWriter coder;
+  FastContexts rare(coder, H264FastModel<FastWriter>::kKinds);
+  H264FastModel model(coder, rare);
+  H264ParameterSets::Slice wide;
+  wide.sequence.width = 256;
+  wide.sequence.height = 144;
+  H264ParameterSets::Slice high;
+  high.sequence.width = 144;
+  high.sequence.height = 256;
+  // Memory is made for the first ones.
+  model.Begin(wide);
+  model.Begin(high);
+  StartWork();
+  for (int i = 0; i < 500; ++i) {
+    model.Begin(wide);
+    model.Begin(high);
+  }
+  Work work = WorkSoFar();
+  // Less than one for each macroblock of ten slices.
+  EXPECT_THAT(work.steps + work.copied, Lt(10U * 256U * 144U));
 }
 
 TEST(ShrinkWorkTest, SettingsForSoundAreChosenFromSomeOfIt) {

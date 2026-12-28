@@ -518,15 +518,18 @@ made-up data; a slower machine of BuildBuddy took up to 6.7 s for
 | `unrar` with checkpoints: RAR 5 that does not shrink | 1.4 to 1.6 | 1,090 |
 | `jpeg-pack`, small level; real photos took 2 to 3 (section 6.5) | 1.8 | 490 |
 | `h265-pack`; real films took 1.2 to 2.5 (section 6.5) | 0.7 to 0.8 | 310 |
-| `h264-pack` | 0.5 | 220 |
+| `h264-pack`, which nothing chooses yet | 0.5 | 220 |
+| `h264-fast-pack` | 0.2 | 50 |
 | `sensor-picture`, `lens-picture` | 0.4 | 110 |
 | `gcz`, blocks of 4 MiB | 0.2 | 110 |
 | `jpeg-pack`, quick level | 0.6 | 115 |
 | `jpeg-scans` over `jpeg-pack`, small level: 18 megapixels | 5 to 13 | 520 |
 | `deflate-pack` over `sound`: a WAVE file in a zip | 2.4 to 2.5 | 1,210 |
-| `deflate-pack` over `h264-pack`: a video in one | 3.1 to 4.5 | 2,200 |
+| `deflate-pack` over `h264-fast-pack`: a video in one | 1.3 to 2.1 | 480 |
+| `deflate-pack` over `h264-pack` | 3.1 to 4.5 | 2,200 |
 | `rar4-pack` over `sound`: a WAVE file in a RAR 4 | 10 to 12.4 | 5,900 |
-| `rar4-pack` over `h264-pack`: a video in one | 12 to 23 | 5,500 |
+| `rar4-pack` over `h264-fast-pack`: a video in one | 2.9 to 5.0 | 2,400 |
+| `rar4-pack` over `h264-pack` | 12 to 23 | 5,500 |
 
 Any other takes fewer steps than those of `gcz`, but `adpcm` 230 million
 and `adx` 370 million.
@@ -1128,20 +1131,38 @@ made by itself and compared, as a read in the middle does it: a read from
 front to back would not show that. A run of solid files is kept up to the
 first one that does not come back.
 
-**H.264 video** is stored in about 5% less, as its slices' syntax elements
-under a better model than CABAC's (`refold/h264_model.h`). Containers are not
-parsed: refold looks through the whole file for units with a length before them
-that are slices of one of the file's decoder configurations, or for start codes.
-So MP4, Matroska, FLV and a damaged file of any of them are one case. The file is
-then made from two objects: the **rest**, which is all that is not a slice, mostly
-sound, stored as it is; and the **record**, with the slices and where they go. Only
-a slice that comes out again of its elements is taken. CAVLC, fields and 4:4:4 are
-not known yet and stay in the rest. The record is cut into chunks of about 500 kB
-of the file, each starting its model anew, and a read makes only the chunks that it
-touches. Each slice says which parameter sets it needs, so a chunk needs no
-other. Longer ones save more: 1 MB takes 0.24 points less than 500 kB, and 250 kB
-0.26 more, on six streams (2026-12-27). A chunk begins with a picture, so it is
-longer where a picture is, up to four times that.
+**H.264 video** is stored in 3% to 5% less, as its slices' syntax elements
+under a better model than CABAC's (`refold/h264_fast_model.h`). Containers are
+not parsed: refold looks through the whole file for units with a length before
+them that are slices of one of the file's decoder configurations, or for start
+codes. So MP4, Matroska, FLV and a damaged file of any of them are one case.
+The file is then made from two objects: the **rest**, which is all that is not
+a slice, mostly sound, stored as it is; and the **record**, with the slices and
+where they go. Only a slice that comes out again of its elements is taken.
+CAVLC, fields and 4:4:4 are not known yet and stay in the rest. The record is
+cut into chunks of about 500 kB of the file, each starting its model anew, and
+a read makes only the chunks that it touches. Each slice says which parameter
+sets it needs, so a chunk needs no other. Longer ones save more: 1 MB takes
+0.24 points less than 500 kB, and 250 kB 0.26 more, on six streams
+(2026-12-27). A chunk begins with a picture, so it is longer where a picture
+is, up to four times that.
+
+The model has two levels, each a function of its own (`H264Level` in
+`refold/h264_pack.h`). `h264-fast-pack` is the one that is used, as a film has
+to play from it ([the limits](docs/performance.md)). It foresees each decision
+from three contexts at most, of four bytes each, and signs and the low bits of
+large coefficients not at all. `h264-pack` has twelve contexts of a larger
+kind. Of four public clips (2026-12-28, one core of a cloud machine, for each
+MB of the video):
+
+| | Saves | Read | Write |
+|---|---|---|---|
+| `h264-fast-pack` | 3.4% to 4.7% | 0.35 to 0.48 s | 0.31 to 0.43 s |
+| `h264-pack` | 5.4% to 6.1% | 2 to 4 s | 2 to 4 s |
+
+Reading what CABAC stored and writing it again takes 0.22 to 0.23 s of either.
+With one context for the coefficients instead of three, the fast one saved
+1.3 to 1.6 points less.
 
 `h264-pack` begins with version 2, whose coder keeps what it knows of one number
 in one line of the processor's cache. Version 1 took 0.04% of the video less and
@@ -1876,9 +1897,13 @@ loop inside, 8 bytes took 24 s, 16 took 142 s, and 32 did not finish in
    `fast_step_zero_proof.cc`) and the bits that it stores as they are
    (`plain_bits_proof.cc`) are proven. The arithmetic of three contexts is in
    vectors, which crux-llvm cannot follow, so a test tries every value.
-   The model that stores the elements of a slice in less (`h264_model.cc`) is
-   not proven to undo itself, as it learns from all that came before and has
-   megabytes of memory. What speaks for it is how it is built: the same lines
+   How the fast H.264 model writes the size of a coefficient is proven too: each
+   size comes back, and whatever a damaged file has is a size in range
+   (`level_size_proof.cc`).
+   Of the models that store the elements of a slice in less (`h264_model.cc` and
+   `h264_fast_model.cc`), none is proven to undo itself, as it learns from all
+   that came before and has up to megabytes of memory. What speaks for each is
+   how it is built: the same lines
    write and read, the coder foresees a bit before it is given the bit, and
    its step is proven for any chance. Its arithmetic is in integers and the
    same on every machine: `mixing_step_proof.cc` proves that of its counters

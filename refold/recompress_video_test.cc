@@ -278,7 +278,7 @@ TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {
   ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
                        store_->FindRecipe(stored.id));
   ASSERT_TRUE(recipe.has_value());
-  EXPECT_THAT(recipe->function, Eq("h264-pack"));
+  EXPECT_THAT(recipe->function, Eq("h264-fast-pack"));
 }
 
 TEST_F(RecompressVideoTest, OthersAreRefused) {

@@ -85,7 +85,7 @@ absl::StatusOr<Found> Find(std::string_view file,
     inputs.push_back(InMemory(bytes));
   }
   std::shared_ptr<const Function> function =
-      std::is_same_v<Writer, H264PackWriter> ? H264PackFunction()
+      std::is_same_v<Writer, H264PackWriter> ? H264FastPackFunction()
                                              : H265PackFunction();
   ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> packed,
                    OpenKeeping(function, "", inputs));

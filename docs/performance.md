@@ -120,11 +120,11 @@ it. So new data is kept as it comes, and shrunk in the background.
   its peers when too much data waits for the disk, [until the disk catches
   up](https://github.com/arvidn/libtorrent/blob/RC_2_0/include/libtorrent/settings_pack.hpp).
   Both are read from their source and not tried.
-- **It would crawl:** shrinking H.264 while it arrives takes 5 to 9 s of one
-  core for each MB. With four cores that is 0.4 to 0.8 MB/s, so a film of 50 GB
-  would take 17 to 31 hours. A form that keeps the limit would still do only 4
-  MB/s, while the average cable line in the US is sold with 609 Mbit/s, or 76
-  MB/s ([OpenVault, second quarter of
+- **It would crawl:** shrinking H.264 while it arrives took 5 to 9 s of one
+  core for each MB with the first form. With four cores that is 0.4 to 0.8
+  MB/s, so a film of 50 GB would take 17 to 31 hours. A form that keeps the
+  limit would still do only 4 MB/s, while the average cable line in the US is
+  sold with 609 Mbit/s, or 76 MB/s ([OpenVault, second quarter of
   2026](https://openvault.com/wp-content/uploads/2026/07/2Q26-Final-OVBI.pptx.pdf)).
 - **Taking in, 118 MB/s:** a gigabit line carries no more. A hard disk can write
   that fast if the data is written as it is, with little more than a checksum.
@@ -169,20 +169,21 @@ Questions that are open for the design of the file system:
 
 | Form | Today | Limit | Factor missing |
 |---|---|---|---|
-| H.264, playing | 2 to 4 s of one core for each MB (cloud) | 0.4 s | 5 to 10 |
+| H.264, shrinking | 0.9 to 1.1 s for each MB (cloud) | 1 s | up to 1.1 |
 | H.265, playing | 6.6 s for each MB (reference) | 0.2 s | about 33 |
-| H.264, shrinking | 5 to 9 s for each MB (cloud) | 1 s | 5 to 9 |
 | WAVE, shrinking | 7 s for each MB (cloud) | 1 s, and 10 s at most | 7 |
 | .tar.gz and PDF, shrinking | 2.5 to 5 s for each MB (cloud) | 1 s, and 10 s at most | 2.5 to 5 |
 | Small PNG of flat colours, shrinking | 74 s for each MB (cloud) | 1 s, and 10 s at most | 74 |
 | H.265, a jump | 7.8 s, 9.0 s at worst (reference) | 5 s | 1.6 to 1.8 |
-| Video in a RAR 4 | 12 to 23 s (cloud) | 5 s | 2.4 to 4.6 |
 | WAVE in a RAR 4 | 7 to 13 s (cloud) | 5 s | 1.4 to 2.6 |
 | PPMd in a 7z that hardly shrinks | 12 s (cloud) | 10 s | 1.2 |
 
 Not measured on the reference machine yet: H.264, and raw photos as whole files.
 
-The video forms have to become much simpler, not just better written. A first
-test let the predictor of H.264 use fewer of its memories: at 20 Mbit/s, three
-saved 5.1% where the twelve of today save 6.6%. How fast such a form gets is not
-measured.
+H.264 has a form that is much simpler, and not just better written, since
+2026-12-28 ([DESIGN.md](/DESIGN.md), 6.5). It saves 3% to 5%, and the one
+before saved 5% to 6%. Reading takes 0.35 to 0.48 s of one core for each MB
+(cloud), the most at 4 Mbit/s, where a film needs a tenth of what one of 40
+Mbit/s does. A video in a RAR 4 is read at a new place in 2.9 to 5.0 s. H.265
+has to follow. What shrinking takes is the sum of what was measured apart:
+trying whether a slice comes back, storing it and reading it once more.

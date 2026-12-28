@@ -24,16 +24,26 @@
 
 namespace refold {
 
+// How much work the slices are given. Each has a function of its own, below.
+// What they save and take is in DESIGN.md, 6.5.
+enum class H264Level {
+  // Of H264FastModel. A film plays from it.
+  kFast,
+  // Of H264Model.
+  kSmall,
+  // Of H264DeepModel, for the deep archive only. It stores all that the model
+  // knows, in less, and is some twenty times slower than kSmall both ways.
+  kDeep,
+};
+
 struct H264PackOptions {
   // A chunk ends before the first picture that begins after so many bytes of
   // the file, or at the latest after four times as many. This is no part of how
   // chunks are stored. A read makes a whole chunk, and each chunk begins to
   // learn anew.
   size_t usual_chunk = 500'000;
-  // For H264DeepPackFunction() and not H264PackFunction(). It stores all that
-  // H264DeepModel knows, in less, and is some twenty times slower both ways.
-  bool is_deep = false;
-  // For the deep archive, how many bytes of contexts each chunk's coder
+  H264Level level = H264Level::kFast;
+  // For kDeep, how many bytes of contexts each chunk's coder
   // remembers: 2^(4 + table_bits), of kFewestTableBits to kMostTableBits. Who
   // reads the chunk needs as many. A chunk says it itself.
   static constexpr uint32_t kFewestTableBits = 16;
@@ -102,9 +112,12 @@ class H264PackWriter {
   SliceChunks<H264ChunkCoder> chunks_;
 };
 
-// "h264-pack": the file, from the rest and the record. It has no parameters.
+// "h264-fast-pack": the file, from the rest and the record that were written
+// with kFast. It has no parameters.
+std::unique_ptr<const Function> H264FastPackFunction();
+// "h264-pack": the same of kSmall.
 std::unique_ptr<const Function> H264PackFunction();
-// "h264-deep-pack": the same for the deep archive.
+// "h264-deep-pack": the same of kDeep.
 std::unique_ptr<const Function> H264DeepPackFunction();
 
 }  // namespace refold

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/sound_pack.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "refold/core/bytes.h"
+#include "refold/core/testonly/memory_bytes.h"
+#include "refold/file_bytes.h"
+#include "refold/testonly/fake_sound.h"
+#include "refold/testonly/fake_zip.h"
+
+namespace refold {
+namespace {
+
+using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+
+std::string Sound(size_t frames, size_t channels = 2) {
+  return SoundBytes(MakeSound({.channels = channels, .frames = frames}));
+}
+
+// "" if there is none.
+absl::StatusOr<std::string> RecordOf(std::string_view sound, size_t channels,
+                                     size_t chunk_frames) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  ASSIGN_OR_RETURN(bool is_written,
+                   WriteSound({.chunk_frames = chunk_frames}, *InMemory(sound),
+                              channels, file));
+  if (!is_written) return "";
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+absl::StatusOr<std::shared_ptr<const Bytes>> Open(std::string_view record) {
+  return SoundFunction()->Open("", {InMemory(record)});
+}
+
+absl::StatusOr<std::string> Rebuild(std::string_view record) {
+  ASSIGN_OR_RETURN(std::shared_ptr<const Bytes> sound, Open(record));
+  return ReadAll(*sound);
+}
+
+TEST(SoundPackTest, SoundOfAnyLengthComesBack) {
+  for (size_t channels : {1U, 2U}) {
+    for (size_t frames : {1U, 7U, 8U, 12U, 13U, 100U}) {
+      std::string sound = Sound(frames, channels);
+      ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, channels, 8));
+      EXPECT_THAT(Rebuild(record), IsOkAndHolds(sound)) << frames;
+    }
+  }
+}
+
+TEST(SoundPackTest, AnyPartCanBeReadAlone) {
+  std::string sound = Sound(1'000);
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 2, 300));
+  for (size_t offset = 0; offset < sound.size(); offset += 331) {
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened, Open(record));
+    size_t size = std::min<size_t>(sound.size() - offset, 1'500);
+    EXPECT_THAT(ReadText(*opened, offset, size),
+                IsOkAndHolds(sound.substr(offset, size)));
+  }
+}
+
+TEST(SoundPackTest, WhatIsNoSoundIsRefused) {
+  std::string sound = Sound(4);
+  EXPECT_THAT(RecordOf("", 2, 8), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound + "xx", 2, 8), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound + "x", 1, 8), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound, 0, 8), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound, 4, 8), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound, 2, 0), IsOkAndHolds(""));
+  EXPECT_THAT(RecordOf(sound, 2, size_t{1} << 40), IsOkAndHolds(""));
+}
+
+TEST(SoundPackTest, DamageIsAnErrorAndNeverOtherBytes) {
+  std::string sound = Sound(20);
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(sound, 2, 10));
+  size_t errors = 0;
+  for (size_t i = 0; i < record.size(); ++i) {
+    std::string damaged = record;
+    damaged[i] = static_cast<char>(damaged[i] ^ 0x10);
+    absl::StatusOr<std::string> rebuilt = Rebuild(damaged);
+    if (rebuilt.ok()) {
+      // The last bits of a chunk may say nothing.
+      EXPECT_EQ(*rebuilt, sound);
+      continue;
+    }
+    ++errors;
+    EXPECT_THAT(rebuilt, StatusIs(absl::StatusCode::kDataLoss));
+  }
+  EXPECT_GT(errors, record.size() - 16);
+}
+
+TEST(SoundPackTest, OtherInputsAreRefused) {
+  ASSERT_OK_AND_ASSIGN(std::string record, RecordOf(Sound(4), 2, 8));
+  std::shared_ptr<const Function> function = SoundFunction();
+  auto refuses = StatusIs(absl::StatusCode::kDataLoss);
+  EXPECT_THAT(function->Open("x", {InMemory(record)}), refuses);
+  EXPECT_THAT(function->Open("", {}), refuses);
+  EXPECT_THAT(function->Open("", {InMemory(record), InMemory(record)}),
+              refuses);
+}
+
+}  // namespace
+}  // namespace refold

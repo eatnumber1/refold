@@ -802,6 +802,39 @@ core_proof(
 )
 
 core_proof(
+    name = "sound_step",
+    src = "//refold:sound_step.h",
+    lib = "//refold:sound_step",
+    plants = [
+        (
+            "a_sample_beside_its_place",
+            "sample",
+            "? foreseen - 1 - away",
+            "? foreseen - away",
+        ),
+        (
+            "damage_that_leaves_the_range",
+            "in-range",
+            "return static_cast<int16_t>(distance.is_less",
+            "return static_cast<int32_t>(distance.is_less",
+        ),
+        (
+            "a_scale_beyond_the_last",
+            "scale",
+            "(octave - 2) * 8 + (eighth & 7), kSoundScales - 1);",
+            "(octave - 2) * 9 + (eighth & 7), kSoundScales);",
+        ),
+        (
+            "an_error_that_moves_too_far",
+            "not-past",
+            "* rate_) >> 16);",
+            "* rate_) >> 12);",
+        ),
+    ],
+    source = "sound_step_proof.cc",
+)
+
+core_proof(
     name = "lossless_jpeg_step",
     src = "//refold:lossless_jpeg_step.h",
     lib = "//refold:lossless_jpeg_step",

@@ -5779,11 +5779,6 @@ refold/testonly/file_bytes.cc|FileBytes|misc-include-cleaner|1
 refold/testonly/file_bytes.cc|ReadAt|misc-include-cleaner|1
 refold/testonly/form_times.cc|<file scope>|misc-include-cleaner|2
 refold/testonly/form_times.cc|<file scope>|modernize-deprecated-headers|1
-refold/testonly/form_times.cc|ProcessorSeconds|cppcoreguidelines-avoid-magic-numbers|1
-refold/testonly/form_times.cc|ProcessorSeconds|failure_dropped|1
-refold/testonly/form_times.cc|ProcessorSeconds|misc-include-cleaner|1
-refold/testonly/form_times.cc|ProcessorSeconds|raw_syscall|1
-refold/testonly/form_times.cc|ProcessorSeconds|readability-math-missing-parentheses|1
 refold/testonly/form_times.cc|TimeRead|misc-include-cleaner|2
 refold/testonly/h264_payloads.cc|AddMarkings|cppcoreguidelines-avoid-magic-numbers|2
 refold/testonly/h264_payloads.cc|AddScaling|cppcoreguidelines-avoid-magic-numbers|2

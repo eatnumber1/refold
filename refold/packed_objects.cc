@@ -47,9 +47,11 @@ const Bytes *absl_nullable PackedObjects::Find(std::string_view function,
   }
   if (found == nullptr) return nullptr;
   absl::StatusOr<const Bytes *absl_nonnull> copy = file_->AddCopy(*found);
-  bedrock::LogIfFailed(copy,
-                       "what the object was packed to: it is packed again");
-  if (!copy.ok()) return nullptr;
+  if (!copy.ok()) {
+    bedrock::LogIfFailed(copy,
+                         "what the object was packed to: it is packed again");
+    return nullptr;
+  }
   now_[key] = *copy;
   return *copy;
 }

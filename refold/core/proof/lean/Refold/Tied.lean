@@ -97,7 +97,7 @@ def mark (file : String) : UInt64 :=
 /-- info: 13142800221351714228 -/
 #guard_msgs in #eval mark (include_str "../../../reach.cc")
 /-! `Gets`, `Makes` and `Step` -/
-/-- info: 15776779811670227639 -/
+/-- info: 367006279134223515 -/
 #guard_msgs in #eval mark (include_str "../../../../store.cc")
 /-! `descend`, `check` and `PartTree.kept` -/
 /-- info: 4797029305196444657 -/

@@ -1254,6 +1254,12 @@ absl::Status Store::NoteFormer(const Recipe &recipe) {
   // The new one takes the place of a damaged one.
   if (!absl::IsDataLoss(before.status())) RETURN_IF_ERROR(before.status());
   bool had_bytes = before.ok() && before->has_value() && (*before)->has_bytes;
+  // The one before is all that is left of it until the new one is written: Free
+  // may have been stopped while it removed the object, and that was then asked
+  // for once more.
+  if (!old->has_value() && !is_stored && before.ok() && before->has_value()) {
+    old = (*before)->recipe;
+  }
   if (old->has_value() && before.ok() && before->has_value() &&
       (*before)->recipe.has_value()) {
     // If the present recipe lacks something, the one before it may not. That is

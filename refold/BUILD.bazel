@@ -3088,6 +3088,15 @@ cc_library(
 )
 
 cc_library(
+    name = "fast_contexts",
+    hdrs = ["fast_contexts.h"],
+    deps = [
+        ":fast_coder",
+        ":fast_step",
+    ],
+)
+
+cc_library(
     name = "mixing_step",
     hdrs = ["mixing_step.h"],
     visibility = ["//refold/core/proof:__pkg__"],
@@ -6037,6 +6046,19 @@ cc_test(
     deps = [
         ":fast_coder",
         ":fast_step",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "fast_contexts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["fast_contexts_test.cc"],
+    deps = [
+        ":fast_coder",
+        ":fast_contexts",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

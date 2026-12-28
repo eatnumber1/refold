@@ -105,9 +105,11 @@ std::vector<ObjectPlan::Part> ObjectPlan::Parts() const {
   }
   for (const Made &made : made_) {
     const Recipe &recipe = made.conversion.recipe;
+
     parts.push_back(
         {.id = recipe.object,
          .is_made = true,
+         .is_made_deep = made.making.function->is_deep(),
          .size = recipe.size,
          .stored_bytes = EncodeRecipe(recipe).size() + TreeBytes(recipe.size),
          .inputs = recipe.inputs});

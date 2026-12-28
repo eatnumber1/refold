@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "absl/status/statusor.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 
 namespace refold {
@@ -21,6 +22,9 @@ struct Root {
   ObjectId object;
   // Whether it is one, whose files are then kept too.
   bool is_manifest = false;
+  // Of the object, and of what it is made from unless a normal root needs that
+  // too.
+  Mode mode = Mode::kNormal;
 
   bool operator==(const Root &) const = default;
 };

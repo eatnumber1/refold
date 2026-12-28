@@ -10,6 +10,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/status.h"
 #include "refold/core/encoding.h"
+#include "refold/core/mode.h"
 #include "refold/core/recipe.h"
 
 namespace refold {
@@ -17,6 +18,8 @@ namespace {
 
 // The numbers are the versions of these forms.
 constexpr std::string_view kRootMagic = "refold root 1\n";
+// Of a root of the deep archive. A refold that knows no modes refuses it.
+constexpr std::string_view kDeepRootMagic = "refold deep root 1\n";
 constexpr std::string_view kFormerMagic = "refold former 1\n";
 constexpr std::string_view kTriedMagic = "refold tried 1\n";
 
@@ -30,7 +33,7 @@ bool TakeFlag(Decoder &decoder) {
 }  // namespace
 
 std::string EncodeRoot(const Root &root) {
-  std::string out(kRootMagic);
+  std::string out(root.mode == Mode::kDeep ? kDeepRootMagic : kRootMagic);
   AppendId(out, root.object);
   AppendNumber(out, root.is_manifest ? 1 : 0);
   AppendHash(out);
@@ -64,8 +67,11 @@ absl::StatusOr<Root> DecodeRoot(std::string_view bytes) {
     return absl::DataLossError("The hash of a root is wrong");
   }
   Decoder decoder = {.left = bytes};
-  bool known = decoder.Bytes(kRootMagic.size()) == kRootMagic;
   Root root;
+  if (decoder.left.starts_with(kDeepRootMagic)) root.mode = Mode::kDeep;
+  std::string_view magic =
+      root.mode == Mode::kDeep ? kDeepRootMagic : kRootMagic;
+  bool known = decoder.Bytes(magic.size()) == magic;
   root.object = TakeId(decoder);
   root.is_manifest = TakeFlag(decoder);
   if (!known || !decoder.ok || !decoder.left.empty()) {

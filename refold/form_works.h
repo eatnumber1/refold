@@ -4,6 +4,7 @@
 #define REFOLD_FORM_WORKS_H_
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -47,6 +48,10 @@ struct FormWork {
   // For each byte of its contents, without the window, and of its record.
   double steps_per_contents = 0;
   double steps_per_record = 0;
+  // Where in the record of a chunk a number says how much is searched for
+  // matches (DeflateRun), if one does, and for each of those.
+  std::optional<uint64_t> searched_at = {};
+  double steps_per_searched = 0;
   // Instead of that for its contents if the record is less than a hundredth of
   // what comes out: so are those of PPMd, which takes longer. 0 if it is the
   // same.

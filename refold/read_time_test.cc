@@ -13,12 +13,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -417,6 +419,114 @@ INSTANTIATE_TEST_SUITE_P(Forms, ReadTimeOfFormOnFormTest,
                          [](const testing::TestParamInfo<FormOnForm> &form) {
                            return std::string(form.param.name);
                          });
+
+class Random {
+ public:
+  size_t Below(size_t most) { return numbers_() % most; }
+  char Letter(size_t letters) {
+    return static_cast<char>('a' + Below(letters));
+  }
+
+ private:
+  // The same each time, so that a failure comes again.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 numbers_{1};
+};
+
+// Contents that may be slow to pack, each in its own way: runs of the first two
+// letters, with other bytes between them, all of it again and again.
+struct Kind {
+  std::string_view name;
+  // Any of so many letters, or `first` of a hundred times the first one.
+  size_t letters = 2;
+  size_t first = 0;
+  // Up to so many letters at once, and then up to so many random bytes.
+  size_t run = 1;
+  size_t gap = 0;
+  // It comes again after so many bytes, if not 0.
+  size_t period = 0;
+  // Another byte after up to so many, if not 0, so that long matches end.
+  size_t change = 0;
+};
+
+std::string ContentsOf(const Kind &kind, size_t size) {
+  constexpr size_t kHundred = 100;
+  constexpr size_t kBytes = 256;
+  Random random;
+  size_t once = kind.period == 0 ? size : kind.period;
+  std::string text;
+  while (text.size() < once) {
+    for (size_t i = random.Below(kind.run) + 1; i > 0; --i) {
+      bool is_first = random.Below(kHundred) < kind.first;
+      text += is_first ? 'a' : random.Letter(kind.letters);
+    }
+    if (kind.gap == 0) continue;
+    for (size_t i = random.Below(kind.gap); i > 0; --i) {
+      text += random.Letter(kBytes);
+    }
+  }
+  text.resize(once);
+  while (text.size() < size) text += text.substr(0, size - text.size());
+  if (kind.change == 0) return text;
+  for (size_t i = 0; i < size; i += random.Below(kind.change) + 1) {
+    text[i] = random.Letter(kBytes);
+  }
+  return text;
+}
+
+constexpr Kind kKinds[] = {
+    {.name = "Same", .letters = 1},
+    {.name = "Two"},
+    {.name = "TwoUneven", .first = 30},
+    {.name = "TwoVeryUneven", .first = 80},
+    {.name = "TwoBetweenFew", .first = 30, .run = 16, .gap = 3},
+    {.name = "TwoBetweenMany", .run = 16, .gap = 16},
+    {.name = "Four", .letters = 4},
+    {.name = "Sixteen", .letters = 16},
+    {.name = "Random", .letters = 200},
+    {.name = "AfterThree", .letters = 200, .period = 3},
+    {.name = "AfterMany", .letters = 200, .period = 300},
+    {.name = "AfterWindow", .letters = 200, .period = 32'000},
+    {.name = "AfterMebibyte", .letters = 200, .period = 1'000'000},
+    {.name = "AlmostAgain", .letters = 200, .period = 1'000, .change = 400},
+    {.name = "PairAlmostAgain", .period = 5, .change = 800},
+    {.name = "Runs", .letters = 3, .first = 99}};
+
+class ReadTimeOfContentsTest
+    : public testing::TestWithParam<std::tuple<CostPacker, Kind>> {};
+
+// These are the worst of some 1,400 that were tried. No proof: the search for
+// matches is code of others, preflate's, and does another amount of work for
+// each contents.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(ReadTimeOfContentsTest, IsNotLessThanItTakes) {
+  constexpr size_t kSize = size_t{2} << 20;
+  const auto &[form, kind] = GetParam();
+  absl::StatusOr<Made> packed = PackWith(form, ContentsOf(kind, kSize));
+  if (absl::IsNotFound(packed.status())) GTEST_SKIP() << packed.status();
+  ASSERT_OK_AND_ASSIGN(Made made, std::move(packed));
+  Objects all;
+  ASSERT_OK_AND_ASSIGN(ObjectId id, all.Make(form.function, made));
+  ASSERT_OK_AND_ASSIGN(double calculated, CalculatedSteps(all, id));
+  ASSERT_OK_AND_ASSIGN(
+      double counted,
+      CountedSteps(
+          *FindFunction(form.function), made,
+          [&]() -> absl::StatusOr<std::vector<std::unique_ptr<const Bytes>>> {
+            return InputsOf(made);
+          }));
+  EXPECT_GE(calculated, counted);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): the macro is so.
+INSTANTIATE_TEST_SUITE_P(
+    Forms, ReadTimeOfContentsTest,
+    testing::Combine(testing::ValuesIn(CostPackers()),
+                     testing::ValuesIn(kKinds)),
+    [](const testing::TestParamInfo<std::tuple<CostPacker, Kind>> &one) {
+      return absl::StrCat(std::get<0>(one.param).name,
+                          std::get<1>(one.param).name);
+    });
 
 }  // namespace
 }  // namespace refold

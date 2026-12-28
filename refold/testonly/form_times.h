@@ -16,14 +16,21 @@ namespace refold {
 // Other programs make a run slower by different times, and never faster.
 bool AreSteady(std::span<const double> seconds);
 
-// The processor time of some reads of one byte, by new readers, at that one of
-// the places of read_work_test where it takes longest. In seconds, the fastest
-// first: some more than usual if they are not steady. `below`, if it is not
-// empty, is the function that makes the first input, from `made_below`.
-absl::StatusOr<std::vector<double>> TimeReads(const Made &made,
-                                              std::string_view function,
-                                              const Made &made_below = {},
-                                              std::string_view below = "");
+// In seconds.
+struct ReadSeconds {
+  // The processor's, of each read, the fastest first.
+  std::vector<double> processor;
+  // What went by during the fastest.
+  double real = 0;
+};
+// Of some reads of one byte, by new readers, at that one of the places of
+// read_work_test where it takes longest: some more than usual if they are not
+// steady. `below`, if it is not empty, is the function that makes the first
+// input, from `made_below`.
+absl::StatusOr<ReadSeconds> TimeReads(const Made &made,
+                                      std::string_view function,
+                                      const Made &made_below = {},
+                                      std::string_view below = "");
 
 }  // namespace refold
 

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/syscalls.h"
@@ -46,11 +47,14 @@ class DeflatePackWriter {
   std::vector<uint8_t> contents_;
   std::vector<uint8_t> packed_;
   std::string runs_;
+  uint64_t searched_ = 0;
 };
 
 // "deflate-pack": the streams, from the contents and the record. It has no
 // parameters.
-std::unique_ptr<const Function> DeflatePackFunction();
+absl_nonnull std::unique_ptr<const Function> DeflatePackFunction();
+// The version before it, whose record does not say how much is searched.
+absl_nonnull std::unique_ptr<const Function> DeflatePackFunction2();
 
 }  // namespace refold
 

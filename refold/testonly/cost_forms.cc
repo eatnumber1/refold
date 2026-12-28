@@ -274,9 +274,9 @@ enum class RarKind : uint8_t { kLz, kPpmd, kFilters };
 RarFiles PackRarFiles(size_t count, RarKind kind) {
   RarFiles files;
   std::string text = Text(20'000);
-  std::optional<Rar3Encoder> encoder;
+  auto encoder = std::make_unique<Rar3Encoder>(/*seed=*/1);
   for (size_t i = 0; i < count; ++i) {
-    if (i % 4 == 0) encoder.emplace(/*seed=*/1);
+    if (i % 4 == 0) encoder = std::make_unique<Rar3Encoder>(/*seed=*/1);
     files.solid.push_back(i % 4 != 0);
     encoder->Begin(files.solid.back());
     for (bool keep_model : {false, true}) {
@@ -419,6 +419,7 @@ absl::StatusOr<Made> MakeUnrar4WithCheckpoints(size_t times) {
 // Longer than a stretch between two checkpoints, of what takes PPMd most.
 absl::StatusOr<Made> MakeWholeUnrar4WithCheckpoints() {
   std::mt19937 random(1);
+  // NOLINTNEXTLINE(bugprone-string-constructor): it is meant to be long.
   std::string contents(24'000'000, '\0');
   absl::c_generate(contents, [&] { return static_cast<char>(random()); });
   Rar3Encoder encoder(1);

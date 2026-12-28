@@ -433,7 +433,7 @@ void Rar3Encoder::Add(const Rar3Block &block) {
         static_cast<uint32_t>(history_.size() - file_begin_ + block.lead);
     bytes.resize(block.lead);
     bytes += ApplyRar3Filter(*block.filter, rest, offset, block.number);
-    filters.push_back(FilterCall(block, rest.size()).Bytes());
+    filters.push_back(FilterCall(block, *block.filter, rest.size()).Bytes());
   }
   if (block.ppmd) {
     AddPpmd(block, bytes, filters);
@@ -442,8 +442,9 @@ void Rar3Encoder::Add(const Rar3Block &block) {
   }
 }
 
-Rar3FilterCall Rar3Encoder::FilterCall(const Rar3Block &block, size_t length) {
-  auto found = std::ranges::find(programs_, *block.filter);
+Rar3FilterCall Rar3Encoder::FilterCall(const Rar3Block &block,
+                                       Rar3Filter filter, size_t length) {
+  auto found = std::ranges::find(programs_, filter);
   bool is_new = found == programs_.end();
   auto number = static_cast<uint32_t>(found - programs_.begin()) + 1;
   Rar3FilterCall call = {// 0 also stands for the first, and forgets the others.
@@ -451,8 +452,8 @@ Rar3FilterCall Rar3Encoder::FilterCall(const Rar3Block &block, size_t length) {
                          .lead = static_cast<uint32_t>(block.lead),
                          .length = static_cast<uint32_t>(length),
                          .registers = {block.number, 0},
-                         .program = is_new ? Rar3Program(*block.filter) : ""};
-  if (is_new) programs_.push_back(*block.filter);
+                         .program = is_new ? Rar3Program(filter) : ""};
+  if (is_new) programs_.push_back(filter);
   return call;
 }
 

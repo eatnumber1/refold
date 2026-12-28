@@ -9,8 +9,10 @@
 #include <utility>
 #include <vector>
 
+#include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/testonly/h265_payloads.h"
 #include "refold/testonly/h265_random_slices.h"
 
@@ -57,18 +59,17 @@ TEST(H265HeadersTest, ReadsWhatIsWritten) {
     }
     H265Extras extras = {.layers = static_cast<uint32_t>(random() % 7),
                          .has_all = random() % 2 == 0};
-    std::optional<H265ParameterSets::Slice> read =
-        ReadBack(slice, place, extras);
-    ASSERT_TRUE(read.has_value()) << "round " << round;
-    EXPECT_TRUE(read->sequence == slice.sequence) << "round " << round;
-    EXPECT_TRUE(read->parameters == slice.parameters) << "round " << round;
-    EXPECT_THAT(read->header.data,
+    ASSERT_OK_AND_ASSIGN(H265ParameterSets::Slice read,
+                         Present(ReadBack(slice, place, extras)));
+    EXPECT_TRUE(read.sequence == slice.sequence) << "round " << round;
+    EXPECT_TRUE(read.parameters == slice.parameters) << "round " << round;
+    EXPECT_THAT(read.header.data,
                 Eq(H265SliceBeginningOf(slice, place).size()));
     // What the test does not know beforehand.
-    slice.header.data = read->header.data;
-    slice.header.part_sizes_at = read->header.part_sizes_at;
-    slice.header.order = read->header.order;
-    EXPECT_TRUE(read->header == slice.header) << "round " << round;
+    slice.header.data = read.header.data;
+    slice.header.part_sizes_at = read.header.part_sizes_at;
+    slice.header.order = read.header.order;
+    EXPECT_TRUE(read.header == slice.header) << "round " << round;
   }
 }
 
@@ -267,11 +268,10 @@ TEST(H265HeadersTest, ReadsTheHeadersOfUnits) {
     EXPECT_FALSE(ReadH265UnitHeader(none).has_value());
   }
   const std::vector<uint8_t> bytes = {0x43, 0x0B, 7};
-  std::optional<H265UnitHeader> unit = ReadH265UnitHeader(bytes);
-  ASSERT_TRUE(unit.has_value());
-  EXPECT_THAT(unit->type, Eq(kH265SequenceSet));
-  EXPECT_THAT(unit->layer, Eq(33U));
-  EXPECT_THAT(unit->temporal, Eq(2U));
+  ASSERT_OK_AND_ASSIGN(H265UnitHeader unit, Present(ReadH265UnitHeader(bytes)));
+  EXPECT_THAT(unit.type, Eq(kH265SequenceSet));
+  EXPECT_THAT(unit.layer, Eq(33U));
+  EXPECT_THAT(unit.temporal, Eq(2U));
 }
 
 // A slice of another layer, or a unit that is no slice, has none.
@@ -321,11 +321,12 @@ TEST(H265HeadersTest, CountsTheOrderOfPictures) {
     H265SlicePlace place = {.unit_type = picture.unit.type,
                             .order = picture.low,
                             .own_set = H265ReferenceSet()};
-    std::optional<H265ParameterSets::Slice> read = sets.ReadSlice(
-        picture.unit, H265SliceBeginningOf(slice, place), before);
-    ASSERT_TRUE(read.has_value());
-    EXPECT_THAT(read->header.order, Eq(picture.order));
-    before.Show(picture.unit, *read);
+    ASSERT_OK_AND_ASSIGN(
+        H265ParameterSets::Slice read,
+        Present(sets.ReadSlice(picture.unit, H265SliceBeginningOf(slice, place),
+                               before)));
+    EXPECT_THAT(read.header.order, Eq(picture.order));
+    before.Show(picture.unit, read);
   }
 }
 
@@ -341,21 +342,20 @@ TEST(H265HeadersTest, ReadsSegmentsThatDependOnOthers) {
   H265UnitHeader unit = {.type = kIdr};
   H265ParameterSets sets = SetsOf(slice);
   H265ParameterSets::Before before;
-  std::optional<H265ParameterSets::Slice> first =
-      sets.ReadSlice(unit, H265SliceBeginningOf(slice, place), before);
-  ASSERT_TRUE(first.has_value());
+  ASSERT_OK_AND_ASSIGN(H265ParameterSets::Slice first,
+                       Present(sets.ReadSlice(
+                           unit, H265SliceBeginningOf(slice, place), before)));
 
   slice.header.is_first = false;
   slice.header.is_dependent = true;
   slice.header.address = 5;
   std::vector<uint8_t> payload = H265SliceBeginningOf(slice, place);
   EXPECT_FALSE(sets.ReadSlice(unit, payload, before).has_value());
-  before.Show(unit, *first);
-  std::optional<H265ParameterSets::Slice> next =
-      sets.ReadSlice(unit, payload, before);
-  ASSERT_TRUE(next.has_value());
-  slice.header.data = next->header.data;
-  EXPECT_TRUE(next->header == slice.header);
+  before.Show(unit, first);
+  ASSERT_OK_AND_ASSIGN(H265ParameterSets::Slice next,
+                       Present(sets.ReadSlice(unit, payload, before)));
+  slice.header.data = next.header.data;
+  EXPECT_TRUE(next.header == slice.header);
   // But not once its set is another, which may not let it have the same.
   H265ParameterSets others = sets;
   slice.parameters.quantizer = 20;
@@ -387,10 +387,10 @@ TEST(H265HeadersTest, ReadsASetThatGoesOnFromAnother) {
                                     {.distance = 3, .is_used = true}}};
   slice.sequence.reference_sets = {H265ReferenceSet(), set};
   H265SlicePlace place = {.goes_on_from_last = true, .used = 5};
-  std::optional<H265ParameterSets::Slice> read = ReadBack(slice, place);
-  ASSERT_TRUE(read.has_value());
-  EXPECT_THAT(read->header.references[0], Eq(7U));
-  EXPECT_THAT(read->header.merge_candidates, Eq(5U));
+  ASSERT_OK_AND_ASSIGN(H265ParameterSets::Slice read,
+                       Present(ReadBack(slice, place)));
+  EXPECT_THAT(read.header.references[0], Eq(7U));
+  EXPECT_THAT(read.header.merge_candidates, Eq(5U));
   // There may be 16.
   std::vector<H265ReferenceSet::Picture> &before =
       slice.sequence.reference_sets.back().before;

@@ -30,6 +30,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/object_plan.h"
@@ -457,14 +458,12 @@ TEST_F(RecompressZipTest, TheHeadersArePackedApart) {
   StoredContainer stored;
   ASSERT_NO_FATAL_FAILURE(StoreAndRead(InfoZip(files), stored));
   // What the zip is gathered from, and what its contents are.
-  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
-                       store_->FindRecipe(stored.id));
-  ASSERT_TRUE(recipe.has_value());
-  ASSERT_OK_AND_ASSIGN(recipe, store_->FindRecipe(recipe->inputs.at(0)));
-  ASSERT_TRUE(recipe.has_value());
-  EXPECT_EQ(recipe->function, "gather");
+  ASSERT_OK_AND_ASSIGN(Recipe recipe, Present(store_->FindRecipe(stored.id)));
+  ASSERT_OK_AND_ASSIGN(recipe,
+                       Present(store_->FindRecipe(recipe.inputs.at(0))));
+  EXPECT_EQ(recipe.function, "gather");
   int unpacked = 0;
-  for (const ObjectId &input : recipe->inputs) {
+  for (const ObjectId &input : recipe.inputs) {
     ASSERT_OK_AND_ASSIGN(std::optional<Recipe> of_input,
                          store_->FindRecipe(input));
     if (of_input.has_value() && of_input->function == "unxz") ++unpacked;

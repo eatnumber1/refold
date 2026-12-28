@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +19,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/mode.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/recompress.h"
@@ -275,10 +275,8 @@ TEST_F(RecompressVideoTest, WhatIsStoredIsReadAtAConstantCost) {
   ASSERT_OK_AND_ASSIGN(std::string video, Video("high.mkv"));
   ASSERT_OK_AND_ASSIGN(StoredContainer stored,
                        Recompress(video, /*dry_run=*/false));
-  ASSERT_OK_AND_ASSIGN(std::optional<Recipe> recipe,
-                       store_->FindRecipe(stored.id));
-  ASSERT_TRUE(recipe.has_value());
-  EXPECT_THAT(recipe->function, Eq("h264-fast-pack"));
+  ASSERT_OK_AND_ASSIGN(Recipe recipe, Present(store_->FindRecipe(stored.id)));
+  EXPECT_THAT(recipe.function, Eq("h264-fast-pack"));
 }
 
 TEST_F(RecompressVideoTest, OthersAreRefused) {

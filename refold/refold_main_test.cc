@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +26,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/manifest.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/functions.h"
 #include "refold/planner.h"
@@ -152,22 +152,20 @@ TEST_F(RefoldTest, IngestsATree) {
   std::string start = absl::StrCat("{\"tree\":\"", tree, "\",\"manifest\":\"");
   ASSERT_THAT(ingest.output, testing::StartsWith(start));
   EXPECT_THAT(ingest.output, HasSubstr("\"inodes\":2,\"size\":10,"));
-  std::optional<ObjectId> id =
-      ObjectId::FromHex(ingest.output.substr(start.size(), kHexSize));
-  ASSERT_TRUE(id.has_value());
+  ASSERT_OK_AND_ASSIGN(
+      ObjectId id,
+      Present(ObjectId::FromHex(ingest.output.substr(start.size(), kHexSize))));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Store> store,
                        Store::Open(root_ + "/store", AllFunctions(root_)));
-  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, store->Get(*id));
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<const Bytes> bytes, store->Get(id));
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<Manifest> manifest,
                        Manifest::Open(std::move(bytes)));
   ASSERT_THAT(manifest->CheckWhole(), IsOk());
   ASSERT_OK_AND_ASSIGN(Manifest::Found root, manifest->Get(Manifest::kRoot));
-  ASSERT_OK_AND_ASSIGN(std::optional<uint64_t> file,
-                       manifest->Find(root, "file"));
-  ASSERT_TRUE(file.has_value());
-  ASSERT_OK_AND_ASSIGN(Manifest::Found found, manifest->Get(*file));
-  ASSERT_TRUE(found.inode.content.has_value());
-  ASSERT_OK_AND_ASSIGN(bytes, store->Get(*found.inode.content));
+  ASSERT_OK_AND_ASSIGN(uint64_t file, Present(manifest->Find(root, "file")));
+  ASSERT_OK_AND_ASSIGN(Manifest::Found found, manifest->Get(file));
+  ASSERT_OK_AND_ASSIGN(ObjectId content, Present(found.inode.content));
+  ASSERT_OK_AND_ASSIGN(bytes, store->Get(content));
   EXPECT_THAT(ReadAll(*bytes), absl_testing::IsOkAndHolds("some bytes"));
 }
 

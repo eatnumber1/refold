@@ -39,6 +39,7 @@
 #include "refold/core/note.h"
 #include "refold/core/place.h"
 #include "refold/core/recipe.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/functions.h"
 #include "refold/store.h"
 
@@ -106,12 +107,13 @@ class StoreSampleTest : public testing::Test {
     size_t count = 0;
     for (std::string_view line : sample.has) {
       if (KindOf(line) != kind) continue;
-      std::optional<ObjectId> id =
-          ObjectId::FromHex(line.substr(kind.size() + 1));
-      ASSERT_TRUE(id.has_value()) << line;
+      SCOPED_TRACE(line);
+      ASSERT_OK_AND_ASSIGN(
+          ObjectId id,
+          Present(ObjectId::FromHex(line.substr(kind.size() + 1))));
       ++count;
-      ASSERT_OK_AND_ASSIGN(std::optional<Place> place, store.FindPlace(*id));
-      if (!place.has_value()) EXPECT_THAT(store.Verify(*id), IsOk()) << line;
+      ASSERT_OK_AND_ASSIGN(std::optional<Place> place, store.FindPlace(id));
+      if (!place.has_value()) EXPECT_THAT(store.Verify(id), IsOk()) << line;
     }
     EXPECT_THAT(count, Gt(0U));
   }

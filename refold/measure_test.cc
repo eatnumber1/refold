@@ -24,6 +24,7 @@
 #include "gtest/gtest.h"
 #include "refold/archive_7z.h"
 #include "refold/checkpoint_meter.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/hash.h"
 #include "refold/member_scanner.h"
 #include "refold/memory_budget.h"
@@ -114,7 +115,8 @@ TEST(MeasureBlockTest, ADamagedMemberIsAnError) {
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, OpenTestFile("lzma.7z"));
   ASSERT_OK_AND_ASSIGN(Archive7z archive, ReadArchive7z(file));
   ASSERT_OK_AND_ASSIGN(Block block, archive.blocks[0]);
-  *block.members[1].crc32 ^= 1;
+  ASSERT_OK_AND_ASSIGN(uint32_t crc32, Present(block.members[1].crc32));
+  block.members[1].crc32 = crc32 ^ 1;
   EXPECT_THAT(Measure(file, block, {}),
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("CRC-32")));
   // One without a CRC is not checked, and is not counted as if it were.

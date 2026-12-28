@@ -8,8 +8,10 @@
 #include <optional>
 #include <vector>
 
+#include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/h264_slice.h"
 #include "refold/testonly/h264_payloads.h"
 
@@ -73,22 +75,21 @@ TEST(H264HeadersTest, ReadsScalingListsAndOrderDeltas) {
   // Two operations on what is kept.
   slice.Bits(1, 1).Unsigned(3).Unsigned(1).Unsigned(0).Unsigned(5).Unsigned(0);
   slice.Unsigned(2).Signed(-4).Unsigned(0).Signed(1).Signed(-1);
-  std::optional<H264ParameterSets::Slice> read =
-      sets.ReadSlice(1, 1, slice.Payload());
+  ASSERT_OK_AND_ASSIGN(H264ParameterSets::Slice read,
+                       Present(sets.ReadSlice(1, 1, slice.Payload())));
 
-  ASSERT_TRUE(read.has_value());
-  EXPECT_THAT(read->sequence.width, Eq(120U));
-  EXPECT_THAT(read->sequence.height, Eq(68U));
-  EXPECT_TRUE(read->sequence.direct_8x8);
-  EXPECT_FALSE(read->parameters.has_8x8);
-  EXPECT_THAT(read->header.first_macroblock, Eq(120U));
-  EXPECT_THAT(read->header.picture_set, Eq(5U));
-  EXPECT_THAT(read->header.frame_number, Eq(33U));
-  EXPECT_THAT(read->header.type, Eq(H264SliceType::kB));
-  EXPECT_THAT(read->header.references, ElementsAre(2, 3));
-  EXPECT_THAT(read->header.context_table, Eq(3U));
-  EXPECT_THAT(read->header.quantizer, Eq(19));
-  EXPECT_THAT(read->header.data_bit, Eq(slice.size()));
+  EXPECT_THAT(read.sequence.width, Eq(120U));
+  EXPECT_THAT(read.sequence.height, Eq(68U));
+  EXPECT_TRUE(read.sequence.direct_8x8);
+  EXPECT_FALSE(read.parameters.has_8x8);
+  EXPECT_THAT(read.header.first_macroblock, Eq(120U));
+  EXPECT_THAT(read.header.picture_set, Eq(5U));
+  EXPECT_THAT(read.header.frame_number, Eq(33U));
+  EXPECT_THAT(read.header.type, Eq(H264SliceType::kB));
+  EXPECT_THAT(read.header.references, ElementsAre(2, 3));
+  EXPECT_THAT(read.header.context_table, Eq(3U));
+  EXPECT_THAT(read.header.quantizer, Eq(19));
+  EXPECT_THAT(read.header.data_bit, Eq(slice.size()));
 }
 
 H264PayloadBits SimpleSequence(uint32_t number, uint32_t width) {

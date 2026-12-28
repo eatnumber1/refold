@@ -16,6 +16,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/testonly/real_iso.h"
 
@@ -75,10 +76,9 @@ TEST(IsoImageTest, ADirectoryMayTakeManySectors) {
     std::string number = std::to_string(1'000 + i);
     members.push_back({.name = "D/" + number, .contents = number});
   }
-  ASSERT_OK_AND_ASSIGN(std::optional<Files> files, FilesOf(Iso(members)));
-  ASSERT_TRUE(files.has_value());
-  EXPECT_THAT(files->size(), Eq(members.size()));
-  for (const auto &[name, contents] : *files) EXPECT_EQ(name, "D/" + contents);
+  ASSERT_OK_AND_ASSIGN(Files files, Present(FilesOf(Iso(members))));
+  EXPECT_THAT(files.size(), Eq(members.size()));
+  for (const auto &[name, contents] : files) EXPECT_EQ(name, "D/" + contents);
 }
 
 // Where the record of the file begins.
@@ -228,9 +228,8 @@ TEST(IsoImageTest, ThePrimaryVolumeNeedNotBeTheFirst) {
   std::string image = Iso(Members());
   image.replace(17 * 2'048, 2'048, image, 16 * 2'048, 2'048);
   image[16 * 2'048] = 2;
-  ASSERT_OK_AND_ASSIGN(std::optional<Files> files, FilesOf(image));
-  ASSERT_TRUE(files.has_value());
-  EXPECT_THAT(files->size(), Eq(3U));
+  ASSERT_OK_AND_ASSIGN(Files files, Present(FilesOf(image)));
+  EXPECT_THAT(files.size(), Eq(3U));
 }
 
 // As a disc of a few hundred kilobytes may have on purpose: directories in each

@@ -35,8 +35,9 @@ TEST(CompareTest, SameBytesGiveTheEvidence) {
   for (size_t room : {2U, 3U, 6U, 14U, 100U}) {
     Comparison comparison =
         CompareWith(MemoryBytes(std::string(kOriginal)), room);
-    ASSERT_THAT(comparison.same, testing::Ne(std::nullopt)) << room;
-    EXPECT_EQ(comparison.same->size(), kOriginal.size());
+    EXPECT_THAT(comparison.same, testing::Optional(testing::Property(
+                                     &SameBytes::size, kOriginal.size())))
+        << room;
     EXPECT_THAT(comparison.original, IsOk());
     EXPECT_THAT(comparison.rebuilt, IsOk());
   }

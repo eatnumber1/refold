@@ -11,8 +11,10 @@
 
 #include "absl/strings/str_cat.h"
 #include "bedrock/span_of.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/core/testonly/answers.h"
 #include "refold/jpeg_blocks.h"
 #include "refold/jpeg_huffman.h"
 
@@ -78,33 +80,33 @@ TEST(JpegScanTest, HeadersEndWithTheScansOwn) {
 }
 
 TEST(JpegScanTest, ReadsWhatAScanTakes) {
-  std::optional<JpegScan> scan =
-      Read(Segment(0xE1, "Exif") + All().substr(0, All().size() - 10) +
-           Segment(0xDD, Bytes({0, 2})) + Scan());
-  ASSERT_TRUE(scan.has_value());
-  EXPECT_THAT(scan->layout.mcus_across, Eq(3U));
-  EXPECT_THAT(scan->layout.mcu_rows, Eq(2U));
-  ASSERT_THAT(scan->layout.components, SizeIs(1));
+  ASSERT_OK_AND_ASSIGN(
+      JpegScan scan,
+      Present(Read(Segment(0xE1, "Exif") + All().substr(0, All().size() - 10) +
+                   Segment(0xDD, Bytes({0, 2})) + Scan())));
+  EXPECT_THAT(scan.layout.mcus_across, Eq(3U));
+  EXPECT_THAT(scan.layout.mcu_rows, Eq(2U));
+  ASSERT_THAT(scan.layout.components, SizeIs(1));
   // Of one component alone, blocks are not grouped.
-  EXPECT_THAT(scan->layout.BlocksInMcu(), Eq(1U));
-  EXPECT_THAT(scan->layout.components[0].quantizers[63], Eq(2));
-  EXPECT_THAT(scan->restart_interval, Eq(2U));
+  EXPECT_THAT(scan.layout.BlocksInMcu(), Eq(1U));
+  EXPECT_THAT(scan.layout.components[0].quantizers[63], Eq(2));
+  EXPECT_THAT(scan.restart_interval, Eq(2U));
 }
 
 // T.81 leaves out the code of ones alone, but some programs do not.
 TEST(JpegScanTest, ACodeOfOnesIsKnown) {
   std::string codes = Segment(
       0xC4, Bytes({0, 0, 4}) + std::string(14, '\0') + Bytes({0, 1, 2, 3}));
-  std::optional<JpegScan> scan =
-      Read(absl::StrCat(Quantizers(), Frame(), codes, OtherCodes(), Scan()));
-  ASSERT_TRUE(scan.has_value());
-  JpegMcuRow row(scan->layout);
+  ASSERT_OK_AND_ASSIGN(JpegScan scan,
+                       Present(Read(absl::StrCat(Quantizers(), Frame(), codes,
+                                                 OtherCodes(), Scan()))));
+  JpegMcuRow row(scan.layout);
   row.blocks[0][0][0] = 5;
   row.blocks[0][1][0] = 5;
   row.blocks[0][2][0] = 5;
   JpegScanState state;
   std::vector<uint8_t> bytes;
-  ASSERT_TRUE(WriteJpegRow(*scan, 0, row, state, bytes));
+  ASSERT_TRUE(WriteJpegRow(scan, 0, row, state, bytes));
   // 11 101 00, 00 00, 00 00.
   EXPECT_THAT(Written(bytes), Eq(Bytes({0b11101000})));
 }
@@ -184,11 +186,11 @@ TEST(JpegScanTest, RefusesWhatIsNotKnown) {
 
 // The bits are worked out by hand.
 TEST(JpegScanTest, WritesAScan) {
-  std::optional<JpegScan> scan =
-      Read(absl::StrCat(Quantizers(), Frame(), FirstCodes(), OtherCodes(),
-                        Segment(0xDD, Bytes({0, 4})), Scan()));
-  ASSERT_TRUE(scan.has_value());
-  JpegMcuRow row(scan->layout);
+  ASSERT_OK_AND_ASSIGN(JpegScan scan,
+                       Present(Read(absl::StrCat(
+                           Quantizers(), Frame(), FirstCodes(), OtherCodes(),
+                           Segment(0xDD, Bytes({0, 4})), Scan()))));
+  JpegMcuRow row(scan.layout);
   // 3 is 2 bits, 11, and 1 has 16 zeros before it.
   row.blocks[0][0][0] = 3;
   row.blocks[0][0][kJpegZigzag[17]] = 1;
@@ -199,7 +201,7 @@ TEST(JpegScanTest, WritesAScan) {
   row.blocks[0][2][0] = 2;
   JpegScanState state;
   std::vector<uint8_t> bytes;
-  ASSERT_TRUE(WriteJpegRow(*scan, 0, row, state, bytes));
+  ASSERT_TRUE(WriteJpegRow(scan, 0, row, state, bytes));
   // 10 11, 10 01 1 00; 01 0, 01 0 00; 00 00.
   EXPECT_THAT(Written(bytes), Eq(Bytes({0b10111001, 0b10001001})));
   EXPECT_THAT(state.left.bits, Eq(0b0000000U));
@@ -211,7 +213,7 @@ TEST(JpegScanTest, WritesAScan) {
     JpegScanState after = state;
     after.fills_with_ones = with_ones;
     bytes.clear();
-    ASSERT_TRUE(WriteJpegRow(*scan, 1, row, after, bytes));
+    ASSERT_TRUE(WriteJpegRow(scan, 1, row, after, bytes));
     // The first block is 01 1, 10 01 1 00 now, and the others 10 10, 01 0 00
     // and 00 00.
     int first_end = with_ones ? 0b01111111 : 0;
@@ -224,15 +226,14 @@ TEST(JpegScanTest, WritesAScan) {
 }
 
 TEST(JpegScanTest, RefusesWhatHasNoCode) {
-  std::optional<JpegScan> scan = Read(All());
-  ASSERT_TRUE(scan.has_value());
+  ASSERT_OK_AND_ASSIGN(JpegScan scan, Present(Read(All())));
   auto writes = [&](size_t place, int16_t value, uint32_t row_number = 0,
                     JpegBitsLeft left = {}) {
-    JpegMcuRow row(scan->layout);
+    JpegMcuRow row(scan.layout);
     row.blocks[0][0].at(place) = value;
     JpegScanState state = {.left = left};
     std::vector<uint8_t> bytes;
-    return WriteJpegRow(*scan, row_number, row, state, bytes);
+    return WriteJpegRow(scan, row_number, row, state, bytes);
   };
   EXPECT_TRUE(writes(0, 3));
   EXPECT_FALSE(writes(0, 4));

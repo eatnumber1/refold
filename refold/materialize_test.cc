@@ -566,7 +566,9 @@ TEST_F(MaterializeTest, AFileWithoutItsBytesIsLeftOut) {
   // More than any file system takes.
   wrong_size.size = uint64_t{1} << 62;
   Inode not_there = FileWith("data");
-  not_there.content->hash[0] ^= 1;
+  ASSERT_OK_AND_ASSIGN(ObjectId another, Present(not_there.content));
+  another.hash[0] ^= 1;
+  not_there.content = another;
   for (const Inode &file : {not_kept, wrong_size, not_there}) {
     ASSERT_OK_AND_ASSIGN(MaterializedTree made, MaterializeOne(file));
     ASSERT_THAT(made.differences, testing::SizeIs(2));
@@ -633,7 +635,8 @@ TEST_F(MaterializeTest, ADamagedObjectCostsItsFilesAlone) {
 
 TEST_F(MaterializeTest, AFileHasItsNameOnlyOnceItsBytesWereChecked) {
   Inode file = FileWith("some bytes");
-  Conversion conversion = {.recipe = {.object = *file.content,
+  ASSERT_OK_AND_ASSIGN(ObjectId content, Present(file.content));
+  Conversion conversion = {.recipe = {.object = content,
                                       .size = file.size,
                                       .function = "watcher",
                                       .version = 1,
@@ -641,7 +644,7 @@ TEST_F(MaterializeTest, AFileHasItsNameOnlyOnceItsBytesWereChecked) {
                                       .inputs = {}},
                            .original = nullptr};
   ASSERT_THAT(store_->Commit(std::span(&conversion, 1)), IsOk());
-  ASSERT_THAT(store_->RemoveStored(*file.content), IsOk());
+  ASSERT_THAT(store_->RemoveStored(content), IsOk());
   seen_.path = Copy("file");
   seen_.was_there.clear();
   ASSERT_THAT(MaterializeOne(file), IsOk());

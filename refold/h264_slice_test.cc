@@ -41,8 +41,7 @@ using ::testing::Optional;
 using ::testing::SizeIs;
 
 struct TestSlice {
-  // Nothing if the header could not be read.
-  std::optional<H264ParameterSets::Slice> slice;
+  H264ParameterSets::Slice slice;
   std::vector<uint8_t> payload;
 };
 
@@ -59,8 +58,13 @@ std::vector<TestSlice> SlicesOf(std::span<const uint8_t> stream) {
     uint32_t reference = unit[0] >> 5 & 3U;
     sets.Read(type, *payload);
     if (type != 1 && type != 5) continue;
-    slices.push_back({.slice = sets.ReadSlice(type, reference, *payload),
-                      .payload = *payload});
+    std::optional<H264ParameterSets::Slice> slice =
+        sets.ReadSlice(type, reference, *payload);
+    if (!slice.has_value()) {
+      ADD_FAILURE() << "a slice whose header cannot be read";
+      continue;
+    }
+    slices.push_back({.slice = *slice, .payload = *payload});
   }
   return slices;
 }
@@ -203,16 +207,16 @@ class ElementsIn {
 // What stands before the data.
 std::vector<uint8_t> HeaderOf(const TestSlice &test) {
   std::span<const uint8_t> header =
-      std::span(test.payload).first(H264HeaderSize(test.slice->header));
+      std::span(test.payload).first(H264HeaderSize(test.slice.header));
   std::vector<uint8_t> bytes(header.begin(), header.end());
-  ClearH264Data(*test.slice, bytes);
+  ClearH264Data(test.slice, bytes);
   return bytes;
 }
 
 // What the walk finds in `test`.
 ElementsOut Elements(const TestSlice &test) {
   ElementsOut out;
-  EXPECT_TRUE(ReadH264Slice(*test.slice, test.payload, out).is_slice);
+  EXPECT_TRUE(ReadH264Slice(test.slice, test.payload, out).is_slice);
   return out;
 }
 
@@ -223,9 +227,8 @@ TEST_P(H264StreamTest, EachSliceComesBack) {
   std::vector<TestSlice> slices = SlicesOf(stream);
   ASSERT_THAT(slices, SizeIs(Gt(29U)));
   for (const TestSlice &test : slices) {
-    ASSERT_TRUE(test.slice.has_value());
-    ASSERT_TRUE(CanWalkH264Slice(*test.slice));
-    EXPECT_THAT(CheckH264Slice(*test.slice, test.payload),
+    ASSERT_TRUE(CanWalkH264Slice(test.slice));
+    EXPECT_THAT(CheckH264Slice(test.slice, test.payload),
                 Optional(Eq(test.payload.size())));
   }
 }
@@ -234,11 +237,10 @@ TEST_P(H264StreamTest, EachSliceComesBack) {
 TEST_P(H264StreamTest, EachSliceComesBackFromAListOfItsElements) {
   ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(GetParam()));
   for (const TestSlice &test : SlicesOf(stream)) {
-    ASSERT_TRUE(test.slice.has_value());
     ElementsOut list = Elements(test);
     ElementsIn in(list.elements());
     std::vector<uint8_t> written = HeaderOf(test);
-    ASSERT_TRUE(WriteH264Slice(*test.slice, in, written));
+    ASSERT_TRUE(WriteH264Slice(test.slice, in, written));
     EXPECT_TRUE(in.at_end());
     EXPECT_TRUE(written == test.payload);
   }
@@ -266,9 +268,8 @@ TEST(H264SliceTest, TheStreamsHaveEachKindOfElement) {
        {"high", "intra", "main", "fine", "slices", "temporal"}) {
     ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
     for (const TestSlice &test : SlicesOf(stream)) {
-      ASSERT_TRUE(test.slice.has_value());
       ElementsOut list = Elements(test);
-      H264SliceType type = test.slice->header.type;
+      H264SliceType type = test.slice.header.type;
       (type == H264SliceType::kI   ? types_of_i
        : type == H264SliceType::kP ? types_of_p
                                    : types_of_b)
@@ -300,9 +301,8 @@ TEST(H264SliceTest, LeavesWhatItDoesNotKnow) {
   std::vector<TestSlice> slices = SlicesOf(stream);
   ASSERT_THAT(slices, SizeIs(Gt(29U)));
   for (const TestSlice &test : slices) {
-    ASSERT_TRUE(test.slice.has_value());
-    EXPECT_FALSE(CanWalkH264Slice(*test.slice));
-    EXPECT_THAT(CheckH264Slice(*test.slice, test.payload), Eq(std::nullopt));
+    EXPECT_FALSE(CanWalkH264Slice(test.slice));
+    EXPECT_THAT(CheckH264Slice(test.slice, test.payload), Eq(std::nullopt));
   }
 }
 
@@ -312,9 +312,8 @@ TEST(H264SliceTest, RefusesASliceThatIsCut) {
   std::vector<TestSlice> slices = SlicesOf(stream);
   const TestSlice &test = slices.front();
   for (size_t size = 0; size < test.payload.size(); size += 7) {
-    EXPECT_THAT(
-        CheckH264Slice(*test.slice, std::span(test.payload).first(size)),
-        Eq(std::nullopt));
+    EXPECT_THAT(CheckH264Slice(test.slice, std::span(test.payload).first(size)),
+                Eq(std::nullopt));
   }
 }
 
@@ -330,17 +329,17 @@ TEST_P(H264BeginningTest, MayGoOn) {
   size_t whole = test.payload.size();
   for (size_t size = 0; size < whole; size += 7) {
     H264SliceBeginning beginning =
-        LookAtH264Slice(*test.slice, std::span(test.payload).first(size));
+        LookAtH264Slice(test.slice, std::span(test.payload).first(size));
     EXPECT_TRUE(beginning.may_go_on);
     EXPECT_THAT(beginning.read, Le(size));
   }
   // It has ended, so only zeros may come.
   test.payload.resize(whole + 100);
-  H264SliceBeginning beginning = LookAtH264Slice(*test.slice, test.payload);
+  H264SliceBeginning beginning = LookAtH264Slice(test.slice, test.payload);
   EXPECT_TRUE(beginning.may_go_on);
   EXPECT_THAT(beginning.read, Eq(whole));
   test.payload.back() = 1;
-  beginning = LookAtH264Slice(*test.slice, test.payload);
+  beginning = LookAtH264Slice(test.slice, test.payload);
   EXPECT_FALSE(beginning.may_go_on);
   EXPECT_THAT(beginning.read, Eq(whole));
 }
@@ -350,13 +349,13 @@ TEST_P(H264BeginningTest, OfNoSliceIsFoundOutEarly) {
   std::vector<TestSlice> slices = SlicesOf(stream);
   TestSlice &test = slices.front();
   std::mt19937 random(1);
-  size_t start = (test.slice->header.data_bit + 7) / 8;
+  size_t start = (test.slice.header.data_bit + 7) / 8;
   test.payload.resize(1'000'000);
   for (int round = 0; round < 10; ++round) {
     for (uint8_t &byte : std::span(test.payload).subspan(start)) {
       byte = static_cast<uint8_t>(random());
     }
-    H264SliceBeginning beginning = LookAtH264Slice(*test.slice, test.payload);
+    H264SliceBeginning beginning = LookAtH264Slice(test.slice, test.payload);
     EXPECT_FALSE(beginning.may_go_on);
     EXPECT_THAT(beginning.read, AllOf(Gt(start), Lt(200'000U)));
   }
@@ -367,7 +366,7 @@ TEST(H264SliceTest, NoSliceOfAKindThatIsNotKnownMayGoOn) {
                        ReadTestVideo("field_pairs"));
   std::vector<TestSlice> slices = SlicesOf(stream);
   const TestSlice &test = slices.front();
-  EXPECT_FALSE(LookAtH264Slice(*test.slice, test.payload).may_go_on);
+  EXPECT_FALSE(LookAtH264Slice(test.slice, test.payload).may_go_on);
 }
 
 // Whatever a list says, it is refused, or the slice that comes of it says the
@@ -380,7 +379,6 @@ TEST(H264SliceTest, WritesWhatAListSaysOrNothing) {
                                 "cavlc", "random_cavlc"}) {
     ASSERT_OK_AND_ASSIGN(std::vector<uint8_t> stream, ReadTestVideo(name));
     for (const TestSlice &test : SlicesOf(stream)) {
-      ASSERT_TRUE(test.slice.has_value());
       const std::vector<int32_t> whole = Elements(test).elements();
       for (int round = 0; round < 20; ++round) {
         std::vector<int32_t> list = whole;
@@ -392,7 +390,7 @@ TEST(H264SliceTest, WritesWhatAListSaysOrNothing) {
         list[at] = values[random() % values.size()];
         ElementsIn in(list);
         std::vector<uint8_t> written = HeaderOf(test);
-        if (!WriteH264Slice(*test.slice, in, written)) {
+        if (!WriteH264Slice(test.slice, in, written)) {
           ++refused;
           continue;
         }
@@ -400,9 +398,9 @@ TEST(H264SliceTest, WritesWhatAListSaysOrNothing) {
         // As the walk understood them.
         ElementsIn again(list);
         ElementsOut meant;
-        ASSERT_TRUE(H264Walk(*test.slice, again, meant).Run());
+        ASSERT_TRUE(H264Walk(test.slice, again, meant).Run());
         ElementsOut read;
-        ASSERT_TRUE(ReadH264Slice(*test.slice, written, read).is_slice);
+        ASSERT_TRUE(ReadH264Slice(test.slice, written, read).is_slice);
         ASSERT_TRUE(read.elements() == meant.elements())
             << name << ": element " << at << " is " << list[at];
       }

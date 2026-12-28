@@ -89,7 +89,8 @@ std::string File4(const Part &part) {
               LittleEndian(static_cast<uint64_t>(
                                member.version == 0 ? kVersion : member.version),
                            1),
-              LittleEndian(static_cast<uint64_t>('0' + member.method), 1),
+              LittleEndian(uint64_t{'0'} + static_cast<uint64_t>(member.method),
+                           1),
               LittleEndian(name.size(), 2), LittleEndian(attributes, 4), name)),
       part.contents);
 }

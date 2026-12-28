@@ -301,7 +301,7 @@ TEST_F(ObjectPlanTest, InsteadOfAWrongPlanAnotherIsStored) {
   ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcx"));
   ObjectPlan instead(*scratch_);
   EXPECT_THAT(instead.Keep(Text(instead, "bcx")), IsOkAndHolds(id));
-  absl::Status fault;
+  absl::Status fault = absl::OkStatus();
   EXPECT_THAT(plan.CommitOr(instead, *store_, fault), IsOk());
   EXPECT_THAT(fault,
               StatusIs(absl::StatusCode::kDataLoss, HasSubstr("a fault in")));
@@ -315,7 +315,7 @@ TEST_F(ObjectPlanTest, InsteadOfARightPlanNoOtherIsStored) {
   ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcd"));
   ObjectPlan instead(*scratch_);
   EXPECT_THAT(instead.Keep(Text(instead, "bcd")), IsOkAndHolds(id));
-  absl::Status fault;
+  absl::Status fault = absl::OkStatus();
   EXPECT_THAT(plan.CommitOr(instead, *store_, fault), IsOk());
   EXPECT_THAT(fault, IsOk());
   EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(false));
@@ -331,7 +331,7 @@ TEST_F(ObjectPlanTest, InsteadOfAPlanThatTheStoreRefusesNoOtherIsStored) {
   ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcd"));
   ObjectPlan instead(*scratch_);
   EXPECT_THAT(instead.Keep(Text(instead, "bcd")), IsOkAndHolds(id));
-  absl::Status fault;
+  absl::Status fault = absl::OkStatus();
   EXPECT_FALSE(plan.CommitOr(instead, *store, fault).ok());
   EXPECT_THAT(fault, IsOk());
   EXPECT_THAT(store->IsStored(id), IsOkAndHolds(false));

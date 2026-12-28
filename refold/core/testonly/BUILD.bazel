@@ -13,6 +13,7 @@ cc_library(
     deps = [
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
         "@googletest//:gtest",
     ],
 )

@@ -5,12 +5,12 @@
 
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
@@ -44,7 +44,7 @@ class FilePoolTest : public testing::Test {
     ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor directory,
                          bedrock::syscalls::openat(bedrock::DirFd::kCwd, root_,
                                                    O_RDONLY | O_DIRECTORY));
-    pool_.emplace(std::move(directory), /*open_files=*/2);
+    pool_ = std::make_unique<FilePool>(std::move(directory), /*open_files=*/2);
     ASSERT_OK_AND_ASSIGN(before_, bedrock::ListDirectory("/proc/self/fd"));
   }
   void OpenAll() {
@@ -58,7 +58,7 @@ class FilePoolTest : public testing::Test {
   }
 
   std::string root_;
-  std::optional<FilePool> pool_;
+  absl_nullable std::unique_ptr<FilePool> pool_;
   std::vector<std::string> before_;
   std::vector<std::unique_ptr<const Bytes>> files_;
 };
@@ -98,7 +98,7 @@ TEST_F(FilePoolTest, FindsAFileThatChangedItsSize) {
 }
 
 TEST_F(FilePoolTest, ChecksAFileEachTimeThatItIsOpened) {
-  absl::Status status;
+  absl::Status status = absl::OkStatus();
   ASSERT_OK_AND_ASSIGN(
       std::unique_ptr<const Bytes> file,
       pool_->Open("0", ReadFrom::kAnywhere, [&] { return status; }));

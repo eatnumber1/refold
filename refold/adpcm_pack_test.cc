@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
+#include "absl/container/fixed_array.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -16,11 +18,15 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "refold/adx_model.h"
+#include "refold/chunk_table.h"
 #include "refold/core/bytes.h"
+#include "refold/core/encoding.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/testonly/fake_sound.h"
 #include "refold/testonly/fake_zip.h"
+#include "refold/testonly/test_sounds.h"
 
 namespace refold {
 namespace {
@@ -95,6 +101,87 @@ TEST(AdpcmPackTest, OtherInputsAreRefused) {
   EXPECT_THAT(function->Open("", {}), refuses);
   EXPECT_THAT(function->Open("", {InMemory(record), InMemory(record)}),
               refuses);
+}
+
+absl::StatusOr<std::string> AdxRecordOf(const AdxFormat &format,
+                                        std::string_view sound,
+                                        size_t chunk_frames) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  RETURN_IF_ERROR(
+      WriteAdx({.chunk_frames = chunk_frames}, format, *InMemory(sound), file));
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+TEST(AdxPackTest, AnyPartCanBeReadAlone) {
+  constexpr AdxFormat kFormat = {.channels = 2, .last = 7334, .before = -3283};
+  // The first frames are silent.
+  ASSERT_OK_AND_ASSIGN(std::string file, ReadTestAdx(2));
+  std::string sound = file.substr(kTestAdxHeaderBytes, 18 * size_t{200});
+  ASSERT_OK_AND_ASSIGN(std::string record, AdxRecordOf(kFormat, sound, 60));
+  for (size_t offset = 0; offset < sound.size(); offset += 331) {
+    ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
+                         AdxFunction()->Open("", {InMemory(record)}));
+    size_t size = std::min<size_t>(sound.size() - offset, 700);
+    EXPECT_THAT(ReadText(*opened, offset, size),
+                IsOkAndHolds(sound.substr(offset, size)));
+  }
+  // Neither form reads the other's.
+  auto refuses = StatusIs(absl::StatusCode::kDataLoss);
+  EXPECT_THAT(Open(record), refuses);
+  ASSERT_OK_AND_ASSIGN(std::string other, RecordOf(Sound(4), 8));
+  EXPECT_THAT(AdxFunction()->Open("", {InMemory(other)}), refuses);
+}
+
+// A record that nobody writes, with one chunk of so many bytes.
+absl::StatusOr<std::string> OddRecord(std::string_view file_record,
+                                      size_t chunk_bytes) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   OpenBytes("", testing::TempDir()));
+  ChunkTableWriter table(file);
+  absl::FixedArray<uint8_t> packed(chunk_bytes, uint8_t{0});
+  RETURN_IF_ERROR(table.Add(0, 0, std::span<const uint8_t>(packed), "x"));
+  RETURN_IF_ERROR(table.Finish(file_record).status());
+  ASSIGN_OR_RETURN(std::unique_ptr<const Bytes> bytes, BorrowFile(file));
+  return ReadAll(*bytes);
+}
+
+std::string FormatRecord(uint64_t channels, uint64_t last, uint64_t before) {
+  std::string record;
+  for (uint64_t number : {channels, last, before}) {
+    AppendShortNumber(record, number);
+  }
+  return record;
+}
+
+TEST(AdxPackTest, ARecordThatNobodyWritesIsDamaged) {
+  auto refuses = StatusIs(absl::StatusCode::kDataLoss);
+  for (const std::string &format :
+       {FormatRecord(0, 1, 1), FormatRecord(3, 1, 1),
+        FormatRecord(1, 1 << 16, 1), FormatRecord(1, 1, 1 << 16),
+        FormatRecord(1, 1, 1) + "x", std::string("a")}) {
+    ASSERT_OK_AND_ASSIGN(std::string record, OddRecord(format, 36));
+    EXPECT_THAT(AdxFunction()->Open("", {InMemory(record)}), refuses);
+  }
+  // Three frames of two channels.
+  ASSERT_OK_AND_ASSIGN(std::string record,
+                       OddRecord(FormatRecord(2, 1, 1), 54));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> opened,
+                       AdxFunction()->Open("", {InMemory(record)}));
+  EXPECT_THAT(ReadAll(*opened), refuses);
+}
+
+TEST(AdxPackTest, WhatIsNoSoundIsRefused) {
+  const std::string sound(18 * size_t{4}, 'a');
+  auto refuses = StatusIs(absl::StatusCode::kInvalidArgument);
+  EXPECT_THAT(AdxRecordOf({.channels = 2}, "", 2), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 2}, sound.substr(18), 2), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 2}, sound, 3), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 2}, sound, 0), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 2}, sound, size_t{1} << 40), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 0}, sound, 2), refuses);
+  EXPECT_THAT(AdxRecordOf({.channels = 4}, sound, 4), refuses);
 }
 
 }  // namespace

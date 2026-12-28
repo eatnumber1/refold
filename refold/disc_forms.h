@@ -48,6 +48,8 @@ struct DiscForms {
   // Null if there is none, or it is not smaller than what it would replace.
   std::shared_ptr<const Bytes> chd;
   std::shared_ptr<const Bytes> subchannel;
+  // Whether what the CHD has is nothing but samples of sound.
+  bool is_all_sound = false;
   // The files that are made from those two, by their index in the names, each
   // as pieces from its first byte to its last.
   absl::flat_hash_map<size_t, std::vector<FormPiece>> files;

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "refold/wave_plan.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "absl/status/statusor.h"
+#include "bedrock/status.h"
+#include "refold/contents.h"
+#include "refold/core/bytes.h"
+#include "refold/core/join.h"
+#include "refold/object_plan.h"
+#include "refold/scratch.h"
+#include "refold/sound_model.h"
+#include "refold/sound_pack.h"
+#include "refold/wave_file.h"
+
+namespace refold {
+
+absl::StatusOr<std::optional<ObjectPlan>> PlanWave(
+    const std::shared_ptr<const Bytes> &file,
+    const std::shared_ptr<Scratch> &scratch, WaveFacts &facts) {
+  ASSIGN_OR_RETURN(std::optional<WaveSamples> samples, FindWaveSamples(*file));
+  if (!samples.has_value() || samples->bits != 8 * kSoundSampleBytes ||
+      samples->channels == 0 || samples->channels > kMostSoundChannels) {
+    return std::nullopt;
+  }
+  uint64_t size =
+      samples->size - samples->size % (samples->channels * kSoundSampleBytes);
+  if (size == 0) return std::nullopt;
+  std::array<Content, 3> contents;
+  ASSIGN_OR_RETURN(contents[0].bytes, Slice(file, 0, samples->offset));
+  ASSIGN_OR_RETURN(contents[1].bytes, Slice(file, samples->offset, size));
+  contents[1].sound_channels = samples->channels;
+  uint64_t end = samples->offset + size;
+  ASSIGN_OR_RETURN(contents[2].bytes, Slice(file, end, file->size() - end));
+  ObjectPlan plan(scratch);
+  RETURN_IF_ERROR(
+      PlanContents(plan, contents,
+                   [](std::span<const Content>)
+                       -> absl::StatusOr<std::optional<ObjectPlan>> {
+                     return std::nullopt;
+                   })
+          .status());
+  ++facts.files;
+  facts.sample_bytes += size;
+  return plan;
+}
+
+}  // namespace refold

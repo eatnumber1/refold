@@ -297,6 +297,12 @@ void AddPhotoFacts(const RawPhotoFacts &facts, Json &line) {
   line["other_originals"] = facts.other_originals;
 }
 
+void AddWaveFacts(const WaveFacts &facts, Json &line) {
+  if (facts.files == 0) return;
+  line["waves"] = facts.files;
+  line["wave_samples_size"] = facts.sample_bytes;
+}
+
 void AddRarFacts(const RarFacts &facts, Json &line) {
   line["archives"] = facts.archives;
   line["unreadable_archives"] = facts.unreadable_archives;
@@ -383,6 +389,7 @@ absl::Status RecompressFile(Store &store, std::string_view path) {
   AddPhotoFacts(facts.photos, line);
   AddTransportFacts(facts.transports, line);
   AddVideoFacts(facts.videos, line);
+  AddWaveFacts(facts.waves, line);
   line["packed_size"] = stored->packed_bytes;
   return WriteLine(line);
 }
@@ -412,6 +419,7 @@ absl::Status RecompressRarFile(Store &store, std::string_view path) {
   AddPhotoFacts(rar->facts.photos, line);
   AddTransportFacts(rar->facts.transports, line);
   AddVideoFacts(rar->facts.videos, line);
+  AddWaveFacts(rar->facts.waves, line);
   line["packed_size"] = rar->packed_bytes;
   return WriteLine(line);
 }

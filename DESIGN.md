@@ -728,8 +728,7 @@ with the blocks or checkpoints that make its reads constant (section
 allows (goal 7). One whose cost is extreme, in time or in memory, is not
 taken or dropped on refold's or an implementer's own judgement: its
 numbers go to the owner, who decides. Which candidates to try is settled
-by measurement. The sound of disc images is an exception for now: it is
-stored as FLAC in a CHD, below.
+by measurement. The sound of disc images has a form of its own, below.
 
 The use case: old formats compress badly. A CD image with audio tracks,
 distributed as a zip, is mostly raw PCM that deflate barely shrinks,
@@ -769,7 +768,34 @@ in it can be planned in turn. In exchange a read in a new place unpacks more.
 A disc of 60 MB of data took 15.6 MB, and 21.7 MB as a CHD. An image that no
 sheet describes is always stored so. Of one with a sheet both forms are made,
 and the smaller is kept. An image that begins with
-sound is not taken apart yet, and stays a CHD.
+sound and has data too is not taken apart yet, and stays a CHD.
+
+**Sound** of 16 bits, in one channel or two, is stored under a model of our own, from
+a WAVE file, from the sound of a disc's image and from a disc that has nothing else.
+What else is in a WAVE file is packed as other files are. It takes the place of FLAC,
+which was accepted "for now", because it is smaller; if xz makes sound smaller still,
+as of music that repeats a short piece, it is packed, and so are the WAVE files of an
+archive together, if they are nearly the same. The model (`refold/sound_model.h`)
+foresees each sample from the 16 before it, from 16 of the other channel around it,
+and from four stretches long before it that are like this one, with weights that are
+solved for every 32 samples. Three filters over the last 2,048, 256 and 32 samples
+look for what is left. Only how wrong all of that is gets coded, in choices with
+chances that learn. The packer looks for the stretches and writes where they are, so
+how it looks may change. A recording that was made louder leaves values out: those
+that there are get numbered, and the numbers are what is stored.
+
+This uses floating point by the rules of section 6.8, mostly of 64 bits: with 32 the
+weights of sound without high notes cannot be solved for. A chunk is 12 seconds of a
+CD, and a read in a new place makes a whole one, which takes about 3 seconds. Chunks
+half as long take up to 1% more. To pack a chunk takes about 20 seconds of one
+processor. On 16 public recordings of 30 seconds, of bands, drums and pianos, the
+records took 84.2% of what FLAC takes at its strongest preset (2026-12-28). On the 11
+of them that the others were tried on too, it was 85.4%, Monkey's Audio at its
+"insane" level took 94.8%, and Sac at its normal one 83.7%, which takes 6 times as
+long to read and may compute something else on another machine.
+
+Not known yet are samples of 8 or 24 bits, more than two channels, and sound that is
+already compressed, such as FLAC or Monkey's Audio, which stays as it is.
 
 **The archive** is the hard half. A zip's bytes depend on exactly how
 each deflate stream was encoded, so decoding and compressing again does
@@ -1944,7 +1970,8 @@ command-line tool only; the daemon follows.
 
 14. *Settled for now, 2026-12-26:* stored discs are CHD, and their audio
    is FLAC (section 6.5). *Changed 2026-12-27:* of a CHD and what the
-   sectors hold, the smaller one is stored.
+   sectors hold, the smaller one is stored. *Since 2026-12-28* the sound in the
+   latter has a form of its own, which is smaller than FLAC.
 15. *Settled 2026-12-26:* a read may be slow by any constant, never by
    an amount that grows with the size (section 6.0). The strongest
    compressor is the default, and one of extreme cost is the owner's

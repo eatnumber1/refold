@@ -2,7 +2,6 @@
 #include "refold/contents.h"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -33,8 +32,9 @@
 #include "refold/object_plan.h"
 #include "refold/planner.h"
 #include "refold/rar_archive.h"
+#include "refold/sound_pack.h"
 #include "refold/store.h"
-#include "refold/text_bytes.h"
+#include "refold/wave_file.h"
 #include "refold/xz_blocks.h"
 
 namespace refold {
@@ -81,8 +81,8 @@ class ContentsPlanner {
 
   // Finds the CD images, and makes them CHDs.
   absl::Status PlanDiscs(ContainerPlanner plan_container);
-  // Makes the sound of CDs a CHD of one track, or packs it if that is smaller.
-  absl::Status PlanAudio();
+  // Makes sound a record, or packs it if that is smaller.
+  absl::Status PlanSound();
   // Plans the volumes of each rar archive together.
   absl::Status PlanVolumes(ContainerPlanner plan_container);
   absl::Status PlanContainers(ContainerPlanner plan_container);
@@ -107,6 +107,16 @@ class ContentsPlanner {
   // Packs each of a group of large files to an object of its own, or, if that
   // takes over a hundredth more, all to one: some are nearly the same.
   absl::Status PackLarge(std::span<const Loose> files);
+  // Has one of the contents made as an object of its own, which is planned.
+  absl::Status SetWhole(size_t index);
+  struct PlannedWave {
+    size_t index = 0;
+    ObjectPlan plan;
+  };
+  // Takes the plans of WAVE files, or packs a group of them together if the
+  // plans take over a hundredth more: a record of sound does not see that
+  // another file has nearly the same.
+  absl::Status AddWaves(std::vector<PlannedWave> waves);
   // `directory` has the contents that lie in the one of the sheet.
   absl::Status PlanDisc(size_t sheet, std::span<const size_t> directory,
                         ContainerPlanner plan_container);
@@ -213,40 +223,39 @@ absl::Status ContentsPlanner::AddPieces(size_t index,
   return absl::OkStatus();
 }
 
-absl::Status ContentsPlanner::PlanAudio() {
-  const std::string kNames[] = {"audio.cue", "audio.bin"};
-  auto sheet = std::make_shared<TextBytes>(
-      "FILE \"audio.bin\" BINARY\n"
-      "  TRACK 01 AUDIO\n"
-      "    INDEX 01 00:00:00\n");
+absl::Status ContentsPlanner::PlanSound() {
   for (size_t i = 0; i < contents_.size(); ++i) {
-    if (!contents_[i].is_cd_audio || contents_[i].bytes->size() == 0) continue;
-    absl::StatusOr<DiscForms> forms = MakeDiscForms(
-        0, kNames,
-        [&](size_t place) -> absl::StatusOr<DiscFile> {
-          std::shared_ptr<const Bytes> bytes = contents_[i].bytes;
-          if (place == 0) bytes = sheet;
-          ASSIGN_OR_RETURN(ObjectId id, IdOf(*bytes));
-          return DiscFile{.bytes = std::move(bytes), .id = id};
-        },
-        [&](auto write) { return plan_.scratch()->MakeFile(write); });
-    // Only of sound that is longer than any CHD, which no test has: 39 GB.
-    if (IsOfStrangeDisc(forms.status())) continue;
-    RETURN_IF_ERROR(forms.status());
-    // Null for noise.
-    if (forms->chd == nullptr) continue;
-    // The music of old games repeats itself, which FLAC does not see.
+    const Content &content = contents_[i];
+    uint64_t size = content.bytes->size();
+    if (content.sound_channels == 0 || size == 0) continue;
+    // The music of old games repeats itself more often than a record can say.
     ObjectPlan packed(plan_.scratch());
-    std::array groups = {contents_[i].bytes->size()};
-    ASSIGN_OR_RETURN(ObjectId id, packed.Pack(contents_[i].bytes, groups));
-    if (packed.stored_bytes() < forms->chd->size()) {
-      plan_.Add(std::move(packed));
-      stretches_[i].push_back({.offset = 0, .size = groups[0], .object = id});
-      continue;
+    ASSIGN_OR_RETURN(ObjectId id,
+                     packed.Pack(content.bytes, std::span(&size, 1)));
+    ObjectPlan recorded(plan_.scratch());
+    bool is_written = false;
+    ASSIGN_OR_RETURN(
+        std::shared_ptr<const Bytes> record,
+        plan_.scratch()->MakeFile(
+            [&](const bedrock::FileDescriptor &out) -> absl::Status {
+              ASSIGN_OR_RETURN(
+                  is_written,
+                  WriteSound({}, *content.bytes, content.sound_channels, out));
+              return absl::OkStatus();
+            }));
+    if (is_written) {
+      ASSIGN_OR_RETURN(ObjectId record_id, recorded.Keep(std::move(record)));
+      RETURN_IF_ERROR(recorded
+                          .Make({.function = SoundFunction(),
+                                 .parameters = "",
+                                 .inputs = {record_id}},
+                                content.bytes)
+                          .status());
     }
-    DiscObjects objects;
-    ASSIGN_OR_RETURN(objects.chd, plan_.Keep(forms->chd));
-    RETURN_IF_ERROR(AddPieces(i, forms->files.at(1), objects));
+    bool is_better =
+        is_written && recorded.stored_bytes() < packed.stored_bytes();
+    plan_.Add(std::move(is_better ? recorded : packed));
+    stretches_[i].push_back({.offset = 0, .size = size, .object = id});
   }
   return absl::OkStatus();
 }
@@ -292,15 +301,62 @@ absl::Status ContentsPlanner::PlanVolumeSet(std::vector<size_t> set,
 }
 
 absl::Status ContentsPlanner::PlanContainers(ContainerPlanner plan_container) {
+  std::vector<PlannedWave> waves;
   for (size_t i = 0; i < contents_.size(); ++i) {
     uint64_t size = contents_[i].bytes->size();
     if (!stretches_[i].empty() || size == 0) continue;
     ASSIGN_OR_RETURN(std::optional<ObjectPlan> inner,
                      plan_container(contents_.subspan(i, 1)));
     if (!inner.has_value() || !inner->IsBetterThan(size)) continue;
+    ASSIGN_OR_RETURN(std::optional<WaveSamples> samples,
+                     FindWaveSamples(*contents_[i].bytes));
+    if (samples.has_value()) {
+      waves.push_back({.index = i, .plan = *std::move(inner)});
+      continue;
+    }
     plan_.Add(*std::move(inner));
-    ASSIGN_OR_RETURN(ObjectId id, IdOf(*contents_[i].bytes));
-    stretches_[i].push_back({.offset = 0, .size = size, .object = id});
+    RETURN_IF_ERROR(SetWhole(i));
+  }
+  return AddWaves(std::move(waves));
+}
+
+absl::Status ContentsPlanner::SetWhole(size_t index) {
+  ASSIGN_OR_RETURN(ObjectId id, IdOf(*contents_[index].bytes));
+  stretches_[index] = {
+      {.offset = 0, .size = contents_[index].bytes->size(), .object = id}};
+  return absl::OkStatus();
+}
+
+absl::Status ContentsPlanner::AddWaves(std::vector<PlannedWave> waves) {
+  std::vector<Packable> things;
+  for (const PlannedWave &wave : waves) {
+    const Content &content = contents_[wave.index];
+    things.push_back({.name = content.name, .size = content.bytes->size()});
+  }
+  for (const std::vector<size_t> &group :
+       PackingGroups(things, kXzBlockBytes)) {
+    ObjectPlan apart(plan_.scratch());
+    std::vector<Loose> files;
+    for (size_t place : group) {
+      PlannedWave &wave = waves[place];
+      apart.Add(std::move(wave.plan));
+      const Content &content = contents_[wave.index];
+      stretches_[wave.index] = {
+          {.offset = 0, .size = content.bytes->size(), .object = {}}};
+      files.push_back({.stretch = &stretches_[wave.index][0],
+                       .name = content.name,
+                       .bytes = content.bytes});
+    }
+    if (group.size() > 1) {
+      ObjectPlan together(plan_.scratch());
+      RETURN_IF_ERROR(PackTogether(together, files));
+      if (apart.stored_bytes() > together.stored_bytes() / 100 * 101) {
+        plan_.Add(std::move(together));
+        continue;
+      }
+    }
+    plan_.Add(std::move(apart));
+    for (size_t place : group) RETURN_IF_ERROR(SetWhole(waves[place].index));
   }
   return absl::OkStatus();
 }
@@ -478,7 +534,10 @@ absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
   });
   std::vector<std::shared_ptr<const Bytes>> bytes;
   for (const Part &part : parts) bytes.push_back(part.bytes);
-  Content content = {.name = "", .bytes = nullptr};
+  // The image of one that has data too says itself where its sound is.
+  Content content = {.name = "",
+                     .bytes = nullptr,
+                     .sound_channels = forms.is_all_sound ? 2U : 0U};
   ASSIGN_OR_RETURN(content.bytes, Join(std::move(bytes)));
   DiscImage image = {.plan = ObjectPlan(scratch), .id = {}};
   ASSIGN_OR_RETURN(image.id, PlanContents(image.plan, std::span(&content, 1),
@@ -499,7 +558,7 @@ absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       ContainerPlanner plan_container) {
   ContentsPlanner planner(plan, contents);
   RETURN_IF_ERROR(planner.PlanDiscs(plan_container));
-  RETURN_IF_ERROR(planner.PlanAudio());
+  RETURN_IF_ERROR(planner.PlanSound());
   RETURN_IF_ERROR(planner.PlanVolumes(plan_container));
   RETURN_IF_ERROR(planner.PlanContainers(plan_container));
   return planner.Finish();

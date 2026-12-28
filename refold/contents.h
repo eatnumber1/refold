@@ -35,8 +35,9 @@ struct Content {
   // headers. It is then packed apart, so that it does not take their place in
   // memory.
   bool is_read_throughout = false;
-  // Whether it is the sound of a CD: whole sectors of samples, as in a .bin.
-  bool is_cd_audio = false;
+  // If it is not 0, it is sound of so many channels, 1 or 2: samples of 16
+  // bits, the lower byte first, of all channels in turn.
+  size_t sound_channels = 0;
 };
 
 // Of things that are to be packed together, given in the order in which they
@@ -52,9 +53,9 @@ std::vector<std::vector<size_t>> PackingGroups(std::span<const Packable> things,
                                                uint64_t most_bytes);
 
 // Plans one of the contents that is a container itself, in a plan of its own,
-// or several that may be the volumes of one rar archive, in their order. nullopt
-// if it is none, or if several are no smaller than each planned alone. Whether
-// a plan of one is any smaller is not its concern.
+// or several that may be the volumes of one rar archive, in their order.
+// nullopt if it is none, or if several are no smaller than each planned alone.
+// Whether a plan of one is any smaller is not its concern.
 using ContainerPlanner =
     absl::FunctionRef<absl::StatusOr<std::optional<ObjectPlan>>(
         std::span<const Content> volumes)>;
@@ -76,9 +77,10 @@ absl::StatusOr<std::optional<DiscImage>> PlanDiscImage(
 
 // Plans the object that has all the contents, one after another, and returns
 // its id. The CD images whose sheets are among them become CHDs, or what
-// PlanDiscImage makes of them. The sound of a CD becomes a CHD unless it is
-// smaller when packed. Containers are planned by `plan_container` where that
-// makes them smaller, and the rest is packed together, like beside like.
+// PlanDiscImage makes of them. Sound becomes a record (refold/sound_pack.h)
+// unless it is smaller when packed. Containers are planned by `plan_container`
+// where that makes them smaller, and the rest is packed together, like beside
+// like.
 absl::StatusOr<ObjectId> PlanContents(ObjectPlan &plan,
                                       std::span<const Content> contents,
                                       ContainerPlanner plan_container);

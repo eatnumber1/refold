@@ -21,6 +21,7 @@
 #include "bedrock/syscalls.h"
 #include "refold/archive_functions.h"
 #include "refold/byte_source.h"
+#include "refold/cd_sheet.h"
 #include "refold/core/bytes.h"
 #include "refold/core/recipe.h"
 #include "refold/disc_functions.h"
@@ -40,7 +41,7 @@ class Files {
   explicit Files(absl::FunctionRef<absl::StatusOr<DiscFile>(size_t)> open)
       : open_(open) {}
 
-  absl::StatusOr<const DiscFile *absl_nonnull> Open(size_t name) {
+  absl::StatusOr<const DiscFile * absl_nonnull> Open(size_t name) {
     auto file = files_.find(name);
     if (file == files_.end()) {
       ASSIGN_OR_RETURN(DiscFile opened, open_(name));
@@ -121,6 +122,10 @@ absl::StatusOr<DiscForms> MakeDiscForms(
   }
   if (chd->size() < replaced_bytes) {
     forms.chd = std::move(chd);
+    forms.is_all_sound =
+        absl::c_all_of(disc.sheet.tracks, [](const auto &track) {
+          return track.type == CdSheet::TrackType::kAudio;
+        });
     for (size_t i = 0; i < found.size(); ++i) {
       if (found[i] == nullptr || places[i] == sheet) continue;
       std::vector<FormPiece> pieces;

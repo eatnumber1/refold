@@ -22,6 +22,7 @@
 #include "refold/scratch.h"
 #include "refold/transport_plan.h"
 #include "refold/video_plan.h"
+#include "refold/wave_plan.h"
 #include "refold/zip_plan.h"
 
 namespace refold {
@@ -65,6 +66,9 @@ absl::StatusOr<std::optional<ObjectPlan>> PlanAtDepth(
       std::optional<ObjectPlan> transport,
       PlanTransport(content.bytes, scratch, plan_inner, facts.transports));
   if (transport.has_value()) return transport;
+  ASSIGN_OR_RETURN(std::optional<ObjectPlan> wave,
+                   PlanWave(content.bytes, scratch, facts.waves));
+  if (wave.has_value()) return wave;
   return PlanVideo(content.bytes, mode, scratch, facts.videos);
 }
 

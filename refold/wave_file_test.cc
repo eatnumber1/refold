@@ -50,21 +50,27 @@ constexpr std::string_view kRiff = "RIFFsizeWAVE";
 
 std::string CdFormat() { return Format(1, 2, 44'100, 16); }
 
+// The 8 bytes of samples from there on.
+WaveSamples OfCd(uint64_t offset) {
+  return {
+      .offset = offset, .size = 8, .channels = 2, .rate = 44'100, .bits = 16};
+}
+
 TEST(WaveFileTest, FindsTheSamples) {
   EXPECT_THAT(
       Find(absl::StrCat(kRiff, CdFormat(), Chunk("data", "samples!"), "LIST")),
-      IsOkAndHolds(Optional(WaveSamples{.offset = 44, .size = 8})));
+      IsOkAndHolds(Optional(OfCd(44))));
   // A chunk before them, with an odd length and so a byte more.
   EXPECT_THAT(Find(absl::StrCat(kRiff, Chunk("note", "odd"), "\1", CdFormat(),
                                 Chunk("data", "samples!"))),
-              IsOkAndHolds(Optional(WaveSamples{.offset = 56, .size = 8})));
+              IsOkAndHolds(Optional(OfCd(56))));
   EXPECT_THAT(Find(absl::StrCat(kRiff, Format(0xFFFE, 2, 44'100, 16),
                                 Chunk("data", "samples!"))),
-              IsOkAndHolds(Optional(WaveSamples{.offset = 44, .size = 8})));
+              IsOkAndHolds(Optional(OfCd(44))));
   // A program that did not know the length when it began.
   EXPECT_THAT(Find(absl::StrCat(kRiff, CdFormat(), "data",
                                 Number(0xFFFFFFFF, 4), "samples!")),
-              IsOkAndHolds(Optional(WaveSamples{.offset = 44, .size = 8})));
+              IsOkAndHolds(Optional(OfCd(44))));
 }
 
 TEST(WaveFileTest, OtherFilesHaveNone) {
@@ -89,6 +95,19 @@ TEST(WaveFileTest, OtherFilesHaveNone) {
     EXPECT_THAT(Find(content), IsOkAndHolds(std::nullopt))
         << content.substr(0, 60);
   }
+}
+
+TEST(WaveFileTest, FindsSamplesThatAreOfNoCd) {
+  EXPECT_THAT(
+      FindWaveSamples(*InMemory(absl::StrCat(kRiff, Format(1, 1, 22'050, 8),
+                                             Chunk("data", "samples!")))),
+      IsOkAndHolds(Optional(WaveSamples{
+          .offset = 44, .size = 8, .channels = 1, .rate = 22'050, .bits = 8})));
+  // Of 32 bits they may be fractions.
+  EXPECT_THAT(
+      FindWaveSamples(*InMemory(absl::StrCat(
+          kRiff, Format(0xFFFE, 2, 44'100, 32), Chunk("data", "samples!")))),
+      IsOkAndHolds(std::nullopt));
 }
 
 TEST(WaveFileTest, AFileThatCannotBeReadIsAnError) {

@@ -399,6 +399,8 @@ of them is
 damaged so that its headers cannot be read, all are stored as they are. With `--dry_run` it stores nothing: it
 makes what it would store in files without a name in DIR, compares what comes out
 of that with the original byte for byte, and says how many bytes it would take.
+If a file would not come back from what it was packed to, which is a fault in
+refold, the file is stored as it is, and the command says so and fails.
 With `--mode=deep` too it says that for the deep archive, whose forms take the least room
 and are very slow to make and to read: some 10 kB a second. So far that is only for a
 dry run. Videos and sound have such a form, and all else that is packed is packed by

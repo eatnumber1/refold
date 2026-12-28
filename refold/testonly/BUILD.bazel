@@ -1834,6 +1834,24 @@ cc_library(
 )
 
 cc_library(
+    name = "faulty_functions",
+    srcs = ["faulty_functions.cc"],
+    linkopts = [
+        "-Wl,--wrap=_ZN6refold15CdImageFunctionEv",
+        "-Wl,--wrap=_ZN6refold16ChdImageFunctionEv",
+    ],
+    deps = [
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+    # Nothing names it: the linker puts it in.
+    alwayslink = True,
+)
+
+cc_library(
     name = "all_chunks",
     hdrs = ["all_chunks.h"],
     deps = [

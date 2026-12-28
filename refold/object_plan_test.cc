@@ -36,6 +36,7 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Lt;
 using ::testing::SizeIs;
@@ -227,6 +228,48 @@ TEST_F(ObjectPlanTest, AWrongPlanIsRefusedByATrialAndByTheStore) {
   EXPECT_THAT(plan.Try(), StatusIs(absl::StatusCode::kDataLoss));
   EXPECT_FALSE(plan.Commit(*store_).ok());
   EXPECT_FALSE(store_->Get(id).ok());
+}
+
+// A fault in a function costs space, and no file.
+TEST_F(ObjectPlanTest, InsteadOfAWrongPlanAnotherIsStored) {
+  ObjectPlan plan(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcx"));
+  ObjectPlan instead(*scratch_);
+  EXPECT_THAT(instead.Keep(Text(instead, "bcx")), IsOkAndHolds(id));
+  absl::Status fault;
+  EXPECT_THAT(plan.CommitOr(instead, *store_, fault), IsOk());
+  EXPECT_THAT(fault,
+              StatusIs(absl::StatusCode::kDataLoss, HasSubstr("a fault in")));
+  EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(true));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<const Bytes> read, store_->Get(id));
+  EXPECT_THAT(ReadAll(*read), IsOkAndHolds("bcx"));
+}
+
+TEST_F(ObjectPlanTest, InsteadOfARightPlanNoOtherIsStored) {
+  ObjectPlan plan(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcd"));
+  ObjectPlan instead(*scratch_);
+  EXPECT_THAT(instead.Keep(Text(instead, "bcd")), IsOkAndHolds(id));
+  absl::Status fault;
+  EXPECT_THAT(plan.CommitOr(instead, *store_, fault), IsOk());
+  EXPECT_THAT(fault, IsOk());
+  EXPECT_THAT(store_->IsStored(id), IsOkAndHolds(false));
+}
+
+// An error of the store is no fault of the plan. This store does not know the
+// function that the plan needs.
+TEST_F(ObjectPlanTest, InsteadOfAPlanThatTheStoreRefusesNoOtherIsStored) {
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<Store> store,
+      Store::Open(root_ + "/other", Functions(JoinFunction())));
+  ObjectPlan plan(*scratch_);
+  ASSERT_OK_AND_ASSIGN(ObjectId id, PlanSlice(plan, "abcde", "bcd"));
+  ObjectPlan instead(*scratch_);
+  EXPECT_THAT(instead.Keep(Text(instead, "bcd")), IsOkAndHolds(id));
+  absl::Status fault;
+  EXPECT_FALSE(plan.CommitOr(instead, *store, fault).ok());
+  EXPECT_THAT(fault, IsOk());
+  EXPECT_THAT(store->IsStored(id), IsOkAndHolds(false));
 }
 
 // Lines with numbers that count, which every kind of packing makes smaller.

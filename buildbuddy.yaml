@@ -63,4 +63,6 @@ actions:
       - run: bazel coverage --keep_going //refold/... || echo "FAILED coverage" | tee -a /tmp/failed
       - run: git show origin/master:refold/coverage_floor.txt >/tmp/old_floor && git ls-files >/tmp/sources
       - run: bazel run @bedrock//tools/coverage:coverage_floor -- "$(bazel info output_path)/_coverage/_coverage_report.dat" "$PWD/refold/coverage_floor.txt" /tmp/old_floor /tmp/sources || echo "FAILED coverage_floor" | tee -a /tmp/failed
+      # And each line and branch that the commits add or change.
+      - run: bazel run @bedrock//tools/coverage:diff_coverage -- --base=origin/master --lcov="$(bazel info output_path)/_coverage/_coverage_report.dat" --prefix=refold/ --namespace=refold --floor=refold/coverage_floor.txt --exemptions=refold/coverage_exempt_lines.md || echo "FAILED diff_coverage" | tee -a /tmp/failed
       - run: if [[ -e /tmp/failed ]]; then cat /tmp/failed; exit 1; fi

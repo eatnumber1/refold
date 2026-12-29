@@ -18,6 +18,7 @@
 #include "bedrock/status.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/testonly/cost.h"
 #include "refold/testonly/work_meter.h"
 
 namespace refold {

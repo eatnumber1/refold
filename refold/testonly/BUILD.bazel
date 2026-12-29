@@ -1877,10 +1877,16 @@ cc_library(
 )
 
 cc_library(
+    name = "cost",
+    hdrs = ["cost.h"],
+)
+
+cc_library(
     name = "read_cost",
     srcs = ["read_cost.cc"],
     hdrs = ["read_cost.h"],
     deps = [
+        ":cost",
         ":work_meter",
         "//refold/core:bytes",
         "//refold/core:pieces",
@@ -1896,6 +1902,7 @@ cc_library(
     srcs = ["cost_forms.cc"],
     hdrs = ["cost_forms.h"],
     deps = [
+        ":cost",
         ":fake_cd_image",
         ":fake_gamecube",
         ":fake_jpeg",
@@ -1905,7 +1912,6 @@ cc_library(
         ":own",
         ":rar3_encoder",
         ":rar5_encoder",
-        ":read_cost",
         ":real_rar",
         ":test_sounds",
         ":test_videos",

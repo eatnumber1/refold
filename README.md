@@ -783,6 +783,13 @@ line in the table `kForms` (`refold/testonly/cost_forms.cc`), and code that make
 such objects.
 `//refold:read_work_test` holds a read of each to the limit in that table.
 
+`//refold:instruction_counts_test` holds how many instructions some work takes
+to [numbers in a file](refold/instruction_counts.txt): a read of a byte of a
+small object of each function, and packing small videos and pictures. When one
+changes by more than 1%, its failure has the command that corrects the file. For
+a number that rises, the commit needs a line
+`Grows: refold/instruction_counts.txt REASON`.
+
 `//refold:shared_names_test` (`@bedrock//tools/type_names`) fails if two C++ types of
 what is linked together have one name. The linker takes the code of one for the
 other and says nothing, and the program corrupts its memory. The test compiles

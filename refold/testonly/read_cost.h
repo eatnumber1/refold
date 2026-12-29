@@ -15,16 +15,9 @@
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/testonly/cost.h"
 
 namespace refold {
-
-struct Cost {
-  uint64_t steps = 0;
-  uint64_t copied = 0;
-  uint64_t most_memory = 0;
-  // Of the inputs.
-  uint64_t input_bytes = 0;
-};
 
 // Of one object. Each number is the largest of some places, where a new reader,
 // which has nothing at hand, reads one byte.

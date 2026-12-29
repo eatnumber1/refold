@@ -25,6 +25,7 @@
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/isolated.h"
+#include "refold/testonly/cost.h"
 #include "refold/testonly/read_cost.h"
 #include "refold/testonly/work_meter.h"
 

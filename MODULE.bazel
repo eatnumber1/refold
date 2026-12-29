@@ -39,9 +39,9 @@ single_version_override(
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "08f32ca3d99a568848f729d59fc83b230e0387d373789619a9f17188f49d9d79",
-    strip_prefix = "bedrock-f48e8c30e951f080a959ed871b3b5a4c3c0f6e14",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/f48e8c30e951f080a959ed871b3b5a4c3c0f6e14.tar.gz"],
+    sha256 = "6f9b0ef456a35a50bc59e5b4545a125fe5911abef221e4ae55990bbf373a9643",
+    strip_prefix = "bedrock-7ad5a877175d12d2f0bc3fc6ebf2bc79cbe7dda3",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/7ad5a877175d12d2f0bc3fc6ebf2bc79cbe7dda3.tar.gz"],
 )
 
 # The pinned clang and libc++ that bedrock is built with.

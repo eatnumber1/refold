@@ -1,0 +1,952 @@
+# The instructions of each operation, counted by callgrind
+# (bedrock/testonly/instruction_counts.h) in the `-c opt` build. The
+# test fails when one is more than kInstructionPolicyPercent above or
+# below its number. The `fn/` rows are the functions with the most
+# instructions of their own, to say what moved.
+# shrink-only: count prefix=op/
+# op/NAME COUNT, fn/NAME<TAB>COUNT<TAB>FUNCTION
+op/ReadJoin 6646
+op/ReadSlice 571
+op/ReadGather 30696
+op/ReadShortGather 30510
+op/ReadUnxz 2345469
+op/ReadDeflatePack 72614758
+op/ReadDeflatePack2 72614283
+op/ReadDeflatePackOfSmallStreams 44406291
+op/ReadRar4Pack 33845946
+op/ReadRar4PackWithPpmd 20436306
+op/ReadRar4PackWithFilters 37744546
+op/ReadUnrar4 79701250
+op/ReadUnrar4WithCheckpoints 3937353
+op/ReadUnrar 36098449
+op/ReadUnrar5 97567101
+op/ReadUnrar5WithCheckpoints 6991742
+op/ReadUnpack 34008470
+op/ReadUnpackWithCheckpoints 8065010
+op/ReadChdOfData 4125329
+op/ReadChdOfSound 1745734
+op/ReadSubchannel 19169931
+op/ReadGameCubeDisc 53976
+op/ReadGcz 3421457
+op/ReadCdImage 85528
+op/ReadH264FastPack 5824834
+op/ReadH264Pack 27162702
+op/ReadH265Pack 40579382
+op/ReadH265FastPack 5227084
+op/ReadJpegPack 7180385
+op/ReadSmallJpegPack 22677560
+op/ReadJpegScans 4058786
+op/ReadSensorPicture 7932848
+op/ReadLensPicture 10914647
+op/ReadLosslessTiles 407518
+op/ReadTransportStream 998749
+op/ReadProgramStream 819926
+op/ReadSound 131850556
+op/ReadAdpcm 50991858
+op/ReadAdx 72005145
+op/PackH264FastPack 119918935
+op/PackH264Pack 611794105
+op/PackH265Pack 1315544015
+op/PackH265FastPack 171023255
+op/PackJpegRows 58022489
+op/PackJpegQuickRows 18137911
+fn/ReadJoin	2473	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadJoin	960	free
+fn/ReadJoin	808	refold::MemoryBytes::size() const
+fn/ReadJoin	564	malloc
+fn/ReadJoin	501	std::__1::vector<refold::Bytes const*, std::__1::allocator<refold::Bytes const*> >::emplace_back[abi:nqn230108]<refold::Bytes const* const&>(refold::Bytes const* const&)::{lambda()#2}::operator()[abi:...
+fn/ReadJoin	501	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long const&>(unsigned long const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadJoin	227	__memcpy_avx_unaligned_erms
+fn/ReadJoin	150	operator new(unsigned long)
+fn/ReadJoin	128	refold::(anonymous namespace)::JoinedBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadJoin	69	refold::(anonymous namespace)::CountRead(std::__1::basic_string_view<char, std::__1::char_traits<char> >, refold::Form const&)::$_0::operator()() const
+fn/ReadJoin	64	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadJoin	54	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadJoin	36	refold::(anonymous namespace)::JoinedBytes::~JoinedBytes()
+fn/ReadJoin	22	refold::Join(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>)
+fn/ReadJoin	17	bedrock::CountInstructions(std::__1::basic_string_view<char, std::__1::char_traits<char> >, absl::lts_20260817::FunctionRef<void ()>)
+fn/ReadJoin	16	refold::(anonymous namespace)::JoinedBytes::size() const
+fn/ReadJoin	16	refold::(anonymous namespace)::Joiner::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadJoin	15	operator delete(void*)
+fn/ReadJoin	15	operator delete(void*, unsigned long)
+fn/ReadJoin	14	0x00000000007f1700
+fn/ReadSlice	96	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadSlice	69	refold::(anonymous namespace)::CountRead(std::__1::basic_string_view<char, std::__1::char_traits<char> >, refold::Form const&)::$_0::operator()() const
+fn/ReadSlice	68	refold::Decoder::Number()
+fn/ReadSlice	64	free
+fn/ReadSlice	54	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadSlice	42	refold::(anonymous namespace)::Slicer::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadSlice	40	refold::Slice(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadSlice	38	malloc
+fn/ReadSlice	38	refold::(anonymous namespace)::SliceBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadSlice	17	bedrock::CountInstructions(std::__1::basic_string_view<char, std::__1::char_traits<char> >, absl::lts_20260817::FunctionRef<void ()>)
+fn/ReadSlice	16	refold::MemoryBytes::size() const
+fn/ReadSlice	15	__memcpy_avx_unaligned_erms
+fn/ReadSlice	10	operator new(unsigned long)
+fn/ReadSlice	7	void absl::lts_20260817::functional_internal::InvokeObject<refold::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, absl::lts_20260817::FunctionRef<void ()...
+fn/ReadSlice	5	refold::(anonymous namespace)::SliceBytes::size() const
+fn/ReadSlice	5	refold::(anonymous namespace)::SliceBytes::~SliceBytes()
+fn/ReadSlice	4	refold::(anonymous namespace)::Counted(absl::lts_20260817::FunctionRef<void ()>)
+fn/ReadSlice	4	void absl::lts_20260817::functional_internal::InvokeObject<refold::(anonymous namespace)::CountRead(std::__1::basic_string_view<char, std::__1::char_traits<char> >, refold::Form const&)::$_0&, void>(a...
+fn/ReadSlice	1	0x00000000007f1710
+fn/ReadSlice	1	operator delete(void*)
+fn/ReadGather	5100	refold::Decoder::Number()
+fn/ReadGather	4492	free
+fn/ReadGather	3055	refold::(anonymous namespace)::Gatherer::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadGather	2779	malloc
+fn/ReadGather	2473	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadGather	2113	_int_free_chunk
+fn/ReadGather	2000	refold::Slice(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadGather	1696	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadGather	1443	_int_malloc
+fn/ReadGather	771	refold::Join(std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default...
+fn/ReadGather	730	operator new(unsigned long)
+fn/ReadGather	545	refold::(anonymous namespace)::JoinedBytes::~JoinedBytes()
+fn/ReadGather	508	std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refol...
+fn/ReadGather	501	std::__1::vector<refold::Bytes const*, std::__1::allocator<refold::Bytes const*> >::emplace_back[abi:nqn230108]<refold::Bytes const* const&>(refold::Bytes const* const&)::{lambda()#2}::operator()[abi:...
+fn/ReadGather	501	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long const&>(unsigned long const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadGather	500	refold::(anonymous namespace)::SliceBytes::size() const
+fn/ReadGather	408	refold::MemoryBytes::size() const
+fn/ReadGather	333	__memcpy_avx_unaligned_erms
+fn/ReadGather	250	refold::(anonymous namespace)::SliceBytes::~SliceBytes()
+fn/ReadGather	137	refold::(anonymous namespace)::JoinedBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadShortGather	4556	free
+fn/ReadShortGather	3824	refold::Decoder::ShortNumber()
+fn/ReadShortGather	3328	refold::(anonymous namespace)::ShortGatherer::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadShortGather	2815	malloc
+fn/ReadShortGather	2473	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadShortGather	2113	_int_free_chunk
+fn/ReadShortGather	2000	refold::Slice(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadShortGather	1696	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadShortGather	1341	_int_malloc
+fn/ReadShortGather	800	refold::Decoder::Place(unsigned long)
+fn/ReadShortGather	771	refold::Join(std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default...
+fn/ReadShortGather	740	operator new(unsigned long)
+fn/ReadShortGather	545	refold::(anonymous namespace)::JoinedBytes::~JoinedBytes()
+fn/ReadShortGather	508	std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refol...
+fn/ReadShortGather	501	std::__1::vector<refold::Bytes const*, std::__1::allocator<refold::Bytes const*> >::emplace_back[abi:nqn230108]<refold::Bytes const* const&>(refold::Bytes const* const&)::{lambda()#2}::operator()[abi:...
+fn/ReadShortGather	501	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long const&>(unsigned long const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadShortGather	500	refold::(anonymous namespace)::SliceBytes::size() const
+fn/ReadShortGather	408	refold::MemoryBytes::size() const
+fn/ReadShortGather	333	__memcpy_avx_unaligned_erms
+fn/ReadShortGather	250	refold::(anonymous namespace)::SliceBytes::~SliceBytes()
+fn/ReadUnxz	2251446	lzma_decode
+fn/ReadUnxz	43636	__memcpy_avx_unaligned_erms
+fn/ReadUnxz	26019	__memset_avx2_unaligned_erms
+fn/ReadUnxz	7874	crc64_clmul
+fn/ReadUnxz	1886	lzma_vli_decode
+fn/ReadUnxz	1795	0x00000000007f1700
+fn/ReadUnxz	1655	lzma_decoder_reset
+fn/ReadUnxz	1469	_int_malloc
+fn/ReadUnxz	1092	lzma_index_append
+fn/ReadUnxz	908	free
+fn/ReadUnxz	766	index_decode
+fn/ReadUnxz	651	malloc
+fn/ReadUnxz	516	lzma_vli_size
+fn/ReadUnxz	386	lzma_crc32
+fn/ReadUnxz	281	unlink_chunk.isra.0
+fn/ReadUnxz	258	lzma2_decode
+fn/ReadUnxz	249	refold::(anonymous namespace)::XzBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadUnxz	237	_int_free_merge_chunk
+fn/ReadUnxz	216	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadUnxz	190	refold::(anonymous namespace)::Unxz::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadDeflatePack	28493226	PreflateHashChainExt::updateHash(unsigned int)
+fn/ReadDeflatePack	20623340	PreflateSeqChain::_build(unsigned int, unsigned int)
+fn/ReadDeflatePack	9427826	__memcpy_avx_unaligned_erms
+fn/ReadDeflatePack	7876792	PreflatePredictorState::match(unsigned int, unsigned int, unsigned int, bool, bool, unsigned int)
+fn/ReadDeflatePack	2791839	blake3_hash_many
+fn/ReadDeflatePack	822812	PreflateHashChainExt::updateHash(unsigned int)'2
+fn/ReadDeflatePack	522124	PreflateTokenPredictor::decodeBlock(PreflatePredictionDecoder*)
+fn/ReadDeflatePack	489283	__memset_avx2_unaligned_erms
+fn/ReadDeflatePack	435095	PreflateBlockReencoder::_writeTokens(std::__1::vector<PreflateToken, std::__1::allocator<PreflateToken> > const&)
+fn/ReadDeflatePack	357931	PreflateTokenPredictor::predictToken()
+fn/ReadDeflatePack	254239	PreflateCorrectionSubModel<6u, 6u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack	156201	PreflateTreePredictor::decodeBlock(PreflateTokenBlock&, PreflatePredictionDecoder*)
+fn/ReadDeflatePack	120008	PreflateCorrectionSubModel<0u, 3u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack	56334	BitOutputStream::_flush()
+fn/ReadDeflatePack	30800	blake3_compress_subtree_wide'2
+fn/ReadDeflatePack	30681	blake3_compress_in_place
+fn/ReadDeflatePack	23208	ArithmeticDecoder::_normalize()
+fn/ReadDeflatePack	14363	CrcUpdateT12
+fn/ReadDeflatePack	9371	PreflateTreePredictor::calcBitLengths(unsigned char*, unsigned int const*, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack	5955	bitReverse(unsigned int, unsigned int)
+fn/ReadDeflatePack2	28493226	PreflateHashChainExt::updateHash(unsigned int)
+fn/ReadDeflatePack2	20623340	PreflateSeqChain::_build(unsigned int, unsigned int)
+fn/ReadDeflatePack2	9427826	__memcpy_avx_unaligned_erms
+fn/ReadDeflatePack2	7876792	PreflatePredictorState::match(unsigned int, unsigned int, unsigned int, bool, bool, unsigned int)
+fn/ReadDeflatePack2	2791839	blake3_hash_many
+fn/ReadDeflatePack2	822812	PreflateHashChainExt::updateHash(unsigned int)'2
+fn/ReadDeflatePack2	522124	PreflateTokenPredictor::decodeBlock(PreflatePredictionDecoder*)
+fn/ReadDeflatePack2	489283	__memset_avx2_unaligned_erms
+fn/ReadDeflatePack2	435095	PreflateBlockReencoder::_writeTokens(std::__1::vector<PreflateToken, std::__1::allocator<PreflateToken> > const&)
+fn/ReadDeflatePack2	357931	PreflateTokenPredictor::predictToken()
+fn/ReadDeflatePack2	254239	PreflateCorrectionSubModel<6u, 6u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack2	156201	PreflateTreePredictor::decodeBlock(PreflateTokenBlock&, PreflatePredictionDecoder*)
+fn/ReadDeflatePack2	120008	PreflateCorrectionSubModel<0u, 3u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack2	56334	BitOutputStream::_flush()
+fn/ReadDeflatePack2	30800	blake3_compress_subtree_wide'2
+fn/ReadDeflatePack2	30681	blake3_compress_in_place
+fn/ReadDeflatePack2	23208	ArithmeticDecoder::_normalize()
+fn/ReadDeflatePack2	14363	CrcUpdateT12
+fn/ReadDeflatePack2	9371	PreflateTreePredictor::calcBitLengths(unsigned char*, unsigned int const*, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePack2	5955	bitReverse(unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	8893242	PreflatePredictorState::match(unsigned int, unsigned int, unsigned int, bool, bool, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	4911129	PreflateSeqChain::_build(unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	4884516	PreflateBlockReencoder::_writeTokens(std::__1::vector<PreflateToken, std::__1::allocator<PreflateToken> > const&)
+fn/ReadDeflatePackOfSmallStreams	4119235	__memset_avx2_unaligned_erms
+fn/ReadDeflatePackOfSmallStreams	4041684	PreflateTokenPredictor::decodeBlock(PreflatePredictionDecoder*)
+fn/ReadDeflatePackOfSmallStreams	3548970	PreflateTokenPredictor::predictToken()
+fn/ReadDeflatePackOfSmallStreams	3302109	PreflateHashChainExt::skipHash(unsigned int)
+fn/ReadDeflatePackOfSmallStreams	2562570	PreflateHashChainExt::updateHash(unsigned int)
+fn/ReadDeflatePackOfSmallStreams	1772181	PreflateTreePredictor::decodeBlock(PreflateTokenBlock&, PreflatePredictionDecoder*)
+fn/ReadDeflatePackOfSmallStreams	1282293	PreflateCorrectionSubModel<6u, 6u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	1241946	BitOutputStream::_flush()
+fn/ReadDeflatePackOfSmallStreams	1238076	PreflateCorrectionSubModel<0u, 3u>::decode(ArithmeticDecoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	1101013	__memcpy_avx_unaligned_erms
+fn/ReadDeflatePackOfSmallStreams	670500	blake3_hash_many
+fn/ReadDeflatePackOfSmallStreams	305832	CrcUpdateT12
+fn/ReadDeflatePackOfSmallStreams	136098	PreflateTreePredictor::calcBitLengths(unsigned char*, unsigned int const*, unsigned int, unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	46476	PreflateTreePredictor::reconstructLDTrees(PreflatePredictionDecoder*, unsigned int*, unsigned char*, unsigned int, unsigned char const*, unsigned int, unsigned int)
+fn/ReadDeflatePackOfSmallStreams	43231	_int_malloc
+fn/ReadDeflatePackOfSmallStreams	41076	HuffmanEncoder::HuffmanEncoder(unsigned char const*, unsigned int, bool)
+fn/ReadDeflatePackOfSmallStreams	38960	blake3_compress_in_place
+fn/ReadRar4Pack	7801928	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadRar4Pack	6310315	__memset_avx2_unaligned_erms
+fn/ReadRar4Pack	6076614	refold::Rar3MatchFinder::Link()
+fn/ReadRar4Pack	4723453	refold::Rar3MatchFinder::Find(unsigned long, unsigned long, unsigned long, std::__1::vector<refold::Rar3MatchFinder::Match, std::__1::allocator<refold::Rar3MatchFinder::Match> >&)
+fn/ReadRar4Pack	2094943	refold::(anonymous namespace)::StepsCoder::Code()
+fn/ReadRar4Pack	1606101	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadRar4Pack	934751	refold::Rar3MatchLength(std::__1::span<unsigned char const, 18446744073709551615ul>, unsigned long, unsigned long, unsigned int)
+fn/ReadRar4Pack	884998	refold::(anonymous namespace)::StepsCoder::FindAt(unsigned long, unsigned long, refold::(anonymous namespace)::StepsCoder::Found&)
+fn/ReadRar4Pack	696928	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadRar4Pack	550041	refold::Rar3Writer::PutDistance(refold::Rar3Step const&)
+fn/ReadRar4Pack	489780	bool refold::Rar3Writer::Value<28ul>(refold::Rar3Writer::Code const&, unsigned long, std::__1::array<refold::Rar3Base, 28ul> const&, unsigned int)
+fn/ReadRar4Pack	323332	refold::ChoiceCoder::Bits(unsigned int, unsigned int)
+fn/ReadRar4Pack	284239	refold::Rar3Writer::PutLz(refold::Rar3Step const&)
+fn/ReadRar4Pack	166353	__memcpy_avx_unaligned_erms
+fn/ReadRar4Pack	149222	refold::WriteRar3Chunk(refold::Rar3Chunk const&, refold::Rar3Raw const&, std::__1::span<std::__1::vector<unsigned char, std::__1::allocator<unsigned char> > const, 18446744073709551615ul>, refold::Rar...
+fn/ReadRar4Pack	148045	refold::Rar3Writer::Symbol(refold::Rar3Writer::Code const&, unsigned long)
+fn/ReadRar4Pack	144130	refold::Rar3Writer::PutStep(refold::Rar3Step const&)
+fn/ReadRar4Pack	118409	refold::Rar3MatchFinder::ShortDistance(unsigned long, unsigned long, unsigned long) const
+fn/ReadRar4Pack	58238	refold::Rar3Writer::InitCodes()
+fn/ReadRar4Pack	57948	refold::(anonymous namespace)::StepsCoder::Close()
+fn/ReadRar4PackWithPpmd	6170379	__memset_avx2_unaligned_erms
+fn/ReadRar4PackWithPpmd	4556614	refold::Rar3MatchFinder::Link()
+fn/ReadRar4PackWithPpmd	2931612	Ppmd7a_EncodeSymbol
+fn/ReadRar4PackWithPpmd	2375049	Ppmd7_UpdateModel
+fn/ReadRar4PackWithPpmd	1085019	Ppmd7_CreateSuccessors
+fn/ReadRar4PackWithPpmd	735000	refold::Rar3Writer::PutStep(refold::Rar3Step const&)
+fn/ReadRar4PackWithPpmd	696928	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadRar4PackWithPpmd	555008	refold::Rar3Writer::PpmdSymbols(refold::Rar3Step const&, unsigned char, std::__1::vector<unsigned char, std::__1::allocator<unsigned char> >&)
+fn/ReadRar4PackWithPpmd	390119	refold::WriteRar3Chunk(refold::Rar3Chunk const&, refold::Rar3Raw const&, std::__1::span<std::__1::vector<unsigned char, std::__1::allocator<unsigned char> > const, 18446744073709551615ul>, refold::Rar...
+fn/ReadRar4PackWithPpmd	335352	refold::(anonymous namespace)::OutlineCoder::Code()
+fn/ReadRar4PackWithPpmd	285000	refold::Rar3PpmdWriter::Put(unsigned char)
+fn/ReadRar4PackWithPpmd	83534	refold::Rar3PpmdWriter::WriteByte(IByteOut_ const*, unsigned char)
+fn/ReadRar4PackWithPpmd	54680	Ppmd7_Update2
+fn/ReadRar4PackWithPpmd	50325	Ppmd7_Update1
+fn/ReadRar4PackWithPpmd	27686	refold::Rar3Writer::InitCodes()
+fn/ReadRar4PackWithPpmd	21736	Ppmd7_Update1_0
+fn/ReadRar4PackWithPpmd	16311	__memcpy_avx_unaligned_erms
+fn/ReadRar4PackWithPpmd	12459	CrcUpdateT12
+fn/ReadRar4PackWithPpmd	9861	Ppmd7_RestartModel
+fn/ReadRar4PackWithPpmd	8540	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadRar4PackWithFilters	9523960	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadRar4PackWithFilters	6350365	__memset_avx2_unaligned_erms
+fn/ReadRar4PackWithFilters	6076614	refold::Rar3MatchFinder::Link()
+fn/ReadRar4PackWithFilters	3183934	refold::(anonymous namespace)::StepsCoder::Code()
+fn/ReadRar4PackWithFilters	2392427	refold::Rar3MatchFinder::Find(unsigned long, unsigned long, unsigned long, std::__1::vector<refold::Rar3MatchFinder::Match, std::__1::allocator<refold::Rar3MatchFinder::Match> >&)
+fn/ReadRar4PackWithFilters	1812054	refold::Rar3MatchLength(std::__1::span<unsigned char const, 18446744073709551615ul>, unsigned long, unsigned long, unsigned int)
+fn/ReadRar4PackWithFilters	1713544	refold::(anonymous namespace)::StepsCoder::FindAt(unsigned long, unsigned long, refold::(anonymous namespace)::StepsCoder::Found&)
+fn/ReadRar4PackWithFilters	1576188	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadRar4PackWithFilters	855377	refold::Rar3Writer::PutLz(refold::Rar3Step const&)
+fn/ReadRar4PackWithFilters	696928	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadRar4PackWithFilters	588167	refold::Rar3Writer::PutDistance(refold::Rar3Step const&)
+fn/ReadRar4PackWithFilters	447149	bool refold::Rar3Writer::Value<28ul>(refold::Rar3Writer::Code const&, unsigned long, std::__1::array<refold::Rar3Base, 28ul> const&, unsigned int)
+fn/ReadRar4PackWithFilters	385440	refold::WriteRar3Chunk(refold::Rar3Chunk const&, refold::Rar3Raw const&, std::__1::span<std::__1::vector<unsigned char, std::__1::allocator<unsigned char> > const, 18446744073709551615ul>, refold::Rar...
+fn/ReadRar4PackWithFilters	372447	refold::Rar3Writer::PutStep(refold::Rar3Step const&)
+fn/ReadRar4PackWithFilters	320206	refold::(anonymous namespace)::Move(refold::Rar3FilterUse const&, unsigned int, bool, std::__1::vector<unsigned char, std::__1::allocator<unsigned char> >&)
+fn/ReadRar4PackWithFilters	318662	__memcpy_avx_unaligned_erms
+fn/ReadRar4PackWithFilters	294306	refold::Rar3MatchFinder::ShortDistance(unsigned long, unsigned long, unsigned long) const
+fn/ReadRar4PackWithFilters	245122	refold::ChoiceCoder::Bits(unsigned int, unsigned int)
+fn/ReadRar4PackWithFilters	161453	refold::Rar3Writer::Symbol(refold::Rar3Writer::Code const&, unsigned long)
+fn/ReadRar4PackWithFilters	77741	CrcUpdateT12
+fn/ReadUnrar4	29980042	refold::RarDecoder::Copy(unsigned long, unsigned long)
+fn/ReadUnrar4	11045270	refold::RarPrefixCode::Next(refold::RarInput&) const
+fn/ReadUnrar4	9041085	refold::RarPrefixCode::Init(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadUnrar4	8114339	std::__1::vector<refold::RarPrefixCode::Entry, std::__1::allocator<refold::RarPrefixCode::Entry> >::assign[abi:nqn230108](unsigned long, refold::RarPrefixCode::Entry const&)
+fn/ReadUnrar4	6470036	refold::Rar3Decoder::UnpackLz(unsigned long)
+fn/ReadUnrar4	4649190	refold::RarInput::Skip(unsigned int)
+fn/ReadUnrar4	4015173	refold::RarInput::Take(unsigned int)
+fn/ReadUnrar4	3463389	__memset_avx2_unaligned_erms
+fn/ReadUnrar4	2023986	__memcpy_avx_unaligned_erms
+fn/ReadUnrar4	559317	refold::Rar3Decoder::ReadCodes(refold::Rar3LzHeader&)
+fn/ReadUnrar4	58540	_int_malloc
+fn/ReadUnrar4	33923	free
+fn/ReadUnrar4	30311	refold::RarInput::NextByte()
+fn/ReadUnrar4	21121	malloc
+fn/ReadUnrar4	17842	_int_free_chunk
+fn/ReadUnrar4	13090	refold::Decoder::Number()
+fn/ReadUnrar4	10624	unlink_chunk.isra.0
+fn/ReadUnrar4	9247	refold::(anonymous namespace)::OpenRarPack(refold::(anonymous namespace)::RarFormat, std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 1844674...
+fn/ReadUnrar4	7421	malloc_consolidate
+fn/ReadUnrar4	7360	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadUnrar4WithCheckpoints	747543	refold::RarPrefixCode::Next(refold::RarInput&) const
+fn/ReadUnrar4WithCheckpoints	734573	refold::RarDecoder::Copy(unsigned long, unsigned long)
+fn/ReadUnrar4WithCheckpoints	630839	__memset_avx2_unaligned_erms
+fn/ReadUnrar4WithCheckpoints	440903	refold::Rar3Decoder::UnpackLz(unsigned long)
+fn/ReadUnrar4WithCheckpoints	327951	refold::RarInput::Take(unsigned int)
+fn/ReadUnrar4WithCheckpoints	306280	refold::RarInput::Skip(unsigned int)
+fn/ReadUnrar4WithCheckpoints	282522	refold::RarPrefixCode::Init(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadUnrar4WithCheckpoints	205438	std::__1::vector<refold::RarPrefixCode::Entry, std::__1::allocator<refold::RarPrefixCode::Entry> >::assign[abi:nqn230108](unsigned long, refold::RarPrefixCode::Entry const&)
+fn/ReadUnrar4WithCheckpoints	60772	__memcpy_avx_unaligned_erms
+fn/ReadUnrar4WithCheckpoints	28106	_int_malloc
+fn/ReadUnrar4WithCheckpoints	25187	free
+fn/ReadUnrar4WithCheckpoints	21725	refold::Rar3Decoder::ReadCodes(refold::Rar3LzHeader&)
+fn/ReadUnrar4WithCheckpoints	15281	malloc
+fn/ReadUnrar4WithCheckpoints	14911	_int_free_chunk
+fn/ReadUnrar4WithCheckpoints	13668	refold::Decoder::Number()
+fn/ReadUnrar4WithCheckpoints	9247	refold::(anonymous namespace)::OpenRarPack(refold::(anonymous namespace)::RarFormat, std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 1844674...
+fn/ReadUnrar4WithCheckpoints	7481	malloc_consolidate
+fn/ReadUnrar4WithCheckpoints	7360	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadUnrar4WithCheckpoints	5440	refold::Join(std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default...
+fn/ReadUnrar4WithCheckpoints	4480	std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refol...
+fn/ReadUnrar	22984735	uncompress_file
+fn/ReadUnrar	8306575	crc32_z
+fn/ReadUnrar	2333210	decode_number
+fn/ReadUnrar	1813339	__memcpy_avx_unaligned_erms
+fn/ReadUnrar	378403	__memset_avx2_unaligned_erms
+fn/ReadUnrar	151475	create_decode_tables
+fn/ReadUnrar	96291	blake3_hash_many
+fn/ReadUnrar	2529	free
+fn/ReadUnrar	2368	archive_read_data
+fn/ReadUnrar	1783	__archive_read_filter_ahead
+fn/ReadUnrar	1718	refold::(anonymous namespace)::SpooledBytes::Decode(unsigned long) const
+fn/ReadUnrar	1692	refold::(anonymous namespace)::RarSource::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnrar	1506	_int_malloc
+fn/ReadUnrar	1470	__archive_read_filter_consume
+fn/ReadUnrar	1461	blake3_compress_in_place
+fn/ReadUnrar	1117	malloc
+fn/ReadUnrar	929	read_var
+fn/ReadUnrar	837	bedrock::syscalls::pwrite(bedrock::FileDescriptor const&, void const*, unsigned long, long)
+fn/ReadUnrar	678	blake3_compress_subtree_wide'2
+fn/ReadUnrar	648	refold::LibarchiveReader::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnrar5	28427690	refold::RarPrefixCode::Next(refold::RarInput&) const
+fn/ReadUnrar5	20141501	refold::RarDecoder::Copy(unsigned long, unsigned long)
+fn/ReadUnrar5	13962167	refold::Rar5Decoder::UnpackBlock(unsigned long)
+fn/ReadUnrar5	13932958	refold::RarInput::Skip(unsigned int)
+fn/ReadUnrar5	7682144	refold::Rar5Decoder::Distance()
+fn/ReadUnrar5	6549639	refold::RarInput::Take(unsigned int)
+fn/ReadUnrar5	2770246	refold::RarPrefixCode::Init(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadUnrar5	1951559	std::__1::vector<refold::RarPrefixCode::Entry, std::__1::allocator<refold::RarPrefixCode::Entry> >::assign[abi:nqn230108](unsigned long, refold::RarPrefixCode::Entry const&)
+fn/ReadUnrar5	1508173	__memcpy_avx_unaligned_erms
+fn/ReadUnrar5	463374	__memset_avx2_unaligned_erms
+fn/ReadUnrar5	102862	refold::RarInput::NextByte()
+fn/ReadUnrar5	43711	refold::Rar5Decoder::ReadCodes()
+fn/ReadUnrar5	3577	_int_malloc
+fn/ReadUnrar5	2318	refold::Rar5Decoder::ReadBlockHeader()
+fn/ReadUnrar5	2210	free
+fn/ReadUnrar5	1935	refold::RarDecoder::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnrar5	1840	refold::(anonymous namespace)::SpooledBytes::Decode(unsigned long) const
+fn/ReadUnrar5	1498	refold::(anonymous namespace)::MembersSource::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnrar5	1407	malloc
+fn/ReadUnrar5	1394	refold::RarDecoder::Next()
+fn/ReadUnrar5WithCheckpoints	1640104	refold::RarPrefixCode::Next(refold::RarInput&) const
+fn/ReadUnrar5WithCheckpoints	1221106	refold::RarDecoder::Copy(unsigned long, unsigned long)
+fn/ReadUnrar5WithCheckpoints	799188	refold::RarInput::Skip(unsigned int)
+fn/ReadUnrar5WithCheckpoints	780937	refold::Rar5Decoder::UnpackBlock(unsigned long)
+fn/ReadUnrar5WithCheckpoints	469248	refold::Rar5Decoder::Distance()
+fn/ReadUnrar5WithCheckpoints	401376	refold::RarInput::Take(unsigned int)
+fn/ReadUnrar5WithCheckpoints	359675	__memset_avx2_unaligned_erms
+fn/ReadUnrar5WithCheckpoints	349913	__memcpy_avx_unaligned_erms
+fn/ReadUnrar5WithCheckpoints	268848	refold::RarPrefixCode::Init(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadUnrar5WithCheckpoints	221063	CrcUpdateT12
+fn/ReadUnrar5WithCheckpoints	184893	std::__1::vector<refold::RarPrefixCode::Entry, std::__1::allocator<refold::RarPrefixCode::Entry> >::assign[abi:nqn230108](unsigned long, refold::RarPrefixCode::Entry const&)
+fn/ReadUnrar5WithCheckpoints	139211	refold::RestoreWindow(refold::Decoder&, unsigned long, unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnrar5WithCheckpoints	80246	refold::Decoder::ShortNumber()
+fn/ReadUnrar5WithCheckpoints	22896	refold::Decoder::Bytes(unsigned long)
+fn/ReadUnrar5WithCheckpoints	15470	absl::lts_20260817::StatusOr<std::__1::unique_ptr<refold::ByteSource, std::__1::default_delete<refold::ByteSource> > > absl::lts_20260817::internal_any_invocable::RemoteInvoker<false, absl::lts_202608...
+fn/ReadUnrar5WithCheckpoints	9401	refold::RarInput::NextByte()
+fn/ReadUnrar5WithCheckpoints	4967	_int_malloc
+fn/ReadUnrar5WithCheckpoints	3825	0x00000000007f1710
+fn/ReadUnrar5WithCheckpoints	2384	free
+fn/ReadUnrar5WithCheckpoints	2317	refold::Rar5Decoder::ReadCodes()
+fn/ReadUnpack	31885825	inflate_fast
+fn/ReadUnpack	1573824	__memcpy_avx_unaligned_erms
+fn/ReadUnpack	256879	inflate
+fn/ReadUnpack	205623	inflate_table
+fn/ReadUnpack	72732	__memset_avx2_unaligned_erms
+fn/ReadUnpack	1864	refold::(anonymous namespace)::ZlibInflate::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnpack	1779	refold::(anonymous namespace)::SpooledBytes::Decode(unsigned long) const
+fn/ReadUnpack	1520	updatewindow
+fn/ReadUnpack	975	_int_malloc
+fn/ReadUnpack	868	bedrock::syscalls::pwrite(bedrock::FileDescriptor const&, void const*, unsigned long, long)
+fn/ReadUnpack	724	free
+fn/ReadUnpack	540	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadUnpack	449	malloc
+fn/ReadUnpack	352	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadUnpack	340	refold::BytesSource::Read(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnpack	310	__internal_syscall_cancel
+fn/ReadUnpack	279	__syscall_cancel
+fn/ReadUnpack	224	pwrite
+fn/ReadUnpack	204	refold::Decoder::Number()
+fn/ReadUnpack	192	_int_free_merge_chunk
+fn/ReadUnpackWithCheckpoints	2234528	refold::DeflateSource::CopyMatch(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnpackWithCheckpoints	1757563	refold::DeflateSource::Fill(unsigned int)
+fn/ReadUnpackWithCheckpoints	1486975	refold::DeflateSource::Bits(unsigned int)
+fn/ReadUnpackWithCheckpoints	961788	refold::DeflateSource::Symbol(refold::DeflateSource::Code const&)
+fn/ReadUnpackWithCheckpoints	879351	refold::DeflateSource::BeginMatch(unsigned int)
+fn/ReadUnpackWithCheckpoints	374415	refold::DeflateSource::DecodeSymbols(std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnpackWithCheckpoints	115465	__memset_avx2_unaligned_erms
+fn/ReadUnpackWithCheckpoints	94004	__memcpy_avx_unaligned_erms
+fn/ReadUnpackWithCheckpoints	50223	refold::RestoreWindow(refold::Decoder&, unsigned long, unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadUnpackWithCheckpoints	28041	CrcUpdateT12
+fn/ReadUnpackWithCheckpoints	24503	refold::DeflateSource::Code::Build(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadUnpackWithCheckpoints	23869	refold::Decoder::ShortNumber()
+fn/ReadUnpackWithCheckpoints	8268	refold::Decoder::Bytes(unsigned long)
+fn/ReadUnpackWithCheckpoints	5712	refold::DeflateSource::DeflateSource(refold::DeflateFormat, unsigned long, std::__1::unique_ptr<refold::ByteSource, std::__1::default_delete<refold::ByteSource> >, std::__1::span<refold::CheckpointMet...
+fn/ReadUnpackWithCheckpoints	2976	refold::DeflateSource::Code::Restore(refold::Decoder&)
+fn/ReadUnpackWithCheckpoints	2581	_int_malloc
+fn/ReadUnpackWithCheckpoints	2136	absl::lts_20260817::StatusOr<std::__1::unique_ptr<refold::ByteSource, std::__1::default_delete<refold::ByteSource> > > absl::lts_20260817::internal_any_invocable::RemoteInvoker<false, absl::lts_202608...
+fn/ReadUnpackWithCheckpoints	1810	free
+fn/ReadUnpackWithCheckpoints	1385	0x00000000007f1710
+fn/ReadUnpackWithCheckpoints	1127	malloc
+fn/ReadChdOfData	3323400	LzmaDec_DecodeReal2
+fn/ReadChdOfData	501592	ecc_generate
+fn/ReadChdOfData	156802	hunk_read_into_memory
+fn/ReadChdOfData	40098	tinfl_decompress
+fn/ReadChdOfData	30388	__memcpy_avx_unaligned_erms
+fn/ReadChdOfData	29171	__memset_avx2_unaligned_erms
+fn/ReadChdOfData	5037	LzmaDec_TryDummy
+fn/ReadChdOfData	4380	Sha1_UpdateBlocks
+fn/ReadChdOfData	4342	CHDR_LzmaDec_DecodeToDic
+fn/ReadChdOfData	3035	_int_malloc
+fn/ReadChdOfData	2046	decompress_v5_map
+fn/ReadChdOfData	1932	huffman_import_tree_rle
+fn/ReadChdOfData	1704	free
+fn/ReadChdOfData	1608	bitstream_read
+fn/ReadChdOfData	1600	zlib_codec_free
+fn/ReadChdOfData	1292	zlib_fast_alloc
+fn/ReadChdOfData	1048	malloc
+fn/ReadChdOfData	864	std::__1::pair<std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::basic_string_view<char, std::__1::char_traits<char> > > absl::lts_20260817::strings_internal::Splitter<absl::l...
+fn/ReadChdOfData	676	refold::ParseChdTrack(unsigned int, std::__1::basic_string_view<char, std::__1::char_traits<char> >)
+fn/ReadChdOfData	649	lzma_fast_alloc
+fn/ReadChdOfSound	1177451	drflac__decode_samples_with_residual__rice__scalar
+fn/ReadChdOfSound	240368	flac_decoder_decode_interleaved
+fn/ReadChdOfSound	156800	hunk_read_into_memory
+fn/ReadChdOfSound	40098	tinfl_decompress
+fn/ReadChdOfSound	38280	__memset_avx2_unaligned_erms
+fn/ReadChdOfSound	32696	drflac_read_pcm_frames_s16
+fn/ReadChdOfSound	6232	drflac__read_int32
+fn/ReadChdOfSound	4615	__memcpy_avx_unaligned_erms
+fn/ReadChdOfSound	4380	Sha1_UpdateBlocks
+fn/ReadChdOfSound	3382	drflac__reload_cache
+fn/ReadChdOfSound	3317	_int_malloc
+fn/ReadChdOfSound	2307	drflac__read_uint8
+fn/ReadChdOfSound	2164	refold::ChdReader::Read(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadChdOfSound	2046	decompress_v5_map
+fn/ReadChdOfSound	1932	huffman_import_tree_rle
+fn/ReadChdOfSound	1757	free
+fn/ReadChdOfSound	1733	drflac__decode_flac_frame
+fn/ReadChdOfSound	1600	zlib_codec_free
+fn/ReadChdOfSound	1592	bitstream_read
+fn/ReadChdOfSound	1292	zlib_fast_alloc
+fn/ReadSubchannel	9224192	refold::SubchannelPredictor::Update(std::__1::span<unsigned char const, 96ul>)
+fn/ReadSubchannel	4980765	CrcUpdateT12
+fn/ReadSubchannel	3163058	LzmaDec_DecodeReal2
+fn/ReadSubchannel	983040	refold::RebuildSubchannelSector(refold::SubchannelPredictor&, unsigned char, std::__1::span<unsigned char const, 96ul>)
+fn/ReadSubchannel	409844	refold::SubchannelReader::Load(unsigned long)
+fn/ReadSubchannel	212992	refold::SubchannelPredictor::Predict(refold::SubchannelKind) const
+fn/ReadSubchannel	175467	__memset_avx2_unaligned_erms
+fn/ReadSubchannel	10551	LzmaDec_TryDummy
+fn/ReadSubchannel	5154	LzmaDec_DecodeToDic
+fn/ReadSubchannel	1162	_int_malloc
+fn/ReadSubchannel	599	free
+fn/ReadSubchannel	376	malloc
+fn/ReadSubchannel	371	__memcpy_avx_unaligned_erms
+fn/ReadSubchannel	356	refold::SubchannelReader::Open(refold::Bytes const&)
+fn/ReadSubchannel	289	std::__1::vector<refold::SubchannelReader::Block, std::__1::allocator<refold::SubchannelReader::Block> >::emplace_back[abi:nqn230108]<refold::SubchannelReader::Block>(refold::SubchannelReader::Block&&...
+fn/ReadSubchannel	229	unlink_chunk.isra.0
+fn/ReadSubchannel	171	_int_free_merge_chunk
+fn/ReadSubchannel	162	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadSubchannel	152	_int_free_create_chunk
+fn/ReadSubchannel	123	LzmaDecode
+fn/ReadGameCubeDisc	9522	_int_malloc
+fn/ReadGameCubeDisc	6173	free
+fn/ReadGameCubeDisc	4321	refold::(anonymous namespace)::DiscOpener::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadGameCubeDisc	3901	malloc
+fn/ReadGameCubeDisc	3648	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
+fn/ReadGameCubeDisc	3476	refold::DecodeGameCubePiece(refold::CodedGameCubePiece, unsigned long, unsigned long)
+fn/ReadGameCubeDisc	3166	malloc_consolidate
+fn/ReadGameCubeDisc	2559	_int_free_chunk
+fn/ReadGameCubeDisc	2513	refold::Decoder::ShortNumber()
+fn/ReadGameCubeDisc	1461	blake3_compress_in_place
+fn/ReadGameCubeDisc	1240	unlink_chunk.isra.0
+fn/ReadGameCubeDisc	1023	refold::Join(std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold::Bytes const> >, std::__1::allocator<std::__1::unique_ptr<refold::Bytes const, std::__1::default...
+fn/ReadGameCubeDisc	1000	operator new(unsigned long)
+fn/ReadGameCubeDisc	960	refold::Slice(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadGameCubeDisc	928	refold::CheckRange(unsigned long, unsigned long, unsigned long)
+fn/ReadGameCubeDisc	858	std::__1::vector<refold::Bytes const*, std::__1::allocator<refold::Bytes const*> >::emplace_back[abi:nqn230108]<refold::Bytes const* const&>(refold::Bytes const* const&)::{lambda()#2}::operator()[abi:...
+fn/ReadGameCubeDisc	858	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long const&>(unsigned long const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadGameCubeDisc	761	refold::(anonymous namespace)::JoinedBytes::~JoinedBytes()
+fn/ReadGameCubeDisc	575	refold::PaddingBytes(refold::DiscPadding const&, unsigned long, unsigned long)
+fn/ReadGameCubeDisc	521	__memcpy_avx_unaligned_erms
+fn/ReadGcz	2177785	longest_match
+fn/ReadGcz	681861	deflate_slow
+fn/ReadGcz	229727	compress_block
+fn/ReadGcz	169972	__memset_avx2_unaligned_erms
+fn/ReadGcz	69862	adler32_z
+fn/ReadGcz	33839	__memcpy_avx_unaligned_erms
+fn/ReadGcz	22623	build_tree
+fn/ReadGcz	5663	send_tree
+fn/ReadGcz	5154	_tr_flush_block
+fn/ReadGcz	4743	refold::(anonymous namespace)::GczOpener::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadGcz	4247	fill_window
+fn/ReadGcz	2325	init_block
+fn/ReadGcz	2099	free
+fn/ReadGcz	2071	_int_malloc
+fn/ReadGcz	1461	blake3_compress_in_place
+fn/ReadGcz	1279	malloc
+fn/ReadGcz	495	blake3_compress_xof
+fn/ReadGcz	441	std::__1::vector<refold::(anonymous namespace)::Block, std::__1::allocator<refold::(anonymous namespace)::Block> >::emplace_back[abi:nqn230108]<refold::(anonymous namespace)::Block const&>(refold::(an...
+fn/ReadGcz	429	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long const&>(unsigned long const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadGcz	429	std::__1::vector<unsigned long, std::__1::allocator<unsigned long> >::emplace_back[abi:nqn230108]<unsigned long>(unsigned long&&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadCdImage	54150	refold::CdEcc(std::__1::span<unsigned char const, 2064ul>)
+fn/ReadCdImage	13380	refold::CdEdc(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadCdImage	3055	refold::(anonymous namespace)::CdImageOpener::Open(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::span<refold::Bytes const* const, 18446744073709551615ul>) const
+fn/ReadCdImage	2528	__memset_avx2_unaligned_erms
+fn/ReadCdImage	1760	refold::DecodeCdRun(refold::CodedCdRun const&, unsigned long)
+fn/ReadCdImage	1625	__memcpy_avx_unaligned_erms
+fn/ReadCdImage	1394	refold::Decoder::ShortNumber()
+fn/ReadCdImage	1086	refold::After(std::__1::array<unsigned long, 4ul>, refold::CdRunKind, unsigned long)
+fn/ReadCdImage	961	_int_malloc
+fn/ReadCdImage	799	free
+fn/ReadCdImage	550	std::__1::vector<refold::(anonymous namespace)::Layout::Begin, std::__1::allocator<refold::(anonymous namespace)::Layout::Begin> >::emplace_back[abi:nqn230108]<refold::(anonymous namespace)::Layout::B...
+fn/ReadCdImage	495	blake3_compress_xof
+fn/ReadCdImage	488	malloc
+fn/ReadCdImage	487	blake3_compress_in_place
+fn/ReadCdImage	402	refold::(anonymous namespace)::CdImage::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadCdImage	400	refold::PlaceAt(unsigned long, unsigned long)
+fn/ReadCdImage	360	refold::ExpectedFrame(unsigned long, refold::CdRun const&)
+fn/ReadCdImage	183	unlink_chunk.isra.0
+fn/ReadCdImage	162	refold::MemoryBytes::ReadAt(unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>) const
+fn/ReadCdImage	142	_int_free_merge_chunk
+fn/ReadH264FastPack	2070230	refold::H264FastModel<refold::FastCoder<true> >::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/ReadH264FastPack	1463799	refold::FastContexts<refold::FastCoder<true> >::BitIn(std::__1::array<unsigned int, 3ul> const&, unsigned int, bool, refold::FastWeights&)
+fn/ReadH264FastPack	695406	refold::CabacWriter::Decision(unsigned char&, bool)
+fn/ReadH264FastPack	377508	refold::H264Syntax<refold::H264BitsOut>::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/ReadH264FastPack	240599	refold::H264FastModel<refold::FastCoder<true> >::AroundOf(refold::H264Place const&, refold::H264Block, unsigned int)
+fn/ReadH264FastPack	183664	refold::FastContexts<refold::FastCoder<true> >::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::__1::array<unsigned int, 3ul> const&)
+fn/ReadH264FastPack	139214	refold::H264FastModel<refold::FastCoder<true> >::HasAny(refold::H264FastModel<refold::FastCoder<true> >::Around const&, bool)
+fn/ReadH264FastPack	109169	refold::H264Walk<refold::H264FastModel<refold::FastCoder<true> >, refold::H264Syntax<refold::H264BitsOut> >::Coefficients(refold::H264Block, unsigned int)
+fn/ReadH264FastPack	85958	refold::H264Walk<refold::H264FastModel<refold::FastCoder<true> >, refold::H264Syntax<refold::H264BitsOut> >::Residual()
+fn/ReadH264FastPack	46118	__memset_avx2_unaligned_erms
+fn/ReadH264FastPack	43441	refold::CabacWriter::Put(refold::CabacBytes const&)
+fn/ReadH264FastPack	38176	refold::EscapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadH264FastPack	34564	refold::H264FastModel<refold::FastCoder<true> >::HasLuma(refold::H264Place const&, unsigned int, bool)
+fn/ReadH264FastPack	26735	refold::H264FastModel<refold::FastCoder<true> >::H264FastModel(refold::FastCoder<true>&, refold::FastContexts<refold::FastCoder<true> >&)
+fn/ReadH264FastPack	26348	std::__1::vector<unsigned char, std::__1::allocator<unsigned char> >::insert[abi:nqn230108](std::__1::__wrap_iter<unsigned char const*>, unsigned long, unsigned char const&)
+fn/ReadH264FastPack	23305	refold::(anonymous namespace)::H264Rebuilder::Rebuild(unsigned long)
+fn/ReadH264FastPack	19460	refold::H264Walk<refold::H264FastModel<refold::FastCoder<true> >, refold::H264Syntax<refold::H264BitsOut> >::HasCoefficients(bool)
+fn/ReadH264FastPack	14418	refold::H264FastModel<refold::FastCoder<true> >::Motion(refold::H264Place const&, unsigned int, unsigned int, int)
+fn/ReadH264FastPack	13541	__memcpy_avx_unaligned_erms
+fn/ReadH264FastPack	13305	refold::H264Walk<refold::H264FastModel<refold::FastCoder<true> >, refold::H264Syntax<refold::H264BitsOut> >::Motion(refold::H264Walk<refold::H264FastModel<refold::FastCoder<true> >, refold::H264Syntax...
+fn/ReadH264Pack	10364573	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH264Pack	6451625	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/ReadH264Pack	2630825	refold::H264Model::Coefficients(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, std::__1::span<int, 18446744073709551615ul>)
+fn/ReadH264Pack	1472515	refold::MixingCoder::MixingCoder()
+fn/ReadH264Pack	1093302	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/ReadH264Pack	695406	refold::CabacWriter::Decision(unsigned char&, bool)
+fn/ReadH264Pack	556699	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadH264Pack	549931	__memset_avx2_unaligned_erms
+fn/ReadH264Pack	529124	refold::H264Model::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/ReadH264Pack	461706	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH264Pack	451176	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH264Pack	377508	refold::H264Syntax<refold::H264BitsOut>::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/ReadH264Pack	290302	refold::H264History::Keep(refold::H264Place const&, refold::H264Block, std::__1::span<int const, 18446744073709551615ul>)
+fn/ReadH264Pack	199360	refold::H264History::LumaOf(refold::H264Seen const*, unsigned int, unsigned int, bool)
+fn/ReadH264Pack	195244	void refold::H264Walk<refold::H264Model, refold::H264Syntax<refold::H264BitsOut> >::PassLevels<refold::H264Model>(refold::H264Model&, refold::H264Block, unsigned int, refold::H264Levels&)
+fn/ReadH264Pack	155836	refold::H264History::NeighboursOf(refold::H264Place const&, refold::H264Block, unsigned int, unsigned long)
+fn/ReadH264Pack	124758	refold::H264Walk<refold::H264Model, refold::H264Syntax<refold::H264BitsOut> >::Residual()
+fn/ReadH264Pack	85778	refold::H264Walk<refold::H264Model, refold::H264Syntax<refold::H264BitsOut> >::Coefficients(refold::H264Block, unsigned int)
+fn/ReadH264Pack	82980	refold::H264Model::HasLuma(refold::H264Place const&, unsigned int, bool)
+fn/ReadH264Pack	50604	refold::H264Model::Unary(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/ReadH265Pack	13321514	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH265Pack	8329723	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/ReadH265Pack	3678654	refold::H265Model::Work::Enter(unsigned int, unsigned int, unsigned int, unsigned int)
+fn/ReadH265Pack	2364776	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH265Pack	1808207	refold::H265Model::IsNotZero(refold::H265Model::Work const&, unsigned int, unsigned int, bool, bool)
+fn/ReadH265Pack	1472515	refold::MixingCoder::MixingCoder()
+fn/ReadH265Pack	1167302	refold::H265Model::Signs(refold::H265Block const&, refold::H265Model::Work&, std::__1::span<int, 18446744073709551615ul>)
+fn/ReadH265Pack	1022659	refold::H265Model::Level(refold::H265Model::Work&, unsigned int)
+fn/ReadH265Pack	838656	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/ReadH265Pack	685215	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadH265Pack	630429	refold::CabacWriter::Decision(unsigned char&, bool)
+fn/ReadH265Pack	511295	refold::H265Model::Block(refold::H265Place const&, refold::H265Block&, std::__1::span<int, 18446744073709551615ul>)
+fn/ReadH265Pack	485375	__memset_avx2_unaligned_erms
+fn/ReadH265Pack	418842	refold::H265Model::KeepEdges(refold::H265Block const&, std::__1::span<int const, 18446744073709551615ul>)
+fn/ReadH265Pack	397324	refold::H265Model::Keep(refold::H265Block const&, std::__1::span<int const, 18446744073709551615ul>)
+fn/ReadH265Pack	370435	unsigned int refold::H265Walk<refold::H265Model, refold::H265Syntax<refold::H264BitsOut> >::Squares<refold::H265BlockGiver<refold::H265Model>, refold::H265Syntax<refold::H264BitsOut> >(refold::H265Blo...
+fn/ReadH265Pack	349767	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadH265Pack	321234	refold::H265Model::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/ReadH265Pack	199634	refold::H265Syntax<refold::H264BitsOut>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/ReadH265Pack	196083	refold::H265Model::ForeseeEdges(refold::H265Block const&, refold::H265Model::Work&) const
+fn/ReadH265FastPack	966893	refold::H265FastModel<true>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/ReadH265FastPack	909753	refold::FastContexts<refold::FastCoder<true> >::BitIn(std::__1::array<unsigned int, 3ul> const&, unsigned int, bool, refold::FastWeights&)
+fn/ReadH265FastPack	630429	refold::CabacWriter::Decision(unsigned char&, bool)
+fn/ReadH265FastPack	409103	refold::H265FastModel<true>::Size(std::__1::array<refold::SingleCell, 16ul>&, unsigned int)
+fn/ReadH265FastPack	199634	refold::H265Syntax<refold::H264BitsOut>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/ReadH265FastPack	166100	refold::H265Syntax<refold::H264BitsOut>::Levels(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/ReadH265FastPack	163416	refold::H265Syntax<refold::H264BitsOut>::PlainBits(unsigned int, unsigned int)
+fn/ReadH265FastPack	137233	refold::H265Pictures::AroundOf(unsigned int, unsigned int, unsigned int) const
+fn/ReadH265FastPack	125780	refold::H265FastModel<true>::SetBeside()
+fn/ReadH265FastPack	113454	refold::H265FastModel<true>::Last(refold::H265Block const&, refold::H265Spot)
+fn/ReadH265FastPack	103741	refold::H265Syntax<refold::H264BitsOut>::Rest(unsigned int, unsigned int)
+fn/ReadH265FastPack	92102	refold::FastContexts<refold::FastCoder<true> >::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::__1::array<unsigned int, 3ul> const&)
+fn/ReadH265FastPack	89646	refold::H265Syntax<refold::H264BitsOut>::Last(refold::H265Block const&, refold::H265Spot)
+fn/ReadH265FastPack	88044	unsigned int refold::H265Walk<refold::H265FastModel<true>, refold::H265Syntax<refold::H264BitsOut> >::Squares<refold::H265FastModel<true>, refold::H265Syntax<refold::H264BitsOut> >(refold::H265FastMod...
+fn/ReadH265FastPack	75183	refold::H265Walk<refold::H265FastModel<true>, refold::H265Syntax<refold::H264BitsOut> >::Coding()
+fn/ReadH265FastPack	66870	refold::CabacWriter::Put(refold::CabacBytes const&)
+fn/ReadH265FastPack	58576	refold::EscapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadH265FastPack	50132	refold::H265Walk<refold::H265FastModel<true>, refold::H265Syntax<refold::H264BitsOut> >::Residual(refold::H265Block)
+fn/ReadH265FastPack	49552	refold::H265FastModel<true>::BeginBlock(refold::H265Place const&, refold::H265Block&)
+fn/ReadH265FastPack	43788	refold::H265FastModel<true>::HasChroma(refold::H265Place const&, refold::H265Transform const&, unsigned int, unsigned int, std::__1::array<unsigned int, 2ul>, bool)
+fn/ReadJpegPack	1763010	refold::JpegQuickCoder::Bit(bool, unsigned int, refold::JpegQuickCoder::Rows const&, refold::JpegQuickCoder::Sets const&)
+fn/ReadJpegPack	1401660	refold::JpegSolver<refold::ExactFloat>::Solve()
+fn/ReadJpegPack	886025	refold::JpegSolver<refold::ExactFloat>::Learn(std::__1::array<refold::EightFloats<refold::ExactFloat>, 2ul> const&, refold::ExactFloat, refold::ExactFloat)
+fn/ReadJpegPack	430357	refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder::NumberCoder(refold::JpegQuickCoder&, refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegQuickModel<refold::ExactFlo...
+fn/ReadJpegPack	317744	refold::JpegSurroundings<refold::ExactFloat>::ForeseeInputs(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::JpegSurroundings<refold::ExactFloat>::Foreseen&)
+fn/ReadJpegPack	313288	refold::JpegSurroundings<refold::ExactFloat>::ForeseeSizes(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/ReadJpegPack	304320	refold::JpegQuickModel<refold::ExactFloat>::Impl::Foresee(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::ExactFloat, unsigned long) const
+fn/ReadJpegPack	235494	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadJpegPack	194108	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/ReadJpegPack	176900	refold::JpegQuickModel<refold::ExactFloat>::Impl::Learn(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegQuickModel<refold::ExactFloat>::Impl::Foreseen const&, unsigned long, i...
+fn/ReadJpegPack	149509	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/ReadJpegPack	147981	refold::JpegQuickModel<refold::ExactFloat>::Impl::CodeBlock(std::__1::array<short, 64ul>&, refold::JpegSurroundings<refold::ExactFloat>::Around&, unsigned long&, bool&)
+fn/ReadJpegPack	136310	refold::JpegQuickCoder::RowsOf(std::__1::array<unsigned int, 6ul> const&) const
+fn/ReadJpegPack	130936	int refold::CodeQuickNumber<refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder>(int, bool, refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder&)
+fn/ReadJpegPack	85111	__memset_avx2_unaligned_erms
+fn/ReadJpegPack	68100	refold::JpegQuickModel<refold::ExactFloat>::Impl::SizesAround(refold::JpegSurroundings<refold::ExactFloat>::Around const&)
+fn/ReadJpegPack	64348	refold::JpegSurroundings<refold::ExactFloat>::LookAround(refold::JpegMcuRow const&, unsigned long, unsigned int, unsigned int) const
+fn/ReadJpegPack	52299	refold::JpegBitsOut::Put(unsigned int, unsigned int)
+fn/ReadJpegPack	51040	refold::JpegNumbersOut::Other(refold::JpegHuffmanCode const&, unsigned int, short)
+fn/ReadJpegPack	49272	refold::JpegSurroundings<refold::ExactFloat>::FindEdges(refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/ReadSmallJpegPack	5481216	refold::JpegCoder<refold::ExactFloat>::Foresee(unsigned int, refold::JpegCoder<refold::ExactFloat>::Rows const&, refold::EightFloats<refold::ExactFloat> const&, refold::JpegCoder<refold::ExactFloat>::...
+fn/ReadSmallJpegPack	4693060	refold::JpegCoder<refold::ExactFloat>::Learn(refold::JpegCoder<refold::ExactFloat>::Guess&, bool)
+fn/ReadSmallJpegPack	3468210	refold::JpegSolver<refold::ExactFloat>::Solve()
+fn/ReadSmallJpegPack	2658075	refold::JpegSolver<refold::ExactFloat>::Learn(std::__1::array<refold::EightFloats<refold::ExactFloat>, 2ul> const&, refold::ExactFloat, refold::ExactFloat)
+fn/ReadSmallJpegPack	784893	refold::JpegModel<refold::ExactFloat>::Impl::Foresee(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long) const
+fn/ReadSmallJpegPack	766366	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::Below(int) const
+fn/ReadSmallJpegPack	610278	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::CodeSize(int, refold::EightFloats<refold::ExactFloat>)
+fn/ReadSmallJpegPack	399672	refold::JpegCoder<refold::ExactFloat>::Bit(bool, unsigned int, refold::JpegCoder<refold::ExactFloat>::Rows const&, refold::EightFloats<refold::ExactFloat> const&, refold::JpegCoder<refold::ExactFloat>...
+fn/ReadSmallJpegPack	369015	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::Code(int)
+fn/ReadSmallJpegPack	317744	refold::JpegSurroundings<refold::ExactFloat>::ForeseeInputs(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::JpegSurroundings<refold::ExactFloat>::Foreseen&)
+fn/ReadSmallJpegPack	313288	refold::JpegSurroundings<refold::ExactFloat>::ForeseeSizes(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/ReadSmallJpegPack	312245	refold::JpegModel<refold::ExactFloat>::Impl::ContextsOf(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegModel<refold::ExactFloat>::Impl::Foreseen const&, unsigned long)
+fn/ReadSmallJpegPack	295928	refold::JpegCoder<refold::ExactFloat>::RowsOf(std::__1::array<unsigned int, 9ul> const&, unsigned int) const
+fn/ReadSmallJpegPack	236579	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadSmallJpegPack	227225	refold::JpegModel<refold::ExactFloat>::Impl::Learn(refold::JpegSurroundings<refold::ExactFloat>::Around&, refold::JpegModel<refold::ExactFloat>::Impl::Foreseen const&, std::__1::array<refold::EightFlo...
+fn/ReadSmallJpegPack	225538	refold::JpegModel<refold::ExactFloat>::Impl::SizeAround(std::__1::array<refold::EightFloats<refold::ExactFloat>, 8ul> const&, unsigned long)
+fn/ReadSmallJpegPack	221900	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::NumberCoder(refold::JpegCoder<refold::ExactFloat>&, refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegModel<refold::Exa...
+fn/ReadSmallJpegPack	210853	__memset_avx2_unaligned_erms
+fn/ReadSmallJpegPack	194280	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/ReadSmallJpegPack	149509	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/ReadJpegScans	1077767	refold::JpegBitsIn::Next16()
+fn/ReadJpegScans	871871	refold::JpegScanReader::ReadBlock(unsigned long, std::__1::array<short, 64ul>&)
+fn/ReadJpegScans	464819	refold::WriteJpegPart(refold::JpegPartScan const&, refold::JpegLayout const&, refold::JpegPartRows const&, refold::JpegRuns const&, refold::JpegPartState&, std::__1::vector<unsigned char, std::__1::al...
+fn/ReadJpegScans	391268	refold::JpegBitsIn::Take(unsigned int)
+fn/ReadJpegScans	324787	refold::JpegBitsIn::NextByte()
+fn/ReadJpegScans	310420	refold::JpegHuffmanCode::Find(unsigned int) const
+fn/ReadJpegScans	212338	refold::JpegRunRule::JpegRunRule(refold::JpegPartScan const&, refold::JpegLayout const&, refold::JpegPartRows const&, unsigned int)::$_0::operator()(unsigned int, unsigned long, std::__1::array<short,...
+fn/ReadJpegScans	182149	refold::JpegBitsOut::Put(unsigned int, unsigned int)
+fn/ReadJpegScans	83718	__memset_avx2_unaligned_erms
+fn/ReadJpegScans	39376	refold::JpegNumbersOut::Symbol(refold::JpegHuffmanCode const&, unsigned int)
+fn/ReadJpegScans	24198	__memcpy_avx_unaligned_erms
+fn/ReadJpegScans	13233	refold::JpegScanReader::ReadRow(refold::JpegMcuRow&)
+fn/ReadJpegScans	11799	refold::(anonymous namespace)::PartWriter::End(unsigned int, refold::JpegHuffmanCode const&)
+fn/ReadJpegScans	6385	refold::WriteJpegPart(refold::JpegPartScan const&, refold::JpegLayout const&, refold::JpegPartRows const&, refold::JpegRuns const&, refold::JpegPartState&, std::__1::vector<unsigned char, std::__1::al...
+fn/ReadJpegScans	6236	refold::JpegRunRule::JpegRunRule(refold::JpegPartScan const&, refold::JpegLayout const&, refold::JpegPartRows const&, unsigned int)
+fn/ReadJpegScans	5932	refold::JpegHuffmanCode::Set(std::__1::span<unsigned char const, 18446744073709551615ul>, std::__1::span<unsigned char const, 18446744073709551615ul>, unsigned char)
+fn/ReadJpegScans	5511	CrcUpdateT12
+fn/ReadJpegScans	3538	free
+fn/ReadJpegScans	2931	_int_malloc
+fn/ReadJpegScans	2384	refold::(anonymous namespace)::JpegScansRebuilder::Rebuild(unsigned long)
+fn/ReadSensorPicture	2380926	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadSensorPicture	1768843	refold::(anonymous namespace)::Foreseen refold::(anonymous namespace)::Foresee<false>(refold::SensorModel const&, refold::(anonymous namespace)::Around const&, unsigned long, unsigned long)
+fn/ReadSensorPicture	1640226	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadSensorPicture	1422531	refold::(anonymous namespace)::SampleCoder::Code(int, refold::(anonymous namespace)::Foreseen const&)
+fn/ReadSensorPicture	295658	unsigned int refold::CodeNumber<refold::ChoiceCoder>(refold::ChoiceCoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadSensorPicture	233926	refold::ReadSensorChunk(std::__1::basic_string_view<char, std::__1::char_traits<char> >, unsigned long, unsigned long, bool)
+fn/ReadSensorPicture	89751	refold::(anonymous namespace)::PictureRebuilder::Rebuild(unsigned long)
+fn/ReadSensorPicture	27867	refold::(anonymous namespace)::CodeModel(refold::ChoiceCoder&, refold::SensorModel&)
+fn/ReadSensorPicture	20676	CrcUpdateT12
+fn/ReadSensorPicture	19982	__memset_avx2_unaligned_erms
+fn/ReadSensorPicture	10544	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadSensorPicture	6448	refold::ChoiceCoder::Number(unsigned int, unsigned int, unsigned int)
+fn/ReadSensorPicture	2054	_int_malloc
+fn/ReadSensorPicture	1692	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadSensorPicture	1471	refold::Decoder::ShortNumber()
+fn/ReadSensorPicture	1437	free
+fn/ReadSensorPicture	903	malloc
+fn/ReadSensorPicture	735	__memcpy_avx_unaligned_erms
+fn/ReadSensorPicture	600	refold::ChunkTable::ReadGroup(unsigned long) const
+fn/ReadSensorPicture	520	refold::PlacesOf(refold::ChunkEnds const&, refold::ChunkEnds const&, refold::ChunkNumbers const&)
+fn/ReadLensPicture	3962599	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadLensPicture	3314763	refold::(anonymous namespace)::Foreseen refold::(anonymous namespace)::Foresee<true>(refold::SensorModel const&, refold::(anonymous namespace)::Around const&, unsigned long, unsigned long)
+fn/ReadLensPicture	1486245	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadLensPicture	1139101	refold::(anonymous namespace)::SampleCoder::Code(int, refold::(anonymous namespace)::Foreseen const&)
+fn/ReadLensPicture	479265	unsigned int refold::CodeNumber<refold::ChoiceCoder>(refold::ChoiceCoder&, unsigned int, unsigned int, unsigned int)
+fn/ReadLensPicture	301963	refold::ReadSensorChunk(std::__1::basic_string_view<char, std::__1::char_traits<char> >, unsigned long, unsigned long, bool)
+fn/ReadLensPicture	84951	refold::(anonymous namespace)::PictureRebuilder::Rebuild(unsigned long)
+fn/ReadLensPicture	66825	refold::(anonymous namespace)::CodeModel(refold::ChoiceCoder&, refold::SensorModel&)
+fn/ReadLensPicture	24446	__memset_avx2_unaligned_erms
+fn/ReadLensPicture	15584	refold::ChoiceCoder::Number(unsigned int, unsigned int, unsigned int)
+fn/ReadLensPicture	13076	CrcUpdateT12
+fn/ReadLensPicture	10544	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadLensPicture	1959	_int_malloc
+fn/ReadLensPicture	1672	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadLensPicture	1471	refold::Decoder::ShortNumber()
+fn/ReadLensPicture	1437	free
+fn/ReadLensPicture	903	malloc
+fn/ReadLensPicture	711	__memcpy_avx_unaligned_erms
+fn/ReadLensPicture	600	refold::ChunkTable::ReadGroup(unsigned long) const
+fn/ReadLensPicture	520	refold::PlacesOf(refold::ChunkEnds const&, refold::ChunkEnds const&, refold::ChunkNumbers const&)
+fn/ReadLosslessTiles	164225	refold::JpegBitsOut::Put(unsigned int, unsigned int)
+fn/ReadLosslessTiles	133774	refold::WriteLosslessJpeg(std::__1::span<unsigned char const, 18446744073709551615ul>, std::__1::span<unsigned short const, 18446744073709551615ul>, bool)
+fn/ReadLosslessTiles	66036	refold::(anonymous namespace)::Band::TileOf(unsigned long, refold::(anonymous namespace)::TileKind) const
+fn/ReadLosslessTiles	16630	__memset_avx2_unaligned_erms
+fn/ReadLosslessTiles	9876	CrcUpdateT12
+fn/ReadLosslessTiles	2166	_int_malloc
+fn/ReadLosslessTiles	1868	__memcpy_avx_unaligned_erms
+fn/ReadLosslessTiles	1594	refold::Decoder::ShortNumber()
+fn/ReadLosslessTiles	1406	free
+fn/ReadLosslessTiles	864	malloc
+fn/ReadLosslessTiles	661	refold::JpegHuffmanCode::Set(std::__1::span<unsigned char const, 18446744073709551615ul>, std::__1::span<unsigned char const, 18446744073709551615ul>, unsigned char)
+fn/ReadLosslessTiles	602	refold::ChunkTable::ReadGroup(unsigned long) const
+fn/ReadLosslessTiles	598	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadLosslessTiles	520	refold::PlacesOf(refold::ChunkEnds const&, refold::ChunkEnds const&, refold::ChunkNumbers const&)
+fn/ReadLosslessTiles	495	blake3_compress_xof
+fn/ReadLosslessTiles	344	refold::(anonymous namespace)::ReadHeader(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadLosslessTiles	334	unlink_chunk.isra.0
+fn/ReadLosslessTiles	305	std::__1::vector<refold::Chunk, std::__1::allocator<refold::Chunk> >::emplace_back[abi:nqn230108]<refold::Chunk>(refold::Chunk&&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadLosslessTiles	292	_int_free_merge_chunk
+fn/ReadLosslessTiles	274	refold::(anonymous namespace)::TilesRebuilder::Rebuild(unsigned long)
+fn/ReadTransportStream	698920	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadTransportStream	76502	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadTransportStream	58880	refold::CodeByte(refold::ChoiceCoder&, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/ReadTransportStream	41264	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadTransportStream	38521	CrcUpdateT12
+fn/ReadTransportStream	28831	refold::(anonymous namespace)::HeaderCoder::Code(refold::(anonymous namespace)::Packet&)
+fn/ReadTransportStream	14977	__memset_avx2_unaligned_erms
+fn/ReadTransportStream	14497	__memcpy_avx_unaligned_erms
+fn/ReadTransportStream	5539	refold::(anonymous namespace)::TransportRebuilder::Rebuild(unsigned long)
+fn/ReadTransportStream	3327	std::__1::__wrap_iter<unsigned char*> std::__1::vector<unsigned char, std::__1::allocator<unsigned char> >::__insert_with_size[abi:nqn230108]<std::__1::_ClassicAlgPolicy, std::__1::__wrap_iter<unsigne...
+fn/ReadTransportStream	2658	_int_malloc
+fn/ReadTransportStream	2097	refold::CodeBytes(refold::ChoiceCoder&, std::__1::span<unsigned char, 18446744073709551615ul>, std::__1::span<unsigned char, 18446744073709551615ul>, unsigned int, unsigned int)
+fn/ReadTransportStream	1629	free
+fn/ReadTransportStream	1548	refold::Decoder::ShortNumber()
+fn/ReadTransportStream	1017	malloc
+fn/ReadTransportStream	602	refold::ChunkTable::ReadGroup(unsigned long) const
+fn/ReadTransportStream	595	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadTransportStream	520	refold::PlacesOf(refold::ChunkEnds const&, refold::ChunkEnds const&, refold::ChunkNumbers const&)
+fn/ReadTransportStream	495	blake3_compress_xof
+fn/ReadTransportStream	451	_int_free_merge_chunk
+fn/ReadProgramStream	517531	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadProgramStream	75317	__memset_avx2_unaligned_erms
+fn/ReadProgramStream	49283	refold::(anonymous namespace)::ProgramStreamRebuilder::Rebuild(unsigned long)
+fn/ReadProgramStream	44388	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadProgramStream	41264	refold::ChoiceCoder::ChoiceCoder(unsigned int)
+fn/ReadProgramStream	27232	refold::CodeBytes(refold::ChoiceCoder&, std::__1::span<unsigned char, 18446744073709551615ul>, std::__1::span<unsigned char, 18446744073709551615ul>, unsigned int, unsigned int)
+fn/ReadProgramStream	25088	refold::CodeByte(refold::ChoiceCoder&, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/ReadProgramStream	11708	CrcUpdateT12
+fn/ReadProgramStream	7136	refold::(anonymous namespace)::HeaderCoder::Code(refold::(anonymous namespace)::Unit&)
+fn/ReadProgramStream	5136	refold::(anonymous namespace)::HeaderNeeds(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/ReadProgramStream	1929	free
+fn/ReadProgramStream	1488	refold::Decoder::ShortNumber()
+fn/ReadProgramStream	1163	malloc
+fn/ReadProgramStream	1152	__memcpy_avx_unaligned_erms
+fn/ReadProgramStream	976	_int_malloc
+fn/ReadProgramStream	864	__memchr_avx2
+fn/ReadProgramStream	855	std::__1::vector<unsigned char, std::__1::allocator<unsigned char> >::emplace_back[abi:nqn230108]<unsigned char const&>(unsigned char const&)::{lambda()#2}::operator()[abi:nqn230108]() const
+fn/ReadProgramStream	602	refold::ChunkTable::ReadGroup(unsigned long) const
+fn/ReadProgramStream	563	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadProgramStream	520	refold::PlacesOf(refold::ChunkEnds const&, refold::ChunkEnds const&, refold::ChunkNumbers const&)
+fn/ReadSound	44984783	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, true>::Learn(refold::ExactDouble)
+fn/ReadSound	22846239	refold::ChoiceCoder::Bit(bool, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadSound	19189120	refold::SoundSolver<refold::ExactDouble, 60ul>::Solve(refold::ExactDouble)
+fn/ReadSound	13197312	refold::ExactFloat refold::SumOfProducts<16ul, refold::ExactFloat>(std::__1::span<refold::ExactFloat const, 18446744073709551615ul>, std::__1::span<refold::ExactFloat const, 18446744073709551615ul>)
+fn/ReadSound	7843392	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadSound	5184864	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/ReadSound	2945030	refold::MixingCoder::MixingCoder()
+fn/ReadSound	2915960	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadSound	2031672	refold::SoundValues::Read(std::__1::basic_string_view<char, std::__1::char_traits<char> >)
+fn/ReadSound	1985088	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/ReadSound	1767894	refold::(anonymous namespace)::DistanceCoder::Code(refold::SoundGuess const&, int, unsigned int)
+fn/ReadSound	1428344	refold::(anonymous namespace)::DistanceCoder::Bit(bool, unsigned int)
+fn/ReadSound	1419264	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, true>::Foresee(std::__1::span<refold::ExactDouble const, 18446744073709551615ul>, std::__1::span<refold::ExactDouble const, 18446744073709551615ul...
+fn/ReadSound	1369949	refold::SoundValues::SoundValues(std::__1::bitset<65536ul> const&)
+fn/ReadSound	1277782	__memset_avx2_unaligned_erms
+fn/ReadSound	484704	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadSound	340022	refold::(anonymous namespace)::Run<refold::ExactSoundNumbers>(refold::MixingCoder*, refold::SoundSettings const&, unsigned long, std::__1::span<short, 18446744073709551615ul>, std::__1::array<std::__1...
+fn/ReadSound	314356	refold::MixingCoder::Bits(unsigned int, unsigned int)
+fn/ReadSound	102551	refold::(anonymous namespace)::SoundRebuilder::Rebuild(unsigned long)
+fn/ReadSound	53661	absl::lts_20260817::Status refold::(anonymous namespace)::Run<refold::ExactSoundNumbers>(refold::MixingCoder*, refold::SoundSettings const&, unsigned long, std::__1::span<short, 18446744073709551615ul...
+fn/ReadAdpcm	16925897	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, false>::Learn(refold::ExactDouble)
+fn/ReadAdpcm	11547648	refold::ExactFloat refold::SumOfProducts<16ul, refold::ExactFloat>(std::__1::span<refold::ExactFloat const, 18446744073709551615ul>, std::__1::span<refold::ExactFloat const, 18446744073709551615ul>)
+fn/ReadAdpcm	8892416	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdpcm	5849088	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/ReadAdpcm	1831246	refold::AdpcmChannel<refold::ExactSoundNumbers>::Code(unsigned int, unsigned long, int, refold::AdpcmChannel<refold::ExactSoundNumbers> const*, unsigned long)
+fn/ReadAdpcm	1472515	refold::MixingCoder::MixingCoder()
+fn/ReadAdpcm	1181264	refold::SoundSolver<refold::ExactDouble, 32ul>::Solve(refold::ExactDouble)
+fn/ReadAdpcm	677376	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/ReadAdpcm	655872	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, false>::Foresee(std::__1::span<refold::ExactDouble const, 18446744073709551615ul>, std::__1::span<refold::ExactDouble const, 18446744073709551615u...
+fn/ReadAdpcm	541417	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadAdpcm	524284	__memset_avx2_unaligned_erms
+fn/ReadAdpcm	473088	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdpcm	196608	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdpcm	196472	refold::(anonymous namespace)::RunWith(refold::SoundNumbers, refold::MixingCoder&, std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadAdpcm	6905	CrcUpdateT12
+fn/ReadAdpcm	3630	__memcpy_avx_unaligned_erms
+fn/ReadAdpcm	2734	_int_malloc
+fn/ReadAdpcm	1428	refold::Decoder::ShortNumber()
+fn/ReadAdpcm	1370	free
+fn/ReadAdpcm	893	refold::(anonymous namespace)::TextAt(refold::Bytes const&, unsigned long, unsigned long)
+fn/ReadAdx	28158451	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, false>::Learn(refold::ExactDouble)
+fn/ReadAdx	13197312	refold::ExactFloat refold::SumOfProducts<16ul, refold::ExactFloat>(std::__1::span<refold::ExactFloat const, 18446744073709551615ul>, std::__1::span<refold::ExactFloat const, 18446744073709551615ul>)
+fn/ReadAdx	10129408	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdx	6637568	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/ReadAdx	6159744	refold::SoundSolver<refold::ExactDouble, 32ul>::Solve(refold::ExactDouble)
+fn/ReadAdx	2113482	refold::AdpcmChannel<refold::ExactSoundNumbers>::Code(unsigned int, unsigned long, int, refold::AdpcmChannel<refold::ExactSoundNumbers> const*, unsigned long)
+fn/ReadAdx	1472515	refold::MixingCoder::MixingCoder()
+fn/ReadAdx	1036282	refold::SoundChannel<refold::ExactSoundNumbers, 16ul, false>::Foresee(std::__1::span<refold::ExactDouble const, 18446744073709551615ul>, std::__1::span<refold::ExactDouble const, 18446744073709551615u...
+fn/ReadAdx	774144	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/ReadAdx	616134	__memset_avx2_unaligned_erms
+fn/ReadAdx	601059	refold::BitCoder::Code(bool, unsigned short)
+fn/ReadAdx	540672	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdx	307796	refold::(anonymous namespace)::RunWith(refold::AdxFormat const&, refold::SoundNumbers, refold::MixingCoder&, std::__1::span<unsigned char, 18446744073709551615ul>)
+fn/ReadAdx	231424	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/ReadAdx	7684	CrcUpdateT12
+fn/ReadAdx	4096	__memcpy_avx_unaligned_erms
+fn/ReadAdx	3491	_int_malloc
+fn/ReadAdx	1518	refold::Decoder::ShortNumber()
+fn/ReadAdx	1487	free
+fn/ReadAdx	956	malloc
+fn/PackH264FastPack	39681457	refold::H264FastModel<refold::FastCoder<false> >::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/PackH264FastPack	20810496	refold::FastContexts<refold::FastCoder<false> >::BitIn(std::__1::array<unsigned int, 3ul> const&, unsigned int, bool, refold::FastWeights&)
+fn/PackH264FastPack	15435699	refold::H264Syntax<refold::H264BitsIn>::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/PackH264FastPack	8286021	refold::FastCoder<false>::Code(bool, unsigned short)
+fn/PackH264FastPack	2817286	refold::H264FastModel<refold::FastCoder<false> >::AroundOf(refold::H264Place const&, refold::H264Block, unsigned int)
+fn/PackH264FastPack	2090928	refold::FastContexts<refold::FastCoder<false> >::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::__1::array<unsigned int, 3ul> const&)
+fn/PackH264FastPack	2050304	refold::H264FastModel<refold::FastCoder<false> >::Motion(refold::H264Place const&, unsigned int, unsigned int, int)
+fn/PackH264FastPack	1630835	refold::H264FastModel<refold::FastCoder<false> >::H264FastModel(refold::FastCoder<false>&, refold::FastContexts<refold::FastCoder<false> >&)
+fn/PackH264FastPack	1626952	refold::H264FastModel<refold::FastCoder<false> >::HasAny(refold::H264FastModel<refold::FastCoder<false> >::Around const&, bool)
+fn/PackH264FastPack	1413309	refold::(anonymous namespace)::ChunkWriter(refold::H264PackOptions const&)
+fn/PackH264FastPack	1319716	refold::H264Syntax<refold::H264BitsIn>::Motion(refold::H264Place const&, unsigned int, unsigned int, int)
+fn/PackH264FastPack	1276098	refold::H264Walk<refold::H264Syntax<refold::H264BitsIn>, refold::H264FastModel<refold::FastCoder<false> > >::Residual()
+fn/PackH264FastPack	1186020	refold::H264FastModel<refold::FastCoder<false> >::HasLuma(refold::H264Place const&, unsigned int, bool)
+fn/PackH264FastPack	1163520	refold::EscapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/PackH264FastPack	1126158	refold::H264Walk<refold::H264Syntax<refold::H264BitsIn>, refold::H264FastModel<refold::FastCoder<false> > >::Coefficients(refold::H264Block, unsigned int)
+fn/PackH264FastPack	1087002	refold::UnescapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/PackH264FastPack	1030183	refold::CabacWriter::Decision(unsigned char&, bool)
+fn/PackH264FastPack	924946	__memcpy_avx_unaligned_erms
+fn/PackH264FastPack	917499	__memset_avx2_unaligned_erms
+fn/PackH264FastPack	865305	refold::H264Walk<refold::H264Syntax<refold::H264BitsIn>, refold::H264FastModel<refold::FastCoder<false> > >::Vector(unsigned long, unsigned int, unsigned int, unsigned int, unsigned int)
+fn/PackH264Pack	192330299	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH264Pack	121221416	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/PackH264Pack	89823415	refold::MixingCoder::MixingCoder()
+fn/PackH264Pack	58865943	refold::H264Model::Coefficients(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, std::__1::span<int, 18446744073709551615ul>)
+fn/PackH264Pack	30113538	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/PackH264Pack	26867371	__memset_avx2_unaligned_erms
+fn/PackH264Pack	15435699	refold::H264Syntax<refold::H264BitsIn>::Levels(refold::H264Place const&, refold::H264Block, unsigned int, unsigned int, refold::H264Levels&)
+fn/PackH264Pack	12026890	refold::BitCoder::Code(bool, unsigned short)
+fn/PackH264Pack	8617973	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH264Pack	8520996	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH264Pack	6744992	refold::H264Model::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/PackH264Pack	3293760	refold::H264Model::Unary(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/PackH264Pack	2867176	refold::H264Model::HasLuma(refold::H264Place const&, unsigned int, bool)
+fn/PackH264Pack	2819209	refold::H264History::Keep(refold::H264Place const&, refold::H264Block, std::__1::span<int const, 18446744073709551615ul>)
+fn/PackH264Pack	2758399	refold::H264Model::Motion(refold::H264Place const&, unsigned int, unsigned int, int)
+fn/PackH264Pack	2621418	refold::H264Walk<refold::H264Syntax<refold::H264BitsIn>, refold::H264Model>::Residual()
+fn/PackH264Pack	2106174	refold::H264History::NeighboursOf(refold::H264Place const&, refold::H264Block, unsigned int, unsigned long)
+fn/PackH264Pack	2019950	void refold::H264Walk<refold::H264Syntax<refold::H264BitsIn>, refold::H264Model>::PassLevels<refold::H264Model>(refold::H264Model&, refold::H264Block, unsigned int, refold::H264Levels&)
+fn/PackH264Pack	1530416	refold::H264History::LumaOf(refold::H264Seen const*, unsigned int, unsigned int, bool)
+fn/PackH264Pack	1319716	refold::H264Syntax<refold::H264BitsIn>::Motion(refold::H264Place const&, unsigned int, unsigned int, int)
+fn/PackH265Pack	436745896	refold::MixingCoder::Foresee(unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH265Pack	273347376	refold::MixingCoder::Learn(refold::MixingCoder::Guess&, bool)
+fn/PackH265Pack	88350900	refold::MixingCoder::MixingCoder()
+fn/PackH265Pack	83345282	refold::H265Model::Work::Enter(unsigned int, unsigned int, unsigned int, unsigned int)
+fn/PackH265Pack	68558168	refold::MixingCoder::Bit(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH265Pack	46868524	refold::H265Model::IsNotZero(refold::H265Model::Work const&, unsigned int, unsigned int, bool, bool)
+fn/PackH265Pack	39949144	refold::H265Model::Signs(refold::H265Block const&, refold::H265Model::Work&, std::__1::span<int, 18446744073709551615ul>)
+fn/PackH265Pack	35432902	refold::H265Model::Level(refold::H265Model::Work&, unsigned int)
+fn/PackH265Pack	28680876	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
+fn/PackH265Pack	27684416	__memset_avx2_unaligned_erms
+fn/PackH265Pack	22788452	refold::BitCoder::Code(bool, unsigned short)
+fn/PackH265Pack	16829758	refold::H265Model::Block(refold::H265Place const&, refold::H265Block&, std::__1::span<int, 18446744073709551615ul>)
+fn/PackH265Pack	12682560	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
+fn/PackH265Pack	12237182	refold::H265Model::KeepEdges(refold::H265Block const&, std::__1::span<int const, 18446744073709551615ul>)
+fn/PackH265Pack	11733598	refold::H265Model::Keep(refold::H265Block const&, std::__1::span<int const, 18446744073709551615ul>)
+fn/PackH265Pack	10479488	refold::H265Syntax<refold::H264BitsIn>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/PackH265Pack	9822984	refold::H265Model::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::initializer_list<unsigned int>)
+fn/PackH265Pack	9572088	refold::H265Syntax<refold::H264BitsIn>::Levels(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/PackH265Pack	5276064	refold::H265Pictures::AroundOf(unsigned int, unsigned int, unsigned int) const
+fn/PackH265Pack	4956620	refold::H265Model::Last(refold::H265Block const&, refold::H265Model::Work&, refold::H265Spot)
+fn/PackH265FastPack	26091488	refold::FastContexts<refold::FastCoder<false> >::BitIn(std::__1::array<unsigned int, 3ul> const&, unsigned int, bool, refold::FastWeights&)
+fn/PackH265FastPack	23916190	refold::H265FastModel<false>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/PackH265FastPack	15956652	refold::FastCoder<false>::Code(bool, unsigned short)
+fn/PackH265FastPack	11010734	refold::H265FastModel<false>::Size(std::__1::array<refold::SingleCell, 16ul>&, unsigned int)
+fn/PackH265FastPack	10479488	refold::H265Syntax<refold::H264BitsIn>::Coefficients(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/PackH265FastPack	9572088	refold::H265Syntax<refold::H264BitsIn>::Levels(refold::H265Block const&, refold::H265SquarePlace const&, refold::H265Square&)
+fn/PackH265FastPack	5157096	refold::H265Pictures::AroundOf(unsigned int, unsigned int, unsigned int) const
+fn/PackH265FastPack	4942242	refold::H265Syntax<refold::H264BitsIn>::Rest(unsigned int, unsigned int)
+fn/PackH265FastPack	3374546	refold::H265Walk<refold::H265Syntax<refold::H264BitsIn>, refold::H265FastModel<false> >::Coding()
+fn/PackH265FastPack	3312120	refold::H265Syntax<refold::H264BitsIn>::LastPrefix(unsigned int, refold::H265Block const&, unsigned int)
+fn/PackH265FastPack	3244530	refold::H265FastModel<false>::Last(refold::H265Block const&, refold::H265Spot)
+fn/PackH265FastPack	3232692	refold::H265FastModel<false>::SetBeside()
+fn/PackH265FastPack	2858564	refold::FastContexts<refold::FastCoder<false> >::Tree(unsigned int, unsigned int, unsigned int, unsigned int, std::__1::array<unsigned int, 3ul> const&)
+fn/PackH265FastPack	2800440	unsigned int refold::H265Walk<refold::H265Syntax<refold::H264BitsIn>, refold::H265FastModel<false> >::Squares<refold::H265Syntax<refold::H264BitsIn>, refold::H265FastModel<false> >(refold::H265Syntax<...
+fn/PackH265FastPack	2043660	refold::EscapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/PackH265FastPack	1845954	refold::UnescapeNal(std::__1::span<unsigned char const, 18446744073709551615ul>)
+fn/PackH265FastPack	1605660	refold::H265FastModel<false>::Skipped(refold::H265Place const&, unsigned int, bool)
+fn/PackH265FastPack	1521790	refold::H265Walk<refold::H265Syntax<refold::H264BitsIn>, refold::H265FastModel<false> >::Residual(refold::H265Block)
+fn/PackH265FastPack	1507176	refold::H265Syntax<refold::H264BitsIn>::Last(refold::H265Block const&, refold::H265Spot)
+fn/PackH265FastPack	1429661	__memset_avx2_unaligned_erms
+fn/PackJpegRows	13774005	refold::JpegSolver<refold::ExactFloat>::Solve()
+fn/PackJpegRows	12386304	refold::JpegCoder<refold::ExactFloat>::Foresee(unsigned int, refold::JpegCoder<refold::ExactFloat>::Rows const&, refold::EightFloats<refold::ExactFloat> const&, refold::JpegCoder<refold::ExactFloat>::...
+fn/PackJpegRows	10607488	refold::JpegCoder<refold::ExactFloat>::Learn(refold::JpegCoder<refold::ExactFloat>::Guess&, bool)
+fn/PackJpegRows	7139328	refold::JpegSolver<refold::ExactFloat>::Learn(std::__1::array<refold::EightFloats<refold::ExactFloat>, 2ul> const&, refold::ExactFloat, refold::ExactFloat)
+fn/PackJpegRows	2057216	refold::JpegModel<refold::ExactFloat>::Impl::Foresee(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long) const
+fn/PackJpegRows	1699520	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::Below(int) const
+fn/PackJpegRows	1132096	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::CodeSize(int, refold::EightFloats<refold::ExactFloat>)
+fn/PackJpegRows	1015296	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::Code(int)
+fn/PackJpegRows	903168	refold::JpegCoder<refold::ExactFloat>::Bit(bool, unsigned int, refold::JpegCoder<refold::ExactFloat>::Rows const&, refold::EightFloats<refold::ExactFloat> const&, refold::JpegCoder<refold::ExactFloat>...
+fn/PackJpegRows	847040	refold::JpegSurroundings<refold::ExactFloat>::ForeseeInputs(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::JpegSurroundings<refold::ExactFloat>::Foreseen&)
+fn/PackJpegRows	835328	refold::JpegSurroundings<refold::ExactFloat>::ForeseeSizes(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/PackJpegRows	806912	refold::JpegModel<refold::ExactFloat>::Impl::ContextsOf(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegModel<refold::ExactFloat>::Impl::Foreseen const&, unsigned long)
+fn/PackJpegRows	745216	refold::JpegCoder<refold::ExactFloat>::RowsOf(std::__1::array<unsigned int, 9ul> const&, unsigned int) const
+fn/PackJpegRows	610304	refold::JpegModel<refold::ExactFloat>::Impl::Learn(refold::JpegSurroundings<refold::ExactFloat>::Around&, refold::JpegModel<refold::ExactFloat>::Impl::Foreseen const&, std::__1::array<refold::EightFlo...
+fn/PackJpegRows	594048	refold::JpegModel<refold::ExactFloat>::Impl::SizeAround(std::__1::array<refold::EightFloats<refold::ExactFloat>, 8ul> const&, unsigned long)
+fn/PackJpegRows	573440	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::NumberCoder(refold::JpegCoder<refold::ExactFloat>&, refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegModel<refold::Exa...
+fn/PackJpegRows	509218	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/PackJpegRows	470192	refold::BitCoder::Code(bool, unsigned short)
+fn/PackJpegRows	404352	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/PackJpegRows	253289	__memset_avx2_unaligned_erms
+fn/PackJpegQuickRows	4600320	refold::JpegSolver<refold::ExactFloat>::Solve()
+fn/PackJpegQuickRows	4262460	refold::JpegQuickCoder::Bit(bool, unsigned int, refold::JpegQuickCoder::Rows const&, refold::JpegQuickCoder::Sets const&)
+fn/PackJpegQuickRows	2379776	refold::JpegSolver<refold::ExactFloat>::Learn(std::__1::array<refold::EightFloats<refold::ExactFloat>, 2ul> const&, refold::ExactFloat, refold::ExactFloat)
+fn/PackJpegQuickRows	1113504	refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder::NumberCoder(refold::JpegQuickCoder&, refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegQuickModel<refold::ExactFlo...
+fn/PackJpegQuickRows	847040	refold::JpegSurroundings<refold::ExactFloat>::ForeseeInputs(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::JpegSurroundings<refold::ExactFloat>::Foreseen&)
+fn/PackJpegQuickRows	835328	refold::JpegSurroundings<refold::ExactFloat>::ForeseeSizes(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/PackJpegQuickRows	786432	refold::JpegQuickModel<refold::ExactFloat>::Impl::Foresee(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::ExactFloat, unsigned long) const
+fn/PackJpegQuickRows	507180	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
+fn/PackJpegQuickRows	475136	refold::JpegQuickModel<refold::ExactFloat>::Impl::Learn(refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegQuickModel<refold::ExactFloat>::Impl::Foreseen const&, unsigned long, i...
+fn/PackJpegQuickRows	465888	refold::BitCoder::Code(bool, unsigned short)
+fn/PackJpegQuickRows	404352	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/PackJpegQuickRows	365248	refold::JpegQuickModel<refold::ExactFloat>::Impl::CodeBlock(std::__1::array<short, 64ul>&, refold::JpegSurroundings<refold::ExactFloat>::Around&, unsigned long&, bool&)
+fn/PackJpegQuickRows	352256	refold::JpegQuickCoder::RowsOf(std::__1::array<unsigned int, 6ul> const&) const
+fn/PackJpegQuickRows	303860	int refold::CodeQuickNumber<refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder>(int, bool, refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder&)
+fn/PackJpegQuickRows	84823	refold::JpegQuickCoder::JpegQuickCoder(unsigned int)
+fn/PackJpegQuickRows	72640	refold::JpegQuickModel<refold::ExactFloat>::Impl::SizesAround(refold::JpegSurroundings<refold::ExactFloat>::Around const&)
+fn/PackJpegQuickRows	72345	__memset_avx2_unaligned_erms
+fn/PackJpegQuickRows	58030	refold::JpegSurroundings<refold::ExactFloat>::LookAround(refold::JpegMcuRow const&, unsigned long, unsigned int, unsigned int) const
+fn/PackJpegQuickRows	52978	refold::JpegSurroundings<refold::ExactFloat>::FindEdges(refold::JpegSurroundings<refold::ExactFloat>::Around&)
+fn/PackJpegQuickRows	23896	refold::JpegQuickCoder::Digit(bool, unsigned int)

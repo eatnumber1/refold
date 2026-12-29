@@ -71,14 +71,11 @@ build --@bedrock//checks:not_shipped=//tools
 # whose test says what the fault did, and those that measure the work of the C
 # library (refold/testonly/work_meter.h), whichever of it they do.
 build --@bedrock//checks:uncounted_wraps=//refold:refold_with_a_fault
-build --@bedrock//checks:uncounted_wraps=//refold:benchmark
-build --@bedrock//checks:uncounted_wraps=//refold:benchmark_test
 build --@bedrock//checks:uncounted_wraps=//refold:read_cost_meter_test_program
 build --@bedrock//checks:uncounted_wraps=//refold:read_cost_test_program
 build --@bedrock//checks:uncounted_wraps=//refold:read_time_test_program
 build --@bedrock//checks:uncounted_wraps=//refold:read_work_test_program
 build --@bedrock//checks:uncounted_wraps=//refold:shrink_work_test_program
-build --@bedrock//checks:uncounted_wraps=//refold/testonly:time_forms
 # liburing's build in the Bazel registry makes its headers with its configure
 # script, in the machine's shell. ringwork needs the library.
 build --@bedrock//checks:host_programs_allowed=@@liburing+//:generate_headers

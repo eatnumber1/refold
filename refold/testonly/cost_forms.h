@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Objects of each function of normal mode, made of fake data, to count what
-// their reads cost (refold/testonly/read_cost.h).
+// their reads cost (refold/testonly/cost.h).
 #ifndef REFOLD_TESTONLY_COST_FORMS_H_
 #define REFOLD_TESTONLY_COST_FORMS_H_
 
@@ -18,8 +18,8 @@
 #include "refold/core/pieces.h"
 #include "refold/jpeg_writer.h"
 #include "refold/store.h"
+#include "refold/testonly/cost.h"
 #include "refold/testonly/fake_jpeg.h"
-#include "refold/testonly/read_cost.h"
 
 namespace refold {
 

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//bedrock/testonly:instruction_counts_test.bzl", "instruction_counts_test")
 load("@bedrock//test/qemu:wrapper_calls.bzl", "wrapped_cc_test")
 load("@bedrock//tools:exported_headers.bzl", "exported_headers")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
@@ -8093,6 +8094,7 @@ counted_test(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:cost",
         "//refold/testonly:read_cost",
         "//refold/testonly:work_meter",
         "@absl//absl/status",
@@ -8115,6 +8117,7 @@ counted_test(
         "//refold/core:bytes",
         "//refold/core:pieces",
         "//refold/core/testonly:memory_bytes",
+        "//refold/testonly:cost",
         "//refold/testonly:cost_forms",
         "//refold/testonly:own",
         "//refold/testonly:read_cost",
@@ -8142,6 +8145,33 @@ counted_test(
         "@absl//absl/functional:function_ref",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+instruction_counts_test(
+    name = "instruction_counts_test",
+    size = "medium",
+    timeout = "long",
+    srcs = ["instruction_counts_test.cc"],
+    pins = "instruction_counts.txt",
+    deps = [
+        ":exact_float",
+        ":jpeg_blocks",
+        ":jpeg_model",
+        ":jpeg_quick_model",
+        "//refold/core:bytes",
+        "//refold/core:pieces",
+        "//refold/testonly:cost_forms",
+        "//refold/testonly:own",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/log:check",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

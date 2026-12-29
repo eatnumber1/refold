@@ -18,6 +18,7 @@
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
 #include "refold/core/testonly/memory_bytes.h"
+#include "refold/testonly/cost.h"
 #include "refold/testonly/cost_forms.h"
 #include "refold/testonly/own.h"
 

@@ -758,46 +758,19 @@ absl::StatusOr<Made> MakeWholeH265FastPack() {
   return H265PackOf(200, {.level = H265Level::kFast});
 }
 
-absl::StatusOr<Made> JpegPackOf(const FakeJpeg &picture, size_t times,
-                                const JpegPackOptions &options) {
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
-  ASSIGN_OR_RETURN(
-      JpegPackFacts facts,
-      WriteJpegPack(options, *InMemory(Times(MakeJpeg(picture), times)), rest,
-                    record));
-  if (facts.pictures != times) return absl::InternalError("not packed");
-  Made made;
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
-  return made;
-}
 template <JpegLevel kLevel>
 absl::StatusOr<Made> MakeJpegPack(size_t times) {
   // Every row of a small picture is a chunk.
-  return JpegPackOf({.width = 160, .height = 128, .quality = 95}, times,
-                    {.level = kLevel, .usual_chunk = 1});
+  return JpegPackOf(
+      Times(MakeJpeg({.width = 160, .height = 128, .quality = 95}), times),
+      times, {.level = kLevel, .usual_chunk = 1});
 }
 template <JpegLevel kLevel>
 absl::StatusOr<Made> MakeWholeJpegPack() {
-  return JpegPackOf({.width = 2400, .height = 1600, .quality = 95}, 1,
+  return JpegPackOf(MakeJpeg({.width = 2400, .height = 1600, .quality = 95}), 1,
                     {.level = kLevel});
 }
 
-absl::StatusOr<Made> JpegScansOf(const FakeJpeg &picture, size_t times,
-                                 const JpegPackOptions &options) {
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
-  ASSIGN_OR_RETURN(
-      JpegScansFacts facts,
-      WriteJpegScans({.pack = options},
-                     *InMemory(Times(MakeJpeg(picture), times)), rest, record));
-  if (facts.pictures != times) return absl::InternalError("not packed");
-  Made made;
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
-  return made;
-}
 absl::StatusOr<Made> MakeJpegScans(size_t times) {
   // Every row that a scan has of a small picture is a chunk.
   return JpegScansOf({.width = 640,
@@ -1392,17 +1365,8 @@ absl::StatusOr<Made> InSound(std::string_view contents) {
 // The one plain scan of a progressive picture.
 absl::StatusOr<Made> MakePlainScan() {
   ASSIGN_OR_RETURN(Made scans, MakeWholeJpegScans());
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
-  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
   // The slower one.
-  ASSIGN_OR_RETURN(JpegPackFacts facts,
-                   WriteJpegPack({.level = JpegLevel::kSmall},
-                                 *InMemory(scans.inputs[0]), rest, record));
-  if (facts.pictures != 1) return absl::InternalError("not packed");
-  Made made;
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
-  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
-  return made;
+  return JpegPackOf(scans.inputs[0], 1, {.level = JpegLevel::kSmall});
 }
 // `contents` is what MakePlainScan packed.
 absl::StatusOr<Made> ScansOfPlainScan(std::string_view contents) {
@@ -1475,6 +1439,34 @@ std::span<const CostPacker> CostPackers() {
       {.name = "Rar4WithPpmd", .function = "rar4-pack 3"},
       {.name = "Sound", .function = "sound 2"}};
   return kPackers;
+}
+
+absl::StatusOr<Made> JpegPackOf(const std::string &file, size_t pictures,
+                                const JpegPackOptions &options) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(JpegPackFacts facts,
+                   WriteJpegPack(options, *InMemory(file), rest, record));
+  if (facts.pictures != pictures) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
+}
+
+absl::StatusOr<Made> JpegScansOf(const FakeJpeg &picture, size_t times,
+                                 const JpegPackOptions &options) {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor rest, EmptyFile());
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor record, EmptyFile());
+  ASSIGN_OR_RETURN(
+      JpegScansFacts facts,
+      WriteJpegScans({.pack = options},
+                     *InMemory(Times(MakeJpeg(picture), times)), rest, record));
+  if (facts.pictures != times) return absl::InternalError("not packed");
+  Made made;
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(rest));
+  ASSIGN_OR_RETURN(made.inputs.emplace_back(), Contents(record));
+  return made;
 }
 
 absl::StatusOr<Made> PackWith(const CostPacker &packer,

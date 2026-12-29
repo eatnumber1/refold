@@ -52,6 +52,14 @@ struct FormWork {
   // matches (DeflateRun), if one does, and for each of those.
   std::optional<uint64_t> searched_at = {};
   double steps_per_searched = 0;
+  // For each block of a JPEG that comes out, and for each number of these up to
+  // the last that is not 0 (JpegRows).
+  double steps_per_block = 0;
+  double steps_per_number = 0;
+  // For each block that a scan of several has, and for each number of these
+  // that it may have (JpegScansWork).
+  double steps_per_scan_block = 0;
+  double steps_per_scan_number = 0;
   // Instead of that for its contents if the record is less than a hundredth of
   // what comes out: so are those of PPMd, which takes longer. 0 if it is the
   // same.

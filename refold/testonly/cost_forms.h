@@ -16,7 +16,9 @@
 #include "absl/status/statusor.h"
 #include "refold/core/bytes.h"
 #include "refold/core/pieces.h"
+#include "refold/jpeg_writer.h"
 #include "refold/store.h"
+#include "refold/testonly/fake_jpeg.h"
 #include "refold/testonly/read_cost.h"
 
 namespace refold {
@@ -106,6 +108,14 @@ std::span<const CostPacker> CostPackers();
 // kNotFound for contents that the format is not for.
 absl::StatusOr<Made> PackWith(const CostPacker &packer,
                               std::string_view contents);
+// This file, which has so many pictures, in jpeg-pack. kInternal if one is left
+// as it is.
+absl::StatusOr<Made> JpegPackOf(const std::string &file, size_t pictures,
+                                const JpegPackOptions &options);
+// This picture so many times, in jpeg-scans, whose first input is the file for
+// JpegPackOf.
+absl::StatusOr<Made> JpegScansOf(const FakeJpeg &picture, size_t times,
+                                 const JpegPackOptions &options);
 
 // As AllFunctions, but in this process, where the same work takes the same
 // number of steps. read_cost_meter_test has a function in a process of its own,

@@ -52,6 +52,16 @@ absl::StatusOr<std::vector<uint8_t>> MakeJpegScans(std::string contents,
                                                    std::string_view record,
                                                    uint64_t packed_size);
 
+// What a chunk takes follows from its bytes and from these: of each scan, the
+// blocks that its components have in the rows, and the numbers that it may have
+// of them.
+struct JpegScansWork {
+  uint64_t blocks = 0;
+  uint64_t numbers = 0;
+};
+// kDataLoss if the record is damaged.
+absl::StatusOr<JpegScansWork> WorkOfJpegScans(std::string_view record);
+
 // "jpeg-scans": the file, from the other file and the record. It has no
 // parameters.
 std::unique_ptr<const Function> JpegScansFunction();

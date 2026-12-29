@@ -112,6 +112,74 @@ absl::StatusOr<std::vector<JpegMcuRow>> ReadRows(JpegLayout layout,
   return rows;
 }
 
+// The rows of MCUs that a chunk has.
+struct ScanRows {
+  JpegLayout layout;
+  uint32_t first_row = 0;
+  uint32_t count = 0;
+
+  uint64_t Mcus() const { return uint64_t{count} * layout.mcus_across; }
+  uint64_t Blocks() const { return Mcus() * layout.BlocksInMcu(); }
+};
+
+// What a record says, one scan after another.
+class ScansOfRecord {
+ public:
+  explicit ScansOfRecord(std::string_view record)
+      : left_({.left = record}),
+        first_row_(left_.ShortNumber()),
+        count_(left_.ShortNumber()),
+        end_(left_.Bytes(left_.ShortNumber())) {}
+
+  // False if there is none after the last. What follows is of this one.
+  absl::StatusOr<bool> Next() {
+    if (scans_ > 0 && left_.left.empty()) return false;
+    std::string_view segments = left_.Bytes(left_.ShortNumber());
+    uint64_t printed = left_.ShortNumber();
+    if (scans_ == kMostScansInChunk || !left_.ok || printed > segments.size() ||
+        !TakeSegments(bedrock::BlobOf(segments), headers_)) {
+      return Damaged();
+    }
+    if (scans_ == 0 && !TakeRows()) return Damaged();
+    ++scans_;
+    printed_ = segments.substr(segments.size() - printed);
+    std::optional<JpegScanRecord> state = TakeState(headers_.scan(), left_);
+    if (!state.has_value()) return Damaged();
+    state_ = *std::move(state);
+    return true;
+  }
+
+  // Of all scans, and the end of their bytes in the contents.
+  const ScanRows &rows() const { return rows_; }
+  std::string_view end() const { return end_; }
+
+  const JpegPartScan &scan() const { return headers_.scan(); }
+  std::string_view printed() const { return printed_; }
+  JpegScanRecord &state() { return state_; }
+
+ private:
+  bool TakeRows() {
+    rows_.layout = headers_.Layout();
+    if (first_row_ >= rows_.layout.mcu_rows || count_ == 0 ||
+        count_ > rows_.layout.mcu_rows - first_row_) {
+      return false;
+    }
+    rows_.first_row = static_cast<uint32_t>(first_row_);
+    rows_.count = static_cast<uint32_t>(count_);
+    return rows_.Blocks() <= kMostJpegScansBlocks;
+  }
+
+  Decoder left_;
+  uint64_t first_row_;
+  uint64_t count_;
+  std::string_view end_;
+  JpegHeaders headers_;
+  ScanRows rows_;
+  size_t scans_ = 0;
+  std::string_view printed_;
+  JpegScanRecord state_;
+};
+
 class JpegScansRebuilder : public ChunkRebuilder {
  public:
   explicit JpegScansRebuilder(const ChunkTable &table) : table_(table) {}
@@ -185,45 +253,42 @@ void JpegScanRecord::AppendTo(const JpegPartScan &scan,
 absl::StatusOr<std::vector<uint8_t>> MakeJpegScans(std::string contents,
                                                    std::string_view record,
                                                    uint64_t packed_size) {
-  Decoder decoder = {.left = record};
-  uint64_t first_row = decoder.ShortNumber();
-  uint64_t count = decoder.ShortNumber();
-  contents += decoder.Bytes(decoder.ShortNumber());
-  JpegHeaders headers;
-  JpegLayout layout;
-  std::vector<JpegMcuRow> rows;
+  ScansOfRecord scans(record);
+  ASSIGN_OR_RETURN(bool is_there, scans.Next());
+  contents += scans.end();
+  const ScanRows &part = scans.rows();
+  ASSIGN_OR_RETURN(std::vector<JpegMcuRow> rows,
+                   ReadRows(part.layout, part.count, std::move(contents)));
   std::vector<uint8_t> packed;
-  for (size_t i = 0; i == 0 || !decoder.left.empty(); ++i) {
-    std::string_view segments = decoder.Bytes(decoder.ShortNumber());
-    uint64_t printed = decoder.ShortNumber();
-    if (i == kMostScansInChunk || !decoder.ok || printed > segments.size() ||
-        !TakeSegments(bedrock::BlobOf(segments), headers)) {
-      return Damaged();
-    }
-    if (i == 0) {
-      layout = headers.Layout();
-      if (first_row >= layout.mcu_rows || count == 0 ||
-          count > layout.mcu_rows - first_row ||
-          count * layout.mcus_across * layout.BlocksInMcu() >
-              kMostJpegScansBlocks) {
-        return Damaged();
-      }
-      ASSIGN_OR_RETURN(rows, ReadRows(layout, static_cast<uint32_t>(count),
-                                      std::move(contents)));
-    }
-    std::optional<JpegScanRecord> scan = TakeState(headers.scan(), decoder);
-    if (!scan.has_value()) return Damaged();
-    absl::c_copy(segments.substr(segments.size() - printed),
-                 std::back_inserter(packed));
-    if (!WriteJpegPart(
-            headers.scan(), layout,
-            {.first_row = static_cast<uint32_t>(first_row), .rows = rows},
-            scan->runs, scan->state, packed) ||
+  while (is_there) {
+    absl::c_copy(scans.printed(), std::back_inserter(packed));
+    if (!WriteJpegPart(scans.scan(), part.layout,
+                       {.first_row = part.first_row, .rows = rows},
+                       scans.state().runs, scans.state().state, packed) ||
         packed.size() > packed_size) {
       return Damaged();
     }
+    ASSIGN_OR_RETURN(is_there, scans.Next());
   }
   return packed;
+}
+
+absl::StatusOr<JpegScansWork> WorkOfJpegScans(std::string_view record) {
+  ScansOfRecord scans(record);
+  JpegScansWork work;
+  while (true) {
+    ASSIGN_OR_RETURN(bool is_there, scans.Next());
+    if (!is_there) return work;
+    const ScanRows &part = scans.rows();
+    const JpegPartScan &scan = scans.scan();
+    uint64_t blocks = 0;
+    for (const JpegPartScan::Component &one : scan.components) {
+      const JpegComponent &component = part.layout.components[one.index];
+      blocks += part.Mcus() * component.across * component.down;
+    }
+    work.blocks += blocks;
+    work.numbers += blocks * (scan.last - scan.first + 1);
+  }
 }
 
 std::unique_ptr<const Function> JpegScansFunction() {

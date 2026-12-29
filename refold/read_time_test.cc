@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -35,9 +36,11 @@
 #include "refold/core/testonly/memory_bytes.h"
 #include "refold/file_bytes.h"
 #include "refold/form_works.h"
+#include "refold/jpeg_pack.h"
 #include "refold/rar3_format.h"
 #include "refold/store.h"
 #include "refold/testonly/cost_forms.h"
+#include "refold/testonly/fake_jpeg.h"
 #include "refold/testonly/fake_zip.h"
 #include "refold/testonly/own.h"
 #include "refold/testonly/read_cost.h"
@@ -145,6 +148,19 @@ TEST(FormWorksTest, HasEachFunctionOfNormalMode) {
     if (!function->is_deep()) WorkOf(NameOf(*function));
   }
 }
+
+// What the pictures are made of: enough blocks that opening them is little.
+constexpr uint32_t kSide = 640;
+constexpr uint32_t kSmallSide = 100;
+// More than one read makes.
+constexpr size_t kThumbnails = 60;
+constexpr uint32_t kWidth = 4 * kSide;
+constexpr uint32_t kHeight = 2 * kSide;
+constexpr int kCoarse = 5;
+constexpr int kFine = 90;
+constexpr int kFinest = 100;
+constexpr double kSomeNoise = 30;
+constexpr double kMuchNoise = 300;
 
 // Bytes of a form, how they are made, and others made from them.
 class ReadTimesTest : public testing::Test {
@@ -433,6 +449,20 @@ class Random {
   std::mt19937 numbers_{1};
 };
 
+void ExpectEnoughIsCalculated(std::string_view function, const Made &made) {
+  Objects all;
+  ASSERT_OK_AND_ASSIGN(ObjectId id, all.Make(function, made));
+  ASSERT_OK_AND_ASSIGN(double calculated, CalculatedSteps(all, id));
+  ASSERT_OK_AND_ASSIGN(
+      double counted,
+      CountedSteps(
+          *FindFunction(function), made,
+          [&]() -> absl::StatusOr<std::vector<std::unique_ptr<const Bytes>>> {
+            return InputsOf(made);
+          }));
+  EXPECT_GE(calculated, counted);
+}
+
 // Contents that may be slow to pack, each in its own way: runs of the first two
 // letters, with other bytes between them, all of it again and again.
 struct Kind {
@@ -505,17 +535,7 @@ TEST_P(ReadTimeOfContentsTest, IsNotLessThanItTakes) {
   absl::StatusOr<Made> packed = PackWith(form, ContentsOf(kind, kSize));
   if (absl::IsNotFound(packed.status())) GTEST_SKIP() << packed.status();
   ASSERT_OK_AND_ASSIGN(Made made, std::move(packed));
-  Objects all;
-  ASSERT_OK_AND_ASSIGN(ObjectId id, all.Make(form.function, made));
-  ASSERT_OK_AND_ASSIGN(double calculated, CalculatedSteps(all, id));
-  ASSERT_OK_AND_ASSIGN(
-      double counted,
-      CountedSteps(
-          *FindFunction(form.function), made,
-          [&]() -> absl::StatusOr<std::vector<std::unique_ptr<const Bytes>>> {
-            return InputsOf(made);
-          }));
-  EXPECT_GE(calculated, counted);
+  ExpectEnoughIsCalculated(form.function, made);
 }
 
 // NOLINTNEXTLINE(modernize-type-traits): the macro is so.
@@ -527,6 +547,111 @@ INSTANTIATE_TEST_SUITE_P(
       return absl::StrCat(std::get<0>(one.param).name,
                           std::get<1>(one.param).name);
     });
+
+// Pictures of which a chunk takes much for what it has, each in its own way.
+struct PictureKind {
+  std::string_view name;
+  FakeJpeg picture = {};
+  // So many of them are in the file.
+  size_t times = 1;
+};
+
+// Without noise nearly all blocks have one number or a few.
+std::vector<PictureKind> PictureKinds() {
+  return {{.name = "Photo",
+           .picture = {.width = kSide, .height = kSide, .quality = kFine}},
+          {.name = "Thumbnails",
+           .picture = {.width = kSmallSide,
+                       .height = kSmallSide,
+                       .quality = kFine,
+                       .noise = kSomeNoise},
+           .times = kThumbnails},
+          {.name = "Flat",
+           .picture = {.width = kSide,
+                       .height = kSide,
+                       .quality = kCoarse,
+                       .noise = 0}},
+          {.name = "FlatGrey",
+           .picture = {.width = kWidth,
+                       .height = kHeight,
+                       .components = 1,
+                       .quality = kCoarse,
+                       .noise = 0}},
+          {.name = "Grey",
+           .picture = {.width = kWidth,
+                       .height = kHeight,
+                       .components = 1,
+                       .is_grey = true}},
+          {.name = "GreyWithOwnCodes",
+           .picture = {.width = kWidth,
+                       .height = kHeight,
+                       .is_grey = true,
+                       .has_own_codes = true}},
+          {.name = "Loud",
+           .picture = {.width = kSide,
+                       .height = kSide,
+                       .quality = kFinest,
+                       .noise = kMuchNoise}},
+          {.name = "LoudAndCoarse",
+           .picture = {.width = kSide,
+                       .height = kSide,
+                       .quality = kCoarse,
+                       .noise = kMuchNoise,
+                       .has_own_codes = true}},
+          {.name = "EndsOnly",
+           .picture = {.width = kSide, .height = kSide, .has_ends_only = true}},
+          {.name = "LoudEndsOnly",
+           .picture = {.width = kSide,
+                       .height = kSide,
+                       .noise = kSomeNoise,
+                       .has_ends_only = true}}};
+}
+
+class ReadTimeOfPicturesTest
+    : public testing::TestWithParam<std::tuple<JpegLevel, PictureKind>> {};
+
+// The worst of some 200 that were tried. No proof: the models have loops that
+// end where a number is found, and what those take is not known to a prover.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(ReadTimeOfPicturesTest, IsNotLessThanItTakes) {
+  const auto &[level, kind] = GetParam();
+  std::string function = NameOf(*JpegPackFunctionOf(level));
+  std::string file;
+  for (size_t i = 0; i < kind.times; ++i) file += MakeJpeg(kind.picture);
+  ASSERT_OK_AND_ASSIGN(Made made,
+                       JpegPackOf(file, kind.times, {.level = level}));
+  ExpectEnoughIsCalculated(function, made);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): the macro is so.
+INSTANTIATE_TEST_SUITE_P(
+    Forms, ReadTimeOfPicturesTest,
+    testing::Combine(testing::Values(JpegLevel::kQuick, JpegLevel::kSmall),
+                     testing::ValuesIn(PictureKinds())),
+    [](const testing::TestParamInfo<std::tuple<JpegLevel, PictureKind>> &one) {
+      return absl::StrCat(
+          std::get<0>(one.param) == JpegLevel::kSmall ? "Small" : "Quick",
+          std::get<1>(one.param).name);
+    });
+
+class ReadTimeOfScansTest : public testing::TestWithParam<PictureKind> {};
+
+// No proof: tried none, as for ReadTimeOfPicturesTest: the coding has loops of
+// a length that no prover here knows.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): the macro does it.
+TEST_P(ReadTimeOfScansTest, IsNotLessThanItTakes) {
+  FakeJpeg picture = GetParam().picture;
+  picture.is_progressive = true;
+  ASSERT_OK_AND_ASSIGN(Made made, JpegScansOf(picture, GetParam().times, {}));
+  ExpectEnoughIsCalculated("jpeg-scans 1", made);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): the macro is so.
+INSTANTIATE_TEST_SUITE_P(Forms, ReadTimeOfScansTest,
+                         testing::ValuesIn(PictureKinds()),
+                         [](const testing::TestParamInfo<PictureKind> &kind) {
+                           return std::string(kind.param.name);
+                         });
 
 }  // namespace
 }  // namespace refold

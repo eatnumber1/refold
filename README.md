@@ -537,6 +537,11 @@ One step measures with `bazel coverage //refold/...` how many of the lines and
 branches of `refold/` the tests run. It fails below `refold/coverage_floor.txt`,
 and for a change that lowers that floor. When the tests run more, raise it.
 
+CI also fails for each line or branch of `refold/` that a commit adds or
+changes and no test runs ([the rule](https://github.com/eatnumber1/bedrock/blob/main/docs/rules/style/never-lower-coverage.md)).
+It passes over the files that the floor names as unmeasured. For a line that no
+test can run, add a row to `refold/coverage_exempt_lines.md`.
+
 - A push takes the label off, and so does reopening the pull request
   (`.github/workflows/submit-label.yml`). Set it again once the new commit is
   reviewed and that run has ended.

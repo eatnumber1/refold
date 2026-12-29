@@ -142,6 +142,11 @@ class ReadTimes::Reader {
     // As Share::height, of what was made.
     size_t height = 0;
   };
+  struct MadePart {
+    // When it was asked for.
+    double start = 0;
+    Done done;
+  };
 
   absl::StatusOr<Done> Finish(std::span<const Call> calls, Done start) {
     Done all = start;
@@ -165,25 +170,27 @@ class ReadTimes::Reader {
 
   absl::StatusOr<Done> FinishPart(const ObjectId &id, uint64_t index,
                                   const Needs &needs, double start) {
-    auto known = done_.find({id, index});
-    if (known != done_.end()) {
-      return Done{.at = std::max(start, known->second.at),
-                  .height = known->second.height};
+    auto [known, is_new] = made_.try_emplace(std::pair(id, index));
+    if (!is_new && known->second.start <= start) {
+      return Done{.at = std::max(start, known->second.done.at),
+                  .height = known->second.done.height};
     }
+    // Another that is made at the same time asks for it sooner, so it is begun
+    // sooner. Its work is still done once.
     ASSIGN_OR_RETURN(Done done, Finish(needs.calls, {.at = start}));
     if (index != kOpening) {
       done.at += needs.seconds;
-      work_ += needs.seconds;
+      if (is_new) work_ += needs.seconds;
       plays_ = plays_ || needs.plays;
       Share &share = shares_[id];
       share.id = id;
-      share.work += needs.seconds;
+      if (is_new) share.work += needs.seconds;
       share.longest = std::max(share.longest, needs.seconds);
       share.plays = needs.plays;
       share.height = std::max(share.height, done.height);
       ++done.height;
     }
-    done_.emplace(std::pair(id, index), done);
+    made_[{id, index}] = {.start = start, .done = done};
     return done;
   }
 
@@ -192,7 +199,7 @@ class ReadTimes::Reader {
   double end_ = 0;
   double work_ = 0;
   bool plays_ = false;
-  absl::flat_hash_map<std::pair<ObjectId, uint64_t>, Done> done_;
+  absl::flat_hash_map<std::pair<ObjectId, uint64_t>, MadePart> made_;
   absl::flat_hash_map<ObjectId, Share> shares_;
 };
 

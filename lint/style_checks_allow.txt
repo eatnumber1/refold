@@ -3355,8 +3355,6 @@ refold/jpeg_scan_test.cc|TEST|misc-include-cleaner|1
 refold/jpeg_scans.cc|<file scope>|misc-include-cleaner|1
 refold/jpeg_scans.cc|Damaged|status_without_builder|1
 refold/jpeg_scans.cc|JpegScansFunction|pointer_without_nullability|1
-refold/jpeg_scans.cc|MakeJpegScans|bugprone-use-after-move|1
-refold/jpeg_scans.cc|MakeJpegScans|readability-function-cognitive-complexity|16
 refold/jpeg_scans.cc|ReadRows|misc-include-cleaner|1
 refold/jpeg_scans.cc|TakeState|cppcoreguidelines-avoid-magic-numbers|2
 refold/jpeg_scans.h|<file scope>|bedrock-constant-comment|2
@@ -4413,7 +4411,7 @@ refold/read_order_test.cc|TEST|cert-msc51-cpp|1
 refold/read_order_test.cc|TEST|cppcoreguidelines-avoid-magic-numbers|4
 refold/read_order_test.cc|TEST|performance-inefficient-vector-operation|1
 refold/read_order_test.cc|TEST|readability-function-cognitive-complexity|22
-refold/read_time.cc|<file scope>|misc-include-cleaner|3
+refold/read_time.cc|<file scope>|misc-include-cleaner|1
 refold/read_time.cc|<file scope>|pointer_without_nullability|2
 refold/read_time.cc|FinishPart|misc-no-recursion|1
 refold/read_time.cc|Finish|misc-no-recursion|1
@@ -4457,7 +4455,6 @@ refold/read_time_test.cc|CountedSteps|cppcoreguidelines-avoid-magic-numbers|6
 refold/read_time_test.cc|INSTANTIATE_TEST_SUITE_P|modernize-type-traits|2
 refold/read_time_test.cc|Keep|misc-include-cleaner|1
 refold/read_time_test.cc|Keep|pointer_without_nullability|1
-refold/read_time_test.cc|MakeSound|misc-include-cleaner|1
 refold/read_time_test.cc|Pack|misc-include-cleaner|1
 refold/read_time_test.cc|TEST_F|bugprone-random-generator-seed|1
 refold/read_time_test.cc|TEST_F|cert-msc32-c|1
@@ -5455,7 +5452,6 @@ refold/testonly/cost_forms.cc|MakeLosslessTiles|cppcoreguidelines-avoid-magic-nu
 refold/testonly/cost_forms.cc|MakeMuchFastVideo|cppcoreguidelines-avoid-magic-numbers|1
 refold/testonly/cost_forms.cc|MakeMuchSound|cppcoreguidelines-avoid-magic-numbers|2
 refold/testonly/cost_forms.cc|MakeMuchVideo|cppcoreguidelines-avoid-magic-numbers|1
-refold/testonly/cost_forms.cc|MakePlainScan|status_without_builder|1
 refold/testonly/cost_forms.cc|MakeProgramStream|cppcoreguidelines-avoid-magic-numbers|1
 refold/testonly/cost_forms.cc|MakeSensor|cppcoreguidelines-avoid-magic-numbers|1
 refold/testonly/cost_forms.cc|MakeShortGather|cppcoreguidelines-avoid-magic-numbers|1

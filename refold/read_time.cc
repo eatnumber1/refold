@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -26,6 +27,10 @@
 #include "refold/core/hash_tree.h"
 #include "refold/core/pieces.h"
 #include "refold/core/recipe.h"
+#include "refold/form_works.h"
+#include "refold/jpeg_scan.h"
+#include "refold/jpeg_scans.h"
+#include "refold/stream_parts.h"
 
 namespace refold {
 namespace {
@@ -367,20 +372,57 @@ absl::Status ReadTimes::Collect(const ObjectId &id, Range range,
 
 absl::StatusOr<uint64_t> ReadTimes::NumberInRecord(const Opened &opened,
                                                    const Part &part,
-                                                   uint64_t offset) {
+                                                   uint64_t offset,
+                                                   size_t before) {
   // What AppendShortNumber writes at most.
   constexpr size_t kMostBytes = 10;
-  std::array<uint8_t, kMostBytes> room{};
   uint64_t begin = std::min(part.record.end, part.record.begin + offset);
-  std::span<uint8_t> there = std::span(room).first(static_cast<size_t>(
-      std::min<uint64_t>(room.size(), part.record.end - begin)));
+  std::vector<uint8_t> there(static_cast<size_t>(
+      std::min<uint64_t>(kMostBytes * (before + 1), part.record.end - begin)));
   const NotedBytes &record = *opened.noted.back();
   RETURN_IF_ERROR(record.ReadAt(begin, there));
   // It is read with the rest of the chunk.
   record.Take();
   std::string text(there.begin(), there.end());
   Decoder decoder = {.left = text};
+  for (size_t i = 0; i < before; ++i) decoder.ShortNumber();
   return decoder.ShortNumber();
+}
+
+absl::StatusOr<double> ReadTimes::JpegStepsOf(const Opened &opened,
+                                              const Part &part) {
+  const FormWork &form = *opened.work;
+  if (part.record.begin == part.record.end) return 0;
+  // What is read here is read with the rest of the chunk.
+  auto read = [](const NotedBytes &input,
+                 Range range) -> absl::StatusOr<std::vector<uint8_t>> {
+    ASSIGN_OR_RETURN(std::vector<uint8_t> bytes,
+                     ReadPart(input, range.begin,
+                              static_cast<size_t>(range.end - range.begin)));
+    input.Take();
+    return bytes;
+  };
+  if (form.steps_per_scan_block > 0) {
+    ASSIGN_OR_RETURN(std::vector<uint8_t> record,
+                     read(*opened.noted.back(), part.record));
+    ASSIGN_OR_RETURN(JpegScansWork work, WorkOfJpegScans(std::string(
+                                             record.begin(), record.end())));
+    return (form.steps_per_scan_block * static_cast<double>(work.blocks)) +
+           (form.steps_per_scan_number * static_cast<double>(work.numbers));
+  }
+  // The numbers of the first row, of rows and of numbers in these.
+  ASSIGN_OR_RETURN(uint64_t rows, NumberInRecord(opened, part, 0, 1));
+  ASSIGN_OR_RETURN(uint64_t numbers, NumberInRecord(opened, part, 0, 2));
+  ASSIGN_OR_RETURN(std::vector<uint8_t> headers,
+                   read(*opened.noted.front(), part.contents));
+  std::optional<JpegScan> scan = ReadJpegHeaders(headers);
+  if (!scan.has_value()) {
+    return bedrock::DataLossErrorBuilder() << "A damaged JPEG picture";
+  }
+  uint64_t blocks =
+      rows * scan->layout.mcus_across * scan->layout.BlocksInMcu();
+  return (form.steps_per_block * static_cast<double>(blocks)) +
+         (form.steps_per_number * static_cast<double>(numbers));
 }
 
 absl::StatusOr<uint64_t> ReadTimes::CollectNeeds(const Opened &opened,
@@ -419,7 +461,7 @@ absl::StatusOr<uint64_t> ReadTimes::CollectNeeds(const Opened &opened,
   if (bytes == 0) return 0;
   uint64_t window = opened.work->window;
   if (opened.work->has_window_in_record) {
-    ASSIGN_OR_RETURN(uint64_t said, NumberInRecord(opened, part, 0));
+    ASSIGN_OR_RETURN(uint64_t said, NumberInRecord(opened, part, 0, 0));
     window = std::min(window, said);
   }
   window = std::min(window, part.contents.begin);
@@ -449,14 +491,18 @@ absl::StatusOr<const ReadTimes::Needs *absl_nonnull> ReadTimes::NeedsOf(
   uint64_t searched = 0;
   if (form.searched_at.has_value()) {
     ASSIGN_OR_RETURN(searched,
-                     NumberInRecord(*opened, part, *form.searched_at));
+                     NumberInRecord(*opened, part, *form.searched_at, 0));
+  }
+  double of_jpeg = 0;
+  if (form.steps_per_block > 0 || form.steps_per_scan_block > 0) {
+    ASSIGN_OR_RETURN(of_jpeg, JpegStepsOf(*opened, part));
   }
   double steps =
       form.steps_more + form.steps_per_packed * static_cast<double>(size) +
       (is_alone ? form.steps_per_contents_alone : form.steps_per_contents) *
           static_cast<double>(contents) +
       form.steps_per_record * static_cast<double>(record) +
-      (form.steps_per_searched * static_cast<double>(searched));
+      (form.steps_per_searched * static_cast<double>(searched)) + of_jpeg;
   needs.seconds =
       steps * form.nanoseconds * 1e-9 * TimesOf(limits_, form.function);
   return &opened->needs.emplace(index, std::move(needs)).first->second;

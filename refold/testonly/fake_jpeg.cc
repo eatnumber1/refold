@@ -18,11 +18,22 @@
 namespace refold {
 namespace {
 
+// The largest quantizer of a baseline picture.
+constexpr unsigned kCoarsest = 255;
+// The scale in percent that leaves quantizers as they are.
+constexpr int kAsGiven = 100;
+
 // A scene of soft light in several colours, with some edges.
 std::vector<uint8_t> MakeRow(const FakeJpeg &picture, uint32_t y,
                              std::mt19937 &random) {
   std::vector<uint8_t> row;
-  row.reserve(size_t{picture.width} * static_cast<size_t>(picture.components));
+  size_t samples =
+      size_t{picture.width} * static_cast<size_t>(picture.components);
+  if (picture.is_grey) {
+    row.assign(samples, CENTERJSAMPLE);
+    return row;
+  }
+  row.reserve(samples);
   for (uint32_t x = 0; x < picture.width; ++x) {
     double light = 110 + 60 * std::sin(x / 37.0) * std::cos(y / 29.0);
     if ((x / 45 + y / 35) % 3 == 0) light += 50;
@@ -58,6 +69,15 @@ std::string MakeJpeg(const FakeJpeg &picture) {
                                                       : JCS_CMYK;
   jpeg_set_defaults(&compress);
   jpeg_set_quality(&compress, picture.quality, TRUE);
+  if (picture.has_ends_only) {
+    // The others get smaller than half of this, but for sharp edges.
+    std::array<unsigned, DCTSIZE2> quantizers{};
+    quantizers.fill(kCoarsest);
+    quantizers.back() = 1;
+    for (int table : {0, 1}) {
+      jpeg_add_quant_table(&compress, table, quantizers.data(), kAsGiven, TRUE);
+    }
+  }
   compress.comp_info[0].h_samp_factor = picture.across;
   compress.comp_info[0].v_samp_factor = picture.down;
   compress.restart_interval = picture.restart_interval;

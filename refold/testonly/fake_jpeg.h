@@ -22,11 +22,16 @@ struct FakeJpeg {
   // How far samples are from the scene.
   double noise = 3;
   uint32_t seed = 1;
+  // The middle grey and nothing else, so that all numbers are 0.
+  bool is_grey = false;
   // After how many MCUs all begins anew, or 0.
   uint32_t restart_interval = 0;
   // Codes that are made for this picture.
   bool has_own_codes = false;
   bool is_progressive = false;
+  // Only the first and the last number of a block are not 0, so that a few
+  // bytes stand for many numbers.
+  bool has_ends_only = false;
   // A scan for each component, with all of its numbers.
   bool has_scan_each = false;
   // Is in the file, before its tables.

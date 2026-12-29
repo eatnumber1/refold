@@ -524,6 +524,13 @@ and mostly not over three times. The start of a stream counts as 1,000 of
 those, or a zip of tiny files would be calculated too low. Version 2 of the
 function had no such number, and is still read.
 
+A record of `jpeg-pack` always had such a number: how many numbers its blocks
+have. A block of plain grey is four bits or less in the photo and still has to
+be coded, and a few bytes can stand for a block of 64 numbers. So the rule goes
+by the blocks and their numbers too, and that of `jpeg-scans` by those of each
+scan. They held for some 230 made-up pictures and 120 progressive ones, and for
+most were about a third too much.
+
 A read is one part of 256 KiB that the store checks, by a reader that has
 nothing yet. What opening each object reads counts too, and so do the
 records of chunks. The parts that one call of a layer needs are made on four

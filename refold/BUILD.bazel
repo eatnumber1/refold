@@ -8071,6 +8071,7 @@ counted_test(
         ":file_bytes",
         ":form_works",
         ":jpeg_pack",
+        ":jpeg_writer",
         ":rar3_format",
         ":read_time",
         ":store",

@@ -37,6 +37,7 @@
 #include "refold/file_bytes.h"
 #include "refold/form_works.h"
 #include "refold/jpeg_pack.h"
+#include "refold/jpeg_writer.h"
 #include "refold/rar3_format.h"
 #include "refold/store.h"
 #include "refold/testonly/cost_forms.h"
@@ -210,6 +211,25 @@ TEST_F(ReadTimesTest, SeveralCoresMakeTheChunksBelowAtOnceAndNotTheOneAbove) {
   EXPECT_LT(many, two);
   EXPECT_GT(two, one / 2);
   EXPECT_GT(many, 0);
+}
+
+// The first scan is made from all chunks below. The store checks whole parts of
+// these, so what is made from one of them needs the beginning of the next too,
+// and that was begun long ago for another.
+// No proof, and none tried: that what is calculated is enough is proven
+// (Cost.lean), but how much too much it is depends on the photo.
+TEST_F(ReadTimesTest, WhatTwoOfThemNeedIsBegunWhenTheFirstNeedsIt) {
+  constexpr JpegPackOptions kOptions = {.usual_chunk = 300'000};
+  constexpr FakeJpeg kPicture = {.width = 2400,
+                                 .height = 1600,
+                                 .quality = kFine,
+                                 .noise = kSomeNoise,
+                                 .is_progressive = true};
+  ASSERT_OK_AND_ASSIGN(Made scans, JpegScansOf(kPicture, 1, kOptions));
+  ASSERT_OK_AND_ASSIGN(Made below, JpegPackOf(scans.inputs[0], 1, kOptions));
+  ASSERT_THAT(all_.Make("jpeg-pack 5", below), IsOk());
+  ASSERT_OK_AND_ASSIGN(ObjectId id, all_.Make("jpeg-scans 1", scans));
+  EXPECT_LT(Slowest(id, kAnyCores), Slowest(id, 1) / 2);
 }
 
 TEST_F(ReadTimesTest, AFunctionTakesWhatWasMeasured) {

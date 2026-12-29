@@ -20,7 +20,7 @@ Taken for granted:
   refold/form_works.h has steps for. The functions that only pass bytes on have none
   there: what they take, some tenths of a second at most, is not in the calculation.
 - For `calculated_is_enough`, that a part which was made for one other is still there
-  for the next (`done_` in read_time.cc).
+  for the next (`made_` in read_time.cc).
 - For `cost_is_constant`, that the parts have a largest size. The versions of
   `unpack`, `unrar` and `unrar4` without checkpoints have none, and it does not hold
   for them. What is calculated for them grows with the object, and so refold does not
@@ -113,8 +113,9 @@ theorem cost_is_constant (work parts layers : Nat) :
 abbrev Left := Nat → Nat
 /-- The parts that have to be made before one begins: those that it needs itself,
 those of the calls before the one that asks for it, and in that call those before
-it if one of them is made alone (`is_alone`). To open an object is no part: what
-that needs is waited for instead. -/
+it if one of them is made alone (`is_alone`). Of several that ask for it, it is the
+one that is thought to ask first. To open an object is no part: what that needs is
+waited for instead. -/
 abbrev Waits := Nat → List Nat
 
 /-- Of all `parts`. `work_` in read_time.cc, at first. -/

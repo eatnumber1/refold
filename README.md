@@ -548,7 +548,7 @@ and for a change that lowers that floor. When the tests run more, raise it.
 `//:presubmit` (`buildbuddy.yaml`) builds everything, runs every test and makes
 the Weakens check below.
 [BuildBuddy](https://www.buildbuddy.io/docs/workflows-config) runs it on a saved
-machine, whose Bazel has read the tree already; `master`'s run every two hours
+machine, whose Bazel has read the tree already; `master`'s run once a day
 keeps the machine fresh. A step that fails lets the next ones run, and the last
 step lists those that failed. A pull request from a fork gets no key and fails
 at once. Any other runs its own version of the check, so whoever reviews one

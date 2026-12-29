@@ -2,7 +2,8 @@
 # (bedrock/testonly/instruction_counts.h) in the `-c opt` build. The
 # test fails when one is more than kInstructionPolicyPercent above or
 # below its number. The `fn/` rows are the functions with the most
-# instructions of their own, to say what moved.
+# instructions of their own, to say what moved. An operation makes
+# exactly the system calls that have a row `op/NAME:CALL`.
 # shrink-only: count prefix=op/
 # op/NAME COUNT, fn/NAME<TAB>COUNT<TAB>FUNCTION
 op/ReadJoin 6646
@@ -16,15 +17,49 @@ op/ReadDeflatePackOfSmallStreams 44406291
 op/ReadRar4Pack 33845946
 op/ReadRar4PackWithPpmd 20436306
 op/ReadRar4PackWithFilters 37744546
-op/ReadUnrar4 79701250
-op/ReadUnrar4WithCheckpoints 3937353
-op/ReadUnrar 36098449
-op/ReadUnrar5 97567101
-op/ReadUnrar5WithCheckpoints 6991742
-op/ReadUnpack 34008470
-op/ReadUnpackWithCheckpoints 8065010
-op/ReadChdOfData 4125329
-op/ReadChdOfSound 1745734
+op/ReadUnrar4 79701255
+op/ReadUnrar4:close 1
+op/ReadUnrar4:mmap 1
+op/ReadUnrar4:openat 1
+op/ReadUnrar4:pread64 1
+op/ReadUnrar4:pwrite64 45
+op/ReadUnrar4WithCheckpoints 3937358
+op/ReadUnrar4WithCheckpoints:close 1
+op/ReadUnrar4WithCheckpoints:openat 1
+op/ReadUnrar4WithCheckpoints:pread64 1
+op/ReadUnrar4WithCheckpoints:pwrite64 1
+op/ReadUnrar 36098476
+op/ReadUnrar:close 1
+op/ReadUnrar:mmap 1
+op/ReadUnrar:openat 1
+op/ReadUnrar:pread64 1
+op/ReadUnrar:pwrite64 27
+op/ReadUnrar5 97567106
+op/ReadUnrar5:close 1
+op/ReadUnrar5:openat 1
+op/ReadUnrar5:pread64 1
+op/ReadUnrar5:pwrite64 29
+op/ReadUnrar5WithCheckpoints 6991747
+op/ReadUnrar5WithCheckpoints:close 1
+op/ReadUnrar5WithCheckpoints:openat 1
+op/ReadUnrar5WithCheckpoints:pread64 1
+op/ReadUnrar5WithCheckpoints:pwrite64 2
+op/ReadUnpack 34008475
+op/ReadUnpack:close 1
+op/ReadUnpack:openat 1
+op/ReadUnpack:pread64 1
+op/ReadUnpack:pwrite64 28
+op/ReadUnpackWithCheckpoints 8065013
+op/ReadUnpackWithCheckpoints:close 1
+op/ReadUnpackWithCheckpoints:openat 1
+op/ReadUnpackWithCheckpoints:pread64 1
+op/ReadUnpackWithCheckpoints:pwrite64 1
+op/ReadChdOfData 4125345
+op/ReadChdOfData:mmap 1
+op/ReadChdOfData:munmap 1
+op/ReadChdOfSound 1745726
+op/ReadChdOfSound:mmap 1
+op/ReadChdOfSound:munmap 1
 op/ReadSubchannel 19169931
 op/ReadGameCubeDisc 53976
 op/ReadGcz 3421457
@@ -33,8 +68,8 @@ op/ReadH264FastPack 5824834
 op/ReadH264Pack 27162702
 op/ReadH265Pack 40579382
 op/ReadH265FastPack 5227084
-op/ReadJpegPack 7180385
-op/ReadSmallJpegPack 22677560
+op/ReadJpegPack 7180816
+op/ReadSmallJpegPack 22680264
 op/ReadJpegScans 4058786
 op/ReadSensorPicture 7932848
 op/ReadLensPicture 10914647
@@ -44,12 +79,52 @@ op/ReadProgramStream 819926
 op/ReadSound 131850556
 op/ReadAdpcm 50991858
 op/ReadAdx 72005145
-op/PackH264FastPack 119918935
-op/PackH264Pack 611794105
-op/PackH265Pack 1315544015
-op/PackH265FastPack 171023255
-op/PackJpegRows 58022489
-op/PackJpegQuickRows 18137911
+op/PackH264FastPack 119918968
+op/PackH264FastPack:close 3
+op/PackH264FastPack:gettid 1
+op/PackH264FastPack:mmap 1
+op/PackH264FastPack:munmap 1
+op/PackH264FastPack:newfstat 2
+op/PackH264FastPack:openat 3
+op/PackH264FastPack:pread64 2
+op/PackH264FastPack:pwrite64 470
+op/PackH264FastPack:read 2
+op/PackH264Pack 611794138
+op/PackH264Pack:close 3
+op/PackH264Pack:gettid 1
+op/PackH264Pack:mmap 4
+op/PackH264Pack:munmap 3
+op/PackH264Pack:newfstat 2
+op/PackH264Pack:openat 3
+op/PackH264Pack:pread64 2
+op/PackH264Pack:pwrite64 470
+op/PackH264Pack:read 2
+op/PackH265Pack 1315470219
+op/PackH265Pack:close 3
+op/PackH265Pack:gettid 1
+op/PackH265Pack:mmap 4
+op/PackH265Pack:munmap 3
+op/PackH265Pack:newfstat 2
+op/PackH265Pack:openat 3
+op/PackH265Pack:pread64 2
+op/PackH265Pack:pwrite64 117
+op/PackH265Pack:read 2
+op/PackH265FastPack 171022917
+op/PackH265FastPack:close 3
+op/PackH265FastPack:gettid 1
+op/PackH265FastPack:mmap 1
+op/PackH265FastPack:munmap 1
+op/PackH265FastPack:newfstat 2
+op/PackH265FastPack:openat 3
+op/PackH265FastPack:pread64 2
+op/PackH265FastPack:pwrite64 117
+op/PackH265FastPack:read 2
+op/PackJpegRows 58033220
+op/PackJpegRows:mmap 8
+op/PackJpegRows:munmap 8
+op/PackJpegQuickRows 18141495
+op/PackJpegQuickRows:mmap 3
+op/PackJpegQuickRows:munmap 3
 fn/ReadJoin	2473	refold::(anonymous namespace)::JoinParts(std::__1::span<refold::Bytes const* const, 18446744073709551615ul>, std::__1::vector<std::__1::unique_ptr<refold::Bytes const, std::__1::default_delete<refold:...
 fn/ReadJoin	960	free
 fn/ReadJoin	808	refold::MemoryBytes::size() const
@@ -367,7 +442,7 @@ fn/ReadUnrar5WithCheckpoints	22896	refold::Decoder::Bytes(unsigned long)
 fn/ReadUnrar5WithCheckpoints	15470	absl::lts_20260817::StatusOr<std::__1::unique_ptr<refold::ByteSource, std::__1::default_delete<refold::ByteSource> > > absl::lts_20260817::internal_any_invocable::RemoteInvoker<false, absl::lts_202608...
 fn/ReadUnrar5WithCheckpoints	9401	refold::RarInput::NextByte()
 fn/ReadUnrar5WithCheckpoints	4967	_int_malloc
-fn/ReadUnrar5WithCheckpoints	3825	0x00000000007f1710
+fn/ReadUnrar5WithCheckpoints	3825	0x00000000007f9250
 fn/ReadUnrar5WithCheckpoints	2384	free
 fn/ReadUnrar5WithCheckpoints	2317	refold::Rar5Decoder::ReadCodes()
 fn/ReadUnpack	31885825	inflate_fast
@@ -397,7 +472,7 @@ fn/ReadUnpackWithCheckpoints	961788	refold::DeflateSource::Symbol(refold::Deflat
 fn/ReadUnpackWithCheckpoints	879351	refold::DeflateSource::BeginMatch(unsigned int)
 fn/ReadUnpackWithCheckpoints	374415	refold::DeflateSource::DecodeSymbols(std::__1::span<unsigned char, 18446744073709551615ul>)
 fn/ReadUnpackWithCheckpoints	115465	__memset_avx2_unaligned_erms
-fn/ReadUnpackWithCheckpoints	94004	__memcpy_avx_unaligned_erms
+fn/ReadUnpackWithCheckpoints	94002	__memcpy_avx_unaligned_erms
 fn/ReadUnpackWithCheckpoints	50223	refold::RestoreWindow(refold::Decoder&, unsigned long, unsigned long, std::__1::span<unsigned char, 18446744073709551615ul>)
 fn/ReadUnpackWithCheckpoints	28041	CrcUpdateT12
 fn/ReadUnpackWithCheckpoints	24503	refold::DeflateSource::Code::Build(std::__1::span<unsigned char const, 18446744073709551615ul>)
@@ -408,7 +483,7 @@ fn/ReadUnpackWithCheckpoints	2976	refold::DeflateSource::Code::Restore(refold::D
 fn/ReadUnpackWithCheckpoints	2581	_int_malloc
 fn/ReadUnpackWithCheckpoints	2136	absl::lts_20260817::StatusOr<std::__1::unique_ptr<refold::ByteSource, std::__1::default_delete<refold::ByteSource> > > absl::lts_20260817::internal_any_invocable::RemoteInvoker<false, absl::lts_202608...
 fn/ReadUnpackWithCheckpoints	1810	free
-fn/ReadUnpackWithCheckpoints	1385	0x00000000007f1710
+fn/ReadUnpackWithCheckpoints	1385	0x00000000007f9250
 fn/ReadUnpackWithCheckpoints	1127	malloc
 fn/ReadChdOfData	3323400	LzmaDec_DecodeReal2
 fn/ReadChdOfData	501592	ecc_generate
@@ -624,7 +699,7 @@ fn/ReadJpegPack	149509	refold::JpegSurroundings<refold::ExactFloat>::Take(refold
 fn/ReadJpegPack	147981	refold::JpegQuickModel<refold::ExactFloat>::Impl::CodeBlock(std::__1::array<short, 64ul>&, refold::JpegSurroundings<refold::ExactFloat>::Around&, unsigned long&, bool&)
 fn/ReadJpegPack	136310	refold::JpegQuickCoder::RowsOf(std::__1::array<unsigned int, 6ul> const&) const
 fn/ReadJpegPack	130936	int refold::CodeQuickNumber<refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder>(int, bool, refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder&)
-fn/ReadJpegPack	85111	__memset_avx2_unaligned_erms
+fn/ReadJpegPack	86203	__memset_avx2_unaligned_erms
 fn/ReadJpegPack	68100	refold::JpegQuickModel<refold::ExactFloat>::Impl::SizesAround(refold::JpegSurroundings<refold::ExactFloat>::Around const&)
 fn/ReadJpegPack	64348	refold::JpegSurroundings<refold::ExactFloat>::LookAround(refold::JpegMcuRow const&, unsigned long, unsigned int, unsigned int) const
 fn/ReadJpegPack	52299	refold::JpegBitsOut::Put(unsigned int, unsigned int)
@@ -647,7 +722,7 @@ fn/ReadSmallJpegPack	236579	refold::BitCoder::Code(bool, unsigned short)
 fn/ReadSmallJpegPack	227225	refold::JpegModel<refold::ExactFloat>::Impl::Learn(refold::JpegSurroundings<refold::ExactFloat>::Around&, refold::JpegModel<refold::ExactFloat>::Impl::Foreseen const&, std::__1::array<refold::EightFlo...
 fn/ReadSmallJpegPack	225538	refold::JpegModel<refold::ExactFloat>::Impl::SizeAround(std::__1::array<refold::EightFloats<refold::ExactFloat>, 8ul> const&, unsigned long)
 fn/ReadSmallJpegPack	221900	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder::NumberCoder(refold::JpegCoder<refold::ExactFloat>&, refold::JpegSurroundings<refold::ExactFloat>::Around const&, refold::JpegModel<refold::Exa...
-fn/ReadSmallJpegPack	210853	__memset_avx2_unaligned_erms
+fn/ReadSmallJpegPack	213555	__memset_avx2_unaligned_erms
 fn/ReadSmallJpegPack	194280	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
 fn/ReadSmallJpegPack	149509	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
 fn/ReadJpegScans	1077767	refold::JpegBitsIn::Next16()
@@ -879,7 +954,7 @@ fn/PackH265Pack	46868524	refold::H265Model::IsNotZero(refold::H265Model::Work co
 fn/PackH265Pack	39949144	refold::H265Model::Signs(refold::H265Block const&, refold::H265Model::Work&, std::__1::span<int, 18446744073709551615ul>)
 fn/PackH265Pack	35432902	refold::H265Model::Level(refold::H265Model::Work&, unsigned int)
 fn/PackH265Pack	28680876	refold::MixingCoder::Row(unsigned int, unsigned int, unsigned int)
-fn/PackH265Pack	27684416	__memset_avx2_unaligned_erms
+fn/PackH265Pack	27610587	__memset_avx2_unaligned_erms
 fn/PackH265Pack	22788452	refold::BitCoder::Code(bool, unsigned short)
 fn/PackH265Pack	16829758	refold::H265Model::Block(refold::H265Place const&, refold::H265Block&, std::__1::span<int, 18446744073709551615ul>)
 fn/PackH265Pack	12682560	refold::MixingCoder::BitAt(bool, unsigned int, unsigned int, std::__1::span<unsigned int const, 18446744073709551615ul>)
@@ -909,7 +984,7 @@ fn/PackH265FastPack	1845954	refold::UnescapeNal(std::__1::span<unsigned char con
 fn/PackH265FastPack	1605660	refold::H265FastModel<false>::Skipped(refold::H265Place const&, unsigned int, bool)
 fn/PackH265FastPack	1521790	refold::H265Walk<refold::H265Syntax<refold::H264BitsIn>, refold::H265FastModel<false> >::Residual(refold::H265Block)
 fn/PackH265FastPack	1507176	refold::H265Syntax<refold::H264BitsIn>::Last(refold::H265Block const&, refold::H265Spot)
-fn/PackH265FastPack	1429661	__memset_avx2_unaligned_erms
+fn/PackH265FastPack	1429290	__memset_avx2_unaligned_erms
 fn/PackJpegRows	13774005	refold::JpegSolver<refold::ExactFloat>::Solve()
 fn/PackJpegRows	12386304	refold::JpegCoder<refold::ExactFloat>::Foresee(unsigned int, refold::JpegCoder<refold::ExactFloat>::Rows const&, refold::EightFloats<refold::ExactFloat> const&, refold::JpegCoder<refold::ExactFloat>::...
 fn/PackJpegRows	10607488	refold::JpegCoder<refold::ExactFloat>::Learn(refold::JpegCoder<refold::ExactFloat>::Guess&, bool)
@@ -929,7 +1004,7 @@ fn/PackJpegRows	573440	refold::JpegModel<refold::ExactFloat>::Impl::NumberCoder:
 fn/PackJpegRows	509218	refold::JpegSurroundings<refold::ExactFloat>::ForeseeBlend(refold::JpegSurroundings<refold::ExactFloat>::Around const&, unsigned long, refold::ExactFloat, refold::ExactFloat, refold::JpegSurroundings<...
 fn/PackJpegRows	470192	refold::BitCoder::Code(bool, unsigned short)
 fn/PackJpegRows	404352	refold::JpegSurroundings<refold::ExactFloat>::Take(refold::JpegSurroundings<refold::ExactFloat>::Foreseen const&, unsigned long, int, refold::JpegSurroundings<refold::ExactFloat>::Around&)
-fn/PackJpegRows	253289	__memset_avx2_unaligned_erms
+fn/PackJpegRows	264020	__memset_avx2_unaligned_erms
 fn/PackJpegQuickRows	4600320	refold::JpegSolver<refold::ExactFloat>::Solve()
 fn/PackJpegQuickRows	4262460	refold::JpegQuickCoder::Bit(bool, unsigned int, refold::JpegQuickCoder::Rows const&, refold::JpegQuickCoder::Sets const&)
 fn/PackJpegQuickRows	2379776	refold::JpegSolver<refold::ExactFloat>::Learn(std::__1::array<refold::EightFloats<refold::ExactFloat>, 2ul> const&, refold::ExactFloat, refold::ExactFloat)
@@ -945,8 +1020,8 @@ fn/PackJpegQuickRows	365248	refold::JpegQuickModel<refold::ExactFloat>::Impl::Co
 fn/PackJpegQuickRows	352256	refold::JpegQuickCoder::RowsOf(std::__1::array<unsigned int, 6ul> const&) const
 fn/PackJpegQuickRows	303860	int refold::CodeQuickNumber<refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder>(int, bool, refold::JpegQuickModel<refold::ExactFloat>::Impl::NumberCoder&)
 fn/PackJpegQuickRows	84823	refold::JpegQuickCoder::JpegQuickCoder(unsigned int)
+fn/PackJpegQuickRows	75929	__memset_avx2_unaligned_erms
 fn/PackJpegQuickRows	72640	refold::JpegQuickModel<refold::ExactFloat>::Impl::SizesAround(refold::JpegSurroundings<refold::ExactFloat>::Around const&)
-fn/PackJpegQuickRows	72345	__memset_avx2_unaligned_erms
 fn/PackJpegQuickRows	58030	refold::JpegSurroundings<refold::ExactFloat>::LookAround(refold::JpegMcuRow const&, unsigned long, unsigned int, unsigned int) const
 fn/PackJpegQuickRows	52978	refold::JpegSurroundings<refold::ExactFloat>::FindEdges(refold::JpegSurroundings<refold::ExactFloat>::Around&)
 fn/PackJpegQuickRows	23896	refold::JpegQuickCoder::Digit(bool, unsigned int)

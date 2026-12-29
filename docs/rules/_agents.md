@@ -22,8 +22,8 @@ threads.
 
 ## What is different in refold
 
-refold has no Integration session, history gate, lane or QEMU harness yet. Until
-it has, these stand in place of the dcfs rules that need them:
+refold has no history gate or QEMU harness yet. Until it has, these stand in
+place of the dcfs rules that need them:
 
 - Landing: A thread pushes only branches of its own whose names begin with
   `claude/`, and never by force over another's work. A change is one commit,

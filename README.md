@@ -529,10 +529,10 @@ too: glibc's license, the LGPL, lets whoever gets it replace the library.
 
 [Mergify](https://docs.mergify.com/merge-queue/)'s merge queue (`.mergify.yml`)
 submits pull requests to `master`. When one is reviewed and its checks
-`//:presubmit` and `//:sanitize` pass, put the label `submit` on it. The queue tests it on top of
-`master` and of the pull requests ahead of it, and submits its commits by a
-rebase: each keeps its message, but its id changes. So each has to be fit for `master`,
-and none may be another pull request's.
+`//:presubmit` and `//:sanitize` pass, ask Mergify's API to queue it (below).
+The queue tests it on top of `master` and of the pull requests ahead of it, and
+submits its commits by a rebase: each keeps its message, but its id changes. So
+each has to be fit for `master`, and none may be another pull request's.
 
 One step measures with `bazel coverage //refold/...` how many of the lines and
 branches of `refold/` the tests run. It fails below `refold/coverage_floor.txt`,
@@ -543,9 +543,21 @@ changes and no test runs ([the rule](https://github.com/eatnumber1/bedrock/blob/
 It passes over the files that the floor names as unmeasured. For a line that no
 test can run, add a row to `refold/coverage_exempt_lines.md`.
 
-- A push takes the label off, and so does reopening the pull request
-  (`.github/workflows/submit-label.yml`). Set it again once the new commit is
-  reviewed and that run has ended.
+```bash
+curl -sS -w '%{http_code}\n' -X POST \
+    https://api.mergify.com/v1/repos/eatnumber1/refold/merge-queue/pull/NUMBER/queue
+```
+
+202 says that the request is recorded. A pull request that is reviewed before
+its checks have passed waits for that. In a cloud thread the environment adds
+the key, and no thread sees it; russ's machine has none yet, and russ can
+comment `@mergifyio queue` instead. The same call brings a pull request back
+that left the queue for a failure that is not its own.
+
+- A push [cancels the request, or takes the pull request out of the
+  queue](https://docs.mergify.com/commands/queue/). Ask again once the new
+  commits are reviewed. Dequeue a pull request before you close it (`POST` to
+  `.../pull/NUMBER/dequeue`): GitHub reports no push to it while it is closed.
 - The check fails if that rebase would give other files than the branch has, as
   when a merge commit resolved a conflict. Rebase the branch on `master` then.
 - The queue takes no pull request from a fork, whose code could then read the key

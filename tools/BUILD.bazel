@@ -52,11 +52,27 @@ cc_library(
     alwayslink = True,
 )
 
+# Test helper for run_in_directory_test.
+cc_binary(
+    name = "home_verdict",
+    srcs = ["home_verdict_main.cc"],
+    deps = [
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:syscalls_environment",
+    ],
+)
+
 # The program of the tests whose rule finds out whether they pass (verdict.bzl).
 cc_binary(
     name = "verdict",
     srcs = ["verdict_main.cc"],
-    deps = ["@absl//absl/strings:str_format"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+    ],
 )
 
 cc_library(
@@ -323,13 +339,32 @@ cc_test(
 )
 
 cc_test(
+    name = "verdict_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["verdict_test.cc"],
+    data = [":verdict"],
+    deps = [
+        "@absl//absl/cleanup",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:subprocess",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "run_in_directory_test",
     size = "small",
     timeout = "short",
     srcs = ["run_in_directory_test.cc"],
     data = [
+        ":home_verdict",
         ":run_in_directory",
-        ":verdict",
     ],
     deps = [
         "@absl//absl/status:status_matchers",

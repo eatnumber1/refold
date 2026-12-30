@@ -42,9 +42,9 @@ single_version_override(
 bazel_dep(name = "bedrock")
 archive_override(
     module_name = "bedrock",
-    sha256 = "18de4c80161ef8321b1db49a77c8ab16068941a9544eae1ccff6a97aaf7d4b90",
-    strip_prefix = "bedrock-a92bc6404f2c6fb69f8c791c200d70e2766efc88",
-    urls = ["https://github.com/eatnumber1/bedrock/archive/a92bc6404f2c6fb69f8c791c200d70e2766efc88.tar.gz"],
+    sha256 = "3c542c1227e8fa6cacf01513e99a7e3f235d4575a58e486c4e5770be268eb2f1",
+    strip_prefix = "bedrock-0e84497dbd78b326adeffe7ca7ad4fac1e5735e2",
+    urls = ["https://github.com/eatnumber1/bedrock/archive/0e84497dbd78b326adeffe7ca7ad4fac1e5735e2.tar.gz"],
 )
 
 # ringwork: coroutines, and the threads and the io_uring behind them. It is built

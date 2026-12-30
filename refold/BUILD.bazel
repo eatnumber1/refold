@@ -6288,8 +6288,8 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["chdman_test.cc"],
+    args = ["$(rootpath @mame//:chdman)"],
     data = ["@mame//:chdman"],
-    env = {"CHDMAN": "$(rootpath @mame//:chdman)"},
     deps = [
         ":byte_source",
         ":cd_sheet",
@@ -6303,13 +6303,14 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
         "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 

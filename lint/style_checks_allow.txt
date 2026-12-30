@@ -538,9 +538,7 @@ refold/chd_writer.cc|Writer|misc-include-cleaner|1
 refold/chd_writer.cc|Write|cppcoreguidelines-avoid-magic-numbers|3
 refold/chd_writer.cc|Write|readability-math-missing-parentheses|1
 refold/chdman_test.cc|<file scope>|misc-include-cleaner|1
-refold/chdman_test.cc|<file scope>|modernize-deprecated-headers|1
 refold/chdman_test.cc|<file scope>|pointer_without_nullability|1
-refold/chdman_test.cc|Chdman|concurrency-mt-unsafe|1
 refold/chdman_test.cc|INSTANTIATE_TEST_SUITE_P|modernize-type-traits|1
 refold/chdman_test.cc|OpenChd|misc-include-cleaner|2
 refold/chdman_test.cc|OpenedChd|pointer_without_nullability|1
@@ -6447,6 +6445,3 @@ tools/source_hashes_test.cc|Hash|status_without_builder|1
 tools/source_hashes_test.cc|TEST|banned_std|1
 tools/source_hashes_test.cc|TEST|char_pointer_string|1
 tools/source_hashes_test.cc|TEST|modernize-use-designated-initializers|2
-tools/verdict_main.cc|<file scope>|misc-include-cleaner|1
-tools/verdict_main.cc|main|char_pointer_string|1
-tools/verdict_main.cc|main|concurrency-mt-unsafe|1

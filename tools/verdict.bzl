@@ -20,7 +20,11 @@ def verdict(ctx, failure):
         target_file = ctx.executable._verdict,
         is_executable = True,
     )
+    failure_file = ctx.actions.declare_file(ctx.label.name + ".failure")
+    ctx.actions.write(output = failure_file, content = failure)
     return [
-        DefaultInfo(executable = test),
-        RunEnvironmentInfo(environment = {"FAILURE": failure}),
+        DefaultInfo(
+            executable = test,
+            runfiles = ctx.runfiles(files = [failure_file]),
+        ),
     ]

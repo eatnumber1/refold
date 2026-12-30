@@ -26,8 +26,8 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
 constexpr char kTool[] = "tools/run_in_directory";
-// Exits with 0 only if FAILURE is set and empty, and prints it otherwise.
-constexpr char kVerdict[] = "tools/verdict";
+// Exits with 0 only if HOME is set and empty, and prints it otherwise.
+constexpr char kHomeVerdict[] = "tools/home_verdict";
 
 class RunInDirectoryTest : public ::testing::Test {
  protected:
@@ -46,7 +46,7 @@ class RunInDirectoryTest : public ::testing::Test {
       arguments.emplace_back("--");
     }
     const std::vector<std::pair<std::string, std::string>> environment = {
-        {"FAILURE", "inherited"}};
+        {"HOME", "inherited"}};
     absl::StatusOr<bedrock::ProgramRun> run =
         bedrock::RunProgram(kTool, arguments, bedrock::Capture::kOutput,
                             {.environment = environment});
@@ -60,14 +60,14 @@ class RunInDirectoryTest : public ::testing::Test {
 };
 
 TEST_F(RunInDirectoryTest, AProgramThatFailsIsNamedWithWhatItPrints) {
-  EXPECT_THAT(Do({{"env", "FAILURE", "it broke"}, {"run", kVerdict}}),
-              HasSubstr("tools/verdict failed: it broke"));
+  EXPECT_THAT(Do({{"env", "HOME", "it broke"}, {"run", kHomeVerdict}}),
+              HasSubstr("tools/home_verdict failed: it broke"));
   EXPECT_EQ(exit_code_, 1);
 }
 
 TEST_F(RunInDirectoryTest, AProgramGetsTheVariablesOfTheStepsAlone) {
-  EXPECT_THAT(Do({{"run", kVerdict}}), HasSubstr("FAILURE is not set"));
-  EXPECT_THAT(Do({{"env", "FAILURE", ""}, {"run", kVerdict}}), IsEmpty());
+  EXPECT_THAT(Do({{"run", kHomeVerdict}}), HasSubstr("HOME is not set"));
+  EXPECT_THAT(Do({{"env", "HOME", ""}, {"run", kHomeVerdict}}), IsEmpty());
   EXPECT_EQ(exit_code_, 0);
 }
 

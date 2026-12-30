@@ -469,9 +469,9 @@ TEST(Measure7zTest, ASummaryThatCannotBeWrittenIsAFailure) {
   std::vector<bedrock::syscalls::SpawnAction> actions = {
       bedrock::syscalls::SpawnAction::Open(STDOUT_FILENO, "/dev/full", O_WRONLY,
                                            0)};
-  ASSERT_OK_AND_ASSIGN(pid_t pid, bedrock::syscalls::posix_spawn(
-                                      "refold/measure_7z", actions, argv,
-                                      bedrock::CallersEnvironment()));
+  ASSERT_OK_AND_ASSIGN(pid_t pid,
+                       bedrock::syscalls::posix_spawn("refold/measure_7z",
+                                                      actions, argv, {}));
   int wait_status = 0;
   ASSERT_THAT(bedrock::syscalls::waitpid(pid, &wait_status, 0), IsOk());
   EXPECT_EQ(WEXITSTATUS(wait_status), 1);

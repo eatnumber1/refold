@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // refold's CHD files and those of chdman, the tool that the format comes from.
 #include <fcntl.h>
-#include <stdlib.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <span>
 #include <string>
@@ -15,6 +16,8 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -58,8 +61,13 @@ std::string PathOf(std::string_view name) {
   return absl::StrCat(testing::TempDir(), "/", name);
 }
 
+std::string_view &ChdmanPath() {
+  static std::string_view path;
+  return path;
+}
+
 absl::Status Chdman(std::vector<std::string> args) {
-  args.insert(args.begin(), getenv("CHDMAN"));
+  args.emplace(args.begin(), ChdmanPath());
   return bedrock::RunCommand(args);
 }
 
@@ -249,3 +257,15 @@ TEST(ChdmanCloneCdTest, SubchannelDataSurvivesBothWays) {
 
 }  // namespace
 }  // namespace refold
+
+int main(int argc, char *argv[]) {
+  testing::InitGoogleTest(&argc, argv);
+  std::span<char *const> arguments =
+      bedrock::SpanOf(argv, static_cast<size_t>(argc)).subspan(1);
+  if (arguments.size() != 1) {
+    absl::FPrintF(stderr, "usage: chdman_test CHDMAN\n");
+    return 2;
+  }
+  refold::ChdmanPath() = arguments[0];
+  return RUN_ALL_TESTS();
+}

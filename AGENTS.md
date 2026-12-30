@@ -28,7 +28,7 @@ place of the dcfs rules that need them:
 - Landing: A thread pushes only branches of its own whose names begin with
   `claude/`, and never by force over another's work. A change is one commit,
   and a pull request may have several. After the one review of a code change,
-  below, an agent puts the label `submit` on it, and Mergify's merge queue
+  below, an agent asks Mergify's API to queue it, and Mergify's merge queue
   submits it ([README.md](/README.md#submitting-a-change)). Only russ may
   approve a merge that passes the queue by. When a pull request changes what the
   check runs (`buildbuddy.yaml`, `.github`, `.mergify.yml`, `.bazelrc`,

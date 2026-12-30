@@ -792,9 +792,11 @@ such objects.
 
 `//refold:instruction_counts_test` holds how many instructions some work takes
 to [numbers in a file](refold/instruction_counts.txt): a read of a byte of a
-small object of each function, and packing small videos and pictures. When one
-changes by more than 1%, its failure has the command that corrects the file. For
-a number that rises, the commit needs a line
+small object of each function, and packing small videos and pictures. It also
+holds just which system calls they make, and how often they get memory from the
+heap. When instructions change by more than 1%, or one of the other numbers
+changes at all, its failure has the command that corrects the file. For a number
+that rises, the commit needs a line
 `Grows: refold/instruction_counts.txt REASON`.
 
 `//refold:shared_names_test` (`@bedrock//tools/type_names`) fails if two C++ types of

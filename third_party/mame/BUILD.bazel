@@ -1,1 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+exports_files([
+    "BUILD.mame",
+    "chd_lzma_align.patch",
+])

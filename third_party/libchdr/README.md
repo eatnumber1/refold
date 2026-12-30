@@ -1,7 +1,8 @@
 # libchdr
 
-Reads CHD, MAME's compressed disc images. `//refold:chd_reader` uses it,
-unmodified. It cannot write them.
+Reads CHD, MAME's compressed disc images. `//refold:chd_reader` uses it.
+`bitstream_shift.patch` casts the byte to `uint32_t` before shifting left by 24
+in `bitstream_peek`, avoiding signed `int` overflow. It cannot write them.
 
 ## Pin
 

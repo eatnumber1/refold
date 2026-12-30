@@ -14,3 +14,5 @@ That libjpeg alone also writes the JPEG files that the tests read
 (`refold/testonly/fake_jpeg.cc`).
 
 Adobe's library for XMP is left out: `no_xmp.cc` stands in for it.
+`signed_dct.patch` avoids signed left-shift UB in libjpeg's `jfdctint.c` and
+`jchuff.c`.

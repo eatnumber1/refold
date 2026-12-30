@@ -1,2 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-exports_files(["copy_without_shell.patch"])
+exports_files([
+    "copy_without_shell.patch",
+    "filter_find.patch",
+])

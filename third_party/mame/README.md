@@ -18,6 +18,10 @@ images in Refold's tests?": chose "Build chdman from MAME's source".
 
 `BUILD.mame` compiles chdman's own files with MAME's copies of the LZMA SDK and
 utf8proc. FLAC, zlib and zstd come from the Bazel registry.
+`chd_lzma_align.patch` aligns allocations returned by `chd_zlib_allocator` and
+`chd_lzma_allocator`, selects bytewise unaligned loads in MAME's copy of the
+LZMA SDK, and wraps `MatchFinder_CreateVTable` callbacks to match
+`IMatchFinder2`'s `void *` function pointer types.
 
 ## Updating the pin
 

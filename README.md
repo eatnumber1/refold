@@ -495,7 +495,8 @@ This is what is still taken, and why:
   bash and coreutils, and Bazel gives no way to replace it.
 - The kernel.
 - git, which reads the repository's commits: for the Weakens check, in the first
-  steps of `//:presubmit`, and in `tools/workspace_status.sh`. Bazel runs that
+  steps of `//:presubmit` and `//:sanitize`, and in `tools/workspace_status.sh`.
+  Bazel runs that
   script outside the build, so it can't be a program that the build makes.
 - Java's version: when Bazel fetches its rules for Java, they run the machine's
   `java`, if it has one, to ask for it. Nothing here is written in Java.
@@ -527,8 +528,8 @@ too: glibc's license, the LGPL, lets whoever gets it replace the library.
 ## Submitting a change
 
 [Mergify](https://docs.mergify.com/merge-queue/)'s merge queue (`.mergify.yml`)
-submits pull requests to `master`. When one is reviewed and its check
-`//:presubmit` passes, put the label `submit` on it. The queue tests it on top of
+submits pull requests to `master`. When one is reviewed and its checks
+`//:presubmit` and `//:sanitize` pass, put the label `submit` on it. The queue tests it on top of
 `master` and of the pull requests ahead of it, and submits its commits by a
 rebase: each keeps its message, but its id changes. So each has to be fit for `master`,
 and none may be another pull request's.
@@ -550,8 +551,9 @@ test can run, add a row to `refold/coverage_exempt_lines.md`.
 - The queue takes no pull request from a fork, whose code could then read the key
   for BuildBuddy. Read it, and push its commits to a branch of this repository.
 
-`//:presubmit` (`buildbuddy.yaml`) builds everything, runs every test and makes
-the Weakens check below.
+`//:presubmit` (`buildbuddy.yaml`) builds everything, runs every test, checks
+coverage and makes the Weakens check below; `//:sanitize` runs every compatible
+test in parallel under `--config=sanitize` (ASan and UBSan).
 [BuildBuddy](https://www.buildbuddy.io/docs/workflows-config) runs it on a saved
 machine, whose Bazel has read the tree already; `master`'s run once a day
 keeps the machine fresh. A step that fails lets the next ones run, and the last

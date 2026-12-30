@@ -240,6 +240,10 @@ constexpr std::array kAllowed = {
     SYS_brk,           SYS_munmap,       SYS_mremap,         SYS_madvise,
     SYS_futex,         SYS_rt_sigreturn, SYS_rt_sigprocmask, SYS_getrandom,
     SYS_clock_gettime, SYS_getpid,       SYS_gettid,         SYS_sched_yield,
+#ifdef ADDRESS_SANITIZER
+    // __asan_handle_no_return() queries the signal stack before _exit/abort.
+    SYS_sigaltstack,
+#endif
     SYS_exit,          SYS_exit_group};
 
 // From here on no name on any disk, no other process and no network can be

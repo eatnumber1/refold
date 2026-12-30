@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The one check that decides whether a pull request may be submitted
-# (README.md, "Submitting a change"). BuildBuddy runs it on a machine of its own
-# (https://www.buildbuddy.io/docs/workflows-config), with the builds and tests
-# on its executors, and reports the result to GitHub as `//:presubmit`.
+# The checks that decide whether a pull request may be submitted
+# (README.md, "Submitting a change"). BuildBuddy runs them on machines of its
+# own (https://www.buildbuddy.io/docs/workflows-config), with the builds and
+# tests on its executors, and reports the results to GitHub as `//:presubmit`
+# and `//:sanitize`.
 #
 # The machine is a saved one, whose Bazel has read the tree already. A step that
 # starts Bazel notes its failure and lets the next ones run, so that one run
@@ -66,3 +67,29 @@ actions:
       # And each line and branch that the commits add or change.
       - run: bazel run @bedrock//tools/coverage:diff_coverage -- --base=origin/master --lcov="$(bazel info output_path)/_coverage/_coverage_report.dat" --prefix=refold/ --namespace=refold --floor=refold/coverage_floor.txt --exemptions=refold/coverage_exempt_lines.md || echo "FAILED diff_coverage" | tee -a /tmp/failed
       - run: if [[ -e /tmp/failed ]]; then cat /tmp/failed; exit 1; fi
+
+  - name: //:sanitize
+    triggers:
+      pull_request:
+        branches: ["master"]
+        merge_with_base: false
+    container_image: ubuntu-24.04
+    user: buildbuddy
+    resource_requests:
+      cpu: 4
+      memory: 15GB
+      disk: 60GB
+    platform_properties:
+      allow-universal-snapshot: "false"
+      remote-snapshot-save-policy: none-available
+      snapshot-read-policy: newest
+    git_fetch_depth: 0
+    git_fetch_filters: []
+    # Only to end a hang.
+    timeout: 3h
+    steps:
+      - run: printf '%s\n' "common:remote --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY:?this is a fork; to submit it, push its commits to a branch of this repository}" "common:remote --bes_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY" "common --config=remote --jobs=200 --noshow_progress --color=no --curses=no" >"$HOME/.bazelrc"
+      - run: git fetch origin master
+      - run: git -c user.name=ci -c user.email=ci@localhost rebase --keep-base --no-fork-point origin/master
+      - run: git diff --exit-code --stat "${GIT_COMMIT:-HEAD}" HEAD
+      - run: bazel test --keep_going --config=sanitize //...

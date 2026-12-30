@@ -158,18 +158,22 @@ common:local --noremote_cache_compression
 # Settings of one checkout, not committed.
 try-import %workspace%/user.bazelrc
 
-# `--config=asan`: the tests with AddressSanitizer, which sees a use of memory
-# that is gone. Its library cannot be linked into a program that has no loader.
-build:asan --strip=never
-build:asan --copt=-fsanitize=address
-build:asan --copt=-DADDRESS_SANITIZER
-build:asan --copt=-O1
-build:asan --copt=-gline-tables-only
-build:asan --copt=-fno-omit-frame-pointer
-build:asan --linkopt=-fsanitize=address
-build:asan --linkopt=-fsanitize-link-c++-runtime
-build:asan --features=-fully_static_link
-build:asan --@bedrock//tools/build_settings:sanitizer=asan
+# AddressSanitizer and UndefinedBehaviorSanitizer in one build. Either must
+# stop the test. AddressSanitizer needs a program with a loader.
+build:sanitize --strip=never
+build:sanitize --copt=-fsanitize=address,undefined
+build:sanitize --copt=-fno-sanitize-recover=all
+build:sanitize --copt=-DADDRESS_SANITIZER
+build:sanitize --copt=-gline-tables-only
+build:sanitize --copt=-fno-omit-frame-pointer
+build:sanitize --linkopt=-fsanitize=address,undefined
+build:sanitize --linkopt=-fsanitize-link-c++-runtime
+build:sanitize --features=-fully_static_link
+build:sanitize --@bedrock//tools/build_settings:sanitizer=asan
+# Instrumentation slows the codec loops and state-space tests; allow time for
+# the same inputs (archive_index_test ~390s, recompress_cd_test ~280s,
+# store_life_test ~1735s).
+test:sanitize --test_timeout=600,600,2400,3600
 
 # The lint: the namespace that the code of this project is in.
 build --@bedrock//tools/style_matchers:namespaces=refold

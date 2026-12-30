@@ -3,6 +3,7 @@ load("@bedrock//bedrock/testonly:instruction_counts_test.bzl", "instruction_coun
 load("@bedrock//test/qemu:wrapper_calls.bzl", "wrapped_cc_test")
 load("@bedrock//tools:exported_headers.bzl", "exported_headers")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@bedrock//tools/build_settings:host_only.bzl", "NOT_SANITIZER_COMPATIBLE")
 load("@bedrock//tools/type_names:type_names.bzl", "shared_names_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//refold/testonly:guest.bzl", "guest_test")
@@ -2885,6 +2886,9 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["isolated_test.cc"],
+    # The child deliberately crashes with SIGSEGV (also via abort() under
+    # seccomp). Let the kernel deliver the signal instead of ASan exiting 1.
+    env = {"ASAN_OPTIONS": "handle_segv=0"},
     deps = [
         ":byte_source",
         ":function_set",
@@ -5512,7 +5516,7 @@ cc_test(
     size = "large",
     timeout = "long",
     srcs = ["store_life_test.cc"],
-    shard_count = 12,
+    shard_count = 14,
     deps = [
         ":function_set",
         ":hash",
@@ -6333,6 +6337,8 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["checkpoint_meter_test.cc"],
+    # The test asks for an impossible allocation to exercise ENOMEM.
+    env = {"ASAN_OPTIONS": "allocator_may_return_null=1"},
     deps = [
         ":checkpoint_meter",
         "@absl//absl/status",
@@ -6777,6 +6783,8 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["measure_memory_test.cc"],
+    # Measures VmHWM directly; ASan's allocator overhead exceeds 18 MiB.
+    target_compatible_with = NOT_SANITIZER_COMPATIBLE,
     deps = [
         ":archive_7z",
         ":measure",
@@ -7255,6 +7263,8 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["rar5_decoder_test.cc"],
+    # The test asks for an impossible allocation to exercise ENOMEM.
+    env = {"ASAN_OPTIONS": "allocator_may_return_null=1"},
     shard_count = 4,
     deps = [
         ":byte_source",

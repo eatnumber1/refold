@@ -31,7 +31,10 @@ single_version_override(
 single_version_override(
     module_name = "xz",
     patch_strip = 1,
-    patches = ["//third_party/xz:copy_without_shell.patch"],
+    patches = [
+        "//third_party/xz:copy_without_shell.patch",
+        "//third_party/xz:filter_find.patch",
+    ],
 )
 
 # bedrock: system calls, Status helpers and escaping, the compiler, and the rules
@@ -80,8 +83,10 @@ http_archive(
     name = "lzma_sdk",
     build_file = "//third_party/lzma_sdk:BUILD.lzma_sdk",
     patch_strip = 1,
-    # Of a file that only the tests' maker of rar archives uses.
-    patches = ["//third_party/lzma_sdk:ppmd7a_encoder.patch"],
+    patches = [
+        "//third_party/lzma_sdk:ppmd7a_encoder.patch",
+        "//third_party/lzma_sdk:unaligned.patch",
+    ],
     sha256 = "9cbde5099c6deb73691b0579063da5827522ccbbcba3f0020fd04e8c8c16c0d4",
     urls = ["https://github.com/ip7z/7zip/releases/download/26.03/7z2603-src.tar.xz"],
 )
@@ -140,6 +145,8 @@ http_archive(
 http_archive(
     name = "dng_sdk",
     build_file = "//third_party/dng_sdk:BUILD.dng_sdk",
+    patch_strip = 1,
+    patches = ["//third_party/dng_sdk:signed_dct.patch"],
     sha256 = "bcdab7d078a58bb47d4fd7c31e2066d6616e86e1c43721dc18e9c64ec3080dca",
     strip_prefix = "dng_sdk-ae301a57b4e14a6826914e29daf6d40459ef6acf",
     urls = ["https://github.com/yanburman/dng_sdk/archive/ae301a57b4e14a6826914e29daf6d40459ef6acf.tar.gz"],
@@ -238,6 +245,8 @@ rar_program(
 http_archive(
     name = "libchdr",
     build_file = "//third_party/libchdr:BUILD.libchdr",
+    patch_strip = 1,
+    patches = ["//third_party/libchdr:bitstream_shift.patch"],
     sha256 = "f38fb1b3e907c8927271a57ad6e3c02347eaa2d5803f910880b4b3c3021b3657",
     strip_prefix = "libchdr-93d8c239ff0d4e8d7722985992649fce12d2463b",
     urls = ["https://github.com/rtissera/libchdr/archive/93d8c239ff0d4e8d7722985992649fce12d2463b.tar.gz"],
@@ -248,6 +257,8 @@ http_archive(
 http_archive(
     name = "mame",
     build_file = "//third_party/mame:BUILD.mame",
+    patch_strip = 1,
+    patches = ["//third_party/mame:chd_lzma_align.patch"],
     sha256 = "cffd615ec2e7a1c708a75ef52593f84b501ff792ebfa553bde0e20ccd5f30d07",
     strip_prefix = "mame-mame0283",
     urls = ["https://github.com/mamedev/mame/archive/refs/tags/mame0283.tar.gz"],

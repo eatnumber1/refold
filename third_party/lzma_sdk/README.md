@@ -4,7 +4,8 @@ The C decoders (LZMA, LZMA2, PPMd, BCJ2, Delta and the branch filters) and the
 7z header parser that `//refold` uses, with the LZMA encoder, SHA-1 and
 SHA-256 for CHD. `ppmd7a_encoder.patch` changes `Ppmd7Enc.c` alone: the encoder
 of 7z's PPMd becomes that of RAR's, whose range coder differs, so that refold
-can write what RAR 3 and 4 packed again. The rest is unmodified.
+can write what RAR 3 and 4 packed again. `unaligned.patch` selects the SDK's
+byte loads and stores. The CPU accepts an unaligned word but C does not.
 
 ## Pin
 

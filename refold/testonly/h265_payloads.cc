@@ -365,8 +365,10 @@ std::vector<uint8_t> H265SliceBeginningOf(const H265ParameterSets::Slice &slice,
   if (slice.parameters.has_tiles || slice.parameters.has_wavefronts) {
     out.Unsigned(header.part_sizes);
     if (header.part_sizes > 0) out.Unsigned(header.part_size_bits - 1);
-    for (uint32_t i = 0; i < header.part_sizes; ++i) {
-      out.Bits(0, header.part_size_bits);
+    // RefusesWhatTheWalkDoesNotKnow also writes an invalid 33-bit field.
+    for (uint64_t bit = 0;
+         bit < uint64_t{header.part_sizes} * header.part_size_bits; ++bit) {
+      out.Bit(false);
     }
   }
   if (slice.parameters.has_header_extension) out.Unsigned(2).Bits(0xABCD, 16);

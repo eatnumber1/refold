@@ -1,0 +1,64 @@
+diff --git a/libjpeg/jchuff.c b/libjpeg/jchuff.c
+--- a/libjpeg/jchuff.c
++++ b/libjpeg/jchuff.c
+@@ -330,7 +330,7 @@
+     if (c == 0xFF) {		/* need to stuff a zero byte? */
+       emit_byte_s(state, 0, return FALSE);
+     }
+-    put_buffer <<= 8;
++    put_buffer = (put_buffer & 0xFFFF) << 8;
+     put_bits -= 8;
+   }
+ 
+@@ -373,7 +373,7 @@
+     if (c == 0xFF) {		/* need to stuff a zero byte? */
+       emit_byte_e(entropy, 0);
+     }
+-    put_buffer <<= 8;
++    put_buffer = (put_buffer & 0xFFFF) << 8;
+     put_bits -= 8;
+   }
+ 
+diff --git a/libjpeg/jfdctint.c b/libjpeg/jfdctint.c
+--- a/libjpeg/jfdctint.c
++++ b/libjpeg/jfdctint.c
+@@ -193,8 +193,8 @@
+     tmp3 = GETJSAMPLE(elemptr[3]) - GETJSAMPLE(elemptr[4]);
+ 
+     /* Apply unsigned->signed conversion */
+-    dataptr[0] = (DCTELEM) ((tmp10 + tmp11 - 8 * CENTERJSAMPLE) << PASS1_BITS);
+-    dataptr[4] = (DCTELEM) ((tmp10 - tmp11) << PASS1_BITS);
++    dataptr[0] = (DCTELEM) ((tmp10 + tmp11 - 8 * CENTERJSAMPLE) * (1 << PASS1_BITS));
++    dataptr[4] = (DCTELEM) ((tmp10 - tmp11) * (1 << PASS1_BITS));
+ 
+     z1 = MULTIPLY(tmp12 + tmp13, FIX_0_541196100);
+     /* Add fudge factor here for final descale. */
+@@ -2214,7 +2214,7 @@
+ 
+     /* Apply unsigned->signed conversion */
+     dataptr[0] = (DCTELEM)
+-      ((tmp10 + tmp11 + tmp12 + tmp13 - 16 * CENTERJSAMPLE) << PASS1_BITS);
++      ((tmp10 + tmp11 + tmp12 + tmp13 - 16 * CENTERJSAMPLE) * (1 << PASS1_BITS));
+     dataptr[4] = (DCTELEM)
+       DESCALE(MULTIPLY(tmp10 - tmp13, FIX(1.306562965)) + /* c4[16] = c2[8] */
+ 	      MULTIPLY(tmp11 - tmp12, FIX_0_541196100),   /* c12[16] = c6[8] */
+@@ -2421,7 +2421,7 @@
+ 
+     /* Apply unsigned->signed conversion */
+     dataptr[0] = (DCTELEM)
+-      ((tmp10 + tmp11 + tmp12 + tmp13 - 16 * CENTERJSAMPLE) << PASS1_BITS);
++      ((tmp10 + tmp11 + tmp12 + tmp13 - 16 * CENTERJSAMPLE) * (1 << PASS1_BITS));
+     dataptr[4] = (DCTELEM)
+       DESCALE(MULTIPLY(tmp10 - tmp13, FIX(1.306562965)) + /* c4[16] = c2[8] */
+ 	      MULTIPLY(tmp11 - tmp12, FIX_0_541196100),   /* c12[16] = c6[8] */
+@@ -3379,8 +3379,8 @@
+     tmp3 = GETJSAMPLE(elemptr[3]) - GETJSAMPLE(elemptr[4]);
+ 
+     /* Apply unsigned->signed conversion */
+-    dataptr[0] = (DCTELEM) ((tmp10 + tmp11 - 8 * CENTERJSAMPLE) << PASS1_BITS);
+-    dataptr[4] = (DCTELEM) ((tmp10 - tmp11) << PASS1_BITS);
++    dataptr[0] = (DCTELEM) ((tmp10 + tmp11 - 8 * CENTERJSAMPLE) * (1 << PASS1_BITS));
++    dataptr[4] = (DCTELEM) ((tmp10 - tmp11) * (1 << PASS1_BITS));
+ 
+     z1 = MULTIPLY(tmp12 + tmp13, FIX_0_541196100);
+     dataptr[2] = (DCTELEM) DESCALE(z1 + MULTIPLY(tmp12, FIX_0_765366865),

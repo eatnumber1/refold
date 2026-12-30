@@ -2,4 +2,5 @@
 exports_files([
     "BUILD.dng_sdk",
     "no_xmp.cc",
+    "signed_dct.patch",
 ])

@@ -1,0 +1,79 @@
+diff --git a/src/liblzma/common/filter_encoder.c b/src/liblzma/common/filter_encoder.c
+--- a/src/liblzma/common/filter_encoder.c
++++ b/src/liblzma/common/filter_encoder.c
+@@ -182,6 +182,13 @@
+ 	return NULL;
+ }
+ 
++/* As in xz 5.8.1, match lzma_filter_find at the call site. */
++static const lzma_filter_coder *
++encoder_coder_find(lzma_vli id)
++{
++	return (const lzma_filter_coder *)encoder_find(id);
++}
++
+ 
+ extern LZMA_API(lzma_bool)
+ lzma_filter_encoder_is_supported(lzma_vli id)
+@@ -222,15 +229,15 @@
+ 		const lzma_filter *options)
+ {
+ 	return lzma_raw_coder_init(next, allocator,
+-			options, (lzma_filter_find)(&encoder_find), true);
++			options, encoder_coder_find, true);
+ }
+ 
+ 
+ extern LZMA_API(lzma_ret)
+ lzma_raw_encoder(lzma_stream *strm, const lzma_filter *options)
+ {
+ 	lzma_next_strm_init(lzma_raw_coder_init, strm, options,
+-			(lzma_filter_find)(&encoder_find), true);
++			encoder_coder_find, true);
+ 
+ 	strm->internal->supported_actions[LZMA_RUN] = true;
+ 	strm->internal->supported_actions[LZMA_SYNC_FLUSH] = true;
+@@ -244,7 +251,7 @@
+ lzma_raw_encoder_memusage(const lzma_filter *filters)
+ {
+ 	return lzma_raw_coder_memusage(
+-			(lzma_filter_find)(&encoder_find), filters);
++			encoder_coder_find, filters);
+ }
+ 
+ 
+diff --git a/src/liblzma/common/filter_decoder.c b/src/liblzma/common/filter_decoder.c
+--- a/src/liblzma/common/filter_decoder.c
++++ b/src/liblzma/common/filter_decoder.c
+@@ -142,6 +142,13 @@
+ 	return NULL;
+ }
+ 
++/* As in xz 5.8.1, match lzma_filter_find at the call site. */
++static const lzma_filter_coder *
++decoder_coder_find(lzma_vli id)
++{
++	return (const lzma_filter_coder *)decoder_find(id);
++}
++
+ 
+ extern LZMA_API(lzma_bool)
+ lzma_filter_decoder_is_supported(lzma_vli id)
+@@ -155,7 +162,7 @@
+ 		const lzma_filter *options)
+ {
+ 	return lzma_raw_coder_init(next, allocator,
+-			options, (lzma_filter_find)(&decoder_find), false);
++			options, decoder_coder_find, false);
+ }
+ 
+ 
+@@ -175,7 +182,7 @@
+ lzma_raw_decoder_memusage(const lzma_filter *filters)
+ {
+ 	return lzma_raw_coder_memusage(
+-			(lzma_filter_find)(&decoder_find), filters);
++			decoder_coder_find, filters);
+ }
+ 
+ 

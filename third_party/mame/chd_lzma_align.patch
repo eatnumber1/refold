@@ -1,0 +1,209 @@
+diff --git a/src/lib/util/chdcodec.cpp b/src/lib/util/chdcodec.cpp
+--- a/src/lib/util/chdcodec.cpp
++++ b/src/lib/util/chdcodec.cpp
+@@ -58,7 +58,7 @@
+ 
+ 	static constexpr int MAX_ZLIB_ALLOCS = 64;
+ 
+-	uint32_t *                m_allocptr[MAX_ZLIB_ALLOCS];
++	size_t *                  m_allocptr[MAX_ZLIB_ALLOCS];
+ };
+ 
+ 
+@@ -156,7 +156,7 @@
+ 	static void fast_free(ISzAllocPtr p, void *address);
+ 
+ 	static constexpr int MAX_LZMA_ALLOCS = 64;
+-	uint32_t *m_allocptr[MAX_LZMA_ALLOCS];
++	size_t *m_allocptr[MAX_LZMA_ALLOCS];
+ };
+ 
+ 
+@@ -846,25 +846,26 @@
+ 	// reuse a hunk if we can
+ 	for (int scan = 0; scan < MAX_ZLIB_ALLOCS; scan++)
+ 	{
+-		uint32_t *ptr = codec->m_allocptr[scan];
++		size_t *ptr = codec->m_allocptr[scan];
+ 		if (ptr != nullptr && size == *ptr)
+ 		{
+ 			// set the low bit of the size so we don't match next time
+ 			*ptr |= 1;
+-			return ptr + 1;
++			return ptr + 2;
+ 		}
+ 	}
+ 
+-	// alloc a new one and put it into the list
+-	auto *ptr = reinterpret_cast<uint32_t *>(new uint8_t[size + sizeof(uint32_t)]);
++	// alloc a new one with 16-byte alignment and put it into the list
++	constexpr size_t kHeader = 2;
++	auto *ptr = new size_t[(size + sizeof(size_t) - 1) / sizeof(size_t) + kHeader];
+ 	for (int scan = 0; scan < MAX_ZLIB_ALLOCS; scan++)
+ 		if (codec->m_allocptr[scan] == nullptr)
+ 		{
+ 			codec->m_allocptr[scan] = ptr;
+ 			break;
+ 		}
+ 
+ 	// set the low bit of the size so we don't match next time
+ 	*ptr = size | 1;
+-	return ptr + 1;
++	return ptr + kHeader;
+ }
+@@ -880,12 +881,12 @@
+ 	auto *codec = reinterpret_cast<chd_zlib_allocator *>(opaque);
+ 
+ 	// find the hunk
+-	uint32_t *ptr = reinterpret_cast<uint32_t *>(address) - 1;
++	size_t *ptr = reinterpret_cast<size_t *>(address) - 2;
+ 	for (int scan = 0; scan < MAX_ZLIB_ALLOCS; scan++)
+ 		if (ptr == codec->m_allocptr[scan])
+ 		{
+ 			// clear the low bit of the size to allow matches
+-			*ptr &= ~1;
++			*ptr &= ~size_t{1};
+ 			return;
+ 		}
+ }
+@@ -1191,25 +1192,26 @@
+ 	// reuse a hunk if we can
+ 	for (int scan = 0; scan < MAX_LZMA_ALLOCS; scan++)
+ 	{
+-		uint32_t *ptr = codec->m_allocptr[scan];
++		size_t *ptr = codec->m_allocptr[scan];
+ 		if (ptr != nullptr && size == *ptr)
+ 		{
+ 			// set the low bit of the size so we don't match next time
+ 			*ptr |= 1;
+-			return ptr + 1;
++			return ptr + 2;
+ 		}
+ 	}
+ 
+-	// alloc a new one and put it into the list
+-	auto *ptr = reinterpret_cast<uint32_t *>(new uint8_t[size + sizeof(uint32_t)]);
++	// alloc a new one with 16-byte alignment and put it into the list
++	constexpr size_t kHeader = 2;
++	auto *ptr = new size_t[(size + sizeof(size_t) - 1) / sizeof(size_t) + kHeader];
+ 	for (int scan = 0; scan < MAX_LZMA_ALLOCS; scan++)
+ 		if (codec->m_allocptr[scan] == nullptr)
+ 		{
+ 			codec->m_allocptr[scan] = ptr;
+ 			break;
+ 		}
+ 
+ 	// set the low bit of the size so we don't match next time
+ 	*ptr = size | 1;
+-	return ptr + 1;
++	return ptr + kHeader;
+ }
+@@ -1228,12 +1230,12 @@
+ 	auto *const codec = static_cast<chd_lzma_allocator *>(const_cast<ISzAlloc *>(p));
+ 
+ 	// find the hunk
+-	uint32_t *ptr = reinterpret_cast<uint32_t *>(address) - 1;
++	size_t *ptr = reinterpret_cast<size_t *>(address) - 2;
+ 	for (int scan = 0; scan < MAX_LZMA_ALLOCS; scan++)
+ 		if (ptr == codec->m_allocptr[scan])
+ 		{
+ 			// clear the low bit of the size to allow matches
+-			*ptr &= ~1;
++			*ptr &= ~size_t{1};
+ 			return;
+ 		}
+ }
+diff --git a/3rdparty/lzma/C/CpuArch.h b/3rdparty/lzma/C/CpuArch.h
+--- a/3rdparty/lzma/C/CpuArch.h
++++ b/3rdparty/lzma/C/CpuArch.h
+@@ -330,8 +330,7 @@
+ #ifdef MY_CPU_LE
+   #if defined(MY_CPU_X86_OR_AMD64) \
+       || defined(MY_CPU_ARM64)
+-    #define MY_CPU_LE_UNALIGN
+-    #define MY_CPU_LE_UNALIGN_64
++    /* Use the bytewise operations for pointers with no alignment guarantee. */
+   #elif defined(__ARM_FEATURE_UNALIGNED)
+     /* gcc9 for 32-bit arm can use LDRD instruction that requires 32-bit alignment.
+        So we can't use unaligned 64-bit operations. */
+diff --git a/3rdparty/lzma/C/LzFind.c b/3rdparty/lzma/C/LzFind.c
+--- a/3rdparty/lzma/C/LzFind.c
++++ b/3rdparty/lzma/C/LzFind.c
+@@ -1632,46 +1632,62 @@
+ }
+ 
+ 
++static void Mf_Init(void *p) { MatchFinder_Init((CMatchFinder *)p); }
++static UInt32 Mf_GetNumAvailableBytes(void *p) { return MatchFinder_GetNumAvailableBytes((CMatchFinder *)p); }
++static const Byte *Mf_GetPointerToCurrentPos(void *p) { return MatchFinder_GetPointerToCurrentPos((CMatchFinder *)p); }
++static UInt32 *Mf_Hc4_GetMatches(void *p, UInt32 *d) { return Hc4_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Hc4_Skip(void *p, UInt32 n) { Hc4_MatchFinder_Skip((CMatchFinder *)p, n); }
++static UInt32 *Mf_Hc5_GetMatches(void *p, UInt32 *d) { return Hc5_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Hc5_Skip(void *p, UInt32 n) { Hc5_MatchFinder_Skip((CMatchFinder *)p, n); }
++static UInt32 *Mf_Bt2_GetMatches(void *p, UInt32 *d) { return Bt2_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Bt2_Skip(void *p, UInt32 n) { Bt2_MatchFinder_Skip((CMatchFinder *)p, n); }
++static UInt32 *Mf_Bt3_GetMatches(void *p, UInt32 *d) { return Bt3_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Bt3_Skip(void *p, UInt32 n) { Bt3_MatchFinder_Skip((CMatchFinder *)p, n); }
++static UInt32 *Mf_Bt4_GetMatches(void *p, UInt32 *d) { return Bt4_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Bt4_Skip(void *p, UInt32 n) { Bt4_MatchFinder_Skip((CMatchFinder *)p, n); }
++static UInt32 *Mf_Bt5_GetMatches(void *p, UInt32 *d) { return Bt5_MatchFinder_GetMatches((CMatchFinder *)p, d); }
++static void Mf_Bt5_Skip(void *p, UInt32 n) { Bt5_MatchFinder_Skip((CMatchFinder *)p, n); }
++
+ void MatchFinder_CreateVTable(CMatchFinder *p, IMatchFinder2 *vTable)
+ {
+-  vTable->Init = (Mf_Init_Func)MatchFinder_Init;
+-  vTable->GetNumAvailableBytes = (Mf_GetNumAvailableBytes_Func)MatchFinder_GetNumAvailableBytes;
+-  vTable->GetPointerToCurrentPos = (Mf_GetPointerToCurrentPos_Func)MatchFinder_GetPointerToCurrentPos;
++  vTable->Init = Mf_Init;
++  vTable->GetNumAvailableBytes = Mf_GetNumAvailableBytes;
++  vTable->GetPointerToCurrentPos = Mf_GetPointerToCurrentPos;
+   if (!p->btMode)
+   {
+     if (p->numHashBytes <= 4)
+     {
+-      vTable->GetMatches = (Mf_GetMatches_Func)Hc4_MatchFinder_GetMatches;
+-      vTable->Skip = (Mf_Skip_Func)Hc4_MatchFinder_Skip;
++      vTable->GetMatches = Mf_Hc4_GetMatches;
++      vTable->Skip = Mf_Hc4_Skip;
+     }
+     else
+     {
+-      vTable->GetMatches = (Mf_GetMatches_Func)Hc5_MatchFinder_GetMatches;
+-      vTable->Skip = (Mf_Skip_Func)Hc5_MatchFinder_Skip;
++      vTable->GetMatches = Mf_Hc5_GetMatches;
++      vTable->Skip = Mf_Hc5_Skip;
+     }
+   }
+   else if (p->numHashBytes == 2)
+   {
+-    vTable->GetMatches = (Mf_GetMatches_Func)Bt2_MatchFinder_GetMatches;
+-    vTable->Skip = (Mf_Skip_Func)Bt2_MatchFinder_Skip;
++    vTable->GetMatches = Mf_Bt2_GetMatches;
++    vTable->Skip = Mf_Bt2_Skip;
+   }
+   else if (p->numHashBytes == 3)
+   {
+-    vTable->GetMatches = (Mf_GetMatches_Func)Bt3_MatchFinder_GetMatches;
+-    vTable->Skip = (Mf_Skip_Func)Bt3_MatchFinder_Skip;
++    vTable->GetMatches = Mf_Bt3_GetMatches;
++    vTable->Skip = Mf_Bt3_Skip;
+   }
+   else if (p->numHashBytes == 4)
+   {
+-    vTable->GetMatches = (Mf_GetMatches_Func)Bt4_MatchFinder_GetMatches;
+-    vTable->Skip = (Mf_Skip_Func)Bt4_MatchFinder_Skip;
++    vTable->GetMatches = Mf_Bt4_GetMatches;
++    vTable->Skip = Mf_Bt4_Skip;
+   }
+   else
+   {
+-    vTable->GetMatches = (Mf_GetMatches_Func)Bt5_MatchFinder_GetMatches;
+-    vTable->Skip = (Mf_Skip_Func)Bt5_MatchFinder_Skip;
++    vTable->GetMatches = Mf_Bt5_GetMatches;
++    vTable->Skip = Mf_Bt5_Skip;
+   }
+ }
+ 
+ 
+ 
+ void LzFindPrepare(void)

@@ -3,7 +3,7 @@ load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 # For a program that ends without giving back all of its memory, which is no
-# fault: AddressSanitizer does not complain about that then (`--config=asan`).
+# fault: AddressSanitizer does not complain about that (`--config=sanitize`).
 cc_library(
     name = "leaks_allowed",
     srcs = ["leaks_allowed.cc"],

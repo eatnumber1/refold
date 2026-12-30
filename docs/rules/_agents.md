@@ -22,7 +22,7 @@ threads.
 
 ## What is different in refold
 
-refold has no history gate or QEMU harness yet. Until it has, these stand in
+refold has no history gate yet. Until it has, these stand in
 place of the dcfs rules that need them:
 
 - Landing: A thread pushes only branches of its own whose names begin with
@@ -34,8 +34,9 @@ place of the dcfs rules that need them:
   check runs (`buildbuddy.yaml`, `.github`, `.mergify.yml`, `.bazelrc`,
   `tools/bazel`, `weakens.conf` or a `manual` tag), its review looks for what
   the check would now let through.
-- Tests before landing: The queue submits a pull request only if its check
-  `//:presubmit` passes on top of `master`: it runs every test, and
+- Tests before landing: The queue submits a pull request only if its checks
+  `//:presubmit` and `//:sanitize` pass on top of `master`: they run every test
+  (plain and under `--config=sanitize`) and
   [the Weakens check](/README.md#the-weakens-check) on each commit. A test that
   fails on `master` is fixed first.
 - The main checkout: any agent may bring its own `master` up to date, by

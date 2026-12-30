@@ -9,6 +9,14 @@ cc_library(
     # It catches what its callers' readers and writers throw.
     copts = ["-fexceptions"],
     includes = ["."],
-    local_defines = ["unix"],
+    local_defines = ["unix"] + select({
+        # Under --config=sanitize, Clang's -fsanitize=function checks
+        # *(uint32_t*)(fn - 8) == 0xc105cafe before indirect calls. Calling
+        # mmap-allocated JIT code at &pcode[5] (libzpaq.cpp:4615) or &rcode[0]
+        # (libzpaq.cpp:4649) reads pcode - 3 / rcode - 8 in the unmapped page
+        # before the mapping (SIGSEGV).
+        "@bedrock//tools/build_settings:asan_build": ["NOJIT"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )

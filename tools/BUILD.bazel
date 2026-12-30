@@ -2,6 +2,7 @@
 
 load("@bedrock//checks:linked_licenses.bzl", "licenses")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@bedrock//tools/build_settings:host_only.bzl", "NOT_SANITIZER_COMPATIBLE")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":changed_code.bzl", "changed_code")
 load(":for_the_build.bzl", "for_the_build")
@@ -10,6 +11,21 @@ load(":source_hashes.bzl", "source_hashes")
 package(
     default_testonly = True,
     default_visibility = ["//:__subpackages__"],
+)
+
+cc_test(
+    name = "sanitize_runtime_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["sanitize_runtime_test.cc"],
+    target_compatible_with = select({
+        "@bedrock//tools/build_settings:asan_build": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
 )
 
 # What run_in_directory.bzl runs.
@@ -157,6 +173,8 @@ cc_test(
         ":code_itself",
         ":code_same",
     ],
+    # Sanitizer metadata includes source locations even for identical code.
+    target_compatible_with = NOT_SANITIZER_COMPATIBLE,
     deps = [
         ":changed_code_lib",
         "@absl//absl/status",
@@ -291,6 +309,8 @@ cc_test(
         "//refold",
         "//refold:refold_for_tests",
     ],
+    # This checks for static executables. ASan requires a loader.
+    target_compatible_with = NOT_SANITIZER_COMPATIBLE,
     deps = [
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",

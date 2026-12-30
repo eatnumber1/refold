@@ -108,6 +108,8 @@ cc_binary(
     deps = [
         ":lzma",
         ":utf8proc",
+        # Standalone CLI tool that exits without freeing 104 bytes of startup state.
+        "@@//third_party:leaks_allowed",
         "@flac",
         "@zlib",
         "@zstd",

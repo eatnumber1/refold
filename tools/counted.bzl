@@ -13,6 +13,7 @@ refold/testonly/work_meter.h counts that. The number does not depend on how
 fast the machine is.
 """
 
+load("@bedrock//tools/build_settings:host_only.bzl", "NOT_SANITIZER_COMPATIBLE")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 
 def _counted_impl(settings, _attr):
@@ -75,5 +76,8 @@ def counted_test(name, srcs, deps, data = [], **kwargs):
     _counted_test(
         name = name,
         binary = name + "_program",
+        # The meter wraps the allocator ASan replaces and counts basic blocks
+        # before instrumentation adds its own branches.
+        target_compatible_with = NOT_SANITIZER_COMPATIBLE,
         **kwargs
     )
